@@ -1,0 +1,60 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+web
+
+(Electron desktop app for Windows and macOS; the UI is a React web app.)
+
+## Users
+
+School-based speech-language pathologists (SLPs), starting in Texas: educators who carry a caseload of students with IEPs. They use the app on school-issued Windows laptops or Macs, between and right after therapy sessions, in short bursts throughout the day: logging a session (often a group), checking who still needs to be seen this week, and keeping ahead of IEP meetings, evaluations, progress reports and parent/staff contacts.
+
+## Product Purpose
+
+Replace the SLP's planning spreadsheet with one place that keeps caseload paperwork and session logging on track: what's due, who's owed sessions or makeups, what was logged and billed. Success is an SLP logging sessions in seconds, never missing an IEP or eval deadline, and finishing paperwork inside the contracted day.
+
+## Positioning
+
+- Grew out of the planner spreadsheet SLPs already use, and imports it; the sheet was inspiration, not a template the design must follow.
+- Student data stays on the SLP's own computer: optional password lock with encryption, the SLP's own backups (e.g. to their Google Drive folder), no student data sent anywhere.
+- Warm and fun to use, not clinical or corporate.
+
+## Operating Context
+
+- Used during the school day between sessions, often with little time; must be glanceable and quick.
+- Typical caseloads of tens of students; group sessions of 2–6 students are common.
+- Districts may have rules about where student information is stored; privacy wording matters.
+- Optional anonymous usage data and in-app bug/feedback reporting exist; both are consent-based.
+
+## Capabilities and Constraints
+
+- Pages: Dashboard, Caseload (with per-student pages), Sessions (week view, log panel, tracker, billing), Goals, Availability, Dismissals, IEP Meetings, Evals (caseload and initial), Progress Reports, Contacts (caregiver log, staff log, staff info), Age Calculator, Settings and Customize.
+- Users can choose their own accent colors in Customize; the visual system must work with any colors they pick.
+- Light and dark mode (and "match computer") are required.
+- Desktop window, minimum 1000×640; mostly used at laptop sizes.
+- Not decided: whether a browser version follows (see private notes).
+
+## Brand Commitments
+
+- Name: "SLP Planner".
+- App icon: purple-to-pink rounded tile with a white speech bubble and sound-wave bars (build/icon.svg).
+- Personality: fun and warm. The mascot images and emoji icons from the original sheet are not binding and may be replaced.
+
+## Evidence on Hand
+
+- Real sample data shape: reference/sheet.xlsx (the original planner sheet, not committed).
+- No testimonials, customers or metrics to cite; don't invent any.
+
+## Product Principles
+
+1. Fast beats complete: the most common jobs (log a session, see who's next, see what's due) take the fewest steps.
+2. Show what needs attention first; everything else is one click away.
+3. Student privacy is visible and trustworthy, never buried.
+4. Fun lives in warmth and small moments, never at the cost of clarity or speed.
+
+## Accessibility & Inclusion
+
+Educators of all ages on ordinary laptop screens: readable sizes, strong contrast in both themes, full keyboard use for the logging flow.
