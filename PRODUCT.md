@@ -12,6 +12,8 @@ web
 
 School-based speech-language pathologists (SLPs), starting in Texas: educators who carry a caseload of students with IEPs. They use the app on school-issued Windows laptops or Macs, between and right after therapy sessions, in short bursts throughout the day: logging a session (often a group), checking who still needs to be seen this week, and keeping ahead of IEP meetings, evaluations, progress reports and parent/staff contacts.
 
+The Sessions section (this week's sessions, who's still to see, logging a session) is where SLPs spend most of their time; it is the surface that most has to be right.
+
 ## Product Purpose
 
 Replace the SLP's planning spreadsheet with one place that keeps caseload paperwork and session logging on track: what's due, who's owed sessions or makeups, what was logged and billed. Success is an SLP logging sessions in seconds, never missing an IEP or eval deadline, and finishing paperwork inside the contracted day.
@@ -50,10 +52,11 @@ Replace the SLP's planning spreadsheet with one place that keeps caseload paperw
 
 ## Product Principles
 
-1. Fast beats complete: the most common jobs (log a session, see who's next, see what's due) take the fewest steps.
-2. Show what needs attention first; everything else is one click away.
-3. Student privacy is visible and trustworthy, never buried.
-4. Fun lives in warmth and small moments, never at the cost of clarity or speed.
+1. Calm, not chaotic. Teachers already deal with chaos all day; the app must not add to it. Few colors at once, few callouts, few competing buttons, one clear next action per screen.
+2. Fast beats complete: the most common jobs (log a session, see who's next, see what's due) take the fewest steps.
+3. Show what needs attention first; everything else is one click away.
+4. Student privacy is visible and trustworthy, never buried.
+5. Fun lives in warmth and small moments, never at the cost of calm, clarity or speed.
 
 ## Accessibility & Inclusion
 
