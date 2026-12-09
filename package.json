@@ -51,7 +51,7 @@
         "provider": "github",
         "owner": "kbman99",
         "repo": "slp-planner",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ],
     "win": {
