@@ -35,21 +35,37 @@ FERPA also treats **metadata and aggregates as PII** if someone could tell which
 - **Records retention:** districts follow the TSLAC **Local Schedule SD** for school records, including special education. Retention must be a district setting, and deletion must never happen without the district's instruction.
 - **District security expectations:** Texas districts must have a cybersecurity coordinator and policy (Ed. Code §11.175), and they send vendors security questionnaires. Keep standard answers ready (section 6).
 
-## 2. The key decision: who is the customer?
+## 2. The model: an app individual SLPs sign up for (like SLP Toolkit)
 
-FERPA lets a district share records with a vendor; an individual SLP signing up on their own generally can't make us a "school official". Many districts block unapproved apps for this reason.
+SLPs find the app and sign up themselves; districts come later, often after several of their SLPs already use it. SLP Toolkit, the closest comparable, does this with two tiers, and it's the template to follow. (Their public [student data agreement for individuals](https://www.slptoolkit.com/sdpa/), [district page](https://www.slptoolkit.com/district/) and [Texas page](https://intercom.help/slp-toolkit-knowledgebase/en/articles/8695304-texas-privacy-laws).)
 
-**Recommendation:** two modes.
+| | **Personal** (the SLP pays) | **District** (the district pays) |
+|---|---|---|
+| Who signs | The SLP accepts our **student data privacy agreement** at signup (clickwrap, modeled on the national standard agreement, the NDPA) | The district signs the **TX-NDPA v1r6** (plus Exhibit E), or our generic agreement if it prefers |
+| Who controls the data | The SLP (acting for their school) | The district |
+| What we commit to | Under either agreement: we act as a FERPA "school official", don't re-disclose or sell data, don't advertise, delete after cancellation, report breaches within a set time | Same |
+| Extra features | Everything clinical | District-owned accounts, admins who invite, remove and reassign SLPs, caseload transfer when an SLP leaves, team reports (later: Medicaid documentation reports) |
+| Moving between them | A district invitation converts a personal account into a district one, and its data moves to district ownership | |
 
-1. **Personal mode (no server copy):** the web app stores data only in the browser, like the desktop app does today. We never receive student data, so no DPA is needed. Good for trying the product.
-2. **District mode (synced, multi-device):** only for districts that sign a data privacy agreement and approve the tool. The district is the account owner, and its SLPs are members.
+Plus an optional **local-only free tier**: data stays in the browser and never reaches us, which is useful where a district hasn't approved any cloud tool.
+
+**The honest gap.** Strictly, only the district can make a vendor its "school official". When an individual SLP clicks "I agree", that's a gray area, and many Texas districts require approval of any app holding student data. The industry handles this by making approval quick:
+
+- A **ready-to-sign TX-NDPA** (SLP Toolkit has a signed TX-NDPA with North East ISD on the SDPC registry).
+- Public pages listing every **student data element** collected and why, the **subprocessors** we use, and our **security practices**.
+- A named **privacy contact** (e.g. privacy@…).
+- In the app, a plain note telling SLPs to check that their district allows it, with a one-click "send this to my district" packet.
+
+So: **launch Personal (cloud sync) with the clickwrap agreement and the district-approval packet, and add District accounts once the first district asks.** Our duties (security, no ads or selling, deletion, breach notice) are the same under both, so the engineering doesn't change.
 
 ## 3. Architecture: privacy by design
 
 - **End-to-end encryption.** Records are encrypted in the browser (WebCrypto AES-256-GCM, key derived from the user's secret, the same design as the desktop app lock). The server stores only ciphertext, so a server breach exposes no student data and staff can't read it.
-  - Recovery: an **organization recovery key** held by the district admin, not by us. This keeps the district in "direct control" and avoids lost data when an SLP leaves or forgets a password.
+  - Recovery for Personal accounts: a **recovery code** shown at signup that the SLP saves. We can't reset passwords, which is the price of not being able to read the data.
+  - Recovery for District accounts: an **organization recovery key** held by the district admin, not by us. This keeps the district in "direct control" and lets it reassign a caseload when an SLP leaves.
   - Caveat: E2EE reduces risk but doesn't remove our school-official status; plan the contracts as if we could see the data.
-- **Tenant isolation.** One Durable Object (or D1 database) per district, US location only. No cross-tenant queries.
+  - Trade-off: with E2EE the server can't produce cross-caseload reports (e.g. Medicaid summaries), so those run in the admin's browser after decryption. Decide this before building District mode.
+- **Tenant isolation.** One Durable Object (or D1 database) per account, and per district for District accounts, US location only. No cross-tenant queries.
 - **Data minimization.** Store only what the planner needs. No student SSNs, Medicaid IDs, addresses or photos. Make the date of birth optional, since the age calculator works without storing it.
 - **Sign-in:** Google Workspace / Microsoft Entra SSO, which districts prefer, plus passkeys. MFA required for admins.
 - **Subprocessors:** Cloudflare (hosting, storage, email). Publish the list and notify districts before adding any.
@@ -85,7 +101,7 @@ FERPA lets a district share records with a vendor; an individual SLP signing up 
   - Branch protection, with reviewed changes for the API.
   - Rotated secrets and least-privilege Cloudflare API tokens.
 - **Access:** only named people can reach production, with MFA, and that access is logged.
-- **Testing:** a third-party penetration test before the first district goes live, then yearly.
+- **Testing:** a third-party penetration test before paid Personal accounts go live (that's when student data first reaches the server), then yearly.
 - **Insurance:** cyber liability coverage, which districts often require in contracts.
 - **Later, if large districts ask:** SOC 2 Type II.
 
@@ -93,7 +109,9 @@ FERPA lets a district share records with a vendor; an individual SLP signing up 
 
 - A **student-data privacy policy** in plain language: no selling, no ads, no profiling, and the data elements, subprocessors, retention and deletion.
 - **Terms of service** that can't be changed without notice to districts. Unilateral changes undermine "direct control".
-- **DPA (Texas):** the **TX-NDPA v1r6** through TXSPA/SDPC, with Exhibit E (general offer) and any district-specific Exhibit G/H, and register on the SDPC resource registry. For other states later, use the [SDPC National Data Privacy Agreement v2](https://privacy.a4l.org/national-dpa) with that state's exhibits.
+- **Personal-account student data privacy agreement** (clickwrap at signup), modeled on the NDPA. It says we act as a school official, refer parent and law-enforcement requests to the SLP or district, delete within 30 days of cancellation, notify the user within 72 hours of a confirmed breach (and the district "immediately" when we know it, per Texas law), and give way to any district agreement.
+- **District DPA (Texas):** the **TX-NDPA v1r6** through TXSPA/SDPC, with Exhibit E (general offer) and any district-specific Exhibit G/H, and register on the SDPC resource registry. Offer a generic signed agreement for districts outside TXSPA. For other states later, use the [SDPC National Data Privacy Agreement v2](https://privacy.a4l.org/national-dpa) with that state's exhibits.
+- A **"for your district" packet** an SLP can forward: the data elements list, subprocessors, security summary, the signed TX-NDPA template, and a privacy contact.
 - A standard **security questionnaire** answer set. Texas districts often use their own forms or the TXSPA vendor questions, and may ask about TX-RAMP.
 - A public **data inventory** (every field we store and why) and **subprocessor list**.
 - The accessibility report (VPAT/ACR).
@@ -103,12 +121,12 @@ FERPA lets a district share records with a vendor; an individual SLP signing up 
 
 | Phase | Work | Rough cost |
 |---|---|---|
-| 0. Validate | Talk to 2–3 Texas district privacy/technology officers (or a regional Education Service Center) and the TXSPA/TETL contacts. Confirm they'd approve a staff-only special-ed planner, and that the TX-NDPA + Exhibit E is the path. | time |
-| 1. Personal-mode web app | Browser-only storage, encryption, offline support, no server copy of student data | ~1–2 weeks |
-| 2. Foundations | Privacy policy, ToS, data inventory, security plan, incident plan, lawyer review | lawyer review roughly $2k–10k |
-| 3. District mode | Org accounts, SSO, E2EE sync, admin console, audit log, export/delete, retention | ~4–8 weeks |
-| 4. Assurance | Penetration test, cyber insurance, WCAG audit and accessibility report, TX-NDPA + Exhibit E signed with a pilot Texas district | pen test ~$3k–15k; insurance ~$1k–3k/yr |
-| 5. Scale | Other Texas districts join through Exhibit E; TX-RAMP if districts ask; other states' exhibits; SOC 2 if requested | SOC 2 ~$15k–50k |
+| 0. Validate | Talk to SLPs (price, must-have features) and 2–3 Texas district special-ed or technology officers (or a regional Education Service Center). Confirm a staff-only SLP planner can be approved through the TX-NDPA + Exhibit E. | time |
+| 1. Local-only web app | Browser-only storage, encryption, offline support, no server copy of student data. Can launch right away as the free tier. | ~1–2 weeks |
+| 2. Foundations | Privacy policy, ToS, Personal clickwrap agreement, data elements and subprocessor pages, district packet, security plan, incident plan, Texas lawyer review | lawyer review roughly $2k–10k |
+| 3. Personal accounts (paid) | Sign-up and billing, E2EE sync across devices, recovery code, per-student export/delete, deletion after cancel, pen test and cyber insurance before launch | ~3–5 weeks; pen test ~$3k–15k; insurance ~$1k–3k/yr |
+| 4. District accounts | District-owned accounts and admins, converting personal accounts by invitation, caseload transfer, SSO, audit log, district recovery key, TX-NDPA + Exhibit E signed with a pilot Texas district, WCAG audit and accessibility report | ~3–5 weeks |
+| 5. Scale | Other Texas districts join through Exhibit E; Medicaid documentation reports; TX-RAMP if districts ask; other states' exhibits; SOC 2 if requested | SOC 2 ~$15k–50k |
 
 ## 8. Worth doing now in the desktop app
 
@@ -120,7 +138,7 @@ FERPA lets a district share records with a vendor; an individual SLP signing up 
 ## 9. Questions for the lawyer
 
 1. With end-to-end encryption, does storing ciphertext still make us a school official? (Assume yes.)
-2. Can individual SLPs use district mode under their district's existing "school official" criteria, or do we always need a signed DPA?
+2. How much risk do we (and the SLP) carry when an individual SLP signs up under our clickwrap agreement without district approval, and what should the signup flow say about checking with the district?
 3. Does the TX-NDPA v1r6 plus Exhibit E need changes for an end-to-end-encrypted design (e.g. how "Provider access" and data return are worded)?
 4. Liability caps and insurance amounts Texas districts typically require.
 5. Does the Texas Data Privacy and Security Act add duties for us as a district's processor, or does the FERPA exemption cover it?
