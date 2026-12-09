@@ -252,6 +252,8 @@ export interface SessionLog {
   /** Goals worked on, any number, in entry order. */
   goals: GoalScore[];
   notes: string;
+  /** Notes shared by every student of a group session (the same text on each log of the group). */
+  groupNotes: string;
   /** Shared by the per-student logs of one group session; '' for individual sessions. */
   groupId: string;
 }

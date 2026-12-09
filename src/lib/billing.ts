@@ -146,6 +146,7 @@ export function progressNote(data: AppData, log: SessionLog, studentName: string
     const s = goalSentence(data, fnm, gs);
     if (s) parts.push(s);
   }
+  if (log.groupNotes) parts.push(`Group notes: ${log.groupNotes}`);
   if (log.notes) parts.push(`Session notes: ${log.notes}`);
   return parts.join(' ');
 }

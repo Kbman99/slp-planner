@@ -10,19 +10,22 @@ export function GoalForm({
   onSave,
   onCancel,
   onDelete,
+  source = 'student',
 }: {
   goal: Goal;
   isNew: boolean;
   onSave: (g: Goal) => void;
   onCancel: () => void;
   onDelete?: () => void;
+  /** Where the form was opened, for the add_goal task telemetry. */
+  source?: string;
 }) {
   const [d, setD] = useState<Goal>(goal);
   const set = (p: Partial<Goal>) => setD((x) => ({ ...x, ...p }));
   const valid = Boolean(d.goal && (d.nickname.trim() || d.fullGoal.trim()));
   const stage = useRef<CancelStage>('empty');
   stage.current = d.nickname.trim() || d.fullGoal.trim() ? 'partial' : 'empty';
-  useTask(isNew ? 'add_goal' : null, 'student', stage);
+  useTask(isNew ? 'add_goal' : null, source, stage);
 
   return (
     <form

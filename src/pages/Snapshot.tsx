@@ -458,6 +458,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                           return `${goal ? goal.nickname || goal.goal : 'goal'} ${g.score}`;
                         })
                         .join(' · ')}
+                      {l.groupNotes && <span className="muted snap-row-note">Group: {l.groupNotes}</span>}
                       {l.notes && <span className="muted snap-row-note">{l.notes}</span>}
                     </span>
                   </button>

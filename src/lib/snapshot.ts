@@ -294,7 +294,9 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
     lines.push(`Session data in order (score, level, rating, support): ${entryText}`);
     return lines.join('\n');
   });
-  const notes = inRange.filter((l) => l.notes).map((l) => l.notes);
+  const notes = inRange
+    .filter((l) => l.notes || l.groupNotes)
+    .map((l) => [l.groupNotes && `Group: ${l.groupNotes}`, l.notes].filter(Boolean).join(' / '));
   const exportText =
     `PROGRESS REPORT DATA: ${first}, ${label}\nAttendance: ${attText}\n\n` +
     (goalBlocks.length ? goalBlocks.join('\n\n') : 'No goals found') +

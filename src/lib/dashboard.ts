@@ -1,10 +1,18 @@
 // DASHBOARD tab calculations (pure functions of AppData + today).
-import type { AppData, Student } from './types';
+import type { AppData, Quarter, Student } from './types';
 import { QUARTERS } from './types';
 import type { NavParams, PageId } from './nav';
 import { computeTracker } from './tracker';
-import { caseloadEvalIepDue, iepMeetingStats, initialEvalDue, peerReviewDueCount, statusCounts } from './evals';
-import { addDaysISO, fmtDowMD, fmtMD, toISO } from './dates';
+import {
+  caseloadEvalIepDue,
+  checklistProgress,
+  iepMeetingStats,
+  initialEvalDue,
+  quarterSummary,
+  statusCounts,
+} from './evals';
+import { monthRange, WHOLE_YEAR } from './billing';
+import { addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, parseISO, schoolYearStart, toISO } from './dates';
 import { activeStudents, fullName, personName } from './people';
 
 /** Weekly service minutes as on the CASELOAD header (Monthly ÷ 4, Yearly ÷ 40). */
@@ -52,26 +60,86 @@ export interface ComingItem {
   params?: NavParams;
 }
 
+/** A named line in a dashboard list: who, a short note, and the page it opens. */
+export interface DashEntry {
+  key: string;
+  name: string;
+  /** ISO date the entry is about ('' when none). */
+  date: string;
+  dateLabel: string;
+  note: string;
+  tone: ComingTone;
+  page: PageId;
+  params?: NavParams;
+}
+
 export interface DashboardSummary {
-  behind: number;
   /** This week: sessions logged (capped per student at what's expected) of sessions expected. */
   weekLogged: number;
   weekExpected: number;
-  /** Sessions still to see this week. */
+  /** Sessions still to see this week, and who (caseload order). */
   toSee: number;
+  toSeeList: { studentId: string; name: string; left: number }[];
+  /** Makeups owed in total, and who owes the most first. */
+  behind: number;
+  owedList: { studentId: string; name: string; owed: number }[];
   caseloadSize: number;
   speechOnly: number;
   minutesWeek: number;
   minutesMonth: number;
+  /** Active students per grade, in the grade list's order. */
+  byGrade: { grade: string; count: number }[];
   triennials: number;
   speechDismissals: number;
   movedWithdrew: number;
   addedThisYear: number;
-  caseloadEvalsDue60: number;
-  initialEvalsDue60: number;
-  iepRemainingMonth: number;
   evals: { completed: number; inProgress: number; notStarted: number };
+  /** Overdue, today and the next few days: the callout. */
+  attention: ComingItem[];
+  /** The rest of the next two weeks. */
   comingUp: ComingItem[];
+  /** Upcoming IEP meetings (not done, today or later), soonest first. */
+  meetings: DashEntry[];
+  meetingsLeftMonth: number;
+  /** Open caseload and initial evals due within 60 days (overdue included), soonest first. */
+  evalsDue: DashEntry[];
+  /** The quarter whose progress reports are due next (null after the last due date). */
+  progress: {
+    quarter: number;
+    due: string;
+    daysLeft: number;
+    expected: number;
+    written: number;
+    sent: number;
+  } | null;
+  /** Logged sessions this school year not marked billed (what the Billing Log shows by default). */
+  notBilled: number;
+  /** Active students with no caregiver contact logged since the current quarter began. */
+  noContact: { studentId: string; name: string }[];
+  /** First day of the quarter used for noContact ('' outside the school year). */
+  quarterStart: string;
+  /** Birthdays in the next seven days. */
+  birthdays: DashEntry[];
+}
+
+const byDate = <T extends { date: string }>(a: T, b: T) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+
+function toneOf(date: string, t: string, soon: string): ComingTone {
+  return date < t ? 'past' : date === t ? 'today' : date <= soon ? 'soon' : '';
+}
+
+function labelOf(date: string, tone: ComingTone): string {
+  return tone === 'past' ? fmtMD(date) : tone === 'today' ? 'Today' : fmtDowMD(date);
+}
+
+/** The quarter whose progress reports are due next, with the day after the previous due date as its start. */
+function currentQuarter(data: AppData, t: string, today: Date): { q: Quarter; index: number; start: string } | null {
+  const due = data.settings.progressDue;
+  const index = QUARTERS.findIndex((q) => due[q] && due[q] >= t);
+  if (index < 0) return null;
+  const prev = index > 0 ? due[QUARTERS[index - 1]] : '';
+  const start = prev ? addDaysISO(prev, 1) : data.settings.tracker.firstMonday || toISO(schoolYearStart(today));
+  return { q: QUARTERS[index], index, start };
 }
 
 export function computeDashboard(data: AppData, today: Date): DashboardSummary {
@@ -81,12 +149,13 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   const e = addDaysISO(t, 14);
   const lo = addDaysISO(t, -180);
   const soon = addDaysISO(t, 5);
+  const in60 = addDaysISO(t, 60);
 
   const tracker = computeTracker(data, today);
-  const behind = tracker.rows.reduce((a, r) => a + r.owed, 0);
+  const active = activeStudents(data);
   const notDismissed = data.students.filter((s) => !s.dismissed);
 
-  // COMING UP · NEXT 2 WEEKS
+  // COMING UP · NEXT 2 WEEKS (plus anything overdue from the last six months)
   const raw: Omit<ComingItem, 'dateLabel' | 'tone'>[] = [];
   const inRange = (d: string) => !!d && d >= lo && d <= e;
   for (const m of data.iepMeetings) {
@@ -122,30 +191,160 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     const d = settings.progressDue[q];
     if (d && d >= t && d <= e) raw.push({ date: d, text: `Q${i + 1} progress reports due`, page: 'progressReports' });
   });
-  raw.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  const comingUp: ComingItem[] = raw.map((r) => {
-    const tone: ComingTone = r.date < t ? 'past' : r.date === t ? 'today' : r.date <= soon ? 'soon' : '';
-    const dateLabel = tone === 'past' ? fmtMD(r.date) : tone === 'today' ? 'Today' : fmtDowMD(r.date);
-    return { ...r, tone, dateLabel };
-  });
+  raw.sort(byDate);
+  const attention: ComingItem[] = [];
+  const comingUp: ComingItem[] = [];
+  for (const r of raw) {
+    const tone = toneOf(r.date, t, soon);
+    (tone ? attention : comingUp).push({ ...r, tone, dateLabel: labelOf(r.date, tone) });
+  }
+
+  // NEXT IEP MEETINGS
+  const meetings: DashEntry[] = data.iepMeetings
+    .filter((m) => !m.done && m.date >= t)
+    .sort(byDate)
+    .map((m) => {
+      const prep = checklistProgress(m.checklist, m.ready);
+      const tone = toneOf(m.date, t, soon);
+      const kind = [m.meetingType, m.status].filter(Boolean).join(', ');
+      return {
+        key: m.id,
+        name: personName(data, m.person) || 'No student picked',
+        date: m.date,
+        dateLabel: labelOf(m.date, tone),
+        note: `${kind ? `${kind} · ` : ''}${m.ready || prep.value === prep.max ? 'Ready' : `prep ${prep.value} of ${prep.max}`}`,
+        tone,
+        page: 'iep',
+      };
+    });
+
+  // EVALS DUE IN 60 DAYS
+  const evalsDue: DashEntry[] = [];
+  const evalEntry = (key: string, name: string, due: string, status: string, prep: { value: number; max: number }, page: PageId, kind: string) => {
+    const tone = toneOf(due, t, soon);
+    evalsDue.push({
+      key,
+      name,
+      date: due,
+      dateLabel: labelOf(due, tone),
+      note: `${kind} · ${status === 'Not Started' ? 'not started' : `${prep.value} of ${prep.max} done`}`,
+      tone,
+      page,
+    });
+  };
+  for (const ev of data.caseloadEvals) {
+    const due = caseloadEvalIepDue(ev, settings);
+    if (ev.status === 'Completed' || !due || due > in60) continue;
+    evalEntry(ev.id, personName(data, ev.studentId), due, ev.status, checklistProgress(ev.checklist, ev.ready), 'caseloadEvals', 'Re-eval');
+  }
+  for (const ev of data.initialEvals) {
+    const due = initialEvalDue(ev, settings);
+    if (ev.status === 'Completed' || !due || due > in60) continue;
+    evalEntry(ev.id, fullName(ev), due, ev.status, checklistProgress(ev.checklist, ev.ready), 'initialEvals', 'Initial');
+  }
+  evalsDue.sort(byDate);
+
+  // PROGRESS REPORTS + CAREGIVER CONTACTS this quarter
+  const cq = currentQuarter(data, t, today);
+  let progress: DashboardSummary['progress'] = null;
+  const noContact: DashboardSummary['noContact'] = [];
+  if (cq) {
+    const qs = quarterSummary(data, cq.q);
+    progress = {
+      quarter: cq.index + 1,
+      due: qs.due,
+      daysLeft: diffDays(today, parseISO(qs.due) ?? today),
+      expected: qs.expected,
+      written: qs.written,
+      sent: qs.sent,
+    };
+    const contacted = new Set(
+      data.caregiverContacts.filter((c) => c.date >= cq.start && c.date <= t).map((c) => c.person),
+    );
+    for (const s of active) if (!contacted.has(s.id)) noContact.push({ studentId: s.id, name: fullName(s) });
+  }
+
+  // NOT BILLED (the Billing Log's default view: whole school year, not billed yet)
+  const [bs, be] = monthRange(WHOLE_YEAR, today);
+  const notBilled = data.sessionLogs.filter(
+    (l) =>
+      !l.billed &&
+      !!l.studentId &&
+      !!l.date &&
+      l.date >= bs &&
+      l.date <= be &&
+      (l.attendance === 'Present' || l.attendance === 'Makeup' || l.setting === 'Evaluation'),
+  ).length;
+
+  // BIRTHDAYS in the next seven days
+  const birthdays: DashEntry[] = [];
+  for (const s of active) {
+    const dob = parseISO(s.dob);
+    if (!dob) continue;
+    for (let k = 0; k < 7; k++) {
+      const d = addDays(today, k);
+      if (d.getMonth() !== dob.getMonth() || d.getDate() !== dob.getDate()) continue;
+      const date = toISO(d);
+      const tone: ComingTone = k === 0 ? 'today' : '';
+      birthdays.push({
+        key: s.id,
+        name: fullName(s),
+        date,
+        dateLabel: k === 0 ? 'Today' : fmtDowMD(d),
+        note: `turns ${d.getFullYear() - dob.getFullYear()}`,
+        tone,
+        page: 'caseload',
+        params: { studentId: s.id },
+      });
+      break;
+    }
+  }
+  birthdays.sort(byDate);
+
+  // CASELOAD BY GRADE
+  const gradeCounts = new Map<string, number>();
+  for (const s of active) {
+    const g = s.grade || 'No grade';
+    gradeCounts.set(g, (gradeCounts.get(g) ?? 0) + 1);
+  }
+  const order = settings.lists.grade;
+  const rank = (g: string) => {
+    const i = order.indexOf(g);
+    return i < 0 ? order.length : i;
+  };
+  const byGrade = [...gradeCounts]
+    .map(([grade, count]) => ({ grade, count }))
+    .sort((a, b) => rank(a.grade) - rank(b.grade) || a.grade.localeCompare(b.grade));
 
   return {
-    behind,
     weekLogged: tracker.rows.reduce((a, r) => a + Math.min(r.weekLogged, r.weekExpected), 0),
     weekExpected: tracker.rows.reduce((a, r) => a + r.weekExpected, 0),
     toSee: tracker.toSee.reduce((a, s) => a + s.left, 0),
-    caseloadSize: activeStudents(data).length,
-    speechOnly: data.students.filter((s) => s.speechOnly).length,
+    toSeeList: tracker.toSee,
+    behind: tracker.rows.reduce((a, r) => a + r.owed, 0),
+    owedList: tracker.rows
+      .filter((r) => r.owed > 0)
+      .sort((a, b) => b.owed - a.owed)
+      .map((r) => ({ studentId: r.studentId, name: r.name, owed: r.owed })),
+    caseloadSize: active.length,
+    speechOnly: active.filter((s) => s.speechOnly).length,
     minutesWeek: notDismissed.reduce((a, s) => a + weeklyMinutes(s), 0),
     minutesMonth: notDismissed.reduce((a, s) => a + monthlyMinutes(s), 0),
+    byGrade,
     triennials: data.students.filter((s) => s.meetingType.includes('Triennial')).length,
     speechDismissals: data.dismissals.filter((d) => d.reason === 'Dismissed from Speech').length,
     movedWithdrew: data.dismissals.filter((d) => d.reason === 'Moved / Withdrew').length,
     addedThisYear: data.students.filter((s) => s.howAdded && s.howAdded !== 'Returning').length,
-    caseloadEvalsDue60: peerReviewDueCount(data.caseloadEvals, today),
-    initialEvalsDue60: peerReviewDueCount(data.initialEvals, today),
-    iepRemainingMonth: iep.thisMonth,
     evals: statusCounts([...data.caseloadEvals, ...data.initialEvals]),
+    attention,
     comingUp,
+    meetings,
+    meetingsLeftMonth: iep.thisMonth,
+    evalsDue,
+    progress,
+    notBilled,
+    noContact,
+    quarterStart: cq?.start ?? '',
+    birthdays,
   };
 }

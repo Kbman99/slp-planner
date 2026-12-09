@@ -262,6 +262,7 @@ export function newSessionLog(): SessionLog {
     minutes: null,
     goals: [],
     notes: '',
+    groupNotes: '',
     groupId: '',
   };
 }
@@ -346,11 +347,14 @@ export function normalizeData(raw: Partial<AppData>): AppData {
         ? {
             ...l,
             groupId: l.groupId ?? '',
+            groupNotes: l.groupNotes ?? '',
             goals: l.goals.some((g) => 'goal' in g)
               ? slotsToGoalScores(l.goals as unknown as LegacySlot[], goals, l.studentId, l.date)
               : l.goals,
           }
-        : l,
+        : l.groupNotes === undefined
+          ? { ...l, groupNotes: '' }
+          : l,
     ),
   };
 }

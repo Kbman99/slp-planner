@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Users, X } from 'lucide-react';
+import { Plus, Users, X } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { bucket, shouldAskEase, taskEnd, track, useTask, type CancelStage } from '../lib/telemetry';
@@ -7,13 +7,14 @@ import { askEase } from './EaseToast';
 import { SaveGate } from './SaveGate';
 import { useNav } from '../lib/nav';
 import { useDialogs } from './Dialog';
-import { emptyGoalScore, newSessionLog, uid } from '../lib/defaults';
+import { emptyGoalScore, newGoal, newSessionLog, uid } from '../lib/defaults';
 import { todayISO, today } from '../lib/dates';
 import { fullName, sortStudents } from '../lib/people';
 import { progressNote } from '../lib/billing';
 import { computeTracker } from '../lib/tracker';
 import {
   ATTENDANCE_OPTIONS,
+  GOAL_NUMBERS,
   LEVEL_OPTIONS,
   RATING_OPTIONS,
   SETTING_OPTIONS,
@@ -24,10 +25,11 @@ import {
   type SessionLog,
 } from '../lib/types';
 import { NumberInput, Select, toOpts } from './cells';
+import { GoalForm } from './GoalForm';
 
 /**
  * "Log session" panel: one form for a single student or a group session.
- * Shared fields (date, setting, minutes) are entered once; each student gets attendance, goal scores and notes.
+ * Shared fields (date, setting, minutes, and group notes for a group) are entered once; each student gets attendance, goal scores and notes.
  * Saving writes one SessionLog per student, linked by groupId when there is more than one.
  */
 
@@ -38,6 +40,8 @@ export interface OpenRequest {
   attendance?: string;
   /** Edit an existing session (and the rest of its group). */
   logId?: string;
+  /** Date for a new session (ISO); default today. */
+  date?: string;
 }
 
 const LogCtx = createContext<((req: OpenRequest) => void) | null>(null);
@@ -63,6 +67,8 @@ interface Draft {
   date: string;
   setting: string;
   minutes: number | null;
+  /** Notes shared by the whole group; saved on every log of the group. */
+  groupNotes: string;
   entries: Entry[];
   /** ids of logs that existed when the panel opened (for deleting removed students) */
   originalIds: string[];
@@ -108,6 +114,7 @@ function draftFor(data: AppData, req: OpenRequest): Draft {
       date: existing.date,
       setting: existing.setting,
       minutes: existing.minutes,
+      groupNotes: logs[0].groupNotes,
       originalIds: logs.map((l) => l.id),
       entries: logs.map((l) => ({
         logId: l.id,
@@ -119,7 +126,7 @@ function draftFor(data: AppData, req: OpenRequest): Draft {
       })),
     };
   }
-  const date = todayISO();
+  const date = req.date ?? todayISO();
   const ids = req.studentIds ?? [];
   const first = data.students.find((s) => s.id === ids[0]);
   return {
@@ -127,6 +134,7 @@ function draftFor(data: AppData, req: OpenRequest): Draft {
     date,
     setting: ids.length > 1 ? 'Group' : '',
     minutes: first?.serviceMinutes ?? null,
+    groupNotes: '',
     originalIds: [],
     entries: ids.map((id) => newEntry(data, id, date, req.attendance)),
   };
@@ -158,12 +166,16 @@ function LogSessionPanel({
   onOpen: (r: OpenRequest) => void;
 }) {
   const { confirm } = useDialogs();
-  const { data, setData } = useStore();
+  const { data, setData, add } = useStore();
   const [d, setD] = useState<Draft>(() => draftFor(data, req));
   const editing = d.originalIds.length > 0;
   // How far a cancelled session got: nothing picked, students picked, or scores/notes entered.
   const stage = useRef<CancelStage>('empty');
-  stage.current = !d.entries.length ? 'empty' : d.entries.some((e) => e.notes.trim() || e.goals.some(hasData)) ? 'filled' : 'partial';
+  stage.current = !d.entries.length
+    ? 'empty'
+    : d.groupNotes.trim() || d.entries.some((e) => e.notes.trim() || e.goals.some(hasData))
+      ? 'filled'
+      : 'partial';
   useTask('log_session', useNav().page, stage);
   const missing = !d.entries.length ? 'student' : !d.date ? 'date' : null;
 
@@ -191,6 +203,26 @@ function LogSessionPanel({
       ...x,
       entries: x.entries.map((e, j) => (j === i ? { ...e, goals: e.goals.map((g, k) => (k === gi ? { ...g, ...p } : g)) } : e)),
     }));
+
+  // Inline "Add goal" form: the student whose entry shows it, or '' when closed.
+  const [goalFor, setGoalFor] = useState('');
+  const blankGoal = (studentId: string): Goal => {
+    const used = new Set(
+      data.goals.filter((g) => g.studentId === studentId && g.status !== 'Mastered' && g.status !== 'Discontinued').map((g) => g.goal),
+    );
+    return { ...newGoal(), studentId, start: d.date, goal: GOAL_NUMBERS.find((n) => !used.has(n)) ?? '' };
+  };
+  const saveGoal = (g: Goal) => {
+    add('goals', g);
+    taskEnd('add_goal', 'done');
+    // The store update lands on the next render; sync against the goal list including the new goal now.
+    const withGoal = { ...data, goals: [...data.goals, g] };
+    setD((x) => ({
+      ...x,
+      entries: x.entries.map((e) => (e.studentId === g.studentId ? { ...e, goals: syncGoals(withGoal, e.goals, e.studentId, x.date) } : e)),
+    }));
+    setGoalFor('');
+  };
   const setDate = (date: string) =>
     setD((x) => ({ ...x, date, entries: x.entries.map((e) => ({ ...e, goals: syncGoals(data, e.goals, e.studentId, date) })) }));
   const addStudent = (id: string) => {
@@ -223,6 +255,7 @@ function LogSessionPanel({
       // Goals only count when the student was seen; untouched goal rows are not saved.
       goals: WORKED(e.attendance) ? e.goals.filter(hasData) : [],
       notes: e.notes,
+      groupNotes: d.groupNotes,
       groupId,
     }));
   };
@@ -266,8 +299,14 @@ function LogSessionPanel({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(false);
+      // Keys inside the inline goal form belong to it (it may re-render before this runs, so check the target).
+      if ((e.target as Element | null)?.closest?.('.ls-goal-form')) return;
+      // Esc closes an open goal form first, then the panel; Ctrl+Enter waits until the goal form is closed.
+      if (e.key === 'Escape') {
+        if (goalFor) setGoalFor('');
+        else onClose();
+      }
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !goalFor) save(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -324,6 +363,19 @@ function LogSessionPanel({
           </div>
 
           {d.entries.length === 0 && <p className="muted">Pick a student to start.</p>}
+
+          {(d.entries.length > 1 || d.groupNotes) && (
+            <label className="field ls-group-notes">
+              {d.entries.length > 1 ? 'Group notes' : 'Group notes (from when this was a group)'}
+              <textarea
+                className="ls-group-text"
+                placeholder="What the group did together"
+                value={d.groupNotes}
+                rows={2}
+                onChange={(ev) => setD((x) => ({ ...x, groupNotes: ev.target.value }))}
+              />
+            </label>
+          )}
 
           {d.entries.map((e, i) => {
             const seen = WORKED(e.attendance);
@@ -402,15 +454,26 @@ function LogSessionPanel({
                       </tbody>
                     </table>
                   ) : (
-                    <p className="muted">No active goals — add them on the Goals tab.</p>
+                    goalFor !== e.studentId && <p className="muted">No active goals yet.</p>
                   )
                 ) : (
                   <p className="muted">Not seen — no goals to score.</p>
                 )}
 
+                {seen &&
+                  (goalFor === e.studentId ? (
+                    <div className="ls-goal-form">
+                      <GoalForm goal={blankGoal(e.studentId)} isNew source="log_panel" onSave={saveGoal} onCancel={() => setGoalFor('')} />
+                    </div>
+                  ) : (
+                    <button type="button" className="btn btn-quiet btn-small ls-add-goal" onClick={() => setGoalFor(e.studentId)}>
+                      <Plus size={16} strokeWidth={2.2} aria-hidden /> Add goal
+                    </button>
+                  ))}
+
                 <textarea
                   className="ls-notes"
-                  placeholder="Session notes"
+                  placeholder={d.entries.length > 1 ? 'Session notes for this student' : 'Session notes'}
                   value={e.notes}
                   rows={2}
                   onChange={(ev) => setEntry(i, { notes: ev.target.value })}

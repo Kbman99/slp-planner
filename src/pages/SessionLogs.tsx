@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Pencil, Plus, Users, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Pencil, Plus, Users, X } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page, Stat } from '../components/Page';
 import { useLogSession } from '../components/LogSession';
 import { Select, toOpts, type Opt } from '../components/cells';
 import { emptyGoalScore, newSessionLog } from '../lib/defaults';
-import { addDays, addDaysISO, fmtDowMD, fmtMD, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
+import { MONTH_NAMES, addDays, addDaysISO, fmtDowMD, fmtMD, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
 import { fullName, personName, studentOptions } from '../lib/people';
-import { computeTracker } from '../lib/tracker';
+import { computeTracker, type TrackerResult } from '../lib/tracker';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { track } from '../lib/telemetry';
@@ -159,10 +159,19 @@ function columns(data: AppData, edit: (id: string) => void): Column<SessionLog>[
         ),
     },
     { key: 'notes', header: 'Notes', kind: 'longtext', width: 260 },
+    {
+      key: 'groupNotes',
+      header: 'Group notes',
+      kind: 'computed',
+      width: 240,
+      render: (r) => r.groupNotes,
+      sortValue: (r) => r.groupNotes,
+      searchText: (r) => r.groupNotes,
+    },
   ];
 }
 
-type View = 'week' | 'table';
+type View = 'week' | 'month' | 'table';
 type Range = 'week' | '2weeks' | 'month' | 'all';
 const RANGE_OPTS = [
   { value: 'week', label: 'This week' },
@@ -227,6 +236,15 @@ export default function SessionLogs() {
             <button
               type="button"
               role="tab"
+              aria-selected={view === 'month'}
+              className={view === 'month' ? 'on' : ''}
+              onClick={() => (setView('month'), track('feature', 'view', 'sessions', 'month'))}
+            >
+              Month
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={view === 'table'}
               className={view === 'table' ? 'on' : ''}
               onClick={() => (setView('table'), track('feature', 'view', 'sessions', 'table'))}
@@ -241,7 +259,9 @@ export default function SessionLogs() {
       }
     >
       {view === 'week' ? (
-        <WeekView who={who} setWho={setWho} />
+        <WeekView t={t} who={who} setWho={setWho} />
+      ) : view === 'month' ? (
+        <MonthView t={t} who={who} setWho={setWho} />
       ) : (
         <DataTable
           rows={who ? data.sessionLogs.filter((l) => l.studentId === who) : data.sessionLogs}
@@ -287,36 +307,37 @@ function rangeStart(range: Range): string {
   return '';
 }
 
-/** Session keys that appeared since the page opened, so a just-logged session gets its check moment. */
-function useFreshKeys(keys: string[]): Set<string> {
-  const seen = useRef<Set<string> | null>(null);
+/**
+ * Session keys that appeared since the page opened, so a just-logged session gets its check moment.
+ * Changing `scope` (the range the keys come from) starts over, so paging to another month is not "fresh".
+ */
+function useFreshKeys(keys: string[], scope = ''): Set<string> {
+  const seen = useRef<{ scope: string; keys: Set<string> } | null>(null);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const sig = keys.join('|');
   useEffect(() => {
-    if (!seen.current) {
-      seen.current = new Set(keys);
+    if (!seen.current || seen.current.scope !== scope) {
+      if (seen.current) setFresh(new Set());
+      seen.current = { scope, keys: new Set(keys) };
       return;
     }
-    const added = keys.filter((k) => !seen.current!.has(k));
+    const added = keys.filter((k) => !seen.current!.keys.has(k));
     if (!added.length) return;
-    added.forEach((k) => seen.current!.add(k));
+    added.forEach((k) => seen.current!.keys.add(k));
     setFresh(new Set(added));
     const timer = window.setTimeout(() => setFresh(new Set()), 1600);
     return () => window.clearTimeout(timer);
-  }, [sig]);
+  }, [sig, scope]);
   return fresh;
 }
 
-function WeekView({ who, setWho }: { who: string; setWho: (id: string) => void }) {
+function WeekView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (id: string) => void }) {
   const { data } = useStore();
   const logSession = useLogSession();
-  const [range, setRange] = useState<Range>('2weeks');
   const [picked, setPicked] = useState<string[]>([]);
   const td = todayISO();
   const [day, setDay] = useState(td);
 
-  const t = useMemo(() => computeTracker(data, today()), [data]);
-  const owed = t.rows.filter((r) => r.owed > 0).sort((a, b) => b.owed - a.owed);
   const weekCount = new Map(t.rows.map((r) => [r.studentId, r.weekExpected]));
   const toSeeIds = new Set(t.toSee.map((s) => s.studentId));
   const pickedNow = picked.filter((id) => toSeeIds.has(id));
@@ -335,21 +356,6 @@ function WeekView({ who, setWho }: { who: string; setWho: (id: string) => void }
   const dayItems = weekItems.filter((it) => it.date === day);
   const fresh = useFreshKeys(weekItems.map((it) => it.key));
   const freshStudents = new Set(weekItems.filter((it) => fresh.has(it.key)).flatMap((it) => it.logs.map((l) => l.studentId)));
-
-  const recent = useMemo(() => {
-    const from = rangeStart(range);
-    const inRange = from ? data.sessionLogs.filter((l) => l.date >= from) : data.sessionLogs;
-    return toItems(inRange).filter((it) => !who || it.logs.some((l) => l.studentId === who));
-  }, [data.sessionLogs, range, who]);
-  const recentDays = useMemo(() => {
-    const out: { date: string; items: SessionItem[] }[] = [];
-    for (const it of recent) {
-      const last = out[out.length - 1];
-      if (last && last.date === it.date) last.items.push(it);
-      else out.push({ date: it.date, items: [it] });
-    }
-    return out;
-  }, [recent]);
 
   const dayTitle = day === td ? 'Today' : DOW_LONG[parseISO(day)!.getDay()];
   const weekDone = t.weekType !== 'No School' && t.toSee.length === 0;
@@ -475,47 +481,289 @@ function WeekView({ who, setWho }: { who: string; setWho: (id: string) => void }
           </section>
         </div>
 
-        <aside className="tf-side">
-          <section className="tf-section" aria-labelledby="tf-owed-title" data-area="makeups">
-            <h2 id="tf-owed-title" className="tf-h3">
-              Makeups owed {owed.length > 0 && <span className="tf-count">{owed.reduce((n, r) => n + r.owed, 0)}</span>}
-            </h2>
-            {owed.length ? (
-              <ul className="tf-plain">
-                {owed.map((r) => (
-                  <li key={r.studentId}>
-                    <span className="tf-name">{r.name}</span>
-                    <span className="muted">{r.owed} owed</span>
-                    <button type="button" className="btn btn-quiet btn-small tf-log" onClick={() => logSession({ studentIds: [r.studentId], attendance: 'Makeup' })}>
-                      Log makeup
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="tf-empty small">Nobody is owed a makeup.</p>
-            )}
-          </section>
+        <SideColumn t={t} who={who} setWho={setWho} />
+      </div>
+    </div>
+  );
+}
 
-          <section className="tf-section" aria-labelledby="tf-recent-title" data-area="recent">
-            <h2 id="tf-recent-title" className="tf-h3">
-              Recently logged
-            </h2>
-            <div className="tf-filters">
-              <Select className="filter" value={who} options={studentOpts(data)} onCommit={setWho} placeholder="All students" />
-              <Select className="filter" value={range} options={RANGE_OPTS} onCommit={(v) => setRange((v || 'all') as Range)} />
+/** The right column beside the week and month views: makeups owed and recently logged sessions. */
+function SideColumn({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (id: string) => void }) {
+  const { data } = useStore();
+  const logSession = useLogSession();
+  const [range, setRange] = useState<Range>('2weeks');
+  const owed = t.rows.filter((r) => r.owed > 0).sort((a, b) => b.owed - a.owed);
+
+  const recent = useMemo(() => {
+    const from = rangeStart(range);
+    const inRange = from ? data.sessionLogs.filter((l) => l.date >= from) : data.sessionLogs;
+    return toItems(inRange).filter((it) => !who || it.logs.some((l) => l.studentId === who));
+  }, [data.sessionLogs, range, who]);
+  const recentDays = useMemo(() => {
+    const out: { date: string; items: SessionItem[] }[] = [];
+    for (const it of recent) {
+      const last = out[out.length - 1];
+      if (last && last.date === it.date) last.items.push(it);
+      else out.push({ date: it.date, items: [it] });
+    }
+    return out;
+  }, [recent]);
+
+  return (
+    <aside className="tf-side">
+      <section className="tf-section" aria-labelledby="tf-owed-title" data-area="makeups">
+        <h2 id="tf-owed-title" className="tf-h3">
+          Makeups owed {owed.length > 0 && <span className="tf-count">{owed.reduce((n, r) => n + r.owed, 0)}</span>}
+        </h2>
+        {owed.length ? (
+          <ul className="tf-plain">
+            {owed.map((r) => (
+              <li key={r.studentId}>
+                <span className="tf-name">{r.name}</span>
+                <span className="muted">{r.owed} owed</span>
+                <button type="button" className="btn btn-quiet btn-small tf-log" onClick={() => logSession({ studentIds: [r.studentId], attendance: 'Makeup' })}>
+                  Log makeup
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="tf-empty small">Nobody is owed a makeup.</p>
+        )}
+      </section>
+
+      <section className="tf-section" aria-labelledby="tf-recent-title" data-area="recent">
+        <h2 id="tf-recent-title" className="tf-h3">
+          Recently logged
+        </h2>
+        <div className="tf-filters">
+          <Select className="filter" value={who} options={studentOpts(data)} onCommit={setWho} placeholder="All students" />
+          <Select className="filter" value={range} options={RANGE_OPTS} onCommit={(v) => setRange((v || 'all') as Range)} />
+        </div>
+        {recentDays.length === 0 && <p className="tf-empty small">No sessions in this range.</p>}
+        {recentDays.map((d) => (
+          <div key={d.date} className="tf-recent-day">
+            <div className="tf-recent-date">{d.date ? fmtDowMD(d.date) : 'No date'}</div>
+            {d.items.map((it) => (
+              <RecentRow key={it.key} item={it} onOpen={() => logSession({ logId: it.logs[0].id })} />
+            ))}
+          </div>
+        ))}
+      </section>
+    </aside>
+  );
+}
+
+/** A day in the month grid: sessions received (named) and missed, from that day's logs. */
+interface MonthDay {
+  iso: string;
+  logged: number;
+  missed: number;
+  names: string[];
+}
+
+const NAMES_SHOWN = 3;
+
+/** Month calendar of school days (Mon–Fri); a picked day lists its sessions below. */
+function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (id: string) => void }) {
+  const { data } = useStore();
+  const logSession = useLogSession();
+  const now = today();
+  const td = toISO(now);
+  /** Today, when it is a weekday the grid shows; otherwise nothing is picked. */
+  const todayPick = now.getDay() % 6 ? td : '';
+  const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const [month, setMonth] = useState(thisMonth);
+  const [day, setDay] = useState(todayPick);
+  const isThisMonth = month.getTime() === thisMonth.getTime();
+
+  const go = (m: Date) => {
+    setMonth(m);
+    setDay(m.getTime() === thisMonth.getTime() ? todayPick : '');
+  };
+
+  /** Mondays of every week that has a weekday in the month. */
+  const mondays = useMemo(() => {
+    const last = new Date(month.getFullYear(), month.getMonth() + 1, 0);
+    const out: string[] = [];
+    for (let d = mondayOf(month); d <= last; d = addDays(d, 7)) {
+      // A month starting on a weekend: skip the week before it.
+      if (addDays(d, 4) >= month) out.push(toISO(d));
+    }
+    return out;
+  }, [month]);
+  const from = mondays[0];
+  const to = addDaysISO(mondays[mondays.length - 1], 4);
+
+  const items = useMemo(
+    () => toItems(data.sessionLogs.filter((l) => l.date >= from && l.date <= to)),
+    [data.sessionLogs, from, to],
+  );
+  const fresh = useFreshKeys(items.map((it) => it.key), from);
+  const days = useMemo(() => {
+    const short = new Map(data.students.map((s) => [s.id, `${s.firstName} ${s.lastName.charAt(0)}.`]));
+    const out = new Map<string, MonthDay>();
+    for (const it of items) {
+      for (const l of it.logs) {
+        if (!l.studentId) continue;
+        const d = out.get(l.date) ?? { iso: l.date, logged: 0, missed: 0, names: [] };
+        if (counts(l)) {
+          d.logged++;
+          const name = short.get(l.studentId);
+          if (name && !d.names.includes(name)) d.names.push(name);
+        } else d.missed++;
+        out.set(l.date, d);
+      }
+    }
+    return out;
+  }, [items, data.students]);
+  const weekType = useMemo(() => new Map(t.weeks.map((w) => [w.monday, w.type])), [t.weeks]);
+
+  const dayItems = day ? items.filter((it) => it.date === day) : [];
+  const picked = day ? days.get(day) : undefined;
+  const title = `${MONTH_NAMES[month.getMonth()]} ${month.getFullYear()}`;
+
+  return (
+    <div className="tf">
+      <div className="tf-body">
+        <div className="tf-main">
+          <section className="tf-section" aria-labelledby="mv-title" data-area="month">
+            <div className="mv-head">
+              <h2 id="mv-title" className="tf-h2" aria-live="polite">
+                {title}
+              </h2>
+              <div className="mv-nav">
+                <button type="button" className="btn btn-quiet btn-small" disabled={isThisMonth} onClick={() => go(thisMonth)}>
+                  This month
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Previous month"
+                  title="Previous month"
+                  onClick={() => go(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
+                >
+                  <ChevronLeft size={18} strokeWidth={2.4} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Next month"
+                  title="Next month"
+                  onClick={() => go(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
+                >
+                  <ChevronRight size={18} strokeWidth={2.4} aria-hidden />
+                </button>
+              </div>
             </div>
-            {recentDays.length === 0 && <p className="tf-empty small">No sessions in this range.</p>}
-            {recentDays.map((d) => (
-              <div key={d.date} className="tf-recent-day">
-                <div className="tf-recent-date">{d.date ? fmtDowMD(d.date) : 'No date'}</div>
-                {d.items.map((it) => (
-                  <RecentRow key={it.key} item={it} onOpen={() => logSession({ logId: it.logs[0].id })} />
+
+            <div className="mv-grid" role="grid" aria-labelledby="mv-title">
+              <div className="mv-row mv-dows" role="row">
+                {DOW_SHORT.slice(1, 6).map((d) => (
+                  <span key={d} role="columnheader">
+                    {d}
+                  </span>
                 ))}
               </div>
-            ))}
+              {mondays.map((mon) => {
+                const type = weekType.get(mon);
+                const quiet = type === 'No School' || type === 'Indirect';
+                return (
+                  <div key={mon} role="row" className={`mv-row mv-week${quiet ? ' quiet' : ''}`}>
+                    {Array.from({ length: 5 }, (_, i) => {
+                      const iso = addDaysISO(mon, i);
+                      const date = parseISO(iso)!;
+                      const out = date.getMonth() !== month.getMonth();
+                      const d = days.get(iso);
+                      const extra = d ? d.names.length - NAMES_SHOWN : 0;
+                      const label = [
+                        fmtDowMD(iso),
+                        d?.logged ? `${d.logged} session${d.logged === 1 ? '' : 's'}` : '',
+                        d?.missed ? `${d.missed} missed` : '',
+                        quiet && i === 0 ? `${type} week` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(', ');
+                      return (
+                        <button
+                          key={iso}
+                          type="button"
+                          role="gridcell"
+                          aria-selected={iso === day}
+                          aria-label={label}
+                          className={`mv-day${out ? ' out' : ''}${iso === td ? ' today' : ''}${iso === day ? ' on' : ''}`}
+                          onClick={() => setDay(iso)}
+                        >
+                          <span className="mv-day-top">
+                            <span className="mv-num">{date.getDate()}</span>
+                            {quiet && i === 0 && <span className="mv-tag">{type === 'No School' ? 'No school' : 'Indirect'}</span>}
+                          </span>
+                          {d && d.logged > 0 && (
+                            <span className="mv-count">
+                              {d.logged} session{d.logged === 1 ? '' : 's'}
+                            </span>
+                          )}
+                          {d && d.names.length > 0 && (
+                            <span className="mv-names">
+                              {d.names.slice(0, NAMES_SHOWN).map((n) => (
+                                <span key={n}>{n}</span>
+                              ))}
+                              {extra > 0 && <span className="mv-more">+{extra}</span>}
+                            </span>
+                          )}
+                          {d && d.missed > 0 && <span className="mv-missed">{d.missed} missed</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
           </section>
-        </aside>
+
+          <section className="tf-section" aria-labelledby="mv-day-title" data-area="day">
+            {day ? (
+              <>
+                <h2 id="mv-day-title" className="tf-h2">
+                  {day === td ? 'Today' : DOW_LONG[parseISO(day)!.getDay()]}
+                  <span className="tf-h2-note">
+                    {[
+                      fmtDowMD(day),
+                      picked?.logged ? `${picked.logged} session${picked.logged === 1 ? '' : 's'}` : '',
+                      picked?.missed ? `${picked.missed} missed` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </h2>
+                {dayItems.length ? (
+                  <ul className="tf-done-list">
+                    {dayItems.map((it) => (
+                      <li key={it.key}>
+                        <DoneRow item={it} fresh={fresh.has(it.key)} onOpen={() => logSession({ logId: it.logs[0].id })} />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="tf-empty">{day > td ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'}</p>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-small mv-log"
+                  onClick={() => logSession({ studentIds: who ? [who] : [], date: day })}
+                >
+                  <Plus size={16} strokeWidth={2.6} aria-hidden /> Log a session on {fmtDowMD(day)}
+                </button>
+              </>
+            ) : (
+              <p id="mv-day-title" className="tf-empty">
+                Pick a day to see its sessions.
+              </p>
+            )}
+          </section>
+        </div>
+
+        <SideColumn t={t} who={who} setWho={setWho} />
       </div>
     </div>
   );
@@ -591,6 +839,7 @@ function RecentRow({ item, onOpen }: { item: SessionItem; onOpen: () => void }) 
         {billed && <span className="tf-billed">Billed</span>}
       </span>
       <span className="tf-recent-meta">{meta}</span>
+      {first.groupNotes && <span className="tf-recent-detail">Group: “{first.groupNotes}”</span>}
       {item.logs.map((l) => {
         const gt = goalText(l);
         const absent = l.attendance && l.attendance !== 'Present' && l.attendance !== 'Makeup';

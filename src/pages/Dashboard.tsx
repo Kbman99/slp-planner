@@ -1,31 +1,85 @@
-import { useMemo, useState } from 'react';
-import { CalendarDays, Check, ChevronRight } from 'lucide-react';
-import { Card, Page, Stat, type Tone } from '../components/Page';
+import { useMemo, useState, type ReactNode } from 'react';
+import { Cake, CalendarDays, Check, ChevronRight, CircleAlert, Clock } from 'lucide-react';
+import { Page, Stat } from '../components/Page';
 import { CalendarExportDialog } from '../components/CalendarExportDialog';
 import { useStore } from '../lib/store';
-import { useNav } from '../lib/nav';
-import { MONTH_NAMES, today } from '../lib/dates';
-import { computeDashboard } from '../lib/dashboard';
+import { useNav, type NavParams, type PageId } from '../lib/nav';
+import { MONTH_NAMES, fmtDowMD, fmtMD, today } from '../lib/dates';
+import { computeDashboard, type ComingItem, type DashEntry } from '../lib/dashboard';
 
-const fmtNum = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+const fmtNum = (n: number) => (Number.isInteger(n) ? n.toLocaleString() : n.toFixed(1));
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
+/** How many names a list shows before "and n more". */
+const TOP = 5;
 
 function greeting(now: Date): string {
   const h = now.getHours();
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
-/** One hairline row: a label, its number, and a chevron when it opens a page. */
-function Fact({ label, value, tone, onClick }: { label: string; value: number; tone?: Tone; onClick?: () => void }) {
+const Chev = () => <ChevronRight size={16} strokeWidth={2.2} className="dash-chev" aria-hidden />;
+
+/** A dated deadline row (callout and Coming up). */
+function DeadlineRow({ it, go }: { it: ComingItem; go: (p: PageId, params?: NavParams) => void }) {
+  return (
+    <li>
+      <button type="button" className={`dash-item${it.tone ? ` tone-${it.tone}` : ''}`} onClick={() => go(it.page, it.params)}>
+        <span className="dash-item-date">{it.dateLabel}</span>
+        <span className="dash-item-text">{it.text}</span>
+        {it.tone === 'past' && <span className="dash-pill">Overdue</span>}
+        <Chev />
+      </button>
+    </li>
+  );
+}
+
+/** A person row: date, name with a muted note under it. */
+function EntryRow({ en, go }: { en: DashEntry; go: (p: PageId, params?: NavParams) => void }) {
+  return (
+    <li>
+      <button type="button" className={`dash-entry${en.tone ? ` tone-${en.tone}` : ''}`} onClick={() => go(en.page, en.params)}>
+        <span className="dash-item-date">{en.dateLabel}</span>
+        <span className="dash-entry-text">
+          <span className="dash-entry-name">{en.name}</span>
+          <span className="dash-entry-note">{en.note}</span>
+        </span>
+        {en.tone === 'past' && <span className="dash-pill">Overdue</span>}
+        <Chev />
+      </button>
+    </li>
+  );
+}
+
+/** A name row with a value at the right (still to see, makeups owed). */
+function NameRow({ name, value, onClick }: { name: string; value: ReactNode; onClick: () => void }) {
+  return (
+    <li>
+      <button type="button" className="dash-name" onClick={onClick}>
+        <span className="dash-name-text">{name}</span>
+        {value}
+        <Chev />
+      </button>
+    </li>
+  );
+}
+
+/** "and 4 more" under a trimmed list; opens the full page. */
+function More({ n, label, onClick }: { n: number; label: string; onClick: () => void }) {
+  return n > 0 ? (
+    <button type="button" className="btn btn-quiet btn-small dash-more" onClick={onClick}>
+      and {n} more {label}
+      <ChevronRight size={16} strokeWidth={2.2} aria-hidden />
+    </button>
+  ) : null;
+}
+
+/** One hairline fact row: a label, its number, and a chevron when it opens a page. */
+function Fact({ label, value, onClick }: { label: string; value: number; onClick?: () => void }) {
   const body = (
     <>
       <span className="dash-fact-label">{label}</span>
-      <span className={`dash-fact-value${tone ? ` tone-${tone}` : ''}`}>{value}</span>
-      {onClick ? (
-        <ChevronRight size={16} strokeWidth={2.2} className="dash-chev" aria-hidden />
-      ) : (
-        <span className="dash-chev-space" aria-hidden />
-      )}
+      <span className="dash-fact-value">{value}</span>
+      {onClick ? <Chev /> : <span className="dash-chev-space" aria-hidden />}
     </>
   );
   return (
@@ -41,6 +95,15 @@ function Fact({ label, value, tone, onClick }: { label: string; value: number; t
   );
 }
 
+function Bar({ value, max }: { value: number; max: number }) {
+  const pct = max ? Math.min(100, (value / max) * 100) : 0;
+  return (
+    <div className={`dash-bar${max && value >= max ? ' done' : ''}`} role="presentation">
+      <span style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const { data } = useStore();
   const [exporting, setExporting] = useState(false);
@@ -48,9 +111,12 @@ export default function Dashboard() {
   const now = today();
   const d = useMemo(() => computeDashboard(data, today()), [data]);
   const monthName = MONTH_NAMES[now.getMonth()];
-  const overdue = d.comingUp.filter((it) => it.tone === 'past').length;
-  const dueSoon = d.comingUp.filter((it) => it.tone === 'today' || it.tone === 'soon').length;
+  const overdue = d.attention.filter((it) => it.tone === 'past').length;
+  const dueSoon = d.attention.length - overdue;
+  const toSessions = () => go('sessionLogs');
 
+  // The greeting moment is the page header (greeting, date, caseload line). The open space between the
+  // summary line and Export is reserved for the mascot / illustration pass; keep the body below free of it.
   return (
     <Page
       title={greeting(new Date())}
@@ -70,109 +136,292 @@ export default function Dashboard() {
         </button>
       }
     >
-      <div className="dash-grid">
+      <div className="dash">
         <div className="dash-main">
-          <Card
-            title="Coming up"
-            className="dash-coming"
-            actions={
-              <span className="dash-head-note">
-                {overdue > 0 && <span className="tone-danger">{overdue} overdue · </span>}
-                {dueSoon > 0 && <span className="tone-warning">{dueSoon} due soon · </span>}
-                next two weeks
-              </span>
-            }
-          >
+          {d.attention.length > 0 && (
+            <section className={`dash-alert ${overdue ? 'is-danger' : 'is-warning'}`} data-area="attention" aria-labelledby="dash-alert-title">
+              <h2 id="dash-alert-title" className="dash-alert-title">
+                {overdue ? (
+                  <CircleAlert size={18} strokeWidth={2.4} aria-hidden />
+                ) : (
+                  <Clock size={18} strokeWidth={2.4} aria-hidden />
+                )}
+                Needs attention
+                <span className="dash-alert-note">
+                  {overdue > 0 && `${overdue} overdue`}
+                  {overdue > 0 && dueSoon > 0 && ' · '}
+                  {dueSoon > 0 && `${dueSoon} due in the next few days`}
+                </span>
+              </h2>
+              <ul className="dash-list">
+                {d.attention.map((it, i) => (
+                  <DeadlineRow key={i} it={it} go={go} />
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section className="dash-section" data-area="week" aria-labelledby="dash-week-title">
+            <h2 id="dash-week-title" className="dash-h2">
+              This week
+              {d.weekExpected > 0 && (
+                <span className="dash-h2-note">
+                  <b>{d.weekLogged}</b> of <b>{d.weekExpected}</b> sessions logged
+                </span>
+              )}
+            </h2>
+            {d.weekExpected > 0 && <Bar value={d.weekLogged} max={d.weekExpected} />}
+            <div className="dash-pair">
+              <div>
+                <h3 className="dash-h3">
+                  Still to see
+                  {d.toSee > 0 && <span className="dash-h3-count">{d.toSee}</span>}
+                </h3>
+                {d.weekExpected === 0 ? (
+                  <p className="dash-empty">No sessions expected this week.</p>
+                ) : d.toSee === 0 ? (
+                  <p className="dash-empty tone-success">
+                    <Check size={18} strokeWidth={2.6} aria-hidden />
+                    Everyone has been seen this week.
+                  </p>
+                ) : (
+                  <>
+                    <ul className="dash-list">
+                      {d.toSeeList.slice(0, TOP).map((s) => (
+                        <NameRow
+                          key={s.studentId}
+                          name={s.name}
+                          value={<span className="dash-name-note">{s.left} left</span>}
+                          onClick={toSessions}
+                        />
+                      ))}
+                    </ul>
+                    <More n={d.toSeeList.length - TOP} label="to see" onClick={toSessions} />
+                  </>
+                )}
+              </div>
+              <div>
+                <h3 className="dash-h3">
+                  Makeups owed
+                  {d.behind > 0 && <span className="dash-count">{d.behind}</span>}
+                </h3>
+                {d.owedList.length ? (
+                  <>
+                    <ul className="dash-list">
+                      {d.owedList.slice(0, TOP).map((r) => (
+                        <NameRow
+                          key={r.studentId}
+                          name={r.name}
+                          value={<span className="dash-name-note">{r.owed} owed</span>}
+                          onClick={toSessions}
+                        />
+                      ))}
+                    </ul>
+                    <More n={d.owedList.length - TOP} label="owed" onClick={toSessions} />
+                  </>
+                ) : (
+                  <p className="dash-empty">Nobody is owed a makeup.</p>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="dash-section" data-area="coming-up" aria-labelledby="dash-coming-title">
+            <h2 id="dash-coming-title" className="dash-h2">
+              Coming up
+              <span className="dash-h2-note">next two weeks</span>
+            </h2>
             {d.comingUp.length ? (
               <ul className="dash-list">
                 {d.comingUp.map((it, i) => (
-                  <li key={i}>
-                    <button
-                      type="button"
-                      className={`dash-item${it.tone ? ` tone-${it.tone}` : ''}`}
-                      onClick={() => go(it.page, it.params)}
-                    >
-                      <span className="dash-item-date">{it.dateLabel}</span>
-                      <span className="dash-item-text">{it.text}</span>
-                      {it.tone === 'past' && <span className="dash-pill">Overdue</span>}
-                      <ChevronRight size={16} strokeWidth={2.2} className="dash-chev" aria-hidden />
+                  <DeadlineRow key={i} it={it} go={go} />
+                ))}
+              </ul>
+            ) : (
+              <p className="dash-empty">
+                {d.attention.length ? 'Nothing else due in the next two weeks.' : 'Nothing due in the next two weeks.'}
+              </p>
+            )}
+          </section>
+
+          <section className="dash-section dash-pair" data-area="paperwork">
+            <div>
+              <h2 className="dash-h2">
+                IEP meetings
+                {d.meetingsLeftMonth > 0 && (
+                  <span className="dash-h2-note">
+                    <b>{d.meetingsLeftMonth}</b> left in {monthName}
+                  </span>
+                )}
+              </h2>
+              {d.meetings.length ? (
+                <>
+                  <ul className="dash-list">
+                    {d.meetings.slice(0, 4).map((en) => (
+                      <EntryRow key={en.key} en={en} go={go} />
+                    ))}
+                  </ul>
+                  <More n={d.meetings.length - 4} label={plural(d.meetings.length - 4, 'meeting')} onClick={() => go('iep')} />
+                </>
+              ) : (
+                <p className="dash-empty">No IEP meetings scheduled.</p>
+              )}
+            </div>
+            <div>
+              <h2 className="dash-h2">
+                Evals
+                <span className="dash-h2-note">due in 60 days</span>
+              </h2>
+              {d.evalsDue.length ? (
+                <>
+                  <ul className="dash-list">
+                    {d.evalsDue.slice(0, 4).map((en) => (
+                      <EntryRow key={en.key} en={en} go={go} />
+                    ))}
+                  </ul>
+                  <More
+                    n={d.evalsDue.length - 4}
+                    label={plural(d.evalsDue.length - 4, 'eval')}
+                    onClick={() => go('caseloadEvals')}
+                  />
+                </>
+              ) : (
+                <p className="dash-empty">No evals due in the next 60 days.</p>
+              )}
+            </div>
+          </section>
+        </div>
+
+        <aside className="dash-side">
+          {d.progress && (
+            <section className="dash-side-section" data-area="progress-reports">
+              <h3 className="dash-h3">Progress reports</h3>
+              <button type="button" className="dash-block" onClick={() => go('progressReports')}>
+                <span className="dash-block-line">
+                  <b>Q{d.progress.quarter}</b> due {fmtDowMD(d.progress.due)}
+                  <span className={d.progress.daysLeft <= 5 && d.progress.written < d.progress.expected ? 'tone-warning' : ''}>
+                    {' · '}
+                    {d.progress.daysLeft === 0
+                      ? 'today'
+                      : `in ${d.progress.daysLeft} ${plural(d.progress.daysLeft, 'day')}`}
+                  </span>
+                </span>
+                <Bar value={d.progress.written} max={d.progress.expected} />
+                <span className="dash-block-line muted">
+                  {d.progress.expected > 0 && d.progress.written >= d.progress.expected ? (
+                    <span className="tone-success">
+                      All <b>{d.progress.expected}</b> written · <b>{d.progress.sent}</b> sent
+                    </span>
+                  ) : (
+                    <>
+                      <b>{d.progress.written}</b> of <b>{d.progress.expected}</b> written · <b>{d.progress.sent}</b> sent
+                    </>
+                  )}
+                </span>
+                <Chev />
+              </button>
+            </section>
+          )}
+
+          <section className="dash-side-section" data-area="follow-up">
+            <h3 className="dash-h3">Follow up</h3>
+            <ul className="dash-list">
+              <li>
+                <button type="button" className="dash-name" onClick={() => go('billing')}>
+                  <span className="dash-name-text">
+                    {d.notBilled ? (
+                      <>
+                        <b>{d.notBilled}</b> {plural(d.notBilled, 'session')} not billed
+                      </>
+                    ) : (
+                      'Every session is billed'
+                    )}
+                  </span>
+                  <span className="dash-name-note">Billing Log</span>
+                  <Chev />
+                </button>
+              </li>
+              {d.quarterStart && (
+                <li>
+                  <button type="button" className="dash-name" onClick={() => go('caregiverLog')}>
+                    <span className="dash-entry-text">
+                      <span className="dash-name-text">
+                        {d.noContact.length ? (
+                          <>
+                            <b>{d.noContact.length}</b> {plural(d.noContact.length, 'family', 'families')} not contacted
+                            since {fmtMD(d.quarterStart)}
+                          </>
+                        ) : (
+                          'Every family contacted this quarter'
+                        )}
+                      </span>
+                      {d.noContact.length > 0 && (
+                        <span className="dash-entry-note">
+                          {d.noContact
+                            .slice(0, 3)
+                            .map((s) => s.name)
+                            .join(', ')}
+                          {d.noContact.length > 3 && ` and ${d.noContact.length - 3} more`}
+                        </span>
+                      )}
+                    </span>
+                    <Chev />
+                  </button>
+                </li>
+              )}
+            </ul>
+          </section>
+
+          {d.birthdays.length > 0 && (
+            <section className="dash-side-section" data-area="birthdays">
+              <h3 className="dash-h3">
+                <Cake size={17} strokeWidth={2.2} className="dash-cake" aria-hidden />
+                Birthdays this week
+              </h3>
+              <ul className="dash-list">
+                {d.birthdays.map((en) => (
+                  <li key={en.key}>
+                    <button type="button" className="dash-name" onClick={() => go(en.page, en.params)}>
+                      <span className="dash-name-text">
+                        {en.name} <span className="muted">{en.note}</span>
+                      </span>
+                      <span className={`dash-name-note${en.tone === 'today' ? ' tone-accent' : ''}`}>{en.dateLabel}</span>
+                      <Chev />
                     </button>
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p className="dash-clear">
-                <Check size={18} strokeWidth={2.4} aria-hidden />
-                Nothing due or overdue in the next two weeks
+            </section>
+          )}
+
+          <section className="dash-side-section" data-area="caseload">
+            <h3 className="dash-h3">Caseload</h3>
+            {d.byGrade.length > 0 && (
+              <p className="dash-grades">
+                {d.byGrade.map((g) => (
+                  <span key={g.grade} className="dash-grade">
+                    {g.grade} <b>{g.count}</b>
+                  </span>
+                ))}
               </p>
             )}
-          </Card>
-
-          <Card title="This school year">
-            <div className="dash-year">
-              <ul className="dash-facts">
-                <Fact label="Evaluations completed" value={d.evals.completed} />
-                <Fact label="Evaluations in progress" value={d.evals.inProgress} />
-                <Fact label="Evaluations not started" value={d.evals.notStarted} />
-              </ul>
-              <ul className="dash-facts">
-                <Fact label="Triennials due" value={d.triennials} />
-                <Fact label="Students added" value={d.addedThisYear} />
-                <Fact label="Dismissed from speech" value={d.speechDismissals} onClick={() => go('dismissals')} />
-                <Fact label="Moved or withdrew" value={d.movedWithdrew} />
-              </ul>
-            </div>
-          </Card>
-        </div>
-
-        <div className="dash-side">
-          <Card title="Sessions">
-            <div className="dash-sessions">
-              {d.weekExpected === 0 ? (
-                <p className="dash-sessions-main">No sessions expected this week</p>
-              ) : d.toSee === 0 ? (
-                <p className="dash-sessions-main tone-success">
-                  <Check size={20} strokeWidth={2.6} aria-hidden />
-                  All {d.weekExpected} sessions logged
-                </p>
-              ) : (
-                <p className="dash-sessions-main">
-                  {d.weekLogged} of {d.weekExpected} sessions logged · {d.toSee} to see
-                </p>
-              )}
-              <p className={d.behind > 0 ? 'dash-note tone-warning' : 'dash-note'}>
-                {d.behind > 0 ? `${d.behind} ${plural(d.behind, 'makeup')} owed` : 'No makeups owed'}
-              </p>
-              <button type="button" className="btn btn-quiet btn-small dash-sessions-link" onClick={() => go('sessionLogs')}>
-                Open Sessions
-                <ChevronRight size={16} strokeWidth={2.2} aria-hidden />
-              </button>
-            </div>
-          </Card>
-
-          <Card title="Deadlines">
             <ul className="dash-facts">
-              <Fact
-                label="Caseload evals due in 60 days"
-                value={d.caseloadEvalsDue60}
-                tone={d.caseloadEvalsDue60 ? 'warning' : undefined}
-                onClick={() => go('caseloadEvals')}
-              />
-              <Fact
-                label="Initial evals due in 60 days"
-                value={d.initialEvalsDue60}
-                tone={d.initialEvalsDue60 ? 'warning' : undefined}
-                onClick={() => go('initialEvals')}
-              />
-              <Fact
-                label={`IEP meetings left in ${monthName}`}
-                value={d.iepRemainingMonth}
-                tone={d.iepRemainingMonth ? 'warning' : undefined}
-                onClick={() => go('iep')}
-              />
+              <Fact label="Triennials this year" value={d.triennials} />
+              <Fact label="Added this year" value={d.addedThisYear} />
+              <Fact label="Dismissed from speech" value={d.speechDismissals} onClick={() => go('dismissals')} />
+              <Fact label="Moved or withdrew" value={d.movedWithdrew} />
             </ul>
-          </Card>
-        </div>
+          </section>
+
+          <section className="dash-side-section" data-area="evaluations">
+            <h3 className="dash-h3">Evaluations this year</h3>
+            <ul className="dash-facts">
+              <Fact label="Completed" value={d.evals.completed} />
+              <Fact label="In progress" value={d.evals.inProgress} />
+              <Fact label="Not started" value={d.evals.notStarted} />
+            </ul>
+          </section>
+        </aside>
       </div>
 
       {exporting && <CalendarExportDialog onClose={() => setExporting(false)} />}
