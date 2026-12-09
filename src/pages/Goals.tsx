@@ -37,7 +37,7 @@ export default function Goals() {
   const [who, setWho] = useState('');
   const rows = who ? data.goals.filter((g) => g.studentId === who) : data.goals;
   return (
-    <Page title="Goals" icon="🎯">
+    <Page title="Goals">
       <p className="muted">
         Tip: include the criterion in the full goal (e.g. “80%”), and write the session-note wording as a phrase
         like “producing /k/ and /g/ in the initial position of words”.

@@ -44,7 +44,6 @@ export default function Dismissals() {
   return (
     <Page
       title="Dismissals"
-      icon="👋"
       stats={
         missing.length ? (
           <div className="alert warn">

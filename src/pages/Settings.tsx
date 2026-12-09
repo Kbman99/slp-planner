@@ -156,10 +156,10 @@ export default function Settings() {
   };
 
   return (
-    <Page title="Settings" icon="⚙️">
+    <Page title="Settings">
       <input ref={fileRef} type="file" hidden />
       <div className="cards">
-        <Card title="💾 Backup" color="var(--green)">
+        <Card title="Backup">
           <div className="settings-actions">
             <button type="button" className="btn btn-primary" onClick={exportBackup}>
               Export backup (.json)
@@ -179,7 +179,7 @@ export default function Settings() {
           )}
         </Card>
 
-        <Card title="📥 Import from the Google Sheet planner" color="var(--orange)">
+        <Card title="Import from the Google Sheet planner">
           <p className="muted">
             Brings in everything from a spreadsheet laid out like the original SLP planner sheet: caseload, IEP meetings,
             evals, dismissals, progress reports, contacts, staff, goals, sessions, availability, dropdown lists and
@@ -226,7 +226,7 @@ export default function Settings() {
 
         {window.desktop && <FolderBackupCard />}
 
-        <Card title="🧨 Start over" color="var(--red)">
+        <Card title="Start over">
           <p className="muted">Erases every student, log and setting. Type ERASE to confirm.</p>
           <div className="row">
             <input className="cell-input" value={eraseText} onChange={(e) => setEraseText(e.target.value)} />
@@ -276,7 +276,7 @@ function FolderBackupCard() {
   };
 
   return (
-    <Card title="☁️ Automatic backups" color="var(--purple)">
+    <Card title="Automatic backups">
       <p className="muted">
         Once a day the app saves a full backup file into this folder and keeps the last 30. Choose a folder inside{' '}
         <b>Google Drive</b> (with the Google Drive for desktop app), OneDrive or iCloud Drive and the backups are copied off
@@ -417,7 +417,7 @@ function LockCard() {
   );
 
   return (
-    <Card title="🔐 App lock" color="var(--purple)">
+    <Card title="App lock">
       {!enabled ? (
         <>
           <p className="muted">
@@ -513,7 +513,7 @@ function AboutCard() {
                 : 'Updates are checked automatically every few hours.';
 
   return (
-    <Card title="✨ About & updates" color="var(--blue)">
+    <Card title="About & updates">
       <p>
         <b>SLP Planner</b> {version && `version ${version}`}
       </p>
@@ -576,7 +576,7 @@ function PrivacyCard() {
   const empty = pending && !Object.keys(pending.counts).length && !pending.sessionSteps.length;
 
   return (
-    <Card title="📊 Privacy & usage data" color="var(--green)">
+    <Card title="Privacy & usage data">
       <label className="check">
         <input type="checkbox" checked={consent === true} onChange={(e) => void toggle(e.target.checked)} />
         Share anonymous usage data to help improve the app

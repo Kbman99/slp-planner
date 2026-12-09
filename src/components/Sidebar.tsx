@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Bug, ChevronRight, Lock, MessageCircleHeart, Settings } from 'lucide-react';
 import { useNav, type PageId } from '../lib/nav';
 import { GROUPS, PAGE_META, PINNED, SETTINGS_ENTRY, groupOf, tabsFor, type NavEntry } from '../lib/navModel';
 import { useAppLock } from './AppLock';
@@ -16,7 +17,7 @@ function EntryButton({ entry }: { entry: NavEntry }) {
       aria-current={active ? 'page' : undefined}
       onClick={() => nav.go(entry.pages[0], {}, 'sidebar')}
     >
-      <span className="nav-icon">{entry.icon}</span>
+      <entry.icon className="nav-icon" size={18} strokeWidth={2.2} aria-hidden />
       {entry.label}
     </button>
   );
@@ -65,7 +66,7 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
               aria-expanded={isOpen}
               onClick={() => update((prev) => (prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]))}
             >
-              <span className={`nav-chevron${isOpen ? ' open' : ''}`}>▸</span>
+              <ChevronRight className={`nav-chevron${isOpen ? ' open' : ''}`} size={14} strokeWidth={2.6} aria-hidden />
               {g.title}
               {!isOpen && current === g.id && <span className="nav-dot" title="You're on a page in here" />}
               {!isOpen && <span className="nav-count">{g.entries.length}</span>}
@@ -96,20 +97,20 @@ function SidebarFooter() {
       <button
         type="button"
         className={`footer-btn${inSettings ? ' active' : ''}`}
-        title="Settings & customize"
+        aria-current={inSettings ? 'page' : undefined}
         onClick={() => nav.go(SETTINGS_ENTRY.pages[0], {}, 'sidebar')}
       >
-        ⚙️ <span>Settings</span>
+        <Settings size={16} strokeWidth={2.2} aria-hidden /> Settings
       </button>
-      <button type="button" className="footer-btn" title="Report a bug" onClick={() => reports.open('bug')}>
-        🐞 <span>Bug</span>
+      <button type="button" className="footer-btn" onClick={() => reports.open('bug')}>
+        <Bug size={16} strokeWidth={2.2} aria-hidden /> Report a bug
       </button>
-      <button type="button" className="footer-btn" title="Send feedback" onClick={() => reports.open('feedback')}>
-        💬 <span>Feedback</span>
+      <button type="button" className="footer-btn" onClick={() => reports.open('feedback')}>
+        <MessageCircleHeart size={16} strokeWidth={2.2} aria-hidden /> Feedback
       </button>
       {enabled && (
-        <button type="button" className="footer-btn" title="Lock now" onClick={() => void lockNow()}>
-          🔒 <span>Lock</span>
+        <button type="button" className="footer-btn" onClick={() => void lockNow()}>
+          <Lock size={16} strokeWidth={2.2} aria-hidden /> Lock now
         </button>
       )}
     </div>
@@ -132,7 +133,6 @@ export function PageTabs() {
           className={id === nav.page ? 'on' : ''}
           onClick={() => id !== nav.page && nav.go(id, {}, 'tab')}
         >
-          <span>{PAGE_META[id].icon}</span>
           {PAGE_META[id].label}
         </button>
       ))}

@@ -7,6 +7,7 @@ import type {
   GoalScore,
   IepMeeting,
   InitialEval,
+  Palette,
   Settings,
   SessionLog,
   Student,
@@ -22,6 +23,42 @@ export const emptyCaregiver = (): Caregiver => ({ name: '', phone: '', email: ''
 /** Number of 15-minute availability slots: 8:00 through 2:30 (matches the sheet). */
 export const AVAILABILITY_SLOT_COUNT = 27;
 
+/** Colors of the current design; Customize can change them. */
+export const DEFAULT_PALETTE: Palette = {
+  purple: '#7C5CFA',
+  pink: '#E5679B',
+  green: '#2FA36B',
+  yellow: '#F2C14E',
+  red: '#D9435B',
+  offWhite: '#FBFAFF',
+  blue: '#4C8FD6',
+  orange: '#E59A1A',
+};
+
+/** Defaults of the first design, still saved in most files because they were written out with the data. */
+const FIRST_PALETTE: Palette = {
+  purple: '#8683CB',
+  pink: '#FD83B9',
+  green: '#52B788',
+  yellow: '#FFD95A',
+  red: '#FF5C77',
+  offWhite: '#F7F9FB',
+  blue: '#4EA8DE',
+  orange: '#FF9F43',
+};
+
+/**
+ * The palette to draw with: colors still at the first design's defaults show as the current defaults,
+ * while colors the user picked stay. The saved file is not changed.
+ */
+export function effectivePalette(p: Palette): Palette {
+  const out = { ...p };
+  for (const k of Object.keys(out) as (keyof Palette)[]) {
+    if (out[k].toUpperCase() === FIRST_PALETTE[k]) out[k] = DEFAULT_PALETTE[k];
+  }
+  return out;
+}
+
 export function defaultSettings(): Settings {
   const sy = schoolYearStart(today());
   const year = sy.getFullYear();
@@ -29,16 +66,7 @@ export function defaultSettings(): Settings {
   let firstMonday = new Date(year, 7, 15);
   while (firstMonday.getDay() !== 1) firstMonday = addDays(firstMonday, 1);
   return {
-    palette: {
-      purple: '#8683CB',
-      pink: '#FD83B9',
-      green: '#52B788',
-      yellow: '#FFD95A',
-      red: '#FF5C77',
-      offWhite: '#F7F9FB',
-      blue: '#4EA8DE',
-      orange: '#FF9F43',
-    },
+    palette: { ...DEFAULT_PALETTE },
     lists: {
       grade: ['Preschool', 'TK', 'K', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th'],
       meetingType: ['Annual', 'Triennial', 'Initial', 'REED', 'Revision'],

@@ -121,7 +121,6 @@ export default function ProgressReports() {
   return (
     <Page
       title="Progress Reports"
-      icon="📈"
       actions={
         <button type="button" className="btn" onClick={() => nav.go('caseload')}>
           👧🏽 Caseload

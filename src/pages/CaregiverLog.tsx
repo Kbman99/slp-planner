@@ -33,7 +33,7 @@ export default function CaregiverLog() {
   const [who, setWho] = useState('');
   const rows = who ? data.caregiverContacts.filter((c) => c.person === who) : data.caregiverContacts;
   return (
-    <Page title="Caregiver Contact Log" icon="📞">
+    <Page title="Caregiver Contact Log">
       <DataTable
         rows={rows}
         columns={columns(data)}

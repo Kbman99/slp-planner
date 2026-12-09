@@ -78,7 +78,6 @@ export function PaperworkCard({ student }: { student: Student }) {
           </span>
         </span>
       }
-      color="var(--orange)"
       className="pw"
     >
       <h4 className="pw-sub">

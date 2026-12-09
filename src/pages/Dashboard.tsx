@@ -72,7 +72,7 @@ export default function Dashboard() {
   const monthName = MONTH_NAMES[now.getMonth()];
 
   return (
-    <Page title="My Dashboard" icon="🌟">
+    <Page title="My Dashboard">
       <div className="dash-top">
         <button type="button" className={`dash-hero stage-${d.mascot}`} onClick={() => go('tracker')} title="Open Session Tracker">
           <img src={`./img/mascot-${d.mascot}.png`} alt="" className="dash-mascot" />
@@ -84,7 +84,7 @@ export default function Dashboard() {
             <div className="muted">{d.behind ? 'Makeups owed across your caseload' : 'No makeup sessions owed'}</div>
           </div>
         </button>
-        <Card title="⚡ Quick links" color="var(--purple)" className="dash-links-card">
+        <Card title="⚡ Quick links" className="dash-links-card">
           <div className="dash-links">
             {QUICK_LINKS.map((l) => (
               <button
@@ -151,7 +151,7 @@ export default function Dashboard() {
       </div>
 
       <div className="dash-bottom">
-        <Card title="🧪 Evaluations" color="var(--blue)">
+        <Card title="🧪 Evaluations">
           <BarChart
             data={[
               { label: 'Completed', value: d.evals.completed, color: 'var(--green)' },
@@ -160,7 +160,7 @@ export default function Dashboard() {
             ]}
           />
         </Card>
-        <Card title="🗓️ IEP meetings" color="var(--pink)">
+        <Card title="🗓️ IEP meetings">
           <Donut
             data={[
               { label: 'Completed', value: d.iepDone, color: 'var(--green)' },
@@ -178,7 +178,7 @@ export default function Dashboard() {
               </button>
             </>
           }
-          color="var(--orange)" className="dash-coming">
+          className="dash-coming">
           {d.comingUp.length ? (
             <ul className="dash-coming-list">
               {d.comingUp.map((it, i) => (

@@ -111,9 +111,9 @@ export default function Customize() {
   const set = <K extends keyof SettingsT>(k: K, v: SettingsT[K]) => setSettings((p) => ({ ...p, [k]: v }));
 
   return (
-    <Page title="Customize" icon="🎨">
+    <Page title="Customize">
       <div className="cards">
-        <Card title="🎨 Colors" color="var(--pink)">
+        <Card title="Colors">
           <div className="field theme-pick">
             <span>Appearance</span>
             <div className="seg" role="radiogroup">
@@ -154,7 +154,7 @@ export default function Customize() {
           </button>
         </Card>
 
-        <Card title="📅 Day counts" color="var(--blue)">
+        <Card title="Day counts">
           <label className="field">
             <span>Days from consent to initial eval due</span>
             <NumberInput value={s.initialEvalDays} onCommit={(v) => set('initialEvalDays', v ?? 0)} />
@@ -174,7 +174,7 @@ export default function Customize() {
       <div className="cards">
         {LIST_GROUPS.flatMap((g) =>
           g.lists.map(([key, label]) => (
-            <Card key={key} title={`${g.tab}: ${label}`} color="var(--purple)">
+            <Card key={key} title={`${g.tab}: ${label}`}>
               <ListEditor
                 items={s.lists[key]}
                 onChange={(v) => setSettings((p) => ({ ...p, lists: { ...p.lists, [key]: v } }))}

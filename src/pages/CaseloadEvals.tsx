@@ -82,13 +82,12 @@ export default function CaseloadEvals() {
   return (
     <Page
       title="Caseload Evals"
-      icon="📋"
       stats={
         <>
-          <Stat icon="🚨" label="Peer review due within 60 days" value={peerDue} color="var(--red)" />
-          <Stat icon="⏳" label="Evals in progress" value={counts.inProgress} color="var(--yellow)" />
-          <Stat icon="✅" label="Evals completed" value={counts.completed} color="var(--green)" />
-          <Stat icon="💤" label="Evals not started" value={counts.notStarted} color="var(--purple)" />
+          <Stat label="Peer review due within 60 days" value={peerDue} tone="danger" />
+          <Stat label="Evals in progress" value={counts.inProgress} />
+          <Stat label="Evals completed" value={counts.completed} />
+          <Stat label="Evals not started" value={counts.notStarted} />
         </>
       }
     >

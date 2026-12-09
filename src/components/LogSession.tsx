@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Users, X } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { bucket, shouldAskEase, taskEnd, track, useTask, type CancelStage } from '../lib/telemetry';
@@ -280,10 +281,14 @@ function LogSessionPanel({
         <header className="ls-head">
           <h2>
             {editing ? 'Edit session' : 'Log session'}
-            {d.entries.length > 1 && <span className="ls-badge">👥 Group of {d.entries.length}</span>}
+            {d.entries.length > 1 && (
+              <span className="ls-badge">
+                <Users size={15} strokeWidth={2.2} aria-hidden /> Group of {d.entries.length}
+              </span>
+            )}
           </h2>
           <button type="button" className="icon-btn" title="Close (Esc)" onClick={onClose}>
-            ✕
+            <X size={18} strokeWidth={2.2} aria-hidden />
           </button>
         </header>
 
@@ -334,7 +339,7 @@ function LogSessionPanel({
                   />
                   {(d.entries.length > 1 || !editing) && (
                     <button type="button" className="icon-btn del" title="Remove student" onClick={() => removeEntry(i)}>
-                      ✕
+                      <X size={16} strokeWidth={2.2} aria-hidden />
                     </button>
                   )}
                 </div>
@@ -436,7 +441,7 @@ function LogSessionPanel({
           </SaveGate>
           {!editing && nextId && (
             <SaveGate form="log_session" missing={missing}>
-              <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => save(true)}>
+              <button type="button" className="btn" disabled={!canSave} onClick={() => save(true)}>
                 Save &amp; next: {studentName(nextId).split(' ')[0]} ›
               </button>
             </SaveGate>

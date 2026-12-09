@@ -60,28 +60,26 @@ export default function SessionTracker() {
   return (
     <Page
       title="Session Tracker"
-      icon="📈"
       stats={
         <>
-          <Stat label={`Direct weeks so far · as of ${fmtMD(td)}`} value={t.directWeeksSoFar} icon="📆" />
+          <Stat label={`Direct weeks so far · as of ${fmtMD(td)}`} value={t.directWeeksSoFar} />
           <Stat
             label="Makeups owed"
             value={totalOwed}
-            icon="⏳"
-            color={totalOwed ? 'var(--red)' : 'var(--green)'}
+            tone={totalOwed ? 'warning' : undefined}
             onClick={goSessions}
           />
-          <Stat label="Students tracked" value={t.rows.length} icon="🧒" color="var(--blue)" />
+          <Stat label="Students tracked" value={t.rows.length} />
         </>
       }
       actions={
         <button type="button" className="btn" onClick={goSessions}>
-          👀 Who's left this week →
+          Who's left this week
         </button>
       }
     >
       <div className="cards tracker-cards">
-        <Card title="⚙️ School year" color="var(--purple)">
+        <Card title="School year">
           <div className="row">
             <label className="field">
               First Monday
@@ -114,7 +112,7 @@ export default function SessionTracker() {
           onPatch={() => undefined}
           emptyText="No active students on the caseload."
         />
-        <Card title="📅 Weeks" color="var(--blue)" className="tracker-weeks">
+        <Card title="Weeks" className="tracker-weeks">
           {t.weeks.length === 0 && <p className="muted">Set the first Monday and last day.</p>}
           <table className="grid">
             <thead>

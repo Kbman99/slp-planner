@@ -58,12 +58,11 @@ export default function Billing() {
   return (
     <Page
       title="Billing Log"
-      icon="💵"
       stats={
         <>
-          <Stat label="Sessions" value={rows.length} icon="🗓️" />
-          <Stat label="Minutes" value={minutes} icon="⏱️" color="var(--blue)" />
-          <Stat label="Not billed" value={notBilled} icon="⏳" color={notBilled ? 'var(--orange)' : 'var(--green)'} />
+          <Stat label="Sessions" value={rows.length} />
+          <Stat label="Minutes" value={minutes} />
+          <Stat label="Not billed" value={notBilled} tone={notBilled ? 'warning' : undefined} />
         </>
       }
       actions={

@@ -7,6 +7,7 @@ import { AutoLock, LockGate, useAppLock } from './components/AppLock';
 import { UpdateBanner } from './components/UpdateBanner';
 import { UndoToast } from './components/UndoToast';
 import { EaseToast } from './components/EaseToast';
+import { effectivePalette } from './lib/defaults';
 import { NavCtx, type Nav, type NavParams, type NavVia, type PageId } from './lib/nav';
 import Dashboard from './pages/Dashboard';
 import Caseload from './pages/Caseload';
@@ -117,7 +118,7 @@ function Shell() {
     if (lockEnabled) track('state', 'auto_lock', s.autoLockMinutes);
     track('state', 'caseload', bucket(data.students.filter((x) => !x.dismissed).length));
   }, []);
-  const p = data.settings.palette;
+  const p = effectivePalette(data.settings.palette);
   const vars = {
     '--purple': p.purple,
     '--pink': p.pink,

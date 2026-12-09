@@ -184,7 +184,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
 
   if (!snap) {
     return (
-      <Page title="Student Snapshot" icon="🔎" actions={pickers}>
+      <Page title="Student Snapshot" actions={pickers}>
         {back}
         <Card>
           <p className="muted">This student no longer exists.</p>
@@ -270,7 +270,6 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   return (
     <Page
       title="Student Snapshot"
-      icon="🔎"
       stats={
         <span className="snap-range">
           {snap.label}: {fmtDate(snap.from)} – {fmtDate(snap.to)}
@@ -312,7 +311,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
         <StudentForm student={s} onSave={saveInfo} onCancel={cancelInfo} onDelete={isNew ? undefined : deleteStudent} />
       ) : (
       <div className="cards snap-cards">
-        <Card title="👧🏽 Student" color="var(--purple)">
+        <Card title="Student">
           <Info
             rows={[
               ['Grade', s.grade],
@@ -325,7 +324,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             ]}
           />
         </Card>
-        <Card title="🗓️ IEP & Dates" color="var(--pink)">
+        <Card title="IEP & Dates">
           <Info
             rows={[
               ['Meeting type', s.meetingType],
@@ -336,7 +335,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             ]}
           />
         </Card>
-        <Card title="🎯 Services" color="var(--green)">
+        <Card title="Services">
           <Info
             rows={[
               ['Minutes', s.serviceMinutes !== null || s.perPeriod ? `${s.serviceMinutes ?? ''} min  ·  ${s.perPeriod}` : ''],
@@ -353,7 +352,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             ]}
           />
         </Card>
-        <Card title="🏡 Family & Language" color="var(--blue)">
+        <Card title="Family & Language">
           <Info
             rows={[
               ['Language', (s.homeLanguage || '—') + (s.interpreter ? '  ·  Interpreter needed' : '')],
@@ -368,7 +367,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       )}
 
       <div className="cards snap-cards">
-        <Card title="📝 Sessions" color="var(--orange)">
+        <Card title="Sessions">
           <Info
             rows={[
               [
@@ -403,7 +402,6 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
               )}
             </span>
           }
-          color="var(--yellow)"
         >
           {contactOpen && (
             <ContactForm
@@ -437,7 +435,6 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             )}
           </span>
         }
-        color="var(--purple)"
         className="snap-goals"
       >
         {goalEdit === 'new' && (
@@ -513,7 +510,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       {dismissOpen && <DismissDialog student={s} onClose={() => setDismissOpen(false)} />}
 
       <div className="cards snap-cards">
-        <Card title="🕒 Recent sessions" color="var(--green)">
+        <Card title="Recent sessions">
           {snap.recentSessions.length ? (
             <table className="snap-mini">
               <tbody>
@@ -545,7 +542,6 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
               📈 Progress report export <CopyButton text={snap.exportText} />
             </span>
           }
-          color="var(--pink)"
         >
           <pre className="snap-export">{snap.exportText}</pre>
         </Card>

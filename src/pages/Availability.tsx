@@ -162,10 +162,9 @@ export default function Availability() {
   return (
     <Page
       title="Availability"
-      icon="🕒"
       stats={<span className="muted">Pick a color, then click and drag across the grid to paint times.</span>}
     >
-      <Card title="🎨 Color key" color="var(--purple)" className="av-key-card">
+      <Card title="Color key" className="av-key-card">
         <div className="av-key">
           <button
             type="button"
@@ -209,7 +208,7 @@ export default function Availability() {
         </div>
       </Card>
 
-      <Card title="🏫 Grade levels" color="var(--pink)" className="av-card">
+      <Card title="Grade levels" className="av-card">
         <div className="table-scroll">
           <table className="grid av-grid">
             <thead>
@@ -250,7 +249,7 @@ export default function Availability() {
         </div>
       </Card>
 
-      <Card title="👧🏽 Students" color="var(--green)" className="av-card">
+      <Card title="Students" className="av-card">
         <div className="table-scroll">
           <table className="grid av-grid">
             <thead>

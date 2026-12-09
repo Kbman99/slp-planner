@@ -31,7 +31,6 @@ export default function StaffInfo() {
   return (
     <Page
       title="Staff Contact Info"
-      icon="🏫"
       actions={
         <button type="button" className="btn" onClick={() => nav.go('staffLog')}>
           📝 Staff contact log

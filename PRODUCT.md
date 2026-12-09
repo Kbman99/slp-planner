@@ -44,6 +44,7 @@ Replace the SLP's planning spreadsheet with one place that keeps caseload paperw
 - Name: "SLP Planner".
 - App icon: purple-to-pink rounded tile with a white speech bubble and sound-wave bars (build/icon.svg).
 - Personality: fun and warm. The mascot images and emoji icons from the original sheet are not binding and may be replaced.
+- Direction (Dec 2026 redesign): convention first. The familiar scheduling-app layout, played straight at the polish of Things 3, Todoist and Headspace. Playfulness comes from warmer, friendlier color with a rounder typeface, and from satisfying moments (checking a student off, finishing the week), never from extra cards, colors or buttons.
 
 ## Evidence on Hand
 

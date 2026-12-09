@@ -92,7 +92,7 @@ export function StudentForm({
       onKeyDown={(e) => e.key === 'Escape' && onCancel()}
     >
       <div className="cards snap-cards">
-        <Card title="👧🏽 Student" color="var(--purple)">
+        <Card title="Student">
           <div className="sf-grid">
             {text('First name', 'firstName')}
             {text('Last name', 'lastName')}
@@ -105,7 +105,7 @@ export function StudentForm({
             <textarea rows={3} value={d.notes} onChange={(e) => set({ notes: e.target.value })} />
           </Field>
         </Card>
-        <Card title="🗓️ IEP & Dates" color="var(--pink)">
+        <Card title="IEP & Dates">
           <div className="sf-grid">
             {select('Meeting type this year', 'meetingType', l.meetingType)}
             {text('Annual IEP due', 'annualDue', 'date')}
@@ -114,7 +114,7 @@ export function StudentForm({
             {select('How added', 'howAdded', HOW_ADDED_OPTIONS)}
           </div>
         </Card>
-        <Card title="🎯 Services" color="var(--green)">
+        <Card title="Services">
           <div className="sf-grid">
             {num('Service minutes', 'serviceMinutes')}
             {select('Per period', 'perPeriod', l.perPeriod)}
@@ -133,7 +133,7 @@ export function StudentForm({
           </div>
           {check('Speech only', 'speechOnly')}
         </Card>
-        <Card title="🏡 Family & Language" color="var(--blue)">
+        <Card title="Family & Language">
           <div className="sf-grid">{text('Home language', 'homeLanguage')}</div>
           {check('Interpreter needed', 'interpreter')}
           {caregiver('Caregiver 1', 'caregiver1')}

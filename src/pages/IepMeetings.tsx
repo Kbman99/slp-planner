@@ -61,7 +61,6 @@ export default function IepMeetings() {
   return (
     <Page
       title="IEP Meetings"
-      icon="🗓️"
       actions={
         <button type="button" className="btn" onClick={() => setExporting(true)}>
           📅 Export calendar
@@ -69,9 +68,9 @@ export default function IepMeetings() {
       }
       stats={
         <>
-          <Stat icon="✅" label="Meetings completed to date" value={stats.completed} color="var(--green)" />
-          <Stat icon="⏳" label="Meetings remaining" value={stats.remaining} color="var(--purple)" />
-          <Stat icon="🗓️" label="Meetings remaining this month" value={stats.thisMonth} color="var(--pink)" />
+          <Stat label="Meetings completed to date" value={stats.completed} />
+          <Stat label="Meetings remaining" value={stats.remaining} />
+          <Stat label="Meetings remaining this month" value={stats.thisMonth} />
         </>
       }
     >

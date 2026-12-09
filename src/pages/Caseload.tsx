@@ -131,12 +131,11 @@ function CaseloadTable() {
   return (
     <Page
       title="Caseload"
-      icon="🧑‍🎓"
       stats={
         <>
-          <Stat label="Caseload size" value={active.length} icon="👥" color="var(--purple)" />
-          <Stat label="Service minutes / week" value={minutes} icon="⏱️" color="var(--pink)" />
-          <Stat label="Speech only" value={speechOnly} icon="🗣️" color="var(--green)" />
+          <Stat label="Caseload size" value={active.length} />
+          <Stat label="Service minutes / week" value={minutes} />
+          <Stat label="Speech only" value={speechOnly} />
         </>
       }
       actions={

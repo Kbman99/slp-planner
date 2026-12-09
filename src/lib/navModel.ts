@@ -1,32 +1,53 @@
+import {
+  Cake,
+  CalendarDays,
+  ClipboardList,
+  ClipboardPlus,
+  Clock,
+  DoorOpen,
+  Home,
+  ListChecks,
+  MessagesSquare,
+  NotebookPen,
+  Palette,
+  Phone,
+  Receipt,
+  School,
+  Settings,
+  Target,
+  TrendingUp,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 import type { PageId } from './nav';
 
 /** Sidebar layout: pinned pages, collapsible groups, and related pages combined into one entry with tabs. */
 
-export const PAGE_META: Record<PageId, { label: string; icon: string }> = {
-  dashboard: { label: 'Dashboard', icon: '🌟' },
-  caseload: { label: 'Caseload', icon: '👧🏽' },
-  goals: { label: 'Goals', icon: '🎯' },
-  availability: { label: 'Availability', icon: '🕒' },
-  dismissals: { label: 'Dismissals', icon: '👋' },
-  iep: { label: 'IEP Meetings', icon: '🗓️' },
-  caseloadEvals: { label: 'Caseload Evals', icon: '📋' },
-  initialEvals: { label: 'Initial Evals', icon: '🆕' },
-  progressReports: { label: 'Progress Reports', icon: '📈' },
-  sessionLogs: { label: 'Sessions', icon: '📝' },
-  tracker: { label: 'Session Tracker', icon: '✅' },
-  billing: { label: 'Billing Log', icon: '💲' },
-  caregiverLog: { label: 'Caregiver Contact Log', icon: '📞' },
-  staffLog: { label: 'Staff Contact Log', icon: '💬' },
-  staffInfo: { label: 'Staff Contact Info', icon: '🏫' },
-  ageCalc: { label: 'Age Calculator', icon: '🎂' },
-  settings: { label: 'Settings', icon: '⚙️' },
-  customize: { label: 'Customize', icon: '🎨' },
+export const PAGE_META: Record<PageId, { label: string; icon: LucideIcon }> = {
+  dashboard: { label: 'Dashboard', icon: Home },
+  caseload: { label: 'Caseload', icon: Users },
+  goals: { label: 'Goals', icon: Target },
+  availability: { label: 'Availability', icon: Clock },
+  dismissals: { label: 'Dismissals', icon: DoorOpen },
+  iep: { label: 'IEP Meetings', icon: CalendarDays },
+  caseloadEvals: { label: 'Caseload Evals', icon: ClipboardList },
+  initialEvals: { label: 'Initial Evals', icon: ClipboardPlus },
+  progressReports: { label: 'Progress Reports', icon: TrendingUp },
+  sessionLogs: { label: 'Sessions', icon: NotebookPen },
+  tracker: { label: 'Session Tracker', icon: ListChecks },
+  billing: { label: 'Billing Log', icon: Receipt },
+  caregiverLog: { label: 'Caregiver Contact Log', icon: Phone },
+  staffLog: { label: 'Staff Contact Log', icon: MessagesSquare },
+  staffInfo: { label: 'Staff Contact Info', icon: School },
+  ageCalc: { label: 'Age Calculator', icon: Cake },
+  settings: { label: 'Settings', icon: Settings },
+  customize: { label: 'Customize', icon: Palette },
 };
 
 /** One sidebar button. With several pages, the first opens and the others are tabs on top of it. */
 export interface NavEntry {
   label: string;
-  icon: string;
+  icon: LucideIcon;
   pages: PageId[];
 }
 
@@ -36,7 +57,7 @@ const page = (id: PageId): NavEntry => ({ ...PAGE_META[id], pages: [id] });
 export const PINNED: NavEntry[] = [
   page('dashboard'),
   page('caseload'),
-  { label: 'Sessions', icon: '📝', pages: ['sessionLogs', 'tracker', 'billing'] },
+  { label: 'Sessions', icon: NotebookPen, pages: ['sessionLogs', 'tracker', 'billing'] },
 ];
 
 export interface NavGroup {
@@ -54,7 +75,7 @@ export const GROUPS: NavGroup[] = [
       page('goals'),
       page('availability'),
       page('dismissals'),
-      { label: 'Contacts', icon: '📞', pages: ['caregiverLog', 'staffLog', 'staffInfo'] },
+      { label: 'Contacts', icon: Phone, pages: ['caregiverLog', 'staffLog', 'staffInfo'] },
     ],
   },
   {
@@ -62,15 +83,15 @@ export const GROUPS: NavGroup[] = [
     title: 'Paperwork',
     entries: [
       page('iep'),
-      { label: 'Evals', icon: '📋', pages: ['caseloadEvals', 'initialEvals'] },
+      { label: 'Evals', icon: ClipboardList, pages: ['caseloadEvals', 'initialEvals'] },
       page('progressReports'),
       page('ageCalc'),
     ],
   },
 ];
 
-/** The ⚙️ button in the sidebar footer. */
-export const SETTINGS_ENTRY: NavEntry = { label: 'Settings', icon: '⚙️', pages: ['settings', 'customize'] };
+/** The Settings button in the sidebar footer. */
+export const SETTINGS_ENTRY: NavEntry = { label: 'Settings', icon: Settings, pages: ['settings', 'customize'] };
 
 const TABBED = [...PINNED, ...GROUPS.flatMap((g) => g.entries), SETTINGS_ENTRY].filter((e) => e.pages.length > 1);
 
