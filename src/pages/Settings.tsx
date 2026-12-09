@@ -1,112 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDialogs } from '../components/Dialog';
 import { Card, Page } from '../components/Page';
-import { NumberInput, TextInput } from '../components/cells';
-import { defaultSettings, emptyData, normalizeData } from '../lib/defaults';
+import { emptyData, normalizeData } from '../lib/defaults';
 import { todayISO } from '../lib/dates';
 import { importFromXlsx } from '../lib/importXlsx';
 import { useStore, type BackupStatus, type UpdateState } from '../lib/store';
 import { useAppLock } from '../components/AppLock';
-import type { AppData, DropdownLists, Palette, Settings as SettingsT } from '../lib/types';
-
-const PALETTE_LABELS: [keyof Palette, string][] = [
-  ['purple', 'Purple'],
-  ['pink', 'Pink'],
-  ['green', 'Green'],
-  ['yellow', 'Yellow'],
-  ['red', 'Red'],
-  ['offWhite', 'Off-white'],
-  ['blue', 'Blue'],
-  ['orange', 'Orange'],
-];
-
-const LIST_GROUPS: { tab: string; lists: [keyof DropdownLists, string][] }[] = [
-  {
-    tab: 'Caseload tab',
-    lists: [
-      ['grade', 'Grade'],
-      ['meetingType', 'Meeting type'],
-      ['perPeriod', 'Per period'],
-      ['eligibility', 'Eligibility category'],
-      ['goalAreas', 'Goal areas'],
-    ],
-  },
-  { tab: 'IEP meetings tab', lists: [['iepStatus', 'Status']] },
-  {
-    tab: 'Caseload evals tab',
-    lists: [
-      ['evalStatus', 'Status'],
-      ['caseloadEvalReason', 'Reason for eval'],
-      ['areasOfConcern', 'Areas of concern'],
-    ],
-  },
-  { tab: 'Contact logs', lists: [['contactType', 'Contact type']] },
-  { tab: 'Initial evals tab', lists: [['initialEvalReason', 'Reason for eval']] },
-];
-
-function ListEditor({ items, onChange }: { items: string[]; onChange: (v: string[]) => void }) {
-  const [draft, setDraft] = useState('');
-  const move = (i: number, d: -1 | 1) => {
-    const j = i + d;
-    if (j < 0 || j >= items.length) return;
-    const next = [...items];
-    [next[i], next[j]] = [next[j], next[i]];
-    onChange(next);
-  };
-  const addItem = () => {
-    const v = draft.trim();
-    if (!v || items.includes(v)) return;
-    onChange([...items, v]);
-    setDraft('');
-  };
-  return (
-    <div className="list-editor">
-      {items.map((it, i) => (
-        <div className="list-item" key={`${i}-${it}`}>
-          <TextInput
-            value={it}
-            onCommit={(v) => {
-              const t = v.trim();
-              if (t && t !== it) onChange(items.map((x, k) => (k === i ? t : x)));
-            }}
-          />
-          <button type="button" className="icon-btn" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
-            ▲
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Move down"
-            disabled={i === items.length - 1}
-            onClick={() => move(i, 1)}
-          >
-            ▼
-          </button>
-          <button
-            type="button"
-            className="icon-btn del"
-            title="Delete"
-            onClick={() => onChange(items.filter((_, k) => k !== i))}
-          >
-            ✕
-          </button>
-        </div>
-      ))}
-      <div className="list-item">
-        <input
-          className="cell-input"
-          placeholder="Add an option…"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && addItem()}
-        />
-        <button type="button" className="btn btn-small" onClick={addItem}>
-          Add
-        </button>
-      </div>
-    </div>
-  );
-}
+import type { AppData } from '../lib/types';
+import { track } from '../lib/telemetry';
+import { useReports } from '../components/Feedback';
 
 /** Browser fallback for window.desktop.openFile. */
 function pickFile(input: HTMLInputElement | null, accept: string): Promise<{ name: string; bytes: ArrayBuffer } | null> {
@@ -125,7 +27,7 @@ function pickFile(input: HTMLInputElement | null, accept: string): Promise<{ nam
 }
 
 export default function Settings() {
-  const { data, setSettings, replaceAll } = useStore();
+  const { data, replaceAll } = useStore();
   const { confirm, password } = useDialogs();
   const s = data.settings;
   const fileRef = useRef<HTMLInputElement>(null);
@@ -136,8 +38,6 @@ export default function Settings() {
   const [importMsg, setImportMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const set = <K extends keyof SettingsT>(k: K, v: SettingsT[K]) => setSettings((p) => ({ ...p, [k]: v }));
-
   const openFile = (ext: string) =>
     window.desktop ? window.desktop.openFile([ext]) : pickFile(fileRef.current, `.${ext}`);
 
@@ -145,7 +45,10 @@ export default function Settings() {
     const name = `slp-planner-backup-${todayISO()}.json`;
     const text = JSON.stringify(data, null, 2);
     if (window.desktop) {
-      if (await window.desktop.saveFile(name, text)) setMsg(`✅ Backup saved (${name}).`);
+      if (await window.desktop.saveFile(name, text)) {
+        setMsg(`✅ Backup saved (${name}).`);
+        track('export', 'backup');
+      }
       return;
     }
     const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -186,6 +89,7 @@ export default function Settings() {
     }
     if (!(await confirm({ title: `Restore from ${f.name}?`, message: 'This replaces ALL current data with the backup.', confirmLabel: 'Restore', danger: true }))) return;
     await replaceAll(normalizeData(parsed));
+    track('restore');
     setMsg(`✅ Restored from ${f.name}.`);
   };
 
@@ -211,6 +115,7 @@ export default function Settings() {
       return;
     }
     await replaceAll(result.data);
+    track('import', /^Google Sheet/.test(name) ? 'link' : 'xlsx');
     setImportMsg(`✅ Imported ${name}.`);
   };
 
@@ -242,65 +147,9 @@ export default function Settings() {
   };
 
   return (
-    <Page title="Customize & Backup" icon="⚙️">
+    <Page title="Settings" icon="⚙️">
       <input ref={fileRef} type="file" hidden />
       <div className="cards">
-        <Card title="🎨 Colors" color="var(--pink)">
-          <div className="field theme-pick">
-            <span>Appearance</span>
-            <div className="seg" role="radiogroup">
-              {(
-                [
-                  ['light', '☀️ Light'],
-                  ['dark', '🌙 Dark'],
-                  ['system', '💻 Match computer'],
-                ] as const
-              ).map(([v, label]) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="radio"
-                  aria-checked={s.theme === v}
-                  className={s.theme === v ? 'on' : ''}
-                  onClick={() => set('theme', v)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="palette-grid">
-            {PALETTE_LABELS.map(([k, label]) => (
-              <label className="field" key={k}>
-                <span>{label}</span>
-                <input
-                  type="color"
-                  value={s.palette[k]}
-                  onChange={(e) => set('palette', { ...s.palette, [k]: e.target.value })}
-                />
-              </label>
-            ))}
-          </div>
-          <button type="button" className="btn" onClick={() => set('palette', defaultSettings().palette)}>
-            Reset colors
-          </button>
-        </Card>
-
-        <Card title="📅 Day counts" color="var(--blue)">
-          <label className="field">
-            <span>Days from consent to initial eval due</span>
-            <NumberInput value={s.initialEvalDays} onCommit={(v) => set('initialEvalDays', v ?? 0)} />
-          </label>
-          <label className="field">
-            <span>Days from consent to caseload eval IEP due</span>
-            <NumberInput value={s.caseloadEvalDays} onCommit={(v) => set('caseloadEvalDays', v ?? 0)} />
-          </label>
-          <label className="field">
-            <span>Days from initial eval due to initial IEP due</span>
-            <NumberInput value={s.initialIepDays} onCommit={(v) => set('initialIepDays', v ?? 0)} />
-          </label>
-        </Card>
-
         <Card title="💾 Backup" color="var(--green)">
           <div className="settings-actions">
             <button type="button" className="btn btn-primary" onClick={exportBackup}>
@@ -363,6 +212,7 @@ export default function Settings() {
         </Card>
 
         {window.desktop && <LockCard />}
+        {window.desktop && <PrivacyCard />}
         {window.desktop && <AboutCard />}
 
         {window.desktop && <FolderBackupCard />}
@@ -383,19 +233,6 @@ export default function Settings() {
         </Card>
       </div>
 
-      <h2>📋 Dropdown lists</h2>
-      <div className="cards">
-        {LIST_GROUPS.flatMap((g) =>
-          g.lists.map(([key, label]) => (
-            <Card key={key} title={`${g.tab}: ${label}`} color="var(--purple)">
-              <ListEditor
-                items={s.lists[key]}
-                onChange={(v) => setSettings((p) => ({ ...p, lists: { ...p.lists, [key]: v } }))}
-              />
-            </Card>
-          )),
-        )}
-      </div>
     </Page>
   );
 }
@@ -639,6 +476,7 @@ function LockCard() {
 
 /** App version and automatic updates. */
 function AboutCard() {
+  const reports = useReports();
   const desktop = window.desktop!;
   const [version, setVersion] = useState('');
   const [st, setSt] = useState<UpdateState | null>(null);
@@ -681,6 +519,73 @@ function AboutCard() {
           </button>
         )}
       </div>
+      <div className="about-credits">
+        <p>
+          Made with 💜 by <b>kbman99</b>, based on the SLP Planner Google Sheet. Free and open source.
+        </p>
+        <div className="settings-actions">
+          <button type="button" className="btn" onClick={() => void desktop.openLink(REPO_URL)}>
+            View on GitHub
+          </button>
+          <button type="button" className="btn" onClick={() => reports.open('bug')}>
+            🐞 Report a bug
+          </button>
+          <button type="button" className="btn" onClick={() => reports.open('feedback')}>
+            💬 Send feedback
+          </button>
+        </div>
+        <p className="muted small">
+          Built with Electron, React, SheetJS and Vite. Release notes:{' '}
+          <a href={`${REPO_URL}/releases`} target="_blank" rel="noreferrer">
+            GitHub Releases
+          </a>
+          .
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+const REPO_URL = 'https://github.com/kbman99/slp-planner';
+
+/** Anonymous usage counts: on/off and exactly what's waiting to be sent. */
+function PrivacyCard() {
+  const desktop = window.desktop!;
+  const [consent, setConsent] = useState<boolean | null>(null);
+  const [pending, setPending] = useState<Record<string, Record<string, number>> | null>(null);
+  useEffect(() => {
+    void desktop.telemetry.consent().then(setConsent);
+  }, [desktop]);
+
+  const toggle = async (on: boolean) => {
+    await desktop.telemetry.setConsent(on);
+    setConsent(on);
+    setPending(null);
+  };
+
+  return (
+    <Card title="📊 Privacy & usage data" color="var(--green)">
+      <label className="check">
+        <input type="checkbox" checked={consent === true} onChange={(e) => void toggle(e.target.checked)} />
+        Share anonymous usage counts to help improve the app
+      </label>
+      <p className="muted">
+        Once a day the app sends counts like “Sessions page opened 12 times” along with the app version and Windows/Mac.
+        Never student or staff names, notes, dates or anything typed — and no ID that identifies this computer.
+        Bug reports and feedback are only sent when you send one.
+      </p>
+      {consent && (
+        <div className="settings-actions">
+          <button type="button" className="btn" onClick={() => void desktop.telemetry.pending().then(setPending)}>
+            Show what's waiting to be sent
+          </button>
+        </div>
+      )}
+      {pending && (
+        <pre className="report-diag-pre">
+          {Object.keys(pending).length ? JSON.stringify(pending, null, 2) : 'Nothing yet.'}
+        </pre>
+      )}
     </Card>
   );
 }

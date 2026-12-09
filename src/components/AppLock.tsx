@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useStore } from '../lib/store';
 import { LockScreen } from './LockScreen';
+import { track } from '../lib/telemetry';
 
 /** App lock: shows the password screen before any data is loaded, and re-locks after inactivity. */
 
 interface AppLock {
   enabled: boolean;
   /** Save pending changes, lock, and return to the password screen. */
-  lockNow(): Promise<void>;
+  lockNow(reason?: 'manual' | 'auto'): Promise<void>;
   /** Re-read whether the lock is on (after turning it on/off in Settings). */
   refresh(): Promise<void>;
 }
@@ -33,8 +34,9 @@ export function LockGate({ children }: { children: ReactNode }) {
 }
 
 function LockProvider({ enabled, refresh, children }: { enabled: boolean; refresh: () => Promise<void>; children: ReactNode }) {
-  const lockNow = useCallback(async () => {
-    // Children (the data store) register their flush through LockFlush below.
+  const lockNow = useCallback(async (reason: 'manual' | 'auto' = 'manual') => {
+    track('lock', reason);
+    // The data store registers its flush through flushHook (see AutoLock).
     await flushHook.current?.();
     await window.desktop?.lock.lock();
     // Reloading drops every decrypted record from memory and shows the lock screen.
@@ -69,7 +71,7 @@ export function AutoLock() {
     const events = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'] as const;
     for (const e of events) window.addEventListener(e, bump, { passive: true });
     const timer = window.setInterval(() => {
-      if (Date.now() - last > minutes * 60_000) void lockNow();
+      if (Date.now() - last > minutes * 60_000) void lockNow('auto');
     }, 15_000);
     return () => {
       for (const e of events) window.removeEventListener(e, bump);

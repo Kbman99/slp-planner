@@ -1552,3 +1552,133 @@ tr.av-open-row td { font-weight: 700; background: var(--offwhite); }
   justify-self: start;
 }
 /* ===== end Lock, updates, import ===== */
+
+/* ===== Bug reports, feedback, privacy ===== */
+.dlg.dlg-wide {
+  width: min(640px, 94vw);
+}
+.check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.check input {
+  margin-top: 3px;
+  accent-color: var(--purple);
+}
+.report-extras {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--offwhite);
+}
+.report-diag summary {
+  cursor: pointer;
+  color: var(--purple);
+  font-weight: 600;
+}
+.report-diag pre,
+.report-diag-pre {
+  max-height: 260px;
+  overflow: auto;
+  font-size: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.report-shot {
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.fb-cats {
+  flex-wrap: wrap;
+}
+.fb-rating {
+  display: flex;
+  gap: 6px;
+}
+.fb-rating button {
+  font-size: 24px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  filter: grayscale(0.7);
+  opacity: 0.75;
+}
+.fb-rating button:hover,
+.fb-rating button.on {
+  filter: none;
+  opacity: 1;
+}
+.fb-rating button.on {
+  border-color: var(--purple);
+  background: var(--tint-blue);
+}
+.consent-list {
+  margin: 0;
+  padding-left: 4px;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.about-credits {
+  border-top: 1px solid var(--border);
+  margin-top: 6px;
+  padding-top: 10px;
+}
+.about-credits p {
+  margin: 0 0 8px;
+}
+p.small {
+  font-size: 12px;
+}
+/* ===== end Bug reports, feedback, privacy ===== */
+
+/* ===== Sidebar footer buttons ===== */
+.nav-footer {
+  display: flex;
+  gap: 6px;
+}
+.footer-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  font: inherit;
+  font-size: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.footer-btn span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.footer-btn:hover {
+  background: var(--hover);
+}
+/* ===== end Sidebar footer buttons ===== */
+/* Footer stays visible at the bottom of the sidebar while the page list scrolls. */
+.nav-footer {
+  position: sticky;
+  bottom: -12px;
+  background: var(--surface);
+  padding-bottom: 12px;
+  margin-bottom: -12px;
+}

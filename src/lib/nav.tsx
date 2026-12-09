@@ -17,6 +17,7 @@ export type PageId =
   | 'sessionLogs'
   | 'billing'
   | 'ageCalc'
+  | 'customize'
   | 'settings';
 
 /** Optional page parameters, e.g. caseload { studentId, period } opens that student's snapshot. */

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AppData, CollectionKey, Settings } from './types';
 import { emptyData, needsMigration, normalizeData } from './defaults';
 import { applyUndo } from './undo';
+import { track } from './telemetry';
 
 /** Changes sent to the SQLite layer (electron/db.cjs). `data` fields are JSON text. */
 export interface SaveOps {
@@ -43,6 +44,33 @@ export interface DesktopBridge {
     /** Subscribe to state changes; returns an unsubscribe function. */
     onState(cb: (s: UpdateState) => void): () => void;
   };
+  telemetry: {
+    /** null until the user has answered the first-run question. */
+    consent(): Promise<boolean | null>;
+    setConsent(value: boolean): Promise<void>;
+    track(key: string): void;
+    /** Counts not sent yet, by day. */
+    pending(): Promise<Record<string, Record<string, number>>>;
+  };
+  report: {
+    diagnostics(): Promise<Record<string, unknown>>;
+    /** JPEG data URL of the window. */
+    screenshot(): Promise<string>;
+    send(report: ReportPayload): Promise<{ id: string }>;
+  };
+}
+
+export interface ReportPayload {
+  kind: 'bug' | 'feedback';
+  title?: string;
+  message: string;
+  expected?: string;
+  steps?: string;
+  category?: 'idea' | 'confusing' | 'problem' | 'praise' | 'other';
+  rating?: number;
+  contact?: string;
+  diagnostics?: Record<string, unknown>;
+  screenshot?: string;
 }
 
 export interface UpdateState {
@@ -236,7 +264,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const runUndo = useCallback(() => {
     const rec = undoRec.current;
     dismissUndo();
-    if (rec) setData((d) => applyUndo(d, rec.before, rec.after, COLLECTIONS));
+    if (!rec) return;
+    setData((d) => applyUndo(d, rec.before, rec.after, COLLECTIONS));
+    track('undo');
   }, [setData, dismissUndo]);
 
   const replaceAll = useCallback(async (all: AppData) => {
@@ -261,7 +291,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       runUndo,
       dismissUndo,
       setSettings: (fn) => setData((d) => ({ ...d, settings: fn(d.settings) })),
-      add: (key, rec) => setData((d) => ({ ...d, [key]: [...(d[key] as unknown[]), rec] })),
+      add: (key, rec) => {
+        setData((d) => ({ ...d, [key]: [...(d[key] as unknown[]), rec] }));
+        track('record_added', key);
+      },
       patch: (key, id, p) =>
         setData((d) => ({
           ...d,

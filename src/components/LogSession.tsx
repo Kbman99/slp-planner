@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
+import { bucket, track } from '../lib/telemetry';
 import { useDialogs } from './Dialog';
 import { emptyGoalScore, newSessionLog, uid } from '../lib/defaults';
 import { todayISO, today } from '../lib/dates';
@@ -230,6 +231,7 @@ function LogSessionPanel({
       const added = logs.filter((l) => !x.sessionLogs.some((o) => o.id === l.id));
       return { ...x, sessionLogs: [...updated, ...added] };
     });
+    track('session_logged', d.originalIds.length ? 'edit' : 'new', d.entries.length > 1 ? 'group' : 'single', bucket(d.entries.length));
     if (andNext && nextId) onOpen({ studentIds: [nextId] });
     else onClose();
   };

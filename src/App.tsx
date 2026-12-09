@@ -24,6 +24,9 @@ import SessionLogs from './pages/SessionLogs';
 import Billing from './pages/Billing';
 import AgeCalc from './pages/AgeCalc';
 import Settings from './pages/Settings';
+import Customize from './pages/Customize';
+import { ReportProvider, useReports } from './components/Feedback';
+import { bucket, track } from './lib/telemetry';
 
 interface NavItem {
   id: PageId;
@@ -73,9 +76,13 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
   },
   {
     title: 'Tools',
+    items: [{ id: 'ageCalc', label: 'Age Calculator', icon: '🎂', component: AgeCalc }],
+  },
+  {
+    title: 'App',
     items: [
-      { id: 'ageCalc', label: 'Age Calculator', icon: '🎂', component: AgeCalc },
-      { id: 'settings', label: 'Customize & Backup', icon: '🔒', component: Settings },
+      { id: 'customize', label: 'Customize', icon: '🎨', component: Customize },
+      { id: 'settings', label: 'Settings', icon: '⚙️', component: Settings },
     ],
   },
 ];
@@ -108,6 +115,14 @@ function Shell() {
     }),
     [state],
   );
+  useEffect(() => track('page_view', state.page), [state.page]);
+  // How the app is set up (no data), once per launch.
+  useEffect(() => {
+    const s = data.settings;
+    track('state', 'theme', s.theme);
+    track('state', 'auto_backup', s.backupFolder ? 'on' : 'off');
+    track('state', 'caseload', bucket(data.students.filter((x) => !x.dismissed).length));
+  }, []);
   const p = data.settings.palette;
   const dark = useDarkTheme(data.settings.theme);
   const vars = {
@@ -130,6 +145,7 @@ function Shell() {
         <AutoLock />
         <UndoToast />
         <DialogProvider>
+        <ReportProvider>
         <LogSessionProvider>
         <nav className="sidebar">
           <div className="brand">
@@ -160,22 +176,30 @@ function Shell() {
           <Current key={state.page + JSON.stringify(state.params)} />
         </main>
         </LogSessionProvider>
+        </ReportProvider>
         </DialogProvider>
       </div>
     </NavCtx.Provider>
   );
 }
 
-/** Lock button (when the app lock is on) at the bottom of the sidebar. */
+/** Bug report / feedback, and the lock button when the app lock is on, at the bottom of the sidebar. */
 function SidebarFooter() {
   const { enabled, lockNow } = useAppLock();
-  if (!enabled) return null;
+  const reports = useReports();
   return (
     <div className="nav-footer">
-      <button type="button" className="nav-item" onClick={() => void lockNow()}>
-        <span className="nav-icon">🔒</span>
-        Lock now
+      <button type="button" className="footer-btn" title="Report a bug" onClick={() => reports.open('bug')}>
+        🐞 <span>Bug</span>
       </button>
+      <button type="button" className="footer-btn" title="Send feedback" onClick={() => reports.open('feedback')}>
+        💬 <span>Feedback</span>
+      </button>
+      {enabled && (
+        <button type="button" className="footer-btn" title="Lock now" onClick={() => void lockNow()}>
+          🔒 <span>Lock</span>
+        </button>
+      )}
     </div>
   );
 }

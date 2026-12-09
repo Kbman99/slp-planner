@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useStore } from '../lib/store';
 import { buildCalendar } from '../lib/ics';
 import { today, todayISO } from '../lib/dates';
+import { track } from '../lib/telemetry';
 
 /** Export IEP meetings and due dates as an .ics file for Google Calendar / Outlook / Apple Calendar. */
 export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
@@ -11,6 +12,7 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
   const exportIcs = async () => {
     const name = `slp-planner-calendar-${todayISO()}.ics`;
     const text = buildCalendar(data, today(), { initialsOnly });
+    track('export', 'calendar', initialsOnly ? 'initials' : 'names');
     if (window.desktop) {
       if (await window.desktop.saveFile(name, text)) onClose();
       return;

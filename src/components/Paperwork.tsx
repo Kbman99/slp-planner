@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useStore, type Store } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
+import { track } from '../lib/telemetry';
 import { useDialogs } from './Dialog';
 import { useNav } from '../lib/nav';
 import { newCaseloadEval, newIepMeeting, uid } from '../lib/defaults';
@@ -290,6 +291,7 @@ export function DismissDialog({ student, onClose }: { student: Student; onClose:
         ? d.dismissals.map((x) => (x.id === existing.id ? { ...x, date, reason, notes } : x))
         : [...d.dismissals, { id: uid(), studentId: student.id, date, reason, notes }],
     }));
+    track('student_dismissed');
     onClose();
   };
 
@@ -339,6 +341,7 @@ export function reactivate(setData: Store['setData'], studentId: string) {
     students: d.students.map((s) => (s.id === studentId ? { ...s, dismissed: false } : s)),
     dismissals: d.dismissals.filter((x) => x.studentId !== studentId),
   }));
+  track('student_reactivated');
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {

@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "slp-planner",
+  "account_id": "42a604c4a1a03f8452fdf75ac510f2e1",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "slpplanner.kbdot.dev", "custom_domain": true }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "slp-planner",
+      "database_id": "34acf3e7-d444-4974-b2bf-769df36e7504",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "analytics_engine_datasets": [{ "binding": "USAGE", "dataset": "slp_planner_usage" }],
+  "ratelimits": [
+    { "name": "USAGE_LIMIT", "namespace_id": "73511", "simple": { "limit": 30, "period": 60 } },
+    { "name": "REPORT_LIMIT", "namespace_id": "73512", "simple": { "limit": 5, "period": 60 } }
+  ],
+  // No destination_address: the recipient comes from the NOTIFY_EMAIL secret and must be a
+  // verified Email Routing destination address on the account.
+  "send_email": [{ "name": "EMAIL" }],
+  "vars": {
+    "EMAIL_FROM": "slpplanner@kbdot.dev",
+    "PUBLIC_URL": "https://slpplanner.kbdot.dev"
+  },
+  // Keep our own console logs, but no automatic invocation logs (they record request metadata).
+  "observability": {
+    "enabled": true,
+    "logs": { "invocation_logs": false }
+  }
+}

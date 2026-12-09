@@ -23,7 +23,7 @@ const QUICK_LINKS: { id: PageId; label: string; icon: string; color: string }[] 
   { id: 'staffInfo', label: 'Staff Contact Info', icon: '🏫', color: 'var(--blue)' },
   { id: 'staffLog', label: 'Staff Contact Log', icon: '💬', color: 'var(--orange)' },
   { id: 'ageCalc', label: 'Age Calculator', icon: '🎂', color: 'var(--purple)' },
-  { id: 'settings', label: 'Customize & Backup', icon: '🔒', color: 'var(--pink)' },
+  { id: 'settings', label: 'Settings & Backup', icon: '⚙️', color: 'var(--pink)' },
 ];
 
 const fmtNum = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));

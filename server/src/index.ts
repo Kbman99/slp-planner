@@ -1,0 +1,162 @@
+import { handleAdmin } from "./admin.ts";
+import { sendReportEmail } from "./email.ts";
+import type { Env } from "./env.ts";
+import { INSTALL_DAY_KEY, parseClientHeader, validateReport, validateUsage } from "./validate.ts";
+
+const USAGE_MAX_BYTES = 64 * 1024;
+const REPORT_MAX_BYTES = 3 * 1024 * 1024;
+/** Analytics Engine index values are limited to 96 bytes; keys are ASCII so chars = bytes. */
+const AE_INDEX_MAX = 96;
+
+const UPSERT_USAGE = `INSERT INTO usage_daily (day, key, version, platform, count) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT (day, key, version, platform) DO UPDATE SET count = usage_daily.count + excluded.count`;
+const INSERT_REPORT = `INSERT INTO reports
+  (id, created, kind, status, version, platform, title, message, expected, steps, category, rating, contact, diagnostics, has_screenshot)
+  VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+const ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"; // 32 symbols, no i/l/o/u
+
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      return await route(request, env, ctx);
+    } catch (err) {
+      console.error("unhandled error", err instanceof Error ? err.stack : String(err));
+      return json({ error: "internal error" }, 500);
+    }
+  },
+} satisfies ExportedHandler<Env>;
+
+type IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
+
+async function route(request: IncomingRequest, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: { Allow: "GET, POST, OPTIONS" } });
+  }
+  if (path === "/") {
+    if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET");
+    return new Response("SLP Planner API\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  }
+  if (path === "/admin" || path.startsWith("/admin/")) return handleAdmin(request, env, url);
+  if (path === "/v1/usage") return api(request, env.USAGE_LIMIT, USAGE_MAX_BYTES, (body) => handleUsage(request, env, body));
+  if (path === "/v1/report") return api(request, env.REPORT_LIMIT, REPORT_MAX_BYTES, (body) => handleReport(env, ctx, body));
+  return json({ error: "not found" }, 404);
+}
+
+/** Shared checks for POST /v1/* endpoints: method, client header, rate limit, size cap, JSON. */
+async function api(
+  request: IncomingRequest,
+  limiter: RateLimit,
+  maxBytes: number,
+  handle: (body: unknown) => Promise<Response>,
+): Promise<Response> {
+  if (request.method !== "POST") return methodNotAllowed("POST");
+  if (parseClientHeader(request.headers.get("X-SLP-Client")) === null) {
+    return json({ error: "missing or invalid X-SLP-Client header" }, 400);
+  }
+  // The connecting IP is only used as an in-memory rate-limit key; it is never stored or logged.
+  const { success } = await limiter.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unknown" });
+  if (!success) return json({ error: "rate limited" }, 429);
+
+  const text = await readText(request, maxBytes);
+  if (text === null) return json({ error: "body too large" }, 413);
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return json({ error: "body must be JSON" }, 400);
+  }
+  return handle(body);
+}
+
+async function handleUsage(request: IncomingRequest, env: Env, body: unknown): Promise<Response> {
+  const result = validateUsage(body, new Date());
+  if (!result.ok) return json({ error: result.error }, 400);
+  const { day, app, counts } = result.value;
+  const rows: [string, number][] = [...counts, [INSTALL_DAY_KEY, 1]];
+
+  if (env.USAGE) {
+    const country = request.cf?.country ?? "";
+    for (const [key, count] of rows) {
+      env.USAGE.writeDataPoint({
+        indexes: [key.slice(0, AE_INDEX_MAX)],
+        blobs: [day, key, app.version, app.platform, country],
+        doubles: [count],
+      });
+    }
+  }
+
+  const upsert = env.DB.prepare(UPSERT_USAGE);
+  await env.DB.batch(rows.map(([key, count]) => upsert.bind(day, key, app.version, app.platform, count)));
+  return new Response(null, { status: 204 });
+}
+
+async function handleReport(env: Env, ctx: ExecutionContext, body: unknown): Promise<Response> {
+  const result = validateReport(body);
+  if (!result.ok) return json({ error: result.error }, 400);
+  const report = result.value;
+  const id = newId();
+
+  const statements = [
+    env.DB.prepare(INSERT_REPORT).bind(
+      id, Date.now(), report.kind, report.app.version, report.app.platform,
+      report.title, report.message, report.expected, report.steps, report.category,
+      report.rating, report.contact, report.diagnostics, report.screenshot ? 1 : 0,
+    ),
+  ];
+  if (report.screenshot) {
+    statements.push(env.DB.prepare("INSERT INTO report_screenshots (id, data) VALUES (?, ?)").bind(id, report.screenshot.buffer));
+  }
+  await env.DB.batch(statements);
+
+  ctx.waitUntil(
+    sendReportEmail(env, id, report).catch((err: unknown) => {
+      console.error(`report ${id}: notification email failed:`, err instanceof Error ? err.message : String(err));
+    }),
+  );
+  return json({ id });
+}
+
+/** Reads the body as UTF-8, or returns null once it exceeds maxBytes. */
+async function readText(request: Request, maxBytes: number): Promise<string | null> {
+  const declared = Number(request.headers.get("Content-Length") ?? 0);
+  if (declared > maxBytes) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function newId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  let id = "";
+  for (const byte of bytes) id += ID_ALPHABET[byte & 31];
+  return id;
+}
+
+function json(data: unknown, status = 200): Response {
+  return Response.json(data, { status });
+}
+
+function methodNotAllowed(allow: string): Response {
+  return new Response(null, { status: 405, headers: { Allow: allow } });
+}

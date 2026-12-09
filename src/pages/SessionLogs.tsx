@@ -9,6 +9,7 @@ import { fullName, personName, studentOptions } from '../lib/people';
 import { computeTracker } from '../lib/tracker';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
+import { track } from '../lib/telemetry';
 import {
   ATTENDANCE_OPTIONS,
   LEVEL_OPTIONS,
@@ -197,10 +198,10 @@ export default function SessionLogs() {
       actions={
         <>
           <div className="seg" role="tablist">
-            <button type="button" className={view === 'week' ? 'on' : ''} onClick={() => setView('week')}>
+            <button type="button" className={view === 'week' ? 'on' : ''} onClick={() => (setView('week'), track('view', 'sessions', 'week'))}>
               This week
             </button>
-            <button type="button" className={view === 'table' ? 'on' : ''} onClick={() => setView('table')}>
+            <button type="button" className={view === 'table' ? 'on' : ''} onClick={() => (setView('table'), track('view', 'sessions', 'table'))}>
               Table
             </button>
           </div>

@@ -16,9 +16,15 @@ Unsigned builds show a warning the first time they open:
 ## Data, privacy and backups
 
 - Everything stays on the computer in a SQLite database in the app's data folder. The first change each day also snapshots it to `backups/`, and the last 30 are kept.
-- **App lock** (Customize & Backup): asks for a password on start and after idle time, and encrypts the data on disk (AES-256-GCM, scrypt key). A forgotten password cannot be recovered.
+- **App lock** (Settings): asks for a password on start and after idle time, and encrypts the data on disk (AES-256-GCM, scrypt key). A forgotten password cannot be recovered.
 - **Automatic backups**: pick a folder (e.g. in Google Drive for desktop, OneDrive or iCloud Drive) and a JSON backup is written there daily. With the app lock on, backup files are encrypted with the same password.
-- **Import**: Customize & Backup → *Import from the Google Sheet planner* takes a link-shared Google Sheet or an `.xlsx` download of a sheet laid out like the original planner.
+- **Anonymous usage counts** (only after the user agrees on first launch; Settings → Privacy): once a day the app sends counts of fixed event names, such as pages opened, sessions logged and features used, plus the app version and Windows/Mac. It never sends names, notes, dates or typed text, and it has no install ID. Settings → Privacy shows exactly what's waiting to be sent.
+- **Bug reports & feedback** (🐞 / 💬 at the bottom of the sidebar): the user sees exactly what's included before sending. Technical details are counts and versions only. A screenshot is never included unless the user ticks the box, and the dialog warns that it may show student names.
+- **Import**: Settings → *Import from the Google Sheet planner* takes a link-shared Google Sheet or an `.xlsx` download of a sheet laid out like the original planner.
+
+## Backend (`server/`)
+
+A Cloudflare Worker at `https://slpplanner.kbdot.dev` receives usage counts (D1 + Workers Analytics Engine) and reports (D1, with an email notification). It doesn't store IP addresses. The dashboard is at `/admin` (user `admin`, password in the `ADMIN_PASSWORD` Worker secret). See `server/README.md`. Deploy with `cd server && npm run deploy`.
 
 ## Development
 

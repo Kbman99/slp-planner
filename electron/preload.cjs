@@ -33,4 +33,15 @@ contextBridge.exposeInMainWorld('desktop', {
       return () => ipcRenderer.removeListener('update:state', fn);
     },
   },
+  telemetry: {
+    consent: () => ipcRenderer.invoke('telemetry:consent'),
+    setConsent: (value) => ipcRenderer.invoke('telemetry:setConsent', value),
+    track: (key) => ipcRenderer.send('telemetry:track', key),
+    pending: () => ipcRenderer.invoke('telemetry:pending'),
+  },
+  report: {
+    diagnostics: () => ipcRenderer.invoke('report:diagnostics'),
+    screenshot: () => ipcRenderer.invoke('report:screenshot'),
+    send: (report) => ipcRenderer.invoke('report:send', report),
+  },
 });

@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { open } = require('./db.cjs');
 const lockCrypto = require('./crypto.cjs');
 const updates = require('./updates.cjs');
+const telemetry = require('./telemetry.cjs');
 
 let db;
 // Lets tests and portable setups point the app at another data folder.
@@ -252,6 +253,7 @@ function createWindow() {
   });
   if (process.env.VITE_DEV_URL) win.loadURL(process.env.VITE_DEV_URL);
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  telemetry.watchWindow(win);
   return win;
 }
 
@@ -261,6 +263,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   createWindow();
   updates.start();
+  telemetry.start();
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });
 app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit());

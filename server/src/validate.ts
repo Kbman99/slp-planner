@@ -1,0 +1,230 @@
+// Request validation for the public /v1 API. Pure functions (no Worker APIs beyond
+// atob/TextEncoder) so they can be unit-tested under plain Node.
+
+export type Platform = "win" | "mac" | "linux";
+export type ReportKind = "bug" | "feedback";
+export type Category = "idea" | "confusing" | "problem" | "praise" | "other";
+
+export interface AppInfo {
+  version: string;
+  platform: Platform;
+}
+
+export interface UsagePayload {
+  day: string;
+  app: AppInfo;
+  /** Entries in request order; keys are validated and unique. */
+  counts: [key: string, count: number][];
+}
+
+export interface ReportPayload {
+  kind: ReportKind;
+  app: AppInfo;
+  title: string | null;
+  message: string;
+  expected: string | null;
+  steps: string | null;
+  category: Category | null;
+  rating: number | null;
+  contact: string | null;
+  /** Diagnostics re-serialized as compact JSON. */
+  diagnostics: string | null;
+  /** Decoded JPEG bytes. */
+  screenshot: Uint8Array | null;
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+
+export const KEY_RE = /^[a-z0-9_]{1,40}(:[a-z0-9_.-]{1,40}){0,3}$/;
+export const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
+const CLIENT_RE = /^desktop\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** Key reserved for the server-side "active install" row; clients may not send keys starting with "_". */
+export const INSTALL_DAY_KEY = "_install_day";
+
+const MAX_VERSION_LENGTH = 40;
+const MAX_KEYS = 200;
+const MAX_COUNT = 100_000;
+const DAYS_BACK = 35;
+const DAYS_AHEAD = 1;
+const MAX_DIAGNOSTICS_BYTES = 300 * 1024;
+const MAX_SCREENSHOT_BYTES = 1.5 * 1024 * 1024;
+const SCREENSHOT_PREFIX = "data:image/jpeg;base64,";
+const PLATFORMS: readonly string[] = ["win", "mac", "linux"];
+const KINDS: readonly string[] = ["bug", "feedback"];
+const CATEGORIES: readonly string[] = ["idea", "confusing", "problem", "praise", "other"];
+
+type FieldSet = Record<string, true>;
+
+const USAGE_FIELDS: FieldSet = { v: true, day: true, app: true, counts: true };
+const APP_FIELDS: FieldSet = { version: true, platform: true };
+const REPORT_FIELDS: FieldSet = {
+  v: true, kind: true, app: true, title: true, message: true, expected: true, steps: true,
+  category: true, rating: true, contact: true, diagnostics: true, screenshot: true,
+};
+
+type Obj = Record<string, unknown>;
+
+class Invalid extends Error {}
+
+function fail(message: string): never {
+  throw new Invalid(message);
+}
+
+function isObject(value: unknown): value is Obj {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function strictObject(value: unknown, allowed: FieldSet, name: string): Obj {
+  if (!isObject(value)) fail(`${name} must be an object`);
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(allowed, key)) fail(`unknown field ${name}.${key}`);
+  }
+  return value;
+}
+
+function attempt<T>(fn: () => T): Result<T> {
+  try {
+    return { ok: true, value: fn() };
+  } catch (err) {
+    if (err instanceof Invalid) return { ok: false, error: err.message };
+    throw err;
+  }
+}
+
+/** Returns the client version from an `X-SLP-Client: desktop/<semver>` header, or null. */
+export function parseClientHeader(value: string | null): string | null {
+  if (value === null || value.length > MAX_VERSION_LENGTH + 8) return null;
+  return CLIENT_RE.exec(value)?.[1] ?? null;
+}
+
+export function utcDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+export function addDays(day: string, days: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return utcDay(date);
+}
+
+function isRealDay(day: string): boolean {
+  if (!DAY_RE.test(day)) return false;
+  const time = Date.parse(`${day}T00:00:00Z`);
+  return !Number.isNaN(time) && utcDay(new Date(time)) === day;
+}
+
+function parseApp(value: unknown): AppInfo {
+  const app = strictObject(value, APP_FIELDS, "app");
+  const { version, platform } = app;
+  if (typeof version !== "string" || version.length > MAX_VERSION_LENGTH || !VERSION_RE.test(version)) {
+    fail("app.version must be a semver string");
+  }
+  if (typeof platform !== "string" || !PLATFORMS.includes(platform)) {
+    fail("app.platform must be win, mac or linux");
+  }
+  return { version, platform: platform as Platform };
+}
+
+export function validateUsage(body: unknown, now: Date): Result<UsagePayload> {
+  return attempt(() => {
+    const obj = strictObject(body, USAGE_FIELDS, "body");
+    if (obj.v !== 1) fail("v must be 1");
+
+    const day = obj.day;
+    if (typeof day !== "string" || !isRealDay(day)) fail("day must be YYYY-MM-DD");
+    const today = utcDay(now);
+    if (day < addDays(today, -DAYS_BACK) || day > addDays(today, DAYS_AHEAD)) {
+      fail("day is out of range");
+    }
+
+    const app = parseApp(obj.app);
+
+    if (!isObject(obj.counts)) fail("counts must be an object");
+    const counts = Object.entries(obj.counts);
+    if (counts.length > MAX_KEYS) fail(`counts has more than ${MAX_KEYS} keys`);
+    for (const [key, count] of counts) {
+      if (!KEY_RE.test(key) || key.startsWith("_")) fail(`invalid key ${JSON.stringify(key.slice(0, 200))}`);
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > MAX_COUNT) {
+        fail(`count for ${key} must be an integer 1..${MAX_COUNT}`);
+      }
+    }
+    return { day, app, counts: counts as [string, number][] };
+  });
+}
+
+/** Optional string field: absent, null and "" all mean "not provided". */
+function optionalString(obj: Obj, field: string, max: number): string | null {
+  const value = obj[field];
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") fail(`${field} must be a string`);
+  if (value.length > max) fail(`${field} is longer than ${max} characters`);
+  return value;
+}
+
+function decodeScreenshot(value: string): Uint8Array {
+  if (!value.startsWith(SCREENSHOT_PREFIX)) fail("screenshot must be a data:image/jpeg;base64 URL");
+  const b64 = value.slice(SCREENSHOT_PREFIX.length);
+  if (b64.length > Math.ceil(MAX_SCREENSHOT_BYTES / 3) * 4) fail("screenshot is too large");
+  if (b64.length === 0 || b64.length % 4 !== 0 || !BASE64_RE.test(b64)) fail("screenshot is not valid base64");
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (bytes.length > MAX_SCREENSHOT_BYTES) fail("screenshot is too large");
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
+    fail("screenshot is not a JPEG");
+  }
+  return bytes;
+}
+
+export function validateReport(body: unknown): Result<ReportPayload> {
+  return attempt(() => {
+    const obj = strictObject(body, REPORT_FIELDS, "body");
+    if (obj.v !== 1) fail("v must be 1");
+    if (typeof obj.kind !== "string" || !KINDS.includes(obj.kind)) fail("kind must be bug or feedback");
+    const app = parseApp(obj.app);
+
+    const message = obj.message;
+    if (typeof message !== "string" || message.trim().length === 0) fail("message is required");
+    if (message.length > 10_000) fail("message is longer than 10000 characters");
+
+    const category = obj.category ?? null;
+    if (category !== null && (typeof category !== "string" || !CATEGORIES.includes(category))) {
+      fail(`category must be one of ${CATEGORIES.join(", ")}`);
+    }
+
+    const rating = obj.rating ?? null;
+    if (rating !== null && (typeof rating !== "number" || !Number.isInteger(rating) || rating < 1 || rating > 5)) {
+      fail("rating must be an integer 1..5");
+    }
+
+    let diagnostics: string | null = null;
+    if (obj.diagnostics !== undefined && obj.diagnostics !== null) {
+      if (!isObject(obj.diagnostics)) fail("diagnostics must be an object");
+      diagnostics = JSON.stringify(obj.diagnostics);
+      if (new TextEncoder().encode(diagnostics).length > MAX_DIAGNOSTICS_BYTES) fail("diagnostics is too large");
+    }
+
+    let screenshot: Uint8Array | null = null;
+    if (obj.screenshot !== undefined && obj.screenshot !== null) {
+      if (typeof obj.screenshot !== "string") fail("screenshot must be a string");
+      screenshot = decodeScreenshot(obj.screenshot);
+    }
+
+    return {
+      kind: obj.kind as ReportKind,
+      app,
+      title: optionalString(obj, "title", 200),
+      message,
+      expected: optionalString(obj, "expected", 5000),
+      steps: optionalString(obj, "steps", 5000),
+      category: category as Category | null,
+      rating: rating as number | null,
+      contact: optionalString(obj, "contact", 200),
+      diagnostics,
+      screenshot,
+    };
+  });
+}
