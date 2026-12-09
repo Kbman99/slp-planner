@@ -28,6 +28,8 @@
     "EMAIL_FROM": "slpplanner@kbdot.dev",
     "PUBLIC_URL": "https://slpplanner.kbdot.dev"
   },
+  // Daily retention: deletes raw session rows (sessions, session_events) older than 90 days.
+  "triggers": { "crons": ["17 3 * * *"] },
   // Keep our own console logs, but no automatic invocation logs (they record request metadata).
   "observability": {
     "enabled": true,

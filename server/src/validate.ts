@@ -19,6 +19,18 @@ export interface UsagePayload {
   partial: boolean;
 }
 
+/** One chunk of a session's event stream (POST /v1/session). */
+export interface SessionPayload {
+  /** Random per-app-session id; never reused, never linked to an install. */
+  session: string;
+  day: string;
+  app: AppInfo;
+  /** Index of the first event of this chunk within the session. */
+  seq: number;
+  /** [key, seconds since session start], t non-decreasing. */
+  events: [key: string, t: number][];
+}
+
 export interface ReportPayload {
   kind: ReportKind;
   app: AppInfo;
@@ -33,6 +45,8 @@ export interface ReportPayload {
   diagnostics: string | null;
   /** Decoded JPEG bytes. */
   screenshot: Uint8Array | null;
+  /** App page the report was sent from (code-chosen id), when the client says. */
+  page: string | null;
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -42,6 +56,9 @@ export const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 const CLIENT_RE = /^desktop\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+/** App page ids (reports.page, the report list's page filter). */
+export const PAGE_RE = /^[a-z][a-z0-9_]{0,39}$/;
 
 /** Key reserved for the server-side "active install" row; clients may not send keys starting with "_". */
 export const INSTALL_DAY_KEY = "_install_day";
@@ -57,14 +74,19 @@ const SCREENSHOT_PREFIX = "data:image/jpeg;base64,";
 const PLATFORMS: readonly string[] = ["win", "mac", "linux"];
 const KINDS: readonly string[] = ["bug", "feedback"];
 const CATEGORIES: readonly string[] = ["idea", "confusing", "problem", "praise", "other"];
+const MAX_SEQ = 20_000;
+const MAX_SESSION_EVENTS = 300;
+/** Two days: longer sessions stop being recorded. */
+const MAX_SESSION_SECONDS = 172_800;
 
 type FieldSet = Record<string, true>;
 
 const USAGE_FIELDS: FieldSet = { v: true, day: true, app: true, counts: true, partial: true };
+const SESSION_FIELDS: FieldSet = { v: true, session: true, day: true, app: true, seq: true, events: true };
 const APP_FIELDS: FieldSet = { version: true, platform: true };
 const REPORT_FIELDS: FieldSet = {
   v: true, kind: true, app: true, title: true, message: true, expected: true, steps: true,
-  category: true, rating: true, contact: true, diagnostics: true, screenshot: true,
+  category: true, rating: true, contact: true, diagnostics: true, screenshot: true, page: true,
 };
 
 type Obj = Record<string, unknown>;
@@ -130,17 +152,18 @@ function parseApp(value: unknown): AppInfo {
   return { version, platform: platform as Platform };
 }
 
+function parseDay(value: unknown, now: Date): string {
+  if (typeof value !== "string" || !isRealDay(value)) fail("day must be YYYY-MM-DD");
+  const today = utcDay(now);
+  if (value < addDays(today, -DAYS_BACK) || value > addDays(today, DAYS_AHEAD)) fail("day is out of range");
+  return value;
+}
+
 export function validateUsage(body: unknown, now: Date): Result<UsagePayload> {
   return attempt(() => {
     const obj = strictObject(body, USAGE_FIELDS, "body");
     if (obj.v !== 1) fail("v must be 1");
-
-    const day = obj.day;
-    if (typeof day !== "string" || !isRealDay(day)) fail("day must be YYYY-MM-DD");
-    const today = utcDay(now);
-    if (day < addDays(today, -DAYS_BACK) || day > addDays(today, DAYS_AHEAD)) {
-      fail("day is out of range");
-    }
+    const day = parseDay(obj.day, now);
 
     const app = parseApp(obj.app);
 
@@ -155,6 +178,36 @@ export function validateUsage(body: unknown, now: Date): Result<UsagePayload> {
     }
     if (obj.partial !== undefined && typeof obj.partial !== "boolean") fail("partial must be a boolean");
     return { day, app, counts: counts as [string, number][], partial: obj.partial === true };
+  });
+}
+
+export function validateSession(body: unknown, now: Date): Result<SessionPayload> {
+  return attempt(() => {
+    const obj = strictObject(body, SESSION_FIELDS, "body");
+    if (obj.v !== 1) fail("v must be 1");
+    const { session, seq, events } = obj;
+    if (typeof session !== "string" || !SESSION_ID_RE.test(session)) fail("session must be 22 characters [A-Za-z0-9_-]");
+    const day = parseDay(obj.day, now);
+    const app = parseApp(obj.app);
+    if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 0 || seq > MAX_SEQ) fail(`seq must be an integer 0..${MAX_SEQ}`);
+
+    if (!Array.isArray(events) || events.length === 0 || events.length > MAX_SESSION_EVENTS) {
+      fail(`events must be an array of 1..${MAX_SESSION_EVENTS} entries`);
+    }
+    let last = 0;
+    for (const [i, event] of events.entries()) {
+      if (!Array.isArray(event) || event.length !== 2) fail(`events[${i}] must be [key, t]`);
+      const [key, t] = event as unknown[];
+      if (typeof key !== "string" || !KEY_RE.test(key) || key.startsWith("_")) {
+        fail(`events[${i}]: invalid key ${JSON.stringify(String(key).slice(0, 200))}`);
+      }
+      if (typeof t !== "number" || !Number.isInteger(t) || t < 0 || t > MAX_SESSION_SECONDS) {
+        fail(`events[${i}]: t must be an integer 0..${MAX_SESSION_SECONDS}`);
+      }
+      if (t < last) fail(`events[${i}]: t must not decrease`);
+      last = t;
+    }
+    return { session, day, app, seq, events: events as [string, number][] };
   });
 }
 
@@ -216,6 +269,9 @@ export function validateReport(body: unknown): Result<ReportPayload> {
       screenshot = decodeScreenshot(obj.screenshot);
     }
 
+    const page = obj.page ?? null;
+    if (page !== null && (typeof page !== "string" || !PAGE_RE.test(page))) fail("page must match ^[a-z][a-z0-9_]{0,39}$");
+
     return {
       kind: obj.kind as ReportKind,
       app,
@@ -228,6 +284,7 @@ export function validateReport(body: unknown): Result<ReportPayload> {
       contact: optionalString(obj, "contact", 200),
       diagnostics,
       screenshot,
+      page: page as string | null,
     };
   });
 }

@@ -1,8 +1,9 @@
 import { handleAdmin } from "./admin.ts";
-import { sendReportEmail } from "./email.ts";
+import { sendDigest, sendReportEmail } from "./email.ts";
 import type { Env } from "./env.ts";
-import { INSTALL_DAY_KEY, parseClientHeader, validateReport, validateUsage } from "./validate.ts";
+import { addDays, INSTALL_DAY_KEY, parseClientHeader, utcDay, validateReport, validateSession, validateUsage } from "./validate.ts";
 
+/** Also the cap for /v1/session: 300 events of the longest possible key stay under it. */
 const USAGE_MAX_BYTES = 64 * 1024;
 const REPORT_MAX_BYTES = 3 * 1024 * 1024;
 /** Analytics Engine index values are limited to 96 bytes; keys are ASCII so chars = bytes. */
@@ -11,9 +12,20 @@ const AE_INDEX_MAX = 96;
 const UPSERT_USAGE = `INSERT INTO usage_daily (day, key, version, platform, count) VALUES (?, ?, ?, ?, ?)
   ON CONFLICT (day, key, version, platform) DO UPDATE SET count = usage_daily.count + excluded.count`;
 const INSERT_REPORT = `INSERT INTO reports
-  (id, created, kind, status, version, platform, title, message, expected, steps, category, rating, contact, diagnostics, has_screenshot)
-  VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  (id, created, kind, status, version, platform, title, message, expected, steps, category, rating, contact, diagnostics, has_screenshot, page)
+  VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 const ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"; // 32 symbols, no i/l/o/u
+/** Raw session rows (sessions + session_events) are deleted once their day is older than this. */
+const SESSION_RETENTION_DAYS = 90;
+
+const UPSERT_SESSION = `INSERT INTO sessions (session_id, day, version, platform, events, duration) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+  ON CONFLICT (session_id) DO UPDATE SET events = max(sessions.events, excluded.events), duration = max(sessions.duration, excluded.duration)`;
+// The whole chunk goes in as one JSON array (D1 caps bound parameters per statement). A resent chunk
+// hits existing (session_id, seq) rows and is ignored. "WHERE true" is SQLite's required disambiguation
+// for INSERT … SELECT … ON CONFLICT.
+const INSERT_SESSION_EVENTS = `INSERT INTO session_events (session_id, seq, key, t)
+  SELECT ?1, ?2 + j.key, json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]') FROM json_each(?3) AS j WHERE true
+  ON CONFLICT (session_id, seq) DO NOTHING`;
 
 export default {
   async fetch(request, env, ctx) {
@@ -22,6 +34,33 @@ export default {
     } catch (err) {
       console.error("unhandled error", err instanceof Error ? err.stack : String(err));
       return json({ error: "internal error" }, 500);
+    }
+  },
+
+  /**
+   * Daily cron (wrangler.jsonc triggers.crons): drops raw session data past the retention window, then
+   * emails the "Needs attention" flags for the last 7 days (only when something is flagged).
+   */
+  async scheduled(_controller, env) {
+    const today = utcDay(new Date());
+    const cutoff = addDays(today, -SESSION_RETENTION_DAYS);
+    const [retention, digest] = await Promise.allSettled([
+      env.DB.batch([
+        env.DB.prepare("DELETE FROM session_events WHERE session_id IN (SELECT session_id FROM sessions WHERE day < ?1)").bind(cutoff),
+        env.DB.prepare("DELETE FROM sessions WHERE day < ?1").bind(cutoff),
+      ]),
+      sendDigest(env, today),
+    ]);
+    if (retention.status === "fulfilled") {
+      const [events, sessions] = retention.value;
+      console.log(`retention: deleted ${sessions.meta.changes} sessions and ${events.meta.changes} session events with day < ${cutoff}`);
+    } else {
+      console.error("retention failed:", retention.reason instanceof Error ? retention.reason.stack : String(retention.reason));
+    }
+    if (digest.status === "fulfilled") {
+      console.log(digest.value === null ? "digest: email not configured" : digest.value ? `digest: emailed ${digest.value} flags` : "digest: nothing flagged");
+    } else {
+      console.error("digest failed:", digest.reason instanceof Error ? digest.reason.stack : String(digest.reason));
     }
   },
 } satisfies ExportedHandler<Env>;
@@ -41,6 +80,7 @@ async function route(request: IncomingRequest, env: Env, ctx: ExecutionContext):
   }
   if (path === "/admin" || path.startsWith("/admin/")) return handleAdmin(request, env, url);
   if (path === "/v1/usage") return api(request, env.USAGE_LIMIT, USAGE_MAX_BYTES, (body) => handleUsage(env, body));
+  if (path === "/v1/session") return api(request, env.USAGE_LIMIT, USAGE_MAX_BYTES, (body) => handleSession(env, body));
   if (path === "/v1/report") return api(request, env.REPORT_LIMIT, REPORT_MAX_BYTES, (body) => handleReport(env, ctx, body));
   return json({ error: "not found" }, 404);
 }
@@ -94,6 +134,18 @@ async function handleUsage(env: Env, body: unknown): Promise<Response> {
   return new Response(null, { status: 204 });
 }
 
+async function handleSession(env: Env, body: unknown): Promise<Response> {
+  const result = validateSession(body, new Date());
+  if (!result.ok) return json({ error: result.error }, 400);
+  const { session, day, app, seq, events } = result.value;
+  // Deliberately no Analytics Engine write and no timestamp: either would let sessions be linked by time.
+  await env.DB.batch([
+    env.DB.prepare(UPSERT_SESSION).bind(session, day, app.version, app.platform, seq + events.length, events[events.length - 1][1]),
+    env.DB.prepare(INSERT_SESSION_EVENTS).bind(session, seq, JSON.stringify(events)),
+  ]);
+  return new Response(null, { status: 204 });
+}
+
 async function handleReport(env: Env, ctx: ExecutionContext, body: unknown): Promise<Response> {
   const result = validateReport(body);
   if (!result.ok) return json({ error: result.error }, 400);
@@ -104,7 +156,7 @@ async function handleReport(env: Env, ctx: ExecutionContext, body: unknown): Pro
     env.DB.prepare(INSERT_REPORT).bind(
       id, Date.now(), report.kind, report.app.version, report.app.platform,
       report.title, report.message, report.expected, report.steps, report.category,
-      report.rating, report.contact, report.diagnostics, report.screenshot ? 1 : 0,
+      report.rating, report.contact, report.diagnostics, report.screenshot ? 1 : 0, report.page,
     ),
   ];
   if (report.screenshot) {

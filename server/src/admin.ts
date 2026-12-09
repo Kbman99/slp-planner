@@ -1,12 +1,19 @@
 import type { Env } from "./env.ts";
 import { toCsv } from "./csv.ts";
-import { esc, fmt, htmlResponse, meter, page, SECURITY_HEADERS, type Bucket } from "./html.ts";
-import { aggregate } from "./metrics.ts";
+import {
+  buildPeriods, needsAttention, SESSION_PERIODS_SQL, USAGE_PERIODS_SQL, versionTable, type SessionCountRow, type UsageRow,
+} from "./attention.ts";
+import { barChart, esc, fmt, htmlResponse, meter, page, SECURITY_HEADERS, type Bucket } from "./html.ts";
+import { analyzeSessions, type SessionEvent, type SessionRow } from "./journeys.ts";
+import { entry } from "./metrics.ts";
 import {
   clearedSessionCookie, createSession, deleteAllSessions, deleteSession, isValidSession, requestToken, safeNext, sessionCookie,
 } from "./session.ts";
-import { adoptionSection, engagementSection, environmentSection, frictionSection, navigationSection, overviewSection, taskSection } from "./ux.ts";
-import { addDays, INSTALL_DAY_KEY, utcDay } from "./validate.ts";
+import {
+  adoptionSection, attentionSection, engagementSection, environmentSection, firstWeekSection, frictionSection, navigationSection,
+  overviewSection, sessionsSection, taskSection, versionSection, type ReportsByPage,
+} from "./ux.ts";
+import { addDays, INSTALL_DAY_KEY, PAGE_RE, utcDay } from "./validate.ts";
 
 const LOGIN_PATH = "/admin/login";
 const LOGIN_MAX_BYTES = 8 * 1024;
@@ -16,6 +23,13 @@ const STATUSES: readonly string[] = ["new", "seen", "done"];
 const KINDS: readonly string[] = ["bug", "feedback"];
 const RANGES: readonly number[] = [7, 30, 90];
 const DEFAULT_RANGE = 30;
+/** Caps on what the Sessions section reads: the most recent sessions in range, until either cap is hit. */
+const MAX_SESSIONS = 5_000;
+const MAX_SESSION_EVENTS = 200_000;
+/** The most recent sessions with day >= ?1, stopping at ?2 sessions or ?3 events (sessions.events). */
+const SESSION_SAMPLE = `sample AS (SELECT session_id, day, events, duration FROM (
+    SELECT session_id, day, events, duration, SUM(events) OVER (ORDER BY day DESC, session_id ROWS UNBOUNDED PRECEDING) AS running
+    FROM sessions WHERE day >= ?1 ORDER BY day DESC, session_id LIMIT ?2) WHERE running <= ?3)`;
 
 interface ReportRow {
   id: string;
@@ -33,6 +47,7 @@ interface ReportRow {
   contact: string | null;
   diagnostics: string | null;
   has_screenshot: number;
+  page: string | null;
 }
 
 export async function handleAdmin(request: Request, env: Env, url: URL): Promise<Response> {
@@ -65,6 +80,7 @@ export async function handleAdmin(request: Request, env: Env, url: URL): Promise
   if (parts.length === 1 && read) return dashboard(env, url);
   if (parts.length === 2 && parts[1] === "export.csv" && read) return usageCsv(env, url);
   if (parts.length === 2 && parts[1] === "reports.csv" && read) return reportsCsv(env, url);
+  if (parts.length === 2 && parts[1] === "sessions.csv" && read) return sessionsCsv(env, url);
   if (parts[1] === "reports" && parts.length >= 3) {
     const id = parts[2];
     if (parts.length === 3 && read) return reportPage(env, id);
@@ -169,49 +185,77 @@ function buckets(result: D1Result): Bucket[] {
   return (result.results as { label: string; n: number }[]).map((r) => [r.label, r.n]);
 }
 
+/** One bucket per UTC day of the range, oldest first, 0 for days without rows. */
+function dailyBuckets(result: D1Result, today: string, range: number): Bucket[] {
+  const byDay = new Map(buckets(result));
+  const days: Bucket[] = [];
+  for (let i = range - 1; i >= 0; i--) {
+    const day = addDays(today, -i);
+    days.push([day, byDay.get(day) ?? 0]);
+  }
+  return days;
+}
+
 async function dashboard(env: Env, url: URL): Promise<Response> {
   const params = url.searchParams;
   const range = RANGES.find((r) => String(r) === params.get("range")) ?? DEFAULT_RANGE;
-  const { kind, status, where, values: filterValues } = reportFilter(params);
+  const { kind, status, page: reportPage, where, values: filterValues } = reportFilter(params);
   const today = utcDay(new Date());
   const since = addDays(today, -(range - 1));
+  const prevSince = addDays(since, -range);
   const csvParams = new URLSearchParams();
   if (kind) csvParams.set("kind", kind);
   if (status) csvParams.set("status", status);
+  if (reportPage) csvParams.set("page", reportPage);
   const reportsCsvHref = `/admin/reports.csv${csvParams.size ? `?${csvParams}` : ""}`;
 
   const db = env.DB;
-  const [installs, keys, versions, platforms, reports, reportCounts] = await db.batch([
+  const [installs, usage, sessionCounts, platforms, reports, reportCounts, reportPages, sessionDays, sampleSessions, sampleEvents] = await db.batch([
     db.prepare("SELECT day AS label, SUM(count) AS n FROM usage_daily WHERE key = ?1 AND day >= ?2 GROUP BY day")
       .bind(INSTALL_DAY_KEY, since),
-    db.prepare("SELECT key AS label, SUM(count) AS n FROM usage_daily WHERE day >= ?1 GROUP BY key ORDER BY n DESC")
-      .bind(since),
-    db.prepare("SELECT version AS label, SUM(count) AS n FROM usage_daily WHERE key = ?1 AND day >= ?2 GROUP BY version ORDER BY n DESC")
-      .bind(INSTALL_DAY_KEY, since),
+    db.prepare(USAGE_PERIODS_SQL).bind(prevSince, since),
+    db.prepare(SESSION_PERIODS_SQL).bind(prevSince, since),
     db.prepare("SELECT platform AS label, SUM(count) AS n FROM usage_daily WHERE key = ?1 AND day >= ?2 GROUP BY platform ORDER BY n DESC")
       .bind(INSTALL_DAY_KEY, since),
     db.prepare(
       `SELECT id, created, kind, status, version, platform, title, substr(message, 1, 160) AS message,
-        category, rating, has_screenshot FROM reports ${where} ORDER BY created DESC LIMIT 200`,
+        category, rating, has_screenshot, page FROM reports ${where} ORDER BY created DESC LIMIT 200`,
     ).bind(...filterValues),
-    db.prepare("SELECT kind, status, COUNT(*) AS n FROM reports GROUP BY kind, status"),
+    db.prepare(`SELECT kind, status, COUNT(*) AS n FROM reports ${reportPage ? "WHERE page = ?1" : ""} GROUP BY kind, status`)
+      .bind(...(reportPage ? [reportPage] : [])),
+    db.prepare("SELECT page, kind, COUNT(*) AS n FROM reports WHERE page IS NOT NULL GROUP BY page, kind"),
+    db.prepare("SELECT day AS label, COUNT(*) AS n FROM sessions WHERE day >= ?1 GROUP BY day").bind(since),
+    db.prepare(`WITH ${SESSION_SAMPLE} SELECT session_id, day, events, duration FROM sample`)
+      .bind(since, MAX_SESSIONS, MAX_SESSION_EVENTS),
+    db.prepare(`WITH ${SESSION_SAMPLE} SELECT e.session_id, e.key, e.t FROM sample JOIN session_events e USING (session_id) ORDER BY e.session_id, e.seq`)
+      .bind(since, MAX_SESSIONS, MAX_SESSION_EVENTS),
   ]);
 
-  const installsByDay = new Map(buckets(installs));
-  const days: Bucket[] = [];
-  for (let i = range - 1; i >= 0; i--) {
-    const day = addDays(today, -i);
-    days.push([day, installsByDay.get(day) ?? 0]);
+  const days = dailyBuckets(installs, today, range);
+  const periods = buildPeriods(usage.results as unknown as UsageRow[], sessionCounts.results as unknown as SessionCountRow[]);
+  const metrics = periods.cur.m;
+  const versions: Bucket[] = periods.versions.map((v): Bucket => [v.version, v.installDays]).sort((a, b) => b[1] - a[1]);
+  const comparison = versionTable(periods);
+
+  const reportsByPage: ReportsByPage = new Map();
+  for (const { page: p, kind: k, n } of reportPages.results as { page: string; kind: string; n: number }[]) {
+    const counts = entry(reportsByPage, p, () => ({ bug: 0, feedback: 0 }));
+    if (k === "bug" || k === "feedback") counts[k] += n;
   }
-  const keyRows = buckets(keys);
-  const metrics = aggregate(keyRows);
+
+  const eventsBySession = new Map<string, SessionEvent[]>();
+  for (const { session_id, key, t } of sampleEvents.results as { session_id: string; key: string; t: number }[]) {
+    entry(eventsBySession, session_id, () => []).push([key, t]);
+  }
+  const lastEndedDay = addDays(today, -2);
+  const journeys = analyzeSessions(sampleSessions.results as unknown as SessionRow[], eventsBySession, lastEndedDay);
 
   const counts = reportCounts.results as { kind: string; status: string; n: number }[];
   const countWhere = (k: string, s: string) =>
     counts.filter((c) => (!k || c.kind === k) && (!s || c.status === s)).reduce((total, c) => total + c.n, 0);
 
   const query = (changes: Record<string, string>) => {
-    const next = new URLSearchParams({ range: String(range), kind, status, ...changes });
+    const next = new URLSearchParams({ range: String(range), kind, status, page: reportPage, ...changes });
     for (const [key, value] of [...next]) if (!value || (key === "range" && value === String(DEFAULT_RANGE))) next.delete(key);
     const qs = next.toString();
     return `/admin${qs ? `?${qs}` : ""}`;
@@ -228,12 +272,14 @@ async function dashboard(env: Env, url: URL): Promise<Response> {
   <span class="muted">(UTC days, through ${esc(today)})</span>
   <a href="/admin/export.csv?days=${range}">Download CSV</a></nav>
 
+${attentionSection(needsAttention(periods), range, reportsByPage)}
 ${overviewSection(metrics, range)}
+${versionSection(comparison.versions, comparison.rows)}
 
-<section>
+<section id="installs">
   <h2>Active installs per day <small>from <code>${esc(INSTALL_DAY_KEY)}</code></small></h2>
   ${installSummary(days)}
-  ${barChart(days)}
+  ${barChart(days, "Active installs per day")}
   <details><summary>Daily table</summary>
   <table class="narrow"><thead><tr><th>Day</th><th class="num">Installs</th></tr></thead><tbody>
   ${days.slice().reverse().map(([day, n]) => `<tr><td>${esc(day)}</td><td class="num">${n}</td></tr>`).join("")}
@@ -241,21 +287,27 @@ ${overviewSection(metrics, range)}
 </section>
 
 ${engagementSection(metrics)}
+${firstWeekSection(metrics)}
 ${taskSection(metrics)}
-${navigationSection(metrics)}
-${frictionSection(metrics)}
+${navigationSection(metrics, reportsByPage)}
+${frictionSection(metrics, periods.cur.sessions)}
+${sessionsSection({
+  days: dailyBuckets(sessionDays, today, range), stats: journeys, maxSessions: MAX_SESSIONS, maxEvents: MAX_SESSION_EVENTS,
+  lastEndedDay, csvHref: `/admin/sessions.csv?days=${range}`,
+})}
 ${adoptionSection(metrics)}
-${environmentSection(metrics, buckets(versions), buckets(platforms))}
+${environmentSection(metrics, versions, buckets(platforms))}
 
-<section>
+<section id="keys">
   <h2>All keys <small>grouped by first segment</small></h2>
-  ${keyGroups(keyRows.filter(([key]) => key !== INSTALL_DAY_KEY))}
+  ${keyGroups(periods.keys.filter(([key]) => key !== INSTALL_DAY_KEY))}
 </section>
 
-<section>
-  <h2>Reports <small>${countWhere("", "new")} new &middot; ${countWhere("", "")} total (all time)</small></h2>
-  <form method="get" action="/admin" class="filters">
+<section id="reports">
+  <h2>Reports <small>${countWhere("", "new")} new &middot; ${countWhere("", "")} total (all time${reportPage ? `, page <code>${esc(reportPage)}</code>` : ""})</small></h2>
+  <form method="get" action="/admin#reports" class="filters">
     ${range === DEFAULT_RANGE ? "" : `<input type="hidden" name="range" value="${range}">`}
+    ${reportPage ? `<input type="hidden" name="page" value="${esc(reportPage)}">` : ""}
     <label>Kind <select name="kind">
       <option value="">All (${countWhere("", status)})</option>
       ${KINDS.map((k) => `<option value="${k}"${k === kind ? " selected" : ""}>${k} (${countWhere(k, status)})</option>`).join("")}
@@ -265,6 +317,7 @@ ${environmentSection(metrics, buckets(versions), buckets(platforms))}
       ${STATUSES.map((s) => `<option value="${s}"${s === status ? " selected" : ""}>${s} (${countWhere(kind, s)})</option>`).join("")}
     </select></label>
     <button type="submit">Filter</button>
+    ${reportPage ? `<span>Page <code>${esc(reportPage)}</code> <a href="${esc(query({ page: "" }))}#reports">show all pages</a></span>` : ""}
     <a href="${esc(reportsCsvHref)}">Download CSV</a>
   </form>
   ${reportTable(reports.results as unknown as ReportRow[])}
@@ -272,10 +325,12 @@ ${environmentSection(metrics, buckets(versions), buckets(platforms))}
   return htmlResponse(page("SLP Planner admin", body));
 }
 
-/** Kind/status filter shared by the reports list and its CSV export. */
-function reportFilter(params: URLSearchParams): { kind: string; status: string; where: string; values: string[] } {
+/** Kind/status/page filter shared by the reports list and its CSV export. */
+function reportFilter(params: URLSearchParams): { kind: string; status: string; page: string; where: string; values: string[] } {
   const kind = KINDS.find((k) => k === params.get("kind")) ?? "";
   const status = STATUSES.find((s) => s === params.get("status")) ?? "";
+  const requestedPage = params.get("page") ?? "";
+  const page = PAGE_RE.test(requestedPage) ? requestedPage : "";
   const filters: string[] = [];
   const values: string[] = [];
   if (kind) {
@@ -286,7 +341,11 @@ function reportFilter(params: URLSearchParams): { kind: string; status: string; 
     filters.push("status = ?");
     values.push(status);
   }
-  return { kind, status, where: filters.length ? `WHERE ${filters.join(" AND ")}` : "", values };
+  if (page) {
+    filters.push("page = ?");
+    values.push(page);
+  }
+  return { kind, status, page, where: filters.length ? `WHERE ${filters.join(" AND ")}` : "", values };
 }
 
 // ---------------------------------------------------------------------------
@@ -302,17 +361,29 @@ async function usageCsv(env: Env, url: URL): Promise<Response> {
   return csvResponse(toCsv(["day", "key", "version", "platform", "count"], rows), `slp-planner-usage-${from}-to-${to}.csv`);
 }
 
+async function sessionsCsv(env: Env, url: URL): Promise<Response> {
+  const days = RANGES.find((r) => String(r) === url.searchParams.get("days")) ?? DEFAULT_RANGE;
+  const to = utcDay(new Date());
+  const from = addDays(to, -(days - 1));
+  const rows = await env.DB.prepare(
+    `SELECT s.day, s.session_id, s.version, s.platform, e.seq, e.key, e.t FROM sessions s JOIN session_events e USING (session_id)
+      WHERE s.day >= ?1 AND s.day <= ?2 ORDER BY s.day, s.session_id, e.seq`,
+  ).bind(from, to).raw<[string, string, string, string, number, string, number]>();
+  const header = ["day", "session_id", "version", "platform", "seq", "key", "t"];
+  return csvResponse(toCsv(header, rows), `slp-planner-sessions-${from}-to-${to}.csv`);
+}
+
 async function reportsCsv(env: Env, url: URL): Promise<Response> {
   const { where, values } = reportFilter(url.searchParams);
   const { results } = await env.DB.prepare(
-    `SELECT id, created, kind, status, version, platform, category, rating, title, message, expected, steps, contact
+    `SELECT id, created, kind, status, version, platform, page, category, rating, title, message, expected, steps, contact
       FROM reports ${where} ORDER BY created DESC`,
   ).bind(...values).all<ReportRow>();
   const rows = results.map((r) => [
-    r.id, new Date(r.created).toISOString(), r.kind, r.status, r.version, r.platform, r.category, r.rating,
+    r.id, new Date(r.created).toISOString(), r.kind, r.status, r.version, r.platform, r.page, r.category, r.rating,
     r.title, r.message, r.expected, r.steps, r.contact,
   ]);
-  const header = ["id", "created", "kind", "status", "version", "platform", "category", "rating", "title", "message", "expected", "steps", "contact"];
+  const header = ["id", "created", "kind", "status", "version", "platform", "page", "category", "rating", "title", "message", "expected", "steps", "contact"];
   return csvResponse(toCsv(header, rows), `slp-planner-reports-${utcDay(new Date())}.csv`);
 }
 
@@ -335,37 +406,6 @@ function installSummary(days: Bucket[]): string {
     <span><b>${Math.max(...values)}</b> peak</span>
     <span><b>${active.length ? fmt(total / active.length) : 0}</b> average (days with data)</span>
     <span><b>${total}</b> install-days total</span></p>`;
-}
-
-function barChart(points: Bucket[]): string {
-  const width = 760;
-  const height = 200;
-  const left = 40;
-  const bottom = 22;
-  const top = 10;
-  const plotHeight = height - top - bottom;
-  const max = Math.max(1, ...points.map(([, n]) => n));
-  const slot = (width - left) / points.length;
-  const barWidth = slot * 0.72;
-  const labelEvery = points.length <= 30 ? 5 : 15;
-  const y = (value: number) => top + plotHeight - (value / max) * plotHeight;
-
-  const grid = [max, Math.round(max / 2), 0]
-    .filter((v, i, all) => all.indexOf(v) === i)
-    .map((v) => `<line x1="${left}" x2="${width}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`)
-    .join("");
-  const bars = points
-    .map(([day, n], i) => {
-      const x = left + i * slot + (slot - barWidth) / 2;
-      const h = (n / max) * plotHeight;
-      const fromEnd = points.length - 1 - i;
-      const label = fromEnd % labelEvery === 0
-        ? `<text x="${fromEnd === 0 ? x + barWidth : x + barWidth / 2}" y="${height - 6}" text-anchor="${fromEnd === 0 ? "end" : "middle"}">${esc(day.slice(5))}</text>`
-        : "";
-      return `<rect x="${x.toFixed(1)}" y="${(top + plotHeight - h).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${h.toFixed(1)}" rx="2"><title>${esc(day)}: ${n}</title></rect>${label}`;
-    })
-    .join("");
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Active installs per day">${grid}${bars}</svg>`;
 }
 
 function keyGroups(rows: Bucket[]): string {
@@ -403,6 +443,7 @@ function reportTable(rows: ReportRow[]): string {
     .map((r) => {
       const summary = r.title ? `<b>${esc(r.title)}</b> <span class="muted">${esc(r.message)}</span>` : esc(r.message);
       const extras = [
+        r.page ? `page ${esc(r.page)}` : "",
         r.category ? esc(r.category) : "",
         r.rating !== null ? `${r.rating}/5` : "",
         r.has_screenshot ? "screenshot" : "",
@@ -458,6 +499,7 @@ async function reportPage(env: Env, id: string): Promise<Response> {
   ${field("ID", r.id)}
   ${field("Created", formatTime(r.created))}
   ${field("Version", `${r.version} (${r.platform})`)}
+  ${r.page ? `<dt>Page</dt><dd><a href="/admin?${esc(new URLSearchParams({ page: r.page }).toString())}#reports">${esc(r.page)}</a></dd>` : ""}
   ${field("Category", r.category)}
   ${field("Rating", r.rating === null ? null : `${r.rating} / 5`)}
   ${contact ? `<dt>Contact</dt><dd>${contact}</dd>` : ""}

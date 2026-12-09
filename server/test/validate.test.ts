@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseClientHeader, validateReport, validateUsage } from "../src/validate.ts";
+import { parseClientHeader, validateReport, validateSession, validateUsage } from "../src/validate.ts";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const app = { version: "1.2.3", platform: "win" };
@@ -85,4 +85,71 @@ test("usage: partial flag is optional and must be a boolean", () => {
   const part = validateUsage(usage({ partial: true }), NOW);
   assert.ok(part.ok && part.value.partial === true);
   assert.ok(!validateUsage(usage({ partial: "yes" }), NOW).ok);
+});
+
+const SID = "Ab3_-xYz0123456789abcd";
+const chunk = (over: Record<string, unknown> = {}) => ({
+  v: 1, session: SID, day: "2026-12-08", app, seq: 0, events: [["page_view:caseload:start", 0], ["task:log_session:open", 4], ["task:log_session:done", 4]], ...over,
+});
+
+test("session: accepts a valid chunk", () => {
+  const ok = validateSession(chunk({ seq: 20_000 }), NOW);
+  assert.ok(ok.ok);
+  assert.equal(ok.value.session, SID);
+  assert.equal(ok.value.seq, 20_000);
+  assert.deepEqual(ok.value.events[2], ["task:log_session:done", 4]);
+  assert.ok(validateSession(chunk({ events: Array.from({ length: 300 }, () => ["app:open", 172_800]) }), NOW).ok);
+});
+
+test("session: rejects bad session ids", () => {
+  for (const session of ["Ab3_-xYz0123456789abc", "Ab3_-xYz0123456789abcde", "Ab3_-xYz0123456789abc=", "Ab3_-xYz0123456789ab c", 12, null]) {
+    assert.ok(!validateSession(chunk({ session }), NOW).ok, String(session));
+  }
+});
+
+test("session: t must be whole seconds 0..172800 and never decrease", () => {
+  assert.ok(!validateSession(chunk({ events: [["app:open", 5], ["app:open", 4]] }), NOW).ok);
+  assert.ok(validateSession(chunk({ events: [["app:open", 5], ["app:open", 5]] }), NOW).ok);
+  for (const t of [-1, 172_801, 1.5, "3", null]) {
+    assert.ok(!validateSession(chunk({ events: [["app:open", t]] }), NOW).ok, String(t));
+  }
+});
+
+test("session: events must be 1..300 [key, t] pairs", () => {
+  assert.ok(!validateSession(chunk({ events: [] }), NOW).ok);
+  assert.ok(!validateSession(chunk({ events: Array.from({ length: 301 }, () => ["app:open", 0]) }), NOW).ok);
+  assert.ok(!validateSession(chunk({ events: { 0: ["app:open", 0] } }), NOW).ok);
+  for (const event of [["app:open"], ["app:open", 0, 1], { key: "app:open", t: 0 }, "app:open"]) {
+    assert.ok(!validateSession(chunk({ events: [event] }), NOW).ok, JSON.stringify(event));
+  }
+});
+
+test("session: rejects reserved and invalid keys", () => {
+  for (const key of ["_install_day", "_x:y", "Page_View:caseload", "a:b:c:d:e", "page view", "", 7]) {
+    assert.ok(!validateSession(chunk({ events: [[key, 0]] }), NOW).ok, String(key));
+  }
+});
+
+test("session: day window, seq range and unknown fields", () => {
+  assert.ok(validateSession(chunk({ day: "2026-11-03" }), NOW).ok);
+  assert.ok(validateSession(chunk({ day: "2026-12-09" }), NOW).ok);
+  for (const over of [
+    { day: "2026-11-02" }, { day: "2026-12-10" }, { day: "2026-02-30" }, { day: "8 Dec" },
+    { seq: -1 }, { seq: 20_001 }, { seq: 1.5 }, { seq: "0" },
+    { v: 2 }, { counts: {} }, { app: { ...app, platform: "ios" } },
+  ]) {
+    assert.ok(!validateSession(chunk(over), NOW).ok, JSON.stringify(over));
+  }
+});
+
+test("report: optional page id", () => {
+  const ok = validateReport(report({ page: "caseload" }));
+  assert.ok(ok.ok);
+  assert.equal(ok.value.page, "caseload");
+  const none = validateReport(report({ page: null }));
+  assert.ok(none.ok);
+  assert.equal(none.value.page, null);
+  for (const page of ["", "Caseload", "1page", "a".repeat(41), "case-load", 3]) {
+    assert.ok(!validateReport(report({ page })).ok, String(page));
+  }
 });
