@@ -22,7 +22,7 @@ bug reports and feedback from the SLP Planner desktop app, and serves a small ad
 - Usage data is aggregated counts per day, key, app version and platform. There is no per-install
   identifier. Active installs are counted from one `_install_day` row per usage request (the client
   sends one request per install per finished day).
-- Country (`request.cf.country`) is stored only on Analytics Engine usage datapoints.
+- No location is stored anywhere: not the IP address and not the country.
 - Report contact details are stored only when the user typed them into the report form.
 
 ## API
@@ -53,8 +53,8 @@ consistent), so a burst can get a few requests past the limit before 429s start.
 - **D1** `slp-planner`: `usage_daily` (upserted counts), `reports`, `report_screenshots` (JPEG bytes),
   `admin_sessions` (SHA-256 of admin session tokens with created / expires / last-seen times).
 - **Analytics Engine** dataset `slp_planner_usage`: one datapoint per usage key plus one for
-  `_install_day`. `index1` = key (truncated to 96 bytes), `blob1..5` = day, key, version, platform,
-  country, `double1` = count. Optional: without the `USAGE` binding the Worker writes D1 only.
+  `_install_day`. `index1` = key (truncated to 96 bytes), `blob1..4` = day, key, version, platform,
+  `double1` = count. Optional: without the `USAGE` binding the Worker writes D1 only.
   Query it with the [SQL API](https://developers.cloudflare.com/analytics/analytics-engine/sql-api/), e.g.
 
   ```sql

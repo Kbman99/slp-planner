@@ -40,7 +40,7 @@ async function route(request: IncomingRequest, env: Env, ctx: ExecutionContext):
     return new Response("SLP Planner API\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
   }
   if (path === "/admin" || path.startsWith("/admin/")) return handleAdmin(request, env, url);
-  if (path === "/v1/usage") return api(request, env.USAGE_LIMIT, USAGE_MAX_BYTES, (body) => handleUsage(request, env, body));
+  if (path === "/v1/usage") return api(request, env.USAGE_LIMIT, USAGE_MAX_BYTES, (body) => handleUsage(env, body));
   if (path === "/v1/report") return api(request, env.REPORT_LIMIT, REPORT_MAX_BYTES, (body) => handleReport(env, ctx, body));
   return json({ error: "not found" }, 404);
 }
@@ -71,7 +71,7 @@ async function api(
   return handle(body);
 }
 
-async function handleUsage(request: IncomingRequest, env: Env, body: unknown): Promise<Response> {
+async function handleUsage(env: Env, body: unknown): Promise<Response> {
   const result = validateUsage(body, new Date());
   if (!result.ok) return json({ error: result.error }, 400);
   const { day, app, counts, partial } = result.value;
@@ -80,11 +80,10 @@ async function handleUsage(request: IncomingRequest, env: Env, body: unknown): P
   if (rows.length === 0) return new Response(null, { status: 204 });
 
   if (env.USAGE) {
-    const country = request.cf?.country ?? "";
     for (const [key, count] of rows) {
       env.USAGE.writeDataPoint({
         indexes: [key.slice(0, AE_INDEX_MAX)],
-        blobs: [day, key, app.version, app.platform, country],
+        blobs: [day, key, app.version, app.platform],
         doubles: [count],
       });
     }
