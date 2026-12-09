@@ -1,0 +1,277 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { AppData, CollectionKey, Settings } from './types';
+import { emptyData, needsMigration, normalizeData } from './defaults';
+import { applyUndo } from './undo';
+
+/** Changes sent to the SQLite layer (electron/db.cjs). `data` fields are JSON text. */
+export interface SaveOps {
+  upserts: { c: CollectionKey; id: string; pos: number; data: string }[];
+  deletes: { c: CollectionKey; id: string }[];
+  kv: { key: 'settings' | 'progressReports'; data: string }[];
+}
+
+/** Bridge exposed by electron/preload.cjs; absent when running in a plain browser (dev). */
+export interface DesktopBridge {
+  load(): Promise<Partial<AppData> | null>;
+  apply(ops: SaveOps): Promise<void>;
+  replaceAll(all: AppData): Promise<void>;
+  saveFile(defaultName: string, text: string): Promise<boolean>;
+  openFile(extensions: string[]): Promise<{ name: string; bytes: ArrayBuffer } | null>;
+  openDataFolder(): Promise<void>;
+  openLink(url: string): Promise<void>;
+  chooseBackupFolder(): Promise<string | null>;
+  backupStatus(folder: string): Promise<BackupStatus>;
+  writeBackup(folder: string, text: string): Promise<{ name: string; time: number }>;
+  openBackupFolder(folder: string): Promise<void>;
+  /** Download a link-shared Google Sheet as .xlsx. */
+  downloadSheet(url: string): Promise<{ name: string; bytes: ArrayBuffer }>;
+  appVersion(): Promise<string>;
+  lock: {
+    status(): Promise<{ enabled: boolean; unlocked: boolean }>;
+    unlock(password: string): Promise<boolean>;
+    lock(): Promise<void>;
+    enable(password: string): Promise<void>;
+    change(oldPassword: string, newPassword: string): Promise<boolean>;
+    disable(password: string): Promise<boolean>;
+    /** Plain JSON of an encrypted backup file, or null for a wrong password. */
+    openBackup(sealedText: string, password: string): Promise<string | null>;
+  };
+  updates: {
+    state(): Promise<UpdateState>;
+    check(): Promise<void>;
+    install(): Promise<void>;
+    /** Subscribe to state changes; returns an unsubscribe function. */
+    onState(cb: (s: UpdateState) => void): () => void;
+  };
+}
+
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'current' | 'downloading' | 'ready' | 'error';
+  version: string;
+  error: string;
+  /** false in dev builds and the Windows portable exe */
+  supported?: boolean;
+}
+
+export interface BackupStatus {
+  /** false when the folder doesn't exist (e.g. the Drive app isn't running) */
+  ok: boolean;
+  hasToday: boolean;
+  latest: { name: string; time: number } | null;
+}
+
+declare global {
+  interface Window {
+    desktop?: DesktopBridge;
+  }
+}
+
+const COLLECTIONS: CollectionKey[] = [
+  'students',
+  'iepMeetings',
+  'caseloadEvals',
+  'initialEvals',
+  'dismissals',
+  'caregiverContacts',
+  'staff',
+  'staffContacts',
+  'goals',
+  'sessionLogs',
+  'ageCalc',
+  'availabilityCategories',
+  'availability',
+];
+
+const LS_KEY = 'slp-planner-data';
+const SAVE_DELAY_MS = 300;
+
+/** Row-level diff between the last saved state and the current one (records are immutable, so compare by reference). */
+function diff(prev: AppData, next: AppData): SaveOps {
+  const ops: SaveOps = { upserts: [], deletes: [], kv: [] };
+  for (const c of COLLECTIONS) {
+    const a = prev[c] as { id: string }[];
+    const b = next[c] as { id: string }[];
+    if (a === b) continue;
+    const before = new Map(a.map((r, i) => [r.id, { r, i }]));
+    b.forEach((r, i) => {
+      const old = before.get(r.id);
+      if (!old || old.r !== r || old.i !== i) ops.upserts.push({ c, id: r.id, pos: i, data: JSON.stringify(r) });
+      before.delete(r.id);
+    });
+    for (const id of before.keys()) ops.deletes.push({ c, id });
+  }
+  if (prev.settings !== next.settings) ops.kv.push({ key: 'settings', data: JSON.stringify(next.settings) });
+  if (prev.progressReports !== next.progressReports)
+    ops.kv.push({ key: 'progressReports', data: JSON.stringify(next.progressReports) });
+  return ops;
+}
+
+export function openLink(url: string) {
+  if (!url) return;
+  const href = /^(https?:|mailto:|tel:)/i.test(url) ? url : `https://${url}`;
+  if (window.desktop) void window.desktop.openLink(href);
+  else window.open(href, '_blank', 'noopener');
+}
+
+type Rec<K extends CollectionKey> = AppData[K][number];
+
+export interface Store {
+  data: AppData;
+  /**
+   * Replace data via a pure function of the previous state. Records must be replaced, never mutated.
+   * Pass `undoLabel` for destructive changes to offer an Undo toast.
+   */
+  setData(fn: (d: AppData) => AppData, undoLabel?: string): void;
+  setSettings(fn: (s: Settings) => Settings): void;
+  add<K extends CollectionKey>(key: K, rec: Rec<K>): void;
+  patch<K extends CollectionKey>(key: K, id: string, patch: Partial<Rec<K>>): void;
+  remove<K extends CollectionKey>(key: K, id: string, undoLabel?: string): void;
+  /** Replace the whole dataset (restore / import). */
+  replaceAll(all: AppData): Promise<void>;
+  /** Write any pending changes now (e.g. before locking). */
+  flushNow(): Promise<void>;
+  saveError: string | null;
+  /** The most recent labelled change that can still be undone (`id` changes with every new one). */
+  undo: { label: string; id: number } | null;
+  /** Reverse the last labelled change on top of the current data, keeping unrelated edits made since. */
+  runUndo(): void;
+  dismissUndo(): void;
+}
+
+const Ctx = createContext<Store | null>(null);
+
+export function useStore(): Store {
+  const s = useContext(Ctx);
+  if (!s) throw new Error('useStore outside DataProvider');
+  return s;
+}
+
+export const useData = () => useStore().data;
+
+export function DataProvider({ children }: { children: ReactNode }) {
+  const [data, setDataState] = useState<AppData | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const saved = useRef<AppData | null>(null);
+  const latest = useRef<AppData | null>(null);
+  const [undo, setUndo] = useState<Store['undo']>(null);
+  const undoRec = useRef<{ before: AppData; after: AppData } | null>(null);
+  const undoSeq = useRef(0);
+
+  useEffect(() => {
+    const load = async (): Promise<AppData> => {
+      if (window.desktop) {
+        const raw = await window.desktop.load();
+        if (raw) {
+          const d = normalizeData(raw);
+          // Older record shapes are converted on load; write them back once so the database holds the new shape.
+          if (needsMigration(raw)) await window.desktop.replaceAll(d);
+          return d;
+        }
+        // First run: write the defaults so the database is never empty.
+        const fresh = emptyData();
+        await window.desktop.replaceAll(fresh);
+        return fresh;
+      }
+      const text = localStorage.getItem(LS_KEY);
+      return text ? normalizeData(JSON.parse(text)) : emptyData();
+    };
+    load()
+      .then((d) => {
+        saved.current = d;
+        latest.current = d;
+        setDataState(d);
+      })
+      .catch((e) => {
+        setSaveError(`Could not read saved data: ${e}`);
+        setDataState(emptyData());
+      });
+  }, []);
+
+  const flush = useCallback((): Promise<void> => {
+    window.clearTimeout(timer.current);
+    const next = latest.current;
+    const prev = saved.current;
+    if (!next || !prev || next === prev) return Promise.resolve();
+    saved.current = next;
+    const write = window.desktop
+      ? window.desktop.apply(diff(prev, next))
+      : Promise.resolve(localStorage.setItem(LS_KEY, JSON.stringify(next)));
+    return write.then(
+      () => setSaveError(null),
+      (e) => setSaveError(`Save failed: ${e}`),
+    );
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('beforeunload', flush);
+    return () => window.removeEventListener('beforeunload', flush);
+  }, [flush]);
+
+  const setData = useCallback(
+    (fn: (d: AppData) => AppData, undoLabel?: string) => {
+      // Same `prev` → same result, so StrictMode's double-invoked updater can't record a discarded object.
+      let memo: { prev: AppData; next: AppData } | undefined;
+      setDataState((prev) => {
+        if (!prev) return prev;
+        if (memo?.prev === prev) return memo.next;
+        const next = fn(prev);
+        memo = { prev, next };
+        if (undoLabel) undoRec.current = { before: prev, after: next };
+        latest.current = next;
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(flush, SAVE_DELAY_MS);
+        return next;
+      });
+      if (undoLabel) setUndo({ label: undoLabel, id: ++undoSeq.current });
+    },
+    [flush],
+  );
+
+  const dismissUndo = useCallback(() => {
+    undoRec.current = null;
+    setUndo(null);
+  }, []);
+
+  const runUndo = useCallback(() => {
+    const rec = undoRec.current;
+    dismissUndo();
+    if (rec) setData((d) => applyUndo(d, rec.before, rec.after, COLLECTIONS));
+  }, [setData, dismissUndo]);
+
+  const replaceAll = useCallback(async (all: AppData) => {
+    window.clearTimeout(timer.current);
+    if (window.desktop) await window.desktop.replaceAll(all);
+    else localStorage.setItem(LS_KEY, JSON.stringify(all));
+    saved.current = all;
+    latest.current = all;
+    setDataState(all);
+    dismissUndo();
+  }, [dismissUndo]);
+
+  const store = useMemo<Store | null>(() => {
+    if (!data) return null;
+    return {
+      data,
+      setData,
+      saveError,
+      replaceAll,
+      flushNow: flush,
+      undo,
+      runUndo,
+      dismissUndo,
+      setSettings: (fn) => setData((d) => ({ ...d, settings: fn(d.settings) })),
+      add: (key, rec) => setData((d) => ({ ...d, [key]: [...(d[key] as unknown[]), rec] })),
+      patch: (key, id, p) =>
+        setData((d) => ({
+          ...d,
+          [key]: (d[key] as { id: string }[]).map((r) => (r.id === id ? { ...r, ...p } : r)),
+        })),
+      remove: (key, id, undoLabel) =>
+        setData((d) => ({ ...d, [key]: (d[key] as { id: string }[]).filter((r) => r.id !== id) }), undoLabel),
+    };
+  }, [data, setData, saveError, replaceAll, flush, undo, runUndo, dismissUndo]);
+
+  if (!store) return <div className="loading">Loading…</div>;
+  return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
+}

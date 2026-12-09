@@ -1,0 +1,55 @@
+import { useEffect, useRef, useState } from 'react';
+
+/** Password screen shown at start (and after auto-lock) when the app lock is on. */
+export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
+  const [pw, setPw] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  // Data (and the theme setting) are still encrypted here, so follow the computer's theme.
+  const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  useEffect(() => input.current?.focus(), []);
+
+  const submit = async () => {
+    if (!pw || busy) return;
+    setBusy(true);
+    setError('');
+    const ok = await window.desktop!.lock.unlock(pw);
+    setBusy(false);
+    if (ok) onUnlocked();
+    else {
+      setError('That password is not right.');
+      setPw('');
+      input.current?.focus();
+    }
+  };
+
+  return (
+    <div className="app lock-wrap" data-theme={dark ? 'dark' : 'light'}>
+      <form
+        className="lock-card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <img src="./icon.png" alt="" className="lock-icon" />
+        <h1>SLP Planner</h1>
+        <p className="muted">🔒 Locked to protect student information</p>
+        <input
+          ref={input}
+          type="password"
+          className="dlg-input"
+          placeholder="Password"
+          autoComplete="current-password"
+          value={pw}
+          onChange={(e) => setPw(e.target.value)}
+        />
+        {error && <p className="lock-error">{error}</p>}
+        <button type="submit" className="btn btn-primary" disabled={!pw || busy}>
+          {busy ? 'Unlocking…' : 'Unlock'}
+        </button>
+      </form>
+    </div>
+  );
+}

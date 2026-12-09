@@ -1,0 +1,36 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('desktop', {
+  load: () => ipcRenderer.invoke('data:load'),
+  apply: (ops) => ipcRenderer.invoke('data:apply', ops),
+  replaceAll: (all) => ipcRenderer.invoke('data:replace', all),
+  saveFile: (defaultName, text) => ipcRenderer.invoke('file:save', { defaultName, text }),
+  openFile: (extensions) => ipcRenderer.invoke('file:open', { extensions }),
+  downloadSheet: (url) => ipcRenderer.invoke('sheet:download', url),
+  openDataFolder: () => ipcRenderer.invoke('data:folder'),
+  openLink: (url) => ipcRenderer.invoke('link:open', url),
+  chooseBackupFolder: () => ipcRenderer.invoke('backup:chooseFolder'),
+  backupStatus: (folder) => ipcRenderer.invoke('backup:status', folder),
+  writeBackup: (folder, text) => ipcRenderer.invoke('backup:write', folder, text),
+  openBackupFolder: (folder) => ipcRenderer.invoke('backup:openFolder', folder),
+  appVersion: () => ipcRenderer.invoke('app:version'),
+  lock: {
+    status: () => ipcRenderer.invoke('lock:status'),
+    unlock: (password) => ipcRenderer.invoke('lock:unlock', password),
+    lock: () => ipcRenderer.invoke('lock:lock'),
+    enable: (password) => ipcRenderer.invoke('lock:enable', password),
+    change: (oldPassword, newPassword) => ipcRenderer.invoke('lock:change', oldPassword, newPassword),
+    disable: (password) => ipcRenderer.invoke('lock:disable', password),
+    openBackup: (text, password) => ipcRenderer.invoke('lock:openBackup', text, password),
+  },
+  updates: {
+    state: () => ipcRenderer.invoke('update:state'),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.invoke('update:install'),
+    onState: (cb) => {
+      const fn = (_e, s) => cb(s);
+      ipcRenderer.on('update:state', fn);
+      return () => ipcRenderer.removeListener('update:state', fn);
+    },
+  },
+});

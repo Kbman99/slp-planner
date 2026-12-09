@@ -1,0 +1,102 @@
+{
+  "name": "slp-planner",
+  "productName": "SLP Planner",
+  "version": "1.0.0",
+  "description": "Caseload, evaluation, IEP and session tracking for school speech-language pathologists",
+  "author": {
+    "name": "Kyle Bowman",
+    "email": "kylebowman99@gmail.com"
+  },
+  "private": true,
+  "main": "electron/main.cjs",
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "~5.9",
+    "vite": "^8.4.2",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.0": true,
+    "electron@45.6.2": true
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "app": "vite build && electron .",
+    "dist:win": "npm run typecheck && vite build && electron-builder --win",
+    "dist:mac": "npm run typecheck && vite build && electron-builder --mac",
+    "release": "node scripts/release.mjs"
+  },
+  "build": {
+    "appId": "com.slp.planner",
+    "productName": "SLP Planner",
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "kbman99",
+        "repo": "slp-planner",
+        "releaseType": "release"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "SLP-Planner-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "SLP-Planner-Portable-${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.education",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "notarize": false,
+      "icon": "build/icon.png",
+      "artifactName": "SLP-Planner-${version}-mac.${ext}"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kbman99/slp-planner.git"
+  }
+}

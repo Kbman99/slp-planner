@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7B78D6"/>
+      <stop offset="0.55" stop-color="#B07FD0"/>
+      <stop offset="1" stop-color="#FD83B9"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bars" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#7B78D6"/>
+      <stop offset="1" stop-color="#FD83B9"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#3a2a6b" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <!-- tile -->
+  <rect x="72" y="72" width="880" height="880" rx="200" fill="url(#bg)"/>
+  <rect x="72" y="72" width="880" height="880" rx="200" fill="url(#shine)"/>
+  <!-- speech bubble -->
+  <g filter="url(#shadow)">
+    <path d="M300 250 h424 a120 120 0 0 1 120 120 v220 a120 120 0 0 1 -120 120 h-250 l-150 120 l30 -120 h-54 a120 120 0 0 1 -120 -120 v-220 a120 120 0 0 1 120 -120 z" fill="#ffffff"/>
+  </g>
+  <!-- sound-wave bars -->
+  <g fill="url(#bars)">
+    <rect x="318" y="430" width="56" height="100" rx="28"/>
+    <rect x="404" y="370" width="56" height="220" rx="28"/>
+    <rect x="490" y="320" width="56" height="320" rx="28"/>
+    <rect x="576" y="390" width="56" height="180" rx="28"/>
+    <rect x="662" y="440" width="56" height="80" rx="28"/>
+  </g>
+  <!-- sparkle -->
+  <path d="M800 170 C812 232 830 250 892 262 C830 274 812 292 800 354 C788 292 770 274 708 262 C770 250 788 232 800 170 Z" fill="#FFD95A"/>
+  <circle cx="862" cy="380" r="18" fill="#FFD95A"/>
+</svg>

@@ -1,0 +1,303 @@
+import { useMemo, useState } from 'react';
+import { DataTable, type Column } from '../components/DataTable';
+import { Page, Stat } from '../components/Page';
+import { toOpts } from '../components/cells';
+import { newStudent } from '../lib/defaults';
+import { daysUntil, fmtMD, today } from '../lib/dates';
+import { useNav } from '../lib/nav';
+import { fullName, sortStudents } from '../lib/people';
+import { useStore } from '../lib/store';
+import { computeTracker, type TrackerRow } from '../lib/tracker';
+import { HOW_ADDED_OPTIONS, type AppData, type Caregiver, type Student } from '../lib/types';
+import { StudentSnapshot } from './Snapshot';
+
+type View = 'roster' | 'sheet';
+const VIEW_KEY = 'slp-caseload-view';
+
+/** Weekly-equivalent service minutes for one student (sheet header formula). */
+function weeklyMinutes(s: Student): number {
+  const m = s.serviceMinutes ?? 0;
+  switch (s.perPeriod) {
+    case 'Weekly':
+    case '3:1 Model':
+      return m;
+    case 'Monthly':
+      return m / 4;
+    case 'Yearly':
+      return m / 40;
+    default:
+      return 0;
+  }
+}
+
+const dueClass = (iso: string) => {
+  const n = daysUntil(iso);
+  if (n === null) return undefined;
+  return n <= 30 ? 'warn-30' : n <= 60 ? 'warn-60' : undefined;
+};
+
+function caregiverCols(n: 1 | 2): Column<Student>[] {
+  const k = n === 1 ? 'caregiver1' : 'caregiver2';
+  const field = (f: keyof Caregiver, kind: 'text' | 'phone' | 'email', label: string): Column<Student> => ({
+    key: `${k}.${f}`,
+    header: `Caregiver ${n} ${label}`,
+    kind,
+    width: f === 'email' ? 180 : 130,
+    get: (r) => r[k][f],
+    set: (v: string, r) => ({ [k]: { ...r[k], [f]: v } }) as Partial<Student>,
+  });
+  return [field('name', 'text', 'name'), field('phone', 'phone', 'phone'), field('email', 'email', 'email')];
+}
+
+function buildColumns(data: AppData, go: (id: string) => void): Column<Student>[] {
+  const l = data.settings.lists;
+  return [
+    {
+      key: 'snapshot',
+      header: '',
+      kind: 'computed',
+      width: 64,
+      render: (r) => (
+        <button type="button" className="btn btn-small" title="Open student snapshot" onClick={() => go(r.id)}>
+          View ›
+        </button>
+      ),
+    },
+    { key: 'firstName', header: 'First name', kind: 'text', sticky: true, width: 110 },
+    { key: 'lastName', header: 'Last name', kind: 'text', sticky: true, width: 110 },
+    { key: 'idNumber', header: 'ID number', kind: 'text', width: 100 },
+    { key: 'dob', header: 'DOB', kind: 'date' },
+    { key: 'teacher', header: 'Teacher', kind: 'text', width: 110 },
+    { key: 'grade', header: 'Grade', kind: 'select', options: toOpts(l.grade) },
+    { key: 'homeLanguage', header: 'Home language', kind: 'text', width: 100 },
+    { key: 'interpreter', header: 'Interpreter', kind: 'check' },
+    { key: 'meetingType', header: 'Meeting type this year', kind: 'select', options: toOpts(l.meetingType) },
+    { key: 'annualDue', header: 'Annual IEP due', kind: 'date', cellClass: (r) => dueClass(r.annualDue) },
+    { key: 'triennialDue', header: 'Triennial IEP due', kind: 'date', cellClass: (r) => dueClass(r.triennialDue) },
+    { key: 'serviceMinutes', header: 'Service minutes', kind: 'number', width: 80 },
+    { key: 'perPeriod', header: 'Per period', kind: 'select', options: toOpts(l.perPeriod) },
+    { key: 'sessionsPerPeriod', header: 'Sessions per period', kind: 'number', width: 80 },
+    { key: 'primaryEligibility', header: 'Primary eligibility', kind: 'select', options: toOpts(l.eligibility) },
+    { key: 'secondaryEligibility', header: 'Secondary eligibility', kind: 'select', options: toOpts(l.eligibility) },
+    { key: 'speechOnly', header: 'Speech only', kind: 'check', cellClass: (r) => (r.speechOnly ? 'good' : undefined) },
+    { key: 'caseManager', header: 'Case manager', kind: 'text', width: 120 },
+    { key: 'services', header: 'Services', kind: 'text', width: 120 },
+    { key: 'goalAreas', header: 'Goal areas', kind: 'multi', multiOptions: l.goalAreas, width: 150 },
+    { key: 'dismissed', header: 'Dismissed', kind: 'check' },
+    ...caregiverCols(1),
+    ...caregiverCols(2),
+    { key: 'notes', header: 'Notes', kind: 'longtext', width: 200 },
+    { key: 'howAdded', header: 'How added', kind: 'select', options: toOpts(HOW_ADDED_OPTIONS) },
+    { key: 'dateAdded', header: 'Date added', kind: 'date' },
+    { key: 'dataLink', header: 'Data link', kind: 'link', width: 160 },
+  ];
+}
+
+export default function Caseload() {
+  const nav = useNav();
+  return nav.params.studentId ? <StudentSnapshot studentId={nav.params.studentId} /> : <CaseloadTable />;
+}
+
+function CaseloadTable() {
+  const { data, add, patch, remove } = useStore();
+  const nav = useNav();
+  const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === 'sheet' ? 'sheet' : 'roster'));
+  const setView = (v: View) => {
+    localStorage.setItem(VIEW_KEY, v);
+    setViewState(v);
+  };
+  const columns = useMemo(
+    () => buildColumns(data, (studentId) => nav.go('caseload', { studentId })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.settings.lists],
+  );
+
+  const named = data.students.filter((s) => s.firstName || s.lastName);
+  const active = named.filter((s) => !s.dismissed);
+  const minutes = Math.round(active.reduce((a, s) => a + weeklyMinutes(s), 0) * 10) / 10;
+  const speechOnly = data.students.filter((s) => s.speechOnly).length;
+  const logged = new Set(data.dismissals.map((d) => d.studentId));
+  const unlogged = named.filter((s) => s.dismissed && !logged.has(s.id));
+
+  const addStudent = () => {
+    const s = newStudent();
+    add('students', s);
+    nav.go('caseload', { studentId: s.id, edit: '1', new: '1' });
+  };
+
+  return (
+    <Page
+      title="Caseload"
+      icon="🧑‍🎓"
+      stats={
+        <>
+          <Stat label="Caseload size" value={active.length} icon="👥" color="var(--purple)" />
+          <Stat label="Service minutes / week" value={minutes} icon="⏱️" color="var(--pink)" />
+          <Stat label="Speech only" value={speechOnly} icon="🗣️" color="var(--green)" />
+        </>
+      }
+      actions={
+        <>
+          <div className="seg" role="tablist">
+            <button type="button" className={view === 'roster' ? 'on' : ''} onClick={() => setView('roster')}>
+              Roster
+            </button>
+            <button type="button" className={view === 'sheet' ? 'on' : ''} onClick={() => setView('sheet')}>
+              Spreadsheet
+            </button>
+          </div>
+          <button type="button" className="btn" onClick={() => nav.go('caregiverLog')}>
+            📞 Caregiver contact log
+          </button>
+        </>
+      }
+    >
+      {unlogged.length > 0 && (
+        <p className="hint">
+          ⚠️ {unlogged.map(fullName).join(', ')} {unlogged.length === 1 ? 'is' : 'are'} marked dismissed but not
+          logged on Dismissals.{' '}
+          <button type="button" className="btn btn-small" onClick={() => nav.go('dismissals')}>
+            Go to Dismissals
+          </button>
+        </p>
+      )}
+      {view === 'roster' ? (
+        <Roster onAdd={addStudent} />
+      ) : (
+        <DataTable
+          rows={data.students}
+          columns={columns}
+          onPatch={(id, p) => patch('students', id, p)}
+          onAdd={addStudent}
+          addLabel="+ Add student"
+          onDelete={(r) => remove('students', r.id, `Deleted ${fullName(r) || 'student'}`)}
+          rowClass={(r) => (r.dismissed ? 'row-grey' : undefined)}
+          emptyText="No students yet — add your caseload!"
+        />
+      )}
+    </Page>
+  );
+}
+
+/** Soonest of the annual / triennial due dates, with its label. */
+function nextDue(s: Student): { label: string; date: string } | null {
+  const due = [
+    { label: 'Annual', date: s.annualDue },
+    { label: 'Triennial', date: s.triennialDue },
+  ].filter((d) => d.date);
+  if (!due.length) return null;
+  // Same date for both (common for triennial years): call it the triennial.
+  return due.sort((a, b) => a.date.localeCompare(b.date) || (a.label === 'Triennial' ? -1 : 1))[0];
+}
+
+function DueCell({ s }: { s: Student }) {
+  const d = nextDue(s);
+  if (!d) return <span className="muted">—</span>;
+  const n = daysUntil(d.date) ?? 0;
+  const cls = n < 0 ? 'ro-due past' : n <= 30 ? 'ro-due soon' : n <= 60 ? 'ro-due near' : 'ro-due';
+  return (
+    <span className={cls} title={n < 0 ? `${-n} days ago` : `in ${n} days`}>
+      {n <= 30 && '⚠️ '}
+      {d.label} {fmtMD(d.date)}
+    </span>
+  );
+}
+
+function WeekCell({ r }: { r: TrackerRow | undefined }) {
+  if (!r || r.weekExpected === 0) return <span className="muted">—</span>;
+  const done = r.weekLogged >= r.weekExpected;
+  return (
+    <span className={done ? 'ro-week done' : 'ro-week'}>
+      {done && '✅ '}
+      {Math.min(r.weekLogged, r.weekExpected)}/{r.weekExpected}
+    </span>
+  );
+}
+
+function service(s: Student): string {
+  if (s.serviceMinutes === null && !s.perPeriod) return '—';
+  const per = s.perPeriod ? s.perPeriod.toLowerCase() : '';
+  return `${s.serviceMinutes ?? '?'} min${per ? ` ${per}` : ''}`;
+}
+
+/** Compact caseload list; every row opens the student's page. */
+function Roster({ onAdd }: { onAdd: () => void }) {
+  const { data } = useStore();
+  const nav = useNav();
+  const [q, setQ] = useState('');
+  const [showDismissed, setShowDismissed] = useState(false);
+  const tracker = useMemo(() => new Map(computeTracker(data, today()).rows.map((r) => [r.studentId, r])), [data]);
+
+  const needle = q.trim().toLowerCase();
+  const match = (s: Student) =>
+    !needle || [fullName(s), s.teacher, s.grade, s.idNumber].some((x) => x.toLowerCase().includes(needle));
+  const list = data.students.filter(match);
+  const active = sortStudents(list.filter((s) => !s.dismissed && (s.firstName || s.lastName)));
+  const dismissed = sortStudents(list.filter((s) => s.dismissed && (s.firstName || s.lastName)));
+  const unnamed = list.filter((s) => !s.firstName && !s.lastName);
+  const open = (id: string) => nav.go('caseload', { studentId: id });
+
+  const row = (s: Student) => {
+    const t = tracker.get(s.id);
+    return (
+      <tr key={s.id} className={s.dismissed ? 'row-grey' : undefined} onClick={() => open(s.id)} title="Open student">
+        <td className="ro-name">
+          {s.firstName || s.lastName ? fullName(s) : <span className="muted">(no name)</span>}
+          {s.speechOnly && <span className="ro-tag">Speech only</span>}
+        </td>
+        <td>{s.grade || '—'}</td>
+        <td>{s.teacher || '—'}</td>
+        <td>{service(s)}</td>
+        <td>{s.dismissed ? <span className="muted">Dismissed</span> : <DueCell s={s} />}</td>
+        <td>{s.dismissed ? '' : <WeekCell r={t} />}</td>
+        <td className={t && t.owed > 0 ? 'ro-owed' : undefined}>{s.dismissed ? '' : t ? t.owed : '—'}</td>
+        <td className="ro-go">›</td>
+      </tr>
+    );
+  };
+
+  return (
+    <div className="table-wrap">
+      <div className="table-toolbar">
+        <button type="button" className="btn btn-primary" onClick={onAdd}>
+          + Add student
+        </button>
+        <div className="spacer" />
+        <input className="search" placeholder="Search name, teacher, grade…" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <table className="grid roster">
+        <thead>
+          <tr>
+            <th>Student</th>
+            <th>Grade</th>
+            <th>Teacher</th>
+            <th>Service</th>
+            <th>Next due</th>
+            <th title="Sessions logged / expected this week">This week</th>
+            <th title="Makeup sessions still owed">Owed</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {active.map(row)}
+          {unnamed.map(row)}
+          {active.length + unnamed.length === 0 && (
+            <tr>
+              <td colSpan={8} className="empty">
+                {needle ? 'No matches.' : 'No students yet — add your caseload!'}
+              </td>
+            </tr>
+          )}
+          {dismissed.length > 0 && (
+            <tr className="ro-section" onClick={() => setShowDismissed((v) => !v)}>
+              <td colSpan={8}>
+                {showDismissed ? '▾' : '▸'} Dismissed ({dismissed.length})
+              </td>
+            </tr>
+          )}
+          {showDismissed && dismissed.map(row)}
+        </tbody>
+      </table>
+    </div>
+  );
+}

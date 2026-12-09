@@ -1,0 +1,61 @@
+name: Release desktop apps
+
+# Push a tag like v1.2.3 (npm run release does this) to build the Windows and Mac installers and
+# publish them as a GitHub Release. Installed apps check that release feed and update themselves.
+# "Run workflow" (manual) builds the installers as downloadable artifacts without publishing.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win
+          - os: macos-latest
+            target: --mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+
+      - name: Build and publish
+        shell: bash
+        run: |
+          PUBLISH=never
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then PUBLISH=always; fi
+          NOTARIZE=""
+          if [[ "$RUNNER_OS" == "macOS" && -n "$APPLE_ID" ]]; then NOTARIZE="-c.mac.notarize=true"; fi
+          npx electron-builder ${{ matrix.target }} --publish "$PUBLISH" $NOTARIZE
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional Mac signing + notarization (Apple Developer ID). Without these the Mac build is unsigned.
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CERT_P12_BASE64 || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.MAC_CERT_PASSWORD || '' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && secrets.MAC_CERT_P12_BASE64 != '' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slp-planner-${{ matrix.os }}
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: ignore

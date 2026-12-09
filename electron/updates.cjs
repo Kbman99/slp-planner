@@ -1,0 +1,53 @@
+// Automatic updates from GitHub Releases (electron-updater; feed configured by "build.publish" in package.json).
+// Downloads in the background, then tells the window an update is ready; installing happens on
+// "Restart to update" or the next time the app quits.
+
+const { app, BrowserWindow, ipcMain } = require('electron');
+
+const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+let state = { status: 'idle', version: '', error: '' };
+
+function send() {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('update:state', state);
+}
+
+function supported() {
+  // Dev runs and the Windows "portable" exe can't self-update.
+  return app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR;
+}
+
+function start() {
+  ipcMain.handle('update:state', () => ({ ...state, supported: supported() }));
+  if (!supported()) return;
+
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  const set = (s) => {
+    state = { ...state, error: '', ...s };
+    send();
+  };
+  autoUpdater.on('checking-for-update', () => set({ status: 'checking' }));
+  autoUpdater.on('update-not-available', () => set({ status: 'current' }));
+  autoUpdater.on('update-available', (info) => set({ status: 'downloading', version: info.version }));
+  autoUpdater.on('update-downloaded', (info) => set({ status: 'ready', version: info.version }));
+  autoUpdater.on('error', (err) => set({ status: 'error', error: friendlyError(err) }));
+
+  const check = () => autoUpdater.checkForUpdates().catch(() => undefined);
+  ipcMain.handle('update:check', () => check());
+  ipcMain.handle('update:install', () => autoUpdater.quitAndInstall());
+
+  setTimeout(check, 10_000);
+  setInterval(check, CHECK_EVERY_MS);
+}
+
+module.exports = { start };
+
+/** electron-updater errors embed full HTTP dumps; keep the first line and translate the common cases. */
+function friendlyError(err) {
+  const text = String(err?.message ?? err);
+  if (/ENOTFOUND|ENETUNREACH|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/.test(text)) return 'no internet connection';
+  if (/^\s*404\b/.test(text) || /latest(-mac)?\.yml/.test(text)) return 'no published release found';
+  return text.split('\n')[0].slice(0, 160);
+}

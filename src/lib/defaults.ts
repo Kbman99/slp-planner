@@ -1,0 +1,328 @@
+import type {
+  AppData,
+  AvailabilityCategory,
+  Caregiver,
+  CaseloadEval,
+  Goal,
+  GoalScore,
+  IepMeeting,
+  InitialEval,
+  Settings,
+  SessionLog,
+  Student,
+} from './types';
+import { addDays, schoolYearStart, toISO, today } from './dates';
+
+export function uid(): string {
+  return crypto.randomUUID();
+}
+
+export const emptyCaregiver = (): Caregiver => ({ name: '', phone: '', email: '' });
+
+/** Number of 15-minute availability slots: 8:00 through 2:30 (matches the sheet). */
+export const AVAILABILITY_SLOT_COUNT = 27;
+
+export function defaultSettings(): Settings {
+  const sy = schoolYearStart(today());
+  const year = sy.getFullYear();
+  // First Monday on/after Aug 15 of the school year.
+  let firstMonday = new Date(year, 7, 15);
+  while (firstMonday.getDay() !== 1) firstMonday = addDays(firstMonday, 1);
+  return {
+    palette: {
+      purple: '#8683CB',
+      pink: '#FD83B9',
+      green: '#52B788',
+      yellow: '#FFD95A',
+      red: '#FF5C77',
+      offWhite: '#F7F9FB',
+      blue: '#4EA8DE',
+      orange: '#FF9F43',
+    },
+    lists: {
+      grade: ['Preschool', 'TK', 'K', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th'],
+      meetingType: ['Annual', 'Triennial', 'Initial', 'REED', 'Revision'],
+      perPeriod: ['Weekly', 'Monthly', 'Yearly', '3:1 Model', 'Consult only'],
+      eligibility: ['SI', 'SLD', 'OHI', 'AU', 'ID', 'ED', 'VI', 'HI', 'OI', 'TBI', 'MD', 'DD'],
+      goalAreas: ['Artic/Phono', 'Language', 'Pragmatics', 'Fluency', 'AAC', 'Voice', 'Hearing'],
+      iepStatus: ['Tentative', 'Confirmed'],
+      evalStatus: ['Completed', 'In Progress', 'Not Started'],
+      caseloadEvalReason: ['Triennial', 'Dismissal', 'Caregiver Request'],
+      areasOfConcern: ['Artic/Phono', 'Language', 'Pragmatics', 'Fluency', 'AAC', 'Voice', 'Hearing'],
+      contactType: ['Phone', 'Email', 'In-Person', 'Class Dojo', 'DocuSign', 'Text', 'Google chat', 'Sent in backpack'],
+      initialEvalReason: ['Caregiver Request', 'CST Request'],
+    },
+    progressDue: {
+      q1: toISO(new Date(year, 9, 9)),
+      q2: toISO(new Date(year, 11, 18)),
+      q3: toISO(new Date(year + 1, 2, 5)),
+      q4: toISO(new Date(year + 1, 5, 11)),
+    },
+    tracker: {
+      firstMonday: toISO(firstMonday),
+      lastDay: toISO(new Date(year + 1, 4, 27)),
+      sessionDays: 3,
+      indirectWeeks: [],
+      noSchoolWeeks: [],
+    },
+    initialEvalDays: 40,
+    caseloadEvalDays: 60,
+    initialIepDays: 30,
+    theme: 'light',
+    backupFolder: '',
+    autoLockMinutes: 15,
+  };
+}
+
+export function defaultAvailabilityCategories(): AvailabilityCategory[] {
+  return [
+    { id: 'essential', name: 'Essential areas', color: '#E6B8AF' },
+    { id: 'lunch', name: 'Lunch', color: '#FFF2CC' },
+    { id: 'recess', name: 'Recess', color: '#CFE2F3' },
+    { id: 'nap', name: 'Nap time', color: '#EAD1DC' },
+    { id: 'intervention', name: 'Intervention / resource', color: '#D9D2E9' },
+  ];
+}
+
+export function emptyData(): AppData {
+  return {
+    version: 1,
+    settings: defaultSettings(),
+    students: [],
+    iepMeetings: [],
+    caseloadEvals: [],
+    initialEvals: [],
+    dismissals: [],
+    progressReports: {},
+    caregiverContacts: [],
+    staff: [],
+    staffContacts: [],
+    goals: [],
+    sessionLogs: [],
+    ageCalc: [],
+    availabilityCategories: defaultAvailabilityCategories(),
+    availability: ['PK', 'KG', '1st', '2nd', '3rd', '4th', '5th'].map((grade) => ({
+      id: uid(),
+      kind: 'grade' as const,
+      grade,
+      studentName: '',
+      teacher: '',
+      slots: Array(AVAILABILITY_SLOT_COUNT).fill(''),
+    })),
+  };
+}
+
+export function newStudent(): Student {
+  return {
+    id: uid(),
+    firstName: '',
+    lastName: '',
+    idNumber: '',
+    dob: '',
+    teacher: '',
+    grade: '',
+    homeLanguage: '',
+    interpreter: false,
+    meetingType: '',
+    annualDue: '',
+    triennialDue: '',
+    serviceMinutes: null,
+    perPeriod: '',
+    sessionsPerPeriod: null,
+    primaryEligibility: '',
+    secondaryEligibility: '',
+    speechOnly: false,
+    caseManager: '',
+    services: '',
+    goalAreas: [],
+    dismissed: false,
+    caregiver1: emptyCaregiver(),
+    caregiver2: emptyCaregiver(),
+    notes: '',
+    howAdded: '',
+    dateAdded: '',
+    dataLink: '',
+  };
+}
+
+export function newIepMeeting(): IepMeeting {
+  return {
+    id: uid(),
+    done: false,
+    date: '',
+    person: '',
+    status: '',
+    meetingType: '',
+    checklist: {
+      sentNotice: false,
+      sendCaregiverInput: false,
+      sendTeacherInput: false,
+      caregiverInput: false,
+      teacherInput: false,
+      draftIep: false,
+    },
+    ready: false,
+    notes: '',
+  };
+}
+
+const evalChecklist = () => ({
+  consent: false,
+  sendCaregiverInput: false,
+  sendTeacherInput: false,
+  caregiverInput: false,
+  teacherInput: false,
+  observation: false,
+  testing: false,
+  report: false,
+  draftIep: false,
+});
+
+export function newCaseloadEval(): CaseloadEval {
+  return {
+    id: uid(),
+    studentId: '',
+    status: 'Not Started',
+    reasons: [],
+    areasOfConcern: [],
+    consentDate: '',
+    peerReviewBy: '',
+    assessmentDate: '',
+    checklist: evalChecklist(),
+    ready: false,
+    notes: '',
+  };
+}
+
+export function newInitialEval(): InitialEval {
+  return {
+    id: uid(),
+    firstName: '',
+    lastName: '',
+    status: 'Not Started',
+    reason: '',
+    dob: '',
+    teacher: '',
+    grade: '',
+    referrer: '',
+    areasOfConcern: [],
+    referralDate: '',
+    consentDate: '',
+    peerReviewBy: '',
+    evalDue: '',
+    assessmentDate: '',
+    checklist: { ...evalChecklist(), caseHistory: false },
+    ready: false,
+    qualifies: '',
+    caregiver1: emptyCaregiver(),
+    caregiver2: emptyCaregiver(),
+    notes: '',
+    addedStudentId: '',
+  };
+}
+
+export const emptyGoalScore = (goalId = ''): GoalScore => ({ goalId, score: '', level: '', rating: '', support: '' });
+
+export function newSessionLog(): SessionLog {
+  return {
+    id: uid(),
+    billed: false,
+    date: toISO(today()),
+    studentId: '',
+    attendance: '',
+    setting: '',
+    minutes: null,
+    goals: [],
+    notes: '',
+    groupId: '',
+  };
+}
+
+/**
+ * The student's goal that a sheet-style "Goal N" refers to on `date`:
+ * the one active that day (start ≤ date, end blank or ≥ date), else the latest-starting one with that number.
+ */
+export function resolveGoalNumber(goals: Goal[], studentId: string, goalNum: string, date: string): Goal | undefined {
+  const mine = goals.filter((g) => g.studentId === studentId && g.goal === goalNum);
+  return (
+    mine.find((g) => g.start <= date && (g.end === '' || g.end >= date)) ??
+    [...mine].sort((a, b) => b.start.localeCompare(a.start))[0]
+  );
+}
+
+/** Pre-v2 session logs stored exactly three slots keyed by goal number. */
+interface LegacySlot {
+  goal: string;
+  score: string;
+  level: string;
+  rating: string;
+  support: string;
+}
+
+/** Turn three "Goal N" slots into the goal list, dropping empty slots. */
+export function slotsToGoalScores(slots: LegacySlot[], goals: Goal[], studentId: string, date: string): GoalScore[] {
+  return slots
+    .filter((s) => s.goal || s.score || s.level || s.rating || s.support)
+    .map((s) => ({
+      goalId: (s.goal && resolveGoalNumber(goals, studentId, s.goal, date)?.id) || '',
+      score: s.score,
+      level: s.level,
+      rating: s.rating,
+      support: s.support,
+    }));
+}
+
+const isLegacyLog = (l: SessionLog) => l.groupId === undefined || l.goals.some((g) => 'goal' in g);
+
+/** True when `raw` holds data in an older shape that normalizeData() rewrites (so it should be saved back). */
+export function needsMigration(raw: Partial<AppData>): boolean {
+  return (raw.sessionLogs ?? []).some(isLegacyLog);
+}
+
+export function newGoal(): Goal {
+  return {
+    id: uid(),
+    studentId: '',
+    goal: '',
+    nickname: '',
+    start: '',
+    end: '',
+    fullGoal: '',
+    status: 'Active',
+    sessionWording: '',
+  };
+}
+
+/**
+ * Fill in anything missing from older saved files (new settings keys, new list names).
+ * Saved values always win over defaults.
+ */
+export function normalizeData(raw: Partial<AppData>): AppData {
+  const base = emptyData();
+  const s = raw.settings ?? ({} as Partial<Settings>);
+  const goals = raw.goals ?? [];
+  return {
+    ...base,
+    ...raw,
+    version: 1,
+    settings: {
+      ...base.settings,
+      ...s,
+      palette: { ...base.settings.palette, ...s.palette },
+      lists: { ...base.settings.lists, ...s.lists },
+      progressDue: { ...base.settings.progressDue, ...s.progressDue },
+      tracker: { ...base.settings.tracker, ...s.tracker },
+    },
+    sessionLogs: (raw.sessionLogs ?? []).map((l) =>
+      isLegacyLog(l)
+        ? {
+            ...l,
+            groupId: l.groupId ?? '',
+            goals: l.goals.some((g) => 'goal' in g)
+              ? slotsToGoalScores(l.goals as unknown as LegacySlot[], goals, l.studentId, l.date)
+              : l.goals,
+          }
+        : l,
+    ),
+  };
+}
