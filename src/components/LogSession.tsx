@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
-import { bucket, taskEnd, track, useTask } from '../lib/telemetry';
+import { bucket, shouldAskEase, taskEnd, track, useTask, type CancelStage } from '../lib/telemetry';
+import { askEase } from './EaseToast';
+import { SaveGate } from './SaveGate';
 import { useNav } from '../lib/nav';
 import { useDialogs } from './Dialog';
 import { emptyGoalScore, newSessionLog, uid } from '../lib/defaults';
@@ -158,7 +160,11 @@ function LogSessionPanel({
   const { data, setData } = useStore();
   const [d, setD] = useState<Draft>(() => draftFor(data, req));
   const editing = d.originalIds.length > 0;
-  useTask('log_session', useNav().page);
+  // How far a cancelled session got: nothing picked, students picked, or scores/notes entered.
+  const stage = useRef<CancelStage>('empty');
+  stage.current = !d.entries.length ? 'empty' : d.entries.some((e) => e.notes.trim() || e.goals.some(hasData)) ? 'filled' : 'partial';
+  useTask('log_session', useNav().page, stage);
+  const missing = !d.entries.length ? 'student' : !d.date ? 'date' : null;
 
   const studentName = (id: string) => {
     const s = data.students.find((x) => x.id === id);
@@ -235,6 +241,7 @@ function LogSessionPanel({
     });
     track('session_logged', d.originalIds.length ? 'edit' : 'new', d.entries.length > 1 ? 'group' : 'single', bucket(d.entries.length));
     taskEnd('log_session', andNext && nextId ? 'save_next' : 'done');
+    void shouldAskEase().then((ask) => ask && askEase('log_session'));
     if (andNext && nextId) onOpen({ studentIds: [nextId] });
     else onClose();
   };
@@ -269,7 +276,7 @@ function LogSessionPanel({
 
   return (
     <div className="ls-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className="ls-panel" role="dialog" aria-label="Log session">
+      <aside className="ls-panel" role="dialog" aria-label="Log session" data-area="log_panel">
         <header className="ls-head">
           <h2>
             {editing ? 'Edit session' : 'Log session'}
@@ -422,13 +429,17 @@ function LogSessionPanel({
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => save(false)}>
-            Save
-          </button>
-          {!editing && nextId && (
-            <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => save(true)}>
-              Save &amp; next: {studentName(nextId).split(' ')[0]} ›
+          <SaveGate form="log_session" missing={missing}>
+            <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => save(false)}>
+              Save
             </button>
+          </SaveGate>
+          {!editing && nextId && (
+            <SaveGate form="log_session" missing={missing}>
+              <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => save(true)}>
+                Save &amp; next: {studentName(nextId).split(' ')[0]} ›
+              </button>
+            </SaveGate>
           )}
         </footer>
       </aside>

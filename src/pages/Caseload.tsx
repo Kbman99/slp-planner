@@ -260,7 +260,7 @@ function Roster({ onAdd }: { onAdd: () => void }) {
   };
 
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" data-area="roster">
       <div className="table-toolbar">
         <button type="button" className="btn btn-primary" onClick={onAdd}>
           + Add student

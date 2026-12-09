@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AppData, CollectionKey, Settings } from './types';
 import { emptyData, needsMigration, normalizeData } from './defaults';
 import { applyUndo } from './undo';
-import { track } from './telemetry';
+import { track, trackError } from './telemetry';
 import { Splash } from '../components/Splash';
 
 /** Changes sent to the SQLite layer (electron/db.cjs). `data` fields are JSON text. */
@@ -48,12 +48,12 @@ export interface DesktopBridge {
     onState(cb: (s: UpdateState) => void): () => void;
   };
   telemetry: {
-    /** null until the user has answered the first-run question. */
-    consent(): Promise<boolean | null>;
+    /** value: null until answered (or until re-asked after what is collected changed: then changed is true). */
+    consent(): Promise<{ value: boolean | null; changed: boolean }>;
     setConsent(value: boolean): Promise<void>;
     track(key: string): void;
     /** Counts not sent yet, by day. */
-    pending(): Promise<Record<string, Record<string, number>>>;
+    pending(): Promise<PendingUsage>;
   };
   report: {
     diagnostics(): Promise<Record<string, unknown>>;
@@ -63,8 +63,16 @@ export interface DesktopBridge {
   };
 }
 
+/** Usage data not sent yet: daily counts by day, and session steps as [event, seconds since the session started]. */
+export interface PendingUsage {
+  counts: Record<string, Record<string, number>>;
+  sessionSteps: { session: string; day: string; events: [string, number][] }[];
+}
+
 export interface ReportPayload {
   kind: 'bug' | 'feedback';
+  /** Page the report was sent from (a fixed page id). */
+  page?: string;
   title?: string;
   message: string;
   expected?: string;
@@ -215,7 +223,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       })
       .catch((e) => {
         setSaveError(`Could not read saved data: ${e}`);
-        track('error', 'load_failed');
+        trackError('load_failed');
         setDataState(emptyData());
       });
   }, []);
@@ -233,7 +241,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       () => setSaveError(null),
       (e) => {
         setSaveError(`Save failed: ${e}`);
-        track('error', 'save_failed');
+        trackError('save_failed');
       },
     );
   }, []);

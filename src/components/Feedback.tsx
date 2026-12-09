@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNav } from '../lib/nav';
 import { useStore, type ReportPayload } from '../lib/store';
-import { recentActivity, taskEnd, track, useTask } from '../lib/telemetry';
+import { recentActivity, taskEnd, track, useTask, type CancelStage } from '../lib/telemetry';
+import { SaveGate } from './SaveGate';
 import type { AppData } from '../lib/types';
 
 /** Bug reports, feedback and the first-run usage-data question. */
@@ -87,7 +88,9 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [sentId, setSentId] = useState('');
-  useTask(bug ? 'bug_report' : 'feedback', nav.page);
+  const stage = useRef<CancelStage>('empty');
+  stage.current = title.trim() || message.trim() ? 'partial' : 'empty';
+  useTask(bug ? 'bug_report' : 'feedback', nav.page, stage);
 
   useEffect(() => {
     if (!bug) return;
@@ -118,6 +121,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
     const payload: ReportPayload = bug
       ? {
           kind,
+          page: nav.page,
           title: title.trim(),
           message: message.trim(),
           expected: expected.trim() || undefined,
@@ -128,6 +132,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
         }
       : {
           kind,
+          page: nav.page,
           category,
           rating: rating || undefined,
           message: message.trim(),
@@ -255,9 +260,11 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
         <button type="button" className="btn" onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className="btn btn-primary" disabled={!valid || sending} onClick={send}>
-          {sending ? 'Sending…' : bug ? 'Send bug report' : 'Send feedback'}
-        </button>
+        <SaveGate form={bug ? 'bug_report' : 'feedback'} missing={bug && !title.trim() ? 'title' : !message.trim() ? 'message' : null}>
+          <button type="button" className="btn btn-primary" disabled={!valid || sending} onClick={send}>
+            {sending ? 'Sending…' : bug ? 'Send bug report' : 'Send feedback'}
+          </button>
+        </SaveGate>
       </div>
     </Overlay>
   );
@@ -266,38 +273,63 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
 function Overlay({ children, onClose, wide }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
   return (
     <div className="dlg-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`dlg${wide ? ' dlg-wide' : ''}`} role="dialog" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <div className={`dlg${wide ? ' dlg-wide' : ''}`} data-area="report_dialog" role="dialog" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
         {children}
       </div>
     </div>
   );
 }
 
-/** Asked once: nothing is counted or sent until the user says yes. */
+/** What usage sharing includes; shown in the consent prompt and in Settings → Privacy. */
+export function WhatWeCollect() {
+  return (
+    <ul className="consent-list">
+      <li>✅ Which pages and features are used, how often, and whether tasks get finished</li>
+      <li>
+        ✅ Where things go wrong: errors, slow clicks, a save blocked by an empty required field (which field, not what
+        you typed), searches with no results (never the search text), and your answer if you rate how easy something was
+      </li>
+      <li>
+        ✅ Roughly how much the app is used: minutes per day, days used in the last week, weeks since installing (worked
+        out on your computer and sent only as ranges)
+      </li>
+      <li>
+        ✅ The order of steps within one sitting, e.g. “opened Sessions → started logging → saved 1–2 minutes later”,
+        under a random code that's thrown away when you close the app, so sittings can't be linked to each other or to
+        you
+      </li>
+      <li>✅ App version, Windows or Mac, screen size, theme, language, startup speed, which settings are on (backups, app lock) and caseload size as a rough range (like “11–25”)</li>
+      <li>🚫 Never student or staff names, notes, dates, or anything you type</li>
+      <li>🚫 No ID for your computer or account, and no location or IP address is stored</li>
+    </ul>
+  );
+}
+
+/** Asked on first launch, and again whenever what's collected changes. Nothing is recorded or sent until the user says yes. */
 function ConsentPrompt() {
-  const [ask, setAsk] = useState(false);
+  const [ask, setAsk] = useState<{ changed: boolean } | null>(null);
   useEffect(() => {
-    void window.desktop?.telemetry.consent().then((c) => setAsk(c === null));
+    void window.desktop?.telemetry.consent().then((c) => setAsk(c.value === null ? { changed: c.changed } : null));
   }, []);
   if (!ask) return null;
   const answer = async (yes: boolean) => {
     await window.desktop?.telemetry.setConsent(yes);
-    setAsk(false);
+    setAsk(null);
   };
   return (
     <div className="dlg-overlay">
-      <div className="dlg" role="dialog" aria-label="Share anonymous usage data?">
+      <div className="dlg dlg-wide" role="dialog" aria-label="Share anonymous usage data?">
         <h2>📊 Help improve SLP Planner?</h2>
-        <p>
-          May the app send <b>anonymous</b> usage counts — things like “the Sessions page was opened 12
-          times” or “a group session was logged”?
-        </p>
-        <ul className="consent-list">
-          <li>✅ Which pages and features are used, roughly how long things take, whether tasks get finished, screen size, app version, Windows or Mac</li>
-          <li>🚫 Never student or staff names, notes, dates, or anything you type</li>
-          <li>🚫 No ID that could tell your computer apart from anyone else's</li>
-        </ul>
-        <p className="muted">You can change this any time in Settings → Privacy.</p>
+        {ask.changed && (
+          <p className="consent-changed">
+            <b>What we collect has changed</b>: it now also includes the order of steps within one sitting and more
+            detail on where things go wrong (both listed below). You agreed to the earlier version, so we&apos;re asking
+            again. Nothing is sent until you choose.
+          </p>
+        )}
+        <p>May the app send anonymous usage data to help make it better?</p>
+        <WhatWeCollect />
+        <p className="muted">You can change this any time in Settings → Privacy, and see exactly what's waiting to be sent.</p>
         <div className="gf-actions">
           <span className="spacer" />
           <button type="button" className="btn" onClick={() => void answer(false)}>

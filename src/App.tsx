@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ComponentType } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ComponentType } from 'react';
 import { DataProvider, useStore } from './lib/store';
 import { LogSessionProvider } from './components/LogSession';
 import { DialogProvider } from './components/Dialog';
@@ -6,6 +6,7 @@ import { AutoBackup } from './components/AutoBackup';
 import { AutoLock, LockGate, useAppLock } from './components/AppLock';
 import { UpdateBanner } from './components/UpdateBanner';
 import { UndoToast } from './components/UndoToast';
+import { EaseToast } from './components/EaseToast';
 import { NavCtx, type Nav, type NavParams, type NavVia, type PageId } from './lib/nav';
 import Dashboard from './pages/Dashboard';
 import Caseload from './pages/Caseload';
@@ -64,16 +65,34 @@ function useDarkTheme(theme: 'light' | 'dark' | 'system'): boolean {
   return theme === 'dark' || (theme === 'system' && osDark);
 }
 
+// ----- Page views (with how the user got there) and time spent on each page -----
+let firstViewTracked = false;
+const visit = { page: '', start: 0 };
+function enterPage(page: PageId, via: NavVia) {
+  if (page === visit.page) return;
+  if (visit.page) track('page_time', visit.page, pageTimeBucket(Date.now() - visit.start));
+  track('page_view', page, via);
+  visit.page = page;
+  visit.start = Date.now();
+  setTelemetryPage(page);
+}
+
 function Shell() {
   const { data, saveError } = useStore();
   const { enabled: lockEnabled } = useAppLock();
-  const [state, setState] = useState<{ page: PageId; params: NavParams; via: NavVia }>({ page: 'dashboard', params: {}, via: 'start' });
+  const [state, setState] = useState<{ page: PageId; params: NavParams }>({ page: 'dashboard', params: {} });
+  // Recorded when navigating (not in an effect) so the page view comes before anything the new page records.
+  if (!firstViewTracked) {
+    firstViewTracked = true;
+    enterPage('dashboard', 'start');
+  }
   const nav = useMemo<Nav>(
     () => ({
       page: state.page,
       params: state.params,
       go: (page, params = {}, via = 'link') => {
-        setState({ page, params, via });
+        enterPage(page, via);
+        setState({ page, params });
         document.querySelector('.main')?.scrollTo(0, 0);
       },
     }),
@@ -85,18 +104,6 @@ function Shell() {
     localStorage.setItem('slp-dark', dark ? '1' : '0');
     document.documentElement.classList.toggle('dark', dark);
   }, [dark]);
-
-  // Page views (with how the user got there) and time spent on each page.
-  const visit = useRef({ page: '', start: 0 });
-  useEffect(() => {
-    const prev = visit.current;
-    if (prev.page && prev.page !== state.page) track('page_time', prev.page, pageTimeBucket(Date.now() - prev.start));
-    if (prev.page !== state.page) {
-      track('page_view', state.page, state.via);
-      visit.current = { page: state.page, start: Date.now() };
-      setTelemetryPage(state.page);
-    }
-  }, [state]);
 
   // Once per launch: how the app is set up and the screen it runs on (no data).
   useEffect(() => {
@@ -130,6 +137,7 @@ function Shell() {
         <AutoBackup />
         <AutoLock />
         <UndoToast />
+        <EaseToast />
         <DialogProvider>
         <ReportProvider>
         <LogSessionProvider>

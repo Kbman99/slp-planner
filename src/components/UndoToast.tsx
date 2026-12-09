@@ -38,7 +38,7 @@ export function UndoToast() {
 
   if (!undo) return null;
   return (
-    <div key={undo.id} className="undo-toast" role="status">
+    <div key={undo.id} className="undo-toast" role="status" data-area="undo">
       <span className="undo-msg">{undo.label}</span>
       <button
         type="button"

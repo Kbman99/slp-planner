@@ -18,7 +18,10 @@ Unsigned builds show a warning the first time they open:
 - Everything stays on the computer in a SQLite database in the app's data folder. The first change each day also snapshots it to `backups/`, and the last 30 are kept.
 - **App lock** (Settings): asks for a password on start and after idle time, and encrypts the data on disk (AES-256-GCM, scrypt key). A forgotten password cannot be recovered.
 - **Automatic backups**: pick a folder (e.g. in Google Drive for desktop, OneDrive or iCloud Drive) and a JSON backup is written there daily. With the app lock on, backup files are encrypted with the same password.
-- **Anonymous usage counts** (only after the user agrees on first launch; Settings → Privacy): every 15 minutes or so the app sends counts of fixed event names, such as pages opened, sessions logged and features used, plus the app version and Windows/Mac. It never sends names, notes, dates or typed text, and it has no install ID. Settings → Privacy shows exactly what's waiting to be sent.
+- **Anonymous usage data** (off until the user agrees; asked again whenever what's collected changes; one switch in Settings → Privacy covers all of it):
+  - Counts of fixed event names (pages opened, tasks started and finished, features used), plus ranges worked out on the computer (minutes per day, days used per week, install age) and app version, Windows/Mac, screen size, theme and language.
+  - The order of those events within one sitting, under a random session code that's created fresh each session and never reused, with seconds since the session started rounded to 5.
+  - Never names, notes, dates or typed text; no install, device or account ID; the server stores no IP address or location. Settings → Privacy lists everything included and shows exactly what's waiting to be sent. Turning it off deletes anything unsent. `npm test` checks these guarantees.
 - **Bug reports & feedback** (🐞 / 💬 at the bottom of the sidebar): the user sees exactly what's included before sending. Technical details are counts and versions only. A screenshot is never included unless the user ticks the box, and the dialog warns that it may show student names.
 - **Import**: Settings → *Import from the Google Sheet planner* takes a link-shared Google Sheet or an `.xlsx` download of a sheet laid out like the original planner.
 

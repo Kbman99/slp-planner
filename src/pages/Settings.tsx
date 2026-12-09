@@ -3,11 +3,12 @@ import { useDialogs } from '../components/Dialog';
 import { Card, Page } from '../components/Page';
 import { emptyData, normalizeData } from '../lib/defaults';
 import { todayISO } from '../lib/dates';
-import { useStore, type BackupStatus, type UpdateState } from '../lib/store';
+import { useStore, type BackupStatus, type PendingUsage, type UpdateState } from '../lib/store';
 import { useAppLock } from '../components/AppLock';
 import type { AppData } from '../lib/types';
 import { taskEnd, taskOpen, track } from '../lib/telemetry';
-import { useReports } from '../components/Feedback';
+import { useReports, WhatWeCollect } from '../components/Feedback';
+import { SaveGate } from '../components/SaveGate';
 
 /** Browser fallback for window.desktop.openFile. */
 function pickFile(input: HTMLInputElement | null, accept: string): Promise<{ name: string; bytes: ArrayBuffer } | null> {
@@ -425,9 +426,11 @@ function LockCard() {
           </p>
           <div className="lock-form">{pwFields}</div>
           <div className="settings-actions">
-            <button type="button" className="btn btn-primary" disabled={!valid || busy} onClick={turnOn}>
-              Turn on lock
-            </button>
+            <SaveGate form="lock" missing={pw1.length < MIN_PASSWORD ? "password_length" : pw1 !== pw2 ? "password_match" : null}>
+              <button type="button" className="btn btn-primary" disabled={!valid || busy} onClick={turnOn}>
+                Turn on lock
+              </button>
+            </SaveGate>
           </div>
         </>
       ) : (
@@ -556,13 +559,13 @@ function AboutCard() {
 
 const REPO_URL = 'https://github.com/kbman99/slp-planner';
 
-/** Anonymous usage counts: on/off and exactly what's waiting to be sent. */
+/** Anonymous usage data: one switch for all of it, what it includes, and exactly what's waiting to be sent. */
 function PrivacyCard() {
   const desktop = window.desktop!;
   const [consent, setConsent] = useState<boolean | null>(null);
-  const [pending, setPending] = useState<Record<string, Record<string, number>> | null>(null);
+  const [pending, setPending] = useState<PendingUsage | null>(null);
   useEffect(() => {
-    void desktop.telemetry.consent().then(setConsent);
+    void desktop.telemetry.consent().then((c) => setConsent(c.value));
   }, [desktop]);
 
   const toggle = async (on: boolean) => {
@@ -570,18 +573,22 @@ function PrivacyCard() {
     setConsent(on);
     setPending(null);
   };
+  const empty = pending && !Object.keys(pending.counts).length && !pending.sessionSteps.length;
 
   return (
     <Card title="📊 Privacy & usage data" color="var(--green)">
       <label className="check">
         <input type="checkbox" checked={consent === true} onChange={(e) => void toggle(e.target.checked)} />
-        Share anonymous usage counts to help improve the app
+        Share anonymous usage data to help improve the app
       </label>
       <p className="muted">
-        Every 15 minutes or so the app sends counts like “Sessions page opened 12 times” or “a session took 1-2 minutes to log”, plus screen size, app version and Windows/Mac.
-        Never student or staff names, notes, dates or anything typed — and no ID that identifies this computer.
-        Bug reports and feedback are only sent when you send one.
+        Sent every few minutes while the app is open. This one switch covers all of it: turning it off stops sending
+        and deletes anything not yet sent. Bug reports and feedback are only sent when you send one.
       </p>
+      <details className="privacy-details">
+        <summary>Exactly what's included</summary>
+        <WhatWeCollect />
+      </details>
       {consent && (
         <div className="settings-actions">
           <button type="button" className="btn" onClick={() => void desktop.telemetry.pending().then(setPending)}>
@@ -589,11 +596,7 @@ function PrivacyCard() {
           </button>
         </div>
       )}
-      {pending && (
-        <pre className="report-diag-pre">
-          {Object.keys(pending).length ? JSON.stringify(pending, null, 2) : 'Nothing yet.'}
-        </pre>
-      )}
+      {pending && <pre className="report-diag-pre">{empty ? 'Nothing yet.' : JSON.stringify(pending, null, 2)}</pre>}
     </Card>
   );
 }

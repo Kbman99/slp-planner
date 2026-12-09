@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { GOAL_NUMBERS, GOAL_STATUSES, type Goal } from '../lib/types';
-import { useTask } from '../lib/telemetry';
+import { useTask, type CancelStage } from '../lib/telemetry';
+import { SaveGate } from './SaveGate';
 
 /** Inline add/edit form for one IEP goal. Changes apply on Save. */
 export function GoalForm({
@@ -19,7 +20,9 @@ export function GoalForm({
   const [d, setD] = useState<Goal>(goal);
   const set = (p: Partial<Goal>) => setD((x) => ({ ...x, ...p }));
   const valid = Boolean(d.goal && (d.nickname.trim() || d.fullGoal.trim()));
-  useTask(isNew ? 'add_goal' : null, 'student');
+  const stage = useRef<CancelStage>('empty');
+  stage.current = d.nickname.trim() || d.fullGoal.trim() ? 'partial' : 'empty';
+  useTask(isNew ? 'add_goal' : null, 'student', stage);
 
   return (
     <form
@@ -88,9 +91,11 @@ export function GoalForm({
         <button type="button" className="btn" onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="btn btn-primary" disabled={!valid}>
-          {isNew ? 'Add goal' : 'Save goal'}
-        </button>
+        <SaveGate form="goal" missing={!d.goal ? 'goal_number' : !valid ? 'goal_text' : null}>
+          <button type="submit" className="btn btn-primary" disabled={!valid}>
+            {isNew ? 'Add goal' : 'Save goal'}
+          </button>
+        </SaveGate>
       </div>
     </form>
   );

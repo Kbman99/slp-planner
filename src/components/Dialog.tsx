@@ -93,6 +93,7 @@ function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, text: str
     >
       <form
         className="dlg"
+        data-area="confirm_dialog"
         role="alertdialog"
         aria-modal="true"
         aria-label={p.title}

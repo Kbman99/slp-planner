@@ -38,6 +38,7 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
     <div className="dlg-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <form
         className="dlg"
+        data-area="calendar_dialog"
         role="dialog"
         aria-label="Export calendar"
         onSubmit={(e) => {

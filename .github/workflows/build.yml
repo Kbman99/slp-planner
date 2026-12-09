@@ -47,6 +47,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
 
       # Each platform uploads into a draft release; the publish job below makes it public once both succeed,

@@ -1793,3 +1793,83 @@ p.small {
   border-color: var(--border);
 }
 /* ===== end Sidebar groups and page tabs ===== */
+
+/* ===== Privacy disclosure ===== */
+.privacy-details summary {
+  cursor: pointer;
+  color: var(--purple);
+  font-weight: 600;
+  margin: 4px 0;
+}
+.privacy-details .consent-list {
+  margin-top: 8px;
+}
+.consent-changed {
+  background: var(--tint-yellow);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+/* ===== end Privacy disclosure ===== */
+
+/* ===== Save gate (counts clicks on a disabled save button) ===== */
+.save-gate {
+  display: inline-flex;
+}
+.save-gate > button:disabled {
+  pointer-events: none;
+}
+/* ===== end Save gate ===== */
+
+/* ===== Ease question ===== */
+.ease-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 65;
+  width: 300px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--purple);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+  animation: dlg-fade 0.15s ease-out;
+}
+.ease-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ease-head .undo-x {
+  color: var(--muted);
+}
+.ease-scale {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.ease-scale button {
+  font: inherit;
+  font-weight: 700;
+  padding: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.ease-scale button:hover {
+  background: var(--purple);
+  border-color: var(--purple);
+  color: white;
+}
+.ease-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+/* ===== end Ease question ===== */

@@ -30,7 +30,9 @@ export type UsageEvent =
   | 'env'
   | 'state'
   | 'engagement'
-  | 'report';
+  | 'report'
+  | 'empty'
+  | 'ease';
 
 /** User goals whose start, finish and abandonment are counted. */
 export type Task =
@@ -97,17 +99,29 @@ export function taskOpen(task: Task, source?: string) {
   if (source) track('task_source', task, source);
 }
 
+/** How far a cancelled task got, e.g. 'empty' (nothing entered) or 'partial' (some data entered). */
+export type CancelStage = 'empty' | 'partial' | 'filled';
+
 /**
  * A task ended. 'done' (and 'save_next') record how long it took. Only the first end after an open
- * counts, so "close" after "done" is not also counted as a cancel.
+ * counts, so "close" after "done" is not also counted as a cancel. Cancels can say how far the task got.
  */
-export function taskEnd(task: Task, outcome: 'done' | 'cancel' | 'save_next' | 'delete' | `error_${string}`) {
+export function taskEnd(task: Task, outcome: 'done' | 'cancel' | 'save_next' | 'delete' | `error_${string}`, stage?: CancelStage) {
   const start = openTasks.get(task);
   if (start === undefined) return;
   openTasks.delete(task);
-  track('task', task, outcome);
+  if (outcome === 'cancel' && stage) track('task', task, outcome, stage);
+  else track('task', task, outcome);
   if (outcome === 'done' || outcome === 'save_next') track('task_time', task, taskTimeBucket(Date.now() - start));
 }
+
+/** Counted with the page it happened on (the message stays on this computer, in bug-report diagnostics). */
+export function trackError(kind: 'uncaught' | 'rejection' | 'save_failed' | 'load_failed') {
+  track('error', kind, currentPage);
+}
+
+/** A save was attempted while required input was missing; `missing` names the first missing field. */
+export const trackBlockedSave = (form: string, missing: string) => track('friction', 'blocked_save', form, missing);
 
 // ----- Background signals: active minutes, rage clicks, errors -----
 let started = false;
@@ -139,16 +153,34 @@ export function startUsageSignals() {
     (e) => {
       // Double/triple-clicks to select text or edit a field aren't frustration.
       if ((e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]') || window.getSelection()?.toString()) return;
+      // Keyboard-activated and scripted clicks have no pointer position (detail 0): not rage clicks.
+      if (e.detail === 0) return;
       const near = Math.abs(e.clientX - burst.x) < 24 && Math.abs(e.clientY - burst.y) < 24;
       burst = near && e.timeStamp - burst.t < 700 ? { ...burst, t: e.timeStamp, n: burst.n + 1 } : { x: e.clientX, y: e.clientY, t: e.timeStamp, n: 1 };
-      if (burst.n === 3) track('friction', 'rage_click', currentPage);
+      // The area is a fixed name from a data-area attribute in the code (e.g. "table", "sidebar").
+      const area = (e.target as Element | null)?.closest?.<HTMLElement>('[data-area]')?.dataset.area ?? 'other';
+      if (burst.n === 3) track('friction', 'rage_click', currentPage, area);
     },
     { capture: true, passive: true },
   );
 
-  // Errors: counted only (the message stays on this computer, in bug-report diagnostics).
-  window.addEventListener('error', () => track('error', 'uncaught'));
-  window.addEventListener('unhandledrejection', () => track('error', 'rejection'));
+  // Slow interactions: a click or key press that took over 200 ms to show its result.
+  let lastSlow = 0;
+  try {
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (entry.duration >= 200 && entry.startTime - lastSlow > 5000) {
+          lastSlow = entry.startTime;
+          track('perf', 'slow_interaction', currentPage);
+        }
+      }
+    }).observe({ type: 'event', durationThreshold: 200, buffered: false } as PerformanceObserverInit);
+  } catch {
+    // Event timing isn't available: skip.
+  }
+
+  window.addEventListener('error', () => trackError('uncaught'));
+  window.addEventListener('unhandledrejection', () => trackError('rejection'));
 }
 
 /** Screen and setup facts that shape layout decisions, once per launch. */
@@ -165,12 +197,29 @@ export function trackStartup() {
   track('perf', 'startup', pick(ms, [[S, 'lt1s'], [2 * S, '1-2s'], [5 * S, '2-5s']], '5s_plus'));
 }
 
-/** Counts a dialog/panel as a task: opened on mount, 'cancel' on unmount unless it ended first. */
-export function useTask(task: Task | null, source?: string) {
+/**
+ * Counts a dialog/panel as a task: opened on mount, 'cancel' on unmount unless it ended first.
+ * `stage` (read at close) says how far a cancelled task got.
+ */
+export function useTask(task: Task | null, source?: string, stage?: { current: CancelStage }) {
   useEffect(() => {
     if (!task) return;
     taskOpen(task, source);
-    return () => taskEnd(task, 'cancel');
+    return () => taskEnd(task, 'cancel', stage?.current);
     // Opened once per mount; the source is read at open time.
   }, [task]);
+}
+
+// ----- Ease question (single ease question, 1-7) -----
+const EASE_KEY = 'slp-ease-asked';
+const EASE_EVERY_MS = 7 * 24 * 3600 * 1000;
+
+/** About 1 in 10 completions, at most once a week, and only when the user shares usage data. */
+export async function shouldAskEase(): Promise<boolean> {
+  if (!window.desktop || Math.random() > 0.1) return false;
+  const last = Number(localStorage.getItem(EASE_KEY) ?? 0);
+  if (Date.now() - last < EASE_EVERY_MS) return false;
+  if ((await window.desktop.telemetry.consent()).value !== true) return false;
+  localStorage.setItem(EASE_KEY, String(Date.now()));
+  return true;
 }

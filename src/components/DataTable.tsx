@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, DateInput, LinkInput, MultiSelect, NumberInput, Select, TextArea, TextInput, type Opt } from './cells';
 import { useDialogs } from './Dialog';
 import { NavCtx } from '../lib/nav';
@@ -127,6 +127,20 @@ export function DataTable<T extends { id: string }>({
     return list;
   }, [rows, columns, q, sort]);
 
+  // A search that finds nothing (counted once per search; the search text is never sent).
+  const noResults = q.trim() !== '' && shown.length === 0;
+  const reportedNoResults = useRef(false);
+  useEffect(() => {
+    if (noResults && !reportedNoResults.current) track('friction', 'search_empty', page);
+    reportedNoResults.current = noResults;
+  }, [noResults, page]);
+
+  // The table had nothing in it when the page opened (where onboarding or an empty state could help).
+  useEffect(() => {
+    if (rows.length === 0) track('empty', page);
+    // Only at first render.
+  }, []);
+
   const groups = useMemo(() => {
     if (!columns.some((c) => c.group)) return null;
     const out: { label: string; span: number }[] = [];
@@ -160,7 +174,7 @@ export function DataTable<T extends { id: string }>({
   const stickyStyle = (i: number) => (i < stickyCount ? { left: lefts[i] ?? 0 } : undefined);
 
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" data-area="table">
       {(searchable || onAdd || toolbar) && (
         <div className="table-toolbar">
           {onAdd && (
@@ -196,7 +210,7 @@ export function DataTable<T extends { id: string }>({
                   className={i < stickyCount ? 'sticky' : undefined}
                   onClick={() => {
                     clickHeader(c.key);
-                    track('feature', 'table_sort', page);
+                    track('feature', 'table_sort', page, c.key);
                   }}
                 >
                   {c.header}

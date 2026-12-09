@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useStore, type Store } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { taskEnd, track, useTask } from '../lib/telemetry';
+import { SaveGate } from './SaveGate';
 import { useDialogs } from './Dialog';
 import { useNav } from '../lib/nav';
 import { newCaseloadEval, newIepMeeting, uid } from '../lib/defaults';
@@ -300,6 +301,7 @@ export function DismissDialog({ student, onClose }: { student: Student; onClose:
     <div className="dlg-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <form
         className="dlg"
+        data-area="dismiss_dialog"
         role="dialog"
         aria-label="Dismiss student"
         onSubmit={(e) => {
@@ -326,9 +328,11 @@ export function DismissDialog({ student, onClose }: { student: Student; onClose:
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={!date}>
-            Dismiss student
-          </button>
+          <SaveGate form="dismiss" missing={date ? null : "date"}>
+            <button type="submit" className="btn btn-primary" disabled={!date}>
+              Dismiss student
+            </button>
+          </SaveGate>
         </div>
       </form>
     </div>

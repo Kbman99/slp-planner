@@ -1,16 +1,22 @@
-// Anonymous usage counts, bug reports and feedback, sent to the SLP Planner API (server/).
+// Anonymous usage data, bug reports and feedback, sent to the SLP Planner API (server/).
 //
-// Usage data is counts of named events per day (e.g. "page_view:sessions" → 12). There is no install
-// ID: each finished day is sent once as one anonymous batch, and nothing is recorded or sent until the
-// user agrees. Bug reports and feedback are only sent when the user submits one.
+// Two kinds of usage data, both only after the user agrees (and agrees again whenever what we collect
+// changes: CONSENT_VERSION):
+// - Daily counts of named events (e.g. "page_view:sessions" → 12), with no identifier at all.
+// - Session steps: the order of those same named events within one sitting, tagged with a random
+//   session code that is made fresh for every session and never reused, so two sessions can't be
+//   linked. Seconds are relative to the session start and rounded to 5; no clock times are sent.
+// Bug reports and feedback are only sent when the user submits one.
 const { app, ipcMain, net, BrowserWindow, screen } = require('electron');
+const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 
 const API = process.env.SLP_API_URL || 'https://slpplanner.kbdot.dev';
 const KEY = /^[a-z0-9_]{1,40}(:[a-z0-9_.-]{1,40}){0,3}$/;
-const MAX_KEYS_PER_DAY = 200;
+// The server takes 200 keys per request; leave room for the 3 daily buckets added at the end of the day.
+const MAX_KEYS_PER_DAY = 190;
 const KEEP_DAYS = 30;
 const SEND_EVERY_MS = 15 * 60 * 1000;
 
@@ -19,6 +25,11 @@ const PREFS = () => file('telemetry.json');
 const PENDING = () => file('usage-pending.json');
 /** Per day, the counts already sent as in-progress updates. */
 const SENT = () => file('usage-sent.json');
+/** Session steps not sent before the app quit; sent and deleted on the next launch. */
+const SESSION_PENDING = () => file('session-pending.json');
+
+/** Bump when what's collected changes: everyone who agreed to an older version is asked again. */
+const CONSENT_VERSION = 2;
 
 const readJson = (f, fallback) => {
   try {
@@ -30,11 +41,11 @@ const readJson = (f, fallback) => {
 const writeJson = (f, v) => fs.writeFileSync(f, JSON.stringify(v));
 
 /**
- * telemetry.json: { consent, firstSeen, activeDays }. consent is null until asked. firstSeen and
- * activeDays (local dates) never leave this computer: they only turn into coarse buckets
- * ("installed 8-30 days ago", "used 3 of the last 7 days") added to each day's counts.
+ * telemetry.json: { consent, consentVersion, firstSeen, activeDays }. consent is null until asked.
+ * firstSeen and activeDays (local dates) never leave this computer: they only turn into coarse
+ * buckets ("installed 8-30 days ago", "used 3 of the last 7 days") added to each day's counts.
  */
-let prefs = { consent: null, firstSeen: '', activeDays: [] };
+let prefs = { consent: null, consentVersion: 0, firstSeen: '', activeDays: [] };
 let consent = null;
 /** { 'YYYY-MM-DD': { key: count } } — local days, written to disk so counts survive restarts. */
 let pending = {};
@@ -47,6 +58,37 @@ const localDay = (d = new Date()) =>
 const platform = () => ({ win32: 'win', darwin: 'mac' })[process.platform] ?? 'linux';
 const appInfo = () => ({ version: app.getVersion(), platform: platform() });
 
+/**
+ * "Reach" flags: set once per day (value stays 1), so summed across installs they say how many
+ * install-days used a page or feature, instead of how many times it was used.
+ */
+function reachKey(key) {
+  const [kind, a, b] = key.split(':');
+  if (kind === 'page_view') return `reach:page:${a}`;
+  if (kind === 'feature') return `reach:feature:${a}`;
+  if (kind === 'task' && (b === 'open' || b === 'done')) return `reach:task_${b}:${a}`;
+  if (kind === 'session_logged') return 'reach:session_logged';
+  return null;
+}
+
+function count(day, key, set) {
+  if (!(key in day) && Object.keys(day).length >= MAX_KEYS_PER_DAY) return;
+  day[key] = set ? 1 : Math.min((day[key] ?? 0) + 1, 100000);
+}
+
+/** First-week milestones, keyed by install age (activation:<milestone>:<age>) so the dashboard can tell how quickly new users get going. */
+function milestone(key) {
+  if (key === 'feature:record_added:students') return 'student_added';
+  if (key === 'feature:record_added:goals' || key === 'task:add_goal:done') return 'goal_added';
+  if (key.startsWith('session_logged:')) return 'session_logged';
+  if (key === 'task:import:done') return 'imported';
+  return null;
+}
+const ageBucket = (day) => {
+  const age = prefs.firstSeen ? dayNum(day) - dayNum(prefs.firstSeen) : 0;
+  return pickBucket(age, [[1, '0d'], [8, '1-7d'], [31, '8-30d'], [91, '31-90d'], [366, '91-365d']], '365d_plus');
+};
+
 function track(key) {
   if (consent !== true || typeof key !== 'string' || !KEY.test(key)) return;
   const today = localDay();
@@ -55,9 +97,71 @@ function track(key) {
     savePrefs();
   }
   const day = (pending[today] ??= {});
-  if (!(key in day) && Object.keys(day).length >= MAX_KEYS_PER_DAY) return;
-  day[key] = Math.min((day[key] ?? 0) + 1, 100000);
+  count(day, key, false);
+  const reach = reachKey(key);
+  if (reach) count(day, reach, true);
+  const m = milestone(key);
+  if (m) count(day, `activation:${m}:${ageBucket(today)}`, true);
   dirty = true;
+  sessionStep(key);
+}
+
+// ----- Sessions -----
+const SESSION_IDLE_MS = 30 * 60 * 1000; // a new session starts after 30 minutes without events
+const SESSION_MAX_SECONDS = 48 * 3600;
+const SESSION_MAX_STEPS = 20000;
+const CHUNK_MAX = 300;
+/** Event kinds that describe what the user did; setup facts (env, state, perf) stay counts-only. */
+const SESSION_KINDS = new Set(['page_view', 'task', 'session_logged', 'feature', 'confirm', 'friction', 'error', 'report', 'empty', 'ease']);
+
+/** { id, day, start, last, seq (next step number), buffer: [[key, t]], bufferSeq } — memory only. */
+let session = null;
+/** Chunks ready to send: { session, day, seq, events }. */
+let sessionQueue = [];
+
+function newSession(now) {
+  queueSessionBuffer();
+  session = { id: crypto.randomBytes(16).toString('base64url'), day: localDay(), start: now, last: now, seq: 0, buffer: [], bufferSeq: 0 };
+}
+
+function sessionStep(key) {
+  if (!SESSION_KINDS.has(key.split(':')[0])) return;
+  const now = Date.now();
+  if (!session || now - session.last > SESSION_IDLE_MS || now - session.start > SESSION_MAX_SECONDS * 1000 || session.seq >= SESSION_MAX_STEPS) {
+    newSession(now);
+  }
+  session.last = now;
+  session.buffer.push([key, Math.round((now - session.start) / 5000) * 5]);
+  session.seq++;
+}
+
+/** Move the current session's unsent steps into the send queue, in chunks the server accepts. */
+function queueSessionBuffer() {
+  if (!session?.buffer.length) return;
+  for (let i = 0; i < session.buffer.length; i += CHUNK_MAX) {
+    sessionQueue.push({ session: session.id, day: session.day, seq: session.bufferSeq + i, events: session.buffer.slice(i, i + CHUNK_MAX) });
+  }
+  session.bufferSeq += session.buffer.length;
+  session.buffer = [];
+}
+
+let sendingSessions = false;
+async function sendSessions() {
+  if (consent !== true || sendingSessions || (!app.isPackaged && !process.env.SLP_API_URL)) return;
+  sendingSessions = true;
+  queueSessionBuffer();
+  try {
+    while (sessionQueue.length) {
+      const chunk = sessionQueue[0];
+      const res = await post('/v1/session', { v: 1, ...chunk, app: appInfo() });
+      if (res.status >= 500 || res.status === 429) break;
+      sessionQueue.shift(); // sent, or rejected for good (4xx)
+    }
+  } catch {
+    // Offline: keep the queue for the next try.
+  } finally {
+    sendingSessions = false;
+  }
 }
 
 const DAY_MS = 86400000;
@@ -67,12 +171,11 @@ const pickBucket = (n, steps, last) => steps.find(([max]) => n < max)?.[1] ?? la
 /** The day's counts plus derived engagement/retention buckets (one of each per install-day). */
 function withDerived(day, counts) {
   const d = dayNum(day);
-  const age = prefs.firstSeen ? d - dayNum(prefs.firstSeen) : 0;
   const daysUsed7 = prefs.activeDays.filter((a) => d - dayNum(a) >= 0 && d - dayNum(a) < 7).length || 1;
   const minutes = counts['engagement:active_min'] ?? 0;
   return {
     ...counts,
-    [`retention:install_age:${pickBucket(age, [[1, '0d'], [8, '1-7d'], [31, '8-30d'], [91, '31-90d'], [366, '91-365d']], '365d_plus')}`]: 1,
+    [`retention:install_age:${ageBucket(day)}`]: 1,
     [`retention:active_days_7:${daysUsed7}`]: 1,
     [`engagement:day_active:${pickBucket(minutes, [[5, '0-5m'], [15, '5-15m'], [30, '15-30m'], [60, '30-60m'], [120, '1-2h']], '2h_plus')}`]: 1,
   };
@@ -146,16 +249,17 @@ async function sendUsage() {
 
 function setConsent(value) {
   consent = value;
-  prefs = { ...prefs, consent };
+  prefs = { ...prefs, consent, consentVersion: CONSENT_VERSION };
   savePrefs();
   if (!value) {
     pending = {};
+    sent = {};
     dirty = false;
+    session = null;
+    sessionQueue = [];
     prefs = { ...prefs, activeDays: [] };
     savePrefs();
-    sent = {};
-    fs.rmSync(PENDING(), { force: true });
-    fs.rmSync(SENT(), { force: true });
+    for (const f of [PENDING(), SENT(), SESSION_PENDING()]) fs.rmSync(f, { force: true });
   }
 }
 
@@ -195,27 +299,49 @@ function diagnostics(win) {
 
 function start() {
   const saved = readJson(PREFS(), {});
-  prefs = { consent: saved.consent ?? null, firstSeen: saved.firstSeen || localDay(), activeDays: saved.activeDays ?? [] };
+  prefs = {
+    consent: saved.consent ?? null,
+    consentVersion: saved.consentVersion ?? 1,
+    firstSeen: saved.firstSeen || localDay(),
+    activeDays: saved.activeDays ?? [],
+  };
   if (!saved.firstSeen) savePrefs();
-  consent = prefs.consent;
+  // A "yes" to an older version doesn't cover what's collected now: ask again (nothing is recorded meanwhile).
+  consent = prefs.consent === true && prefs.consentVersion < CONSENT_VERSION ? null : prefs.consent;
   if (consent === true) {
     pending = readJson(PENDING(), {});
     sent = readJson(SENT(), {});
+    sessionQueue = readJson(SESSION_PENDING(), []);
+    fs.rmSync(SESSION_PENDING(), { force: true });
   }
   track('app:open');
   setInterval(save, 30000);
   setTimeout(sendUsage, 20000);
   setInterval(sendUsage, SEND_EVERY_MS);
-  app.on('before-quit', save);
+  setTimeout(sendSessions, 25000);
+  setInterval(sendSessions, 5 * 60 * 1000);
+  app.on('before-quit', () => {
+    save();
+    // Steps not sent yet wait on disk for the next launch (with their throwaway session code).
+    queueSessionBuffer();
+    if (consent === true && sessionQueue.length) writeJson(SESSION_PENDING(), sessionQueue);
+  });
 
-  ipcMain.handle('telemetry:consent', () => consent);
+  // changed: the user agreed to an older version of what's collected and is being asked again.
+  ipcMain.handle('telemetry:consent', () => ({ value: consent, changed: consent === null && prefs.consent === true }));
   ipcMain.handle('telemetry:setConsent', (_e, v) => {
     setConsent(v === true);
     if (v === true) track('app:open');
   });
   ipcMain.on('telemetry:track', (_e, key) => track(key));
-  // Only what hasn't been sent yet, which is what the user is asking about.
-  ipcMain.handle('telemetry:pending', () => Object.fromEntries(Object.keys(pending).map((d) => [d, unsent(d)]).filter(([, c]) => Object.keys(c).length)));
+  // Exactly what hasn't been sent yet, which is what the user is asking about.
+  ipcMain.handle('telemetry:pending', () => {
+    queueSessionBuffer();
+    return {
+      counts: Object.fromEntries(Object.keys(pending).map((d) => [d, unsent(d)]).filter(([, c]) => Object.keys(c).length)),
+      sessionSteps: sessionQueue.map(({ session: id, day, events }) => ({ session: id, day, events })),
+    };
+  });
 
   ipcMain.handle('report:diagnostics', (e) => diagnostics(BrowserWindow.fromWebContents(e.sender)));
   ipcMain.handle('report:screenshot', async (e) => {

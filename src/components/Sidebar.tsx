@@ -32,20 +32,23 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
       return [];
     }
   });
-  const save = (next: string[]) => {
-    setOpen(next);
-    localStorage.setItem(OPEN_KEY, JSON.stringify(next));
-  };
+  /** Update from the latest state, so quick successive toggles don't overwrite each other. */
+  const update = (fn: (prev: string[]) => string[]) =>
+    setOpen((prev) => {
+      const next = fn(prev);
+      localStorage.setItem(OPEN_KEY, JSON.stringify(next));
+      return next;
+    });
 
   // Navigating into a collapsed group (e.g. from a dashboard link) opens it.
   const current = groupOf(nav.page)?.id;
   useEffect(() => {
-    if (current && !open.includes(current)) save([...open, current]);
+    if (current) update((prev) => (prev.includes(current) ? prev : [...prev, current]));
     // Only when the page changes; the user may collapse the group afterwards.
   }, [nav.page]);
 
   return (
-    <nav className="sidebar">
+    <nav className="sidebar" data-area="sidebar">
       {brand}
       <div className="nav-section">
         {PINNED.map((e) => (
@@ -60,7 +63,7 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
               type="button"
               className="nav-group"
               aria-expanded={isOpen}
-              onClick={() => save(isOpen ? open.filter((x) => x !== g.id) : [...open, g.id])}
+              onClick={() => update((prev) => (prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]))}
             >
               <span className={`nav-chevron${isOpen ? ' open' : ''}`}>▸</span>
               {g.title}
@@ -89,7 +92,7 @@ function SidebarFooter() {
   const reports = useReports();
   const inSettings = SETTINGS_ENTRY.pages.includes(nav.page);
   return (
-    <div className="nav-footer">
+    <div className="nav-footer" data-area="sidebar_footer">
       <button
         type="button"
         className={`footer-btn${inSettings ? ' active' : ''}`}
@@ -119,7 +122,7 @@ export function PageTabs() {
   const entry = tabsFor(nav.page);
   if (!entry) return null;
   return (
-    <div className="page-tabs" role="tablist" aria-label={entry.label}>
+    <div className="page-tabs" data-area="tabs" role="tablist" aria-label={entry.label}>
       {entry.pages.map((id: PageId) => (
         <button
           key={id}

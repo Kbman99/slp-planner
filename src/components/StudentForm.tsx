@@ -3,6 +3,7 @@ import { useStore } from '../lib/store';
 import { HOW_ADDED_OPTIONS, type Caregiver, type Student } from '../lib/types';
 import { Card } from './Page';
 import { MultiSelect } from './cells';
+import { SaveGate } from './SaveGate';
 
 /** Edit form for one caseload student; the same four groups as the snapshot cards. Changes apply on Save. */
 export function StudentForm({
@@ -150,9 +151,11 @@ export function StudentForm({
         <button type="button" className="btn" onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="btn btn-primary" disabled={!named}>
-          Save changes
-        </button>
+        <SaveGate form="student" missing={named ? null : "name"}>
+          <button type="submit" className="btn btn-primary" disabled={!named}>
+            Save changes
+          </button>
+        </SaveGate>
       </div>
     </form>
   );

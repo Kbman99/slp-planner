@@ -16,7 +16,7 @@ export function Page({
 }) {
   return (
     <div className="page">
-      <header className="page-head">
+      <header className="page-head" data-area="header">
         <h1>
           {icon && <span className="page-icon">{icon}</span>}
           {title}
@@ -66,7 +66,7 @@ export function Card({
   className?: string;
 }) {
   return (
-    <section className={`card ${className ?? ''}`}>
+    <section className={`card ${className ?? ''}`} data-area="card">
       {title && (
         <h2 className="card-title" style={color ? { background: color } : undefined}>
           {title}
