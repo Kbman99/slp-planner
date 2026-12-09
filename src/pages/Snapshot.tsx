@@ -328,7 +328,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             </button>
             <button
               type="button"
-              className="btn btn-quiet no-print"
+              className="btn btn-subtle no-print"
               onClick={async () => {
                 if (!s.dismissed) return setDismissOpen(true);
                 const ok = await confirm({

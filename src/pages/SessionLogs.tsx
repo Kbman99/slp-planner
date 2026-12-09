@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, PartyPopper, Pencil, Plus, Users, X } from 'lucide-react';
+import { Check, Pencil, Plus, Users, X } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page, Stat } from '../components/Page';
 import { useLogSession } from '../components/LogSession';
@@ -352,18 +352,19 @@ function WeekView({ who, setWho }: { who: string; setWho: (id: string) => void }
   }, [recent]);
 
   const dayTitle = day === td ? 'Today' : DOW_LONG[parseISO(day)!.getDay()];
+  const weekDone = t.weekType !== 'No School' && t.toSee.length === 0;
 
   return (
     <div className="tf">
       <ol className="tf-days" aria-label="This week">
         {week.map((iso) => {
           const d = parseISO(iso)!;
-          const n = weekItems.filter((it) => it.date === iso).length;
+          const n = weekItems.filter((it) => it.date === iso).reduce((sum, it) => sum + it.logs.filter((l) => l.studentId).length, 0);
           return (
             <li key={iso}>
               <button
                 type="button"
-                className={`tf-day${iso === day ? ' on' : ''}${iso === td ? ' today' : ''}`}
+                className={`tf-day${iso === day ? ' on' : ''}${iso === td ? ' today' : ''}${n ? ' has' : ''}${weekDone && n ? ' complete' : ''}`}
                 aria-pressed={iso === day}
                 onClick={() => setDay(iso)}
               >
@@ -372,10 +373,10 @@ function WeekView({ who, setWho }: { who: string; setWho: (id: string) => void }
                 </span>
                 <span className="tf-day-meta">
                   {iso === td ? 'Today · ' : ''}
-                  {n ? `${n} logged` : iso > td ? 'Coming up' : 'Nothing logged'}
+                  {n ? `${n} session${n === 1 ? '' : 's'}` : iso > td ? 'Coming up' : 'None logged'}
                 </span>
-                <span className={`tf-day-mark${n ? ' done' : ''}`} aria-hidden>
-                  {n > 0 && <Check size={14} strokeWidth={3.2} />}
+                <span className="tf-day-mark" aria-hidden>
+                  {weekDone && n > 0 && <Check size={14} strokeWidth={3.2} />}
                 </span>
               </button>
             </li>
@@ -461,7 +462,7 @@ function WeekView({ who, setWho }: { who: string; setWho: (id: string) => void }
             ) : (
               <div className="tf-allseen">
                 <span className="tf-allseen-mark" aria-hidden>
-                  <PartyPopper size={22} strokeWidth={2.2} />
+                  <Check size={20} strokeWidth={3.2} />
                 </span>
                 <p>
                   <strong>Everyone's seen this week.</strong> <span className="muted">Nice work.</span>
@@ -482,7 +483,7 @@ function WeekView({ who, setWho }: { who: string; setWho: (id: string) => void }
                   <li key={r.studentId}>
                     <span className="tf-name">{r.name}</span>
                     <span className="muted">{r.owed} owed</span>
-                    <button type="button" className="btn btn-quiet btn-small" onClick={() => logSession({ studentIds: [r.studentId], attendance: 'Makeup' })}>
+                    <button type="button" className="btn btn-quiet btn-small tf-log" onClick={() => logSession({ studentIds: [r.studentId], attendance: 'Makeup' })}>
                       Log makeup
                     </button>
                   </li>

@@ -54,6 +54,11 @@ export interface ComingItem {
 
 export interface DashboardSummary {
   behind: number;
+  /** This week: sessions logged (capped per student at what's expected) of sessions expected. */
+  weekLogged: number;
+  weekExpected: number;
+  /** Sessions still to see this week. */
+  toSee: number;
   caseloadSize: number;
   speechOnly: number;
   minutesWeek: number;
@@ -66,8 +71,6 @@ export interface DashboardSummary {
   initialEvalsDue60: number;
   iepRemainingMonth: number;
   evals: { completed: number; inProgress: number; notStarted: number };
-  iepDone: number;
-  iepRemaining: number;
   comingUp: ComingItem[];
 }
 
@@ -79,7 +82,8 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   const lo = addDaysISO(t, -180);
   const soon = addDaysISO(t, 5);
 
-  const behind = computeTracker(data, today).rows.reduce((a, r) => a + r.owed, 0);
+  const tracker = computeTracker(data, today);
+  const behind = tracker.rows.reduce((a, r) => a + r.owed, 0);
   const notDismissed = data.students.filter((s) => !s.dismissed);
 
   // COMING UP · NEXT 2 WEEKS
@@ -127,6 +131,9 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
 
   return {
     behind,
+    weekLogged: tracker.rows.reduce((a, r) => a + Math.min(r.weekLogged, r.weekExpected), 0),
+    weekExpected: tracker.rows.reduce((a, r) => a + r.weekExpected, 0),
+    toSee: tracker.toSee.reduce((a, s) => a + s.left, 0),
     caseloadSize: activeStudents(data).length,
     speechOnly: data.students.filter((s) => s.speechOnly).length,
     minutesWeek: notDismissed.reduce((a, s) => a + weeklyMinutes(s), 0),
@@ -139,8 +146,6 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     initialEvalsDue60: peerReviewDueCount(data.initialEvals, today),
     iepRemainingMonth: iep.thisMonth,
     evals: statusCounts([...data.caseloadEvals, ...data.initialEvals]),
-    iepDone: iep.completed,
-    iepRemaining: iep.remaining,
     comingUp,
   };
 }

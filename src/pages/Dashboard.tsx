@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { CalendarDays, Check, ChevronRight } from 'lucide-react';
 import { Card, Page, Stat, type Tone } from '../components/Page';
 import { CalendarExportDialog } from '../components/CalendarExportDialog';
-import { BarChart, Donut } from '../components/charts';
 import { useStore } from '../lib/store';
 import { useNav } from '../lib/nav';
 import { MONTH_NAMES, today } from '../lib/dates';
@@ -72,63 +71,80 @@ export default function Dashboard() {
       }
     >
       <div className="dash-grid">
-        <Card
-          title="Coming up"
-          className="dash-coming"
-          actions={
-            <span className="dash-head-note">
-              {overdue > 0 && <span className="tone-danger">{overdue} overdue · </span>}
-              {dueSoon > 0 && <span className="tone-warning">{dueSoon} due soon · </span>}
-              next two weeks
-            </span>
-          }
-        >
-          {d.comingUp.length ? (
-            <ul className="dash-list">
-              {d.comingUp.map((it, i) => (
-                <li key={i}>
-                  <button
-                    type="button"
-                    className={`dash-item${it.tone ? ` tone-${it.tone}` : ''}`}
-                    onClick={() => go(it.page, it.params)}
-                  >
-                    <span className="dash-item-date">{it.dateLabel}</span>
-                    <span className="dash-item-text">{it.text}</span>
-                    {it.tone === 'past' && <span className="dash-pill">Overdue</span>}
-                    <ChevronRight size={16} strokeWidth={2.2} className="dash-chev" aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="dash-clear">
-              <Check size={18} strokeWidth={2.4} aria-hidden />
-              Nothing due or overdue in the next two weeks
-            </p>
-          )}
-        </Card>
+        <div className="dash-main">
+          <Card
+            title="Coming up"
+            className="dash-coming"
+            actions={
+              <span className="dash-head-note">
+                {overdue > 0 && <span className="tone-danger">{overdue} overdue · </span>}
+                {dueSoon > 0 && <span className="tone-warning">{dueSoon} due soon · </span>}
+                next two weeks
+              </span>
+            }
+          >
+            {d.comingUp.length ? (
+              <ul className="dash-list">
+                {d.comingUp.map((it, i) => (
+                  <li key={i}>
+                    <button
+                      type="button"
+                      className={`dash-item${it.tone ? ` tone-${it.tone}` : ''}`}
+                      onClick={() => go(it.page, it.params)}
+                    >
+                      <span className="dash-item-date">{it.dateLabel}</span>
+                      <span className="dash-item-text">{it.text}</span>
+                      {it.tone === 'past' && <span className="dash-pill">Overdue</span>}
+                      <ChevronRight size={16} strokeWidth={2.2} className="dash-chev" aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="dash-clear">
+                <Check size={18} strokeWidth={2.4} aria-hidden />
+                Nothing due or overdue in the next two weeks
+              </p>
+            )}
+          </Card>
+
+          <Card title="This school year">
+            <div className="dash-year">
+              <ul className="dash-facts">
+                <Fact label="Evaluations completed" value={d.evals.completed} />
+                <Fact label="Evaluations in progress" value={d.evals.inProgress} />
+                <Fact label="Evaluations not started" value={d.evals.notStarted} />
+              </ul>
+              <ul className="dash-facts">
+                <Fact label="Triennials due" value={d.triennials} />
+                <Fact label="Students added" value={d.addedThisYear} />
+                <Fact label="Dismissed from speech" value={d.speechDismissals} onClick={() => go('dismissals')} />
+                <Fact label="Moved or withdrew" value={d.movedWithdrew} />
+              </ul>
+            </div>
+          </Card>
+        </div>
 
         <div className="dash-side">
           <Card title="Sessions">
             <div className="dash-sessions">
-              {d.behind > 0 ? (
-                <>
-                  <p className="dash-sessions-main tone-warning">
-                    {d.behind} {plural(d.behind, 'session')} behind
-                  </p>
-                  <p className="dash-note">Makeups owed across your caseload</p>
-                </>
+              {d.weekExpected === 0 ? (
+                <p className="dash-sessions-main">No sessions expected this week</p>
+              ) : d.toSee === 0 ? (
+                <p className="dash-sessions-main tone-success">
+                  <Check size={20} strokeWidth={2.6} aria-hidden />
+                  All {d.weekExpected} sessions logged
+                </p>
               ) : (
-                <>
-                  <p className="dash-sessions-main tone-success">
-                    <Check size={20} strokeWidth={2.6} aria-hidden />
-                    All caught up
-                  </p>
-                  <p className="dash-note">No makeup sessions owed</p>
-                </>
+                <p className="dash-sessions-main">
+                  {d.weekLogged} of {d.weekExpected} sessions logged · {d.toSee} to see
+                </p>
               )}
-              <button type="button" className="btn btn-quiet btn-small dash-sessions-link" onClick={() => go('tracker')}>
-                {d.behind > 0 ? 'See who is owed' : 'Open session tracker'}
+              <p className={d.behind > 0 ? 'dash-note tone-warning' : 'dash-note'}>
+                {d.behind > 0 ? `${d.behind} ${plural(d.behind, 'makeup')} owed` : 'No makeups owed'}
+              </p>
+              <button type="button" className="btn btn-quiet btn-small dash-sessions-link" onClick={() => go('sessionLogs')}>
+                Open Sessions
                 <ChevronRight size={16} strokeWidth={2.2} aria-hidden />
               </button>
             </div>
@@ -159,38 +175,6 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="dash-lower">
-        <Card title="Evaluations">
-          {d.evals.completed + d.evals.inProgress + d.evals.notStarted > 0 ? (
-            <BarChart
-              data={[
-                { label: 'Completed', value: d.evals.completed, color: 'var(--success)' },
-                { label: 'In progress', value: d.evals.inProgress, color: 'var(--accent)' },
-                { label: 'Not started', value: d.evals.notStarted, color: 'var(--faint)' },
-              ]}
-            />
-          ) : (
-            <p className="dash-note">No evaluations yet.</p>
-          )}
-        </Card>
-        <Card title="IEP meetings">
-          <Donut
-            data={[
-              { label: 'Completed', value: d.iepDone, color: 'var(--success)' },
-              { label: 'Remaining', value: d.iepRemaining, color: 'var(--accent)' },
-            ]}
-            center={String(d.iepDone + d.iepRemaining)}
-          />
-        </Card>
-        <Card title="This school year">
-          <ul className="dash-facts">
-            <Fact label="Triennials due" value={d.triennials} />
-            <Fact label="Students added" value={d.addedThisYear} />
-            <Fact label="Dismissed from speech" value={d.speechDismissals} onClick={() => go('dismissals')} />
-            <Fact label="Moved or withdrew" value={d.movedWithdrew} />
-          </ul>
-        </Card>
-      </div>
       {exporting && <CalendarExportDialog onClose={() => setExporting(false)} />}
     </Page>
   );
