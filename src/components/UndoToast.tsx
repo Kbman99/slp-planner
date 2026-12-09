@@ -1,9 +1,11 @@
-import { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, X } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { track } from '../lib/telemetry';
 
 const SHOW_MS = 8000;
+/** How long the "Undone" confirmation stays after an undo. */
+const UNDONE_MS = 2200;
 
 /** True when Ctrl/Cmd+Z should be left to the focused field's own undo. */
 function inField(el: Element | null): boolean {
@@ -15,10 +17,12 @@ function inField(el: Element | null): boolean {
   );
 }
 
-/** Bottom-center "Deleted … · Undo"  toast for the store's last labelled change. */
+/** Bottom-center "Deleted … · Undo" toast for the store's last labelled change, then a short "Undone" once used. */
 export function UndoToast() {
   const { undo, runUndo, dismissUndo } = useStore();
   const id = undo?.id;
+  /** Counts undos so each one restarts the confirmation; 0 = not showing. */
+  const [undone, setUndone] = useState(0);
 
   useEffect(() => {
     if (id === undefined) return;
@@ -28,6 +32,7 @@ export function UndoToast() {
       if (inField(document.activeElement)) return;
       e.preventDefault();
       runUndo();
+      setUndone((n) => n + 1);
       track('feature', 'undo', 'keyboard');
     };
     window.addEventListener('keydown', onKey);
@@ -37,7 +42,20 @@ export function UndoToast() {
     };
   }, [id, runUndo, dismissUndo]);
 
-  if (!undo) return null;
+  useEffect(() => {
+    if (!undone) return;
+    const timer = window.setTimeout(() => setUndone(0), UNDONE_MS);
+    return () => window.clearTimeout(timer);
+  }, [undone]);
+
+  if (!undo) {
+    return undone ? (
+      <div key={`undone-${undone}`} className="undo-toast is-undone" role="status" data-area="undo">
+        <Check size={17} strokeWidth={2.8} className="undo-check" aria-hidden />
+        <span className="undo-msg">Undone. It's back.</span>
+      </div>
+    ) : null;
+  }
   return (
     <div key={undo.id} className="undo-toast" role="status" data-area="undo">
       <span className="undo-msg">{undo.label}</span>
@@ -46,6 +64,7 @@ export function UndoToast() {
         className="undo-btn"
         onClick={() => {
           runUndo();
+          setUndone((n) => n + 1);
           track('feature', 'undo', 'button');
         }}
       >

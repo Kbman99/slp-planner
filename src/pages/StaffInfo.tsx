@@ -46,7 +46,7 @@ export default function StaffInfo() {
         addLabel="Add staff"
         onDelete={(r) => remove('staff', r.id, `Deleted ${r.name || 'staff member'}`)}
         defaultSort={{ key: 'name', dir: 1 }}
-        emptyText="No staff added yet."
+        emptyText="No staff added yet. Use Add staff for the teachers you work with most."
       />
     </Page>
   );

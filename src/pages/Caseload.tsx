@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronRight, Phone, Plus } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page, Stat } from '../components/Page';
 import { toOpts } from '../components/cells';
+import { EmptyState } from '../components/Mascot';
 import { newStudent } from '../lib/defaults';
 import { daysUntil, fmtMD, today } from '../lib/dates';
 import { useNav } from '../lib/nav';
@@ -175,7 +176,7 @@ function CaseloadTable() {
           addLabel="Add student"
           onDelete={(r) => remove('students', r.id, `Deleted ${fullName(r) || 'student'}`)}
           rowClass={(r) => (r.dismissed ? 'row-grey' : undefined)}
-          emptyText="No students yet. Add your caseload to get started."
+          emptyText="No students yet. Use Add student to start your caseload."
         />
       )}
     </Page>
@@ -288,7 +289,13 @@ function Roster({ onAdd }: { onAdd: () => void }) {
           {active.length + unnamed.length === 0 && (
             <tr>
               <td colSpan={8} className="empty">
-                {needle ? 'No matches.' : 'No students yet. Add your caseload to get started.'}
+                {needle ? (
+                  'No matches.'
+                ) : (
+                  <EmptyState title="No students yet.">
+                    Use Add student to start your caseload, or import your planner sheet in Settings.
+                  </EmptyState>
+                )}
               </td>
             </tr>
           )}

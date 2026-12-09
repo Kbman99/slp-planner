@@ -30,15 +30,19 @@
   --blue: #4c8fd6;
   --orange: #e59a1a;
 
-  --bg: #ffffff;
-  --sunken: #f6f4fb;
+  /* Warm ground: a hint of cream under white surfaces, lavender-rose for sunken regions. */
+  --bg: #fffcfa;
+  --sunken: #f8f3f9;
   --surface: #ffffff;
   --text: #2b2838;
   --muted: #6e6a7c;
   --faint: #a7a3b6;
-  --line: #eeebf5;
-  --line-strong: #ddd8e8;
-  --hover: #f8f6fc;
+  --line: #efe9f3;
+  --line-strong: #e0d8e8;
+  --hover: #faf5fa;
+  /* The app icon's purple-to-pink, as a soft wash (sidebar) and in Pip and confetti. Not a second accent. */
+  --brand-pink: #e5679b;
+  --wash: linear-gradient(170deg, color-mix(in srgb, var(--accent) 13%, var(--sunken)) 0%, color-mix(in srgb, var(--brand-pink) 7%, var(--sunken)) 34%, var(--sunken) 62%);
 
   --accent: var(--purple);
   --accent-soft: color-mix(in srgb, var(--accent) 9%, var(--bg));
@@ -84,15 +88,16 @@
 .app[data-theme='dark'] {
   color-scheme: dark;
   --offwhite: #1b1925;
-  --bg: #17151f;
-  --sunken: #1e1b29;
-  --surface: #1f1c2a;
+  --bg: #19151f;
+  --sunken: #201b28;
+  --surface: #221d2b;
   --text: #ecebf3;
   --muted: #a7a2b9;
   --faint: #6f6a82;
-  --line: #2d2a3b;
-  --line-strong: #3b364c;
-  --hover: #252231;
+  --line: #2f2a3b;
+  --line-strong: #3d374c;
+  --hover: #28222f;
+  --wash: linear-gradient(170deg, color-mix(in srgb, var(--accent) 16%, var(--sunken)) 0%, color-mix(in srgb, var(--brand-pink) 7%, var(--sunken)) 34%, var(--sunken) 62%);
   --mix-ink: #ffffff;
   --accent-soft: color-mix(in srgb, var(--accent) 18%, var(--bg));
   --accent-line: color-mix(in srgb, var(--accent) 40%, var(--bg));
@@ -153,7 +158,7 @@ a {
 .sidebar {
   width: 236px;
   flex-shrink: 0;
-  background: var(--sunken);
+  background: var(--wash);
   overflow-y: auto;
   padding: 18px 12px 12px;
 }
@@ -774,7 +779,7 @@ td.late {
 .btn svg, .icon-btn svg { flex-shrink: 0; vertical-align: -3px; }
 select.filter { min-width: 180px; }
 .grid td.empty { text-align: left; }
-.grid td.empty .empty-msg { position: sticky; left: 24px; }
+.grid td.empty .empty-msg { position: sticky; left: 24px; display: inline-block; }
 .palette-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
 .list-editor { display: flex; flex-direction: column; gap: 4px; }
 .list-item { display: flex; align-items: center; gap: 4px; }
@@ -930,7 +935,6 @@ tr.current-week td { font-weight: 800; background: var(--accent-soft); color: va
 .dash-block-line b { font-weight: 800; color: var(--text); }
 .dash-block-line.muted { font-size: 14px; }
 .dash-block .dash-bar { grid-column: 1; margin: 0; }
-.dash-cake { color: var(--accent-ink); }
 .dash-grades { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 2px 0 8px; font-weight: 600; color: var(--muted); }
 .dash-grade b { font-weight: 800; color: var(--text); }
 .dash-fact { padding: 9px 12px; }
@@ -1238,6 +1242,18 @@ tr.av-open-row td { font-weight: 700; background: var(--sunken); }
 .tf-day:hover {
   border-color: var(--accent-line);
 }
+/* Soft tints: today in a violet wash, finished days in green. The picked day keeps the accent outline. */
+.tf-day.today {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+}
+.app[data-theme='dark'] .tf-day.today:not(.on, .complete) {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+}
+.tf-day.complete {
+  background: color-mix(in srgb, var(--success-soft) 70%, var(--surface));
+  border-color: color-mix(in srgb, var(--success) 26%, transparent);
+}
 .tf-day.on {
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -1247,6 +1263,9 @@ tr.av-open-row td { font-weight: 700; background: var(--sunken); }
 }
 .tf-day.today .tf-day-name {
   color: var(--accent-ink);
+}
+.tf-day.complete:not(.on) .tf-day-meta {
+  color: var(--success-ink);
 }
 .tf-day-date {
   font-weight: 600;
@@ -1626,24 +1645,34 @@ tr.av-open-row td { font-weight: 700; background: var(--sunken); }
   font-size: 14px;
   color: var(--muted);
 }
+/* Week complete: Pip celebrates in a soft green panel; the streak line sits under it when it's true. */
 .tf-allseen {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 16px;
+  gap: 18px;
+  padding: 12px 20px 12px 12px;
+  border-radius: var(--radius-l);
+  background: color-mix(in srgb, var(--success-soft) 60%, var(--surface));
 }
 .tf-allseen p {
   margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-.tf-allseen-mark {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--success);
-  color: #ffffff;
-  animation: tf-pop 0.6s var(--ease-out);
+.tf-allseen strong {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--success-ink);
+}
+.tf-allseen .muted {
+  font-weight: 600;
+}
+.tf-allseen.is-fresh .pip {
+  animation: pip-enter 0.7s var(--ease-out) both;
+}
+.tf-allseen.is-fresh p {
+  animation: tf-rise 0.45s var(--ease-out) 0.2s both;
 }
 
 /* Side column. */
@@ -2911,3 +2940,383 @@ select:not([multiple]) option {
   margin-top: 12px;
 }
 /* ===== end Sessions: Month view ===== */
+
+/* ===== Pip and moments ===== */
+/* Page art slot: Pip beside the page title (Dashboard greeting). */
+.page-art {
+  flex: none;
+  align-self: center;
+  margin: -6px -4px -6px -8px;
+}
+.page-head.has-art .page-titles {
+  flex-basis: 300px;
+}
+/* Pip's line under the greeting: a soft bubble whose tail points back at Pip. Tone follows the week. */
+.pip-says {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 60ch;
+  margin: 10px 0 2px 6px;
+  padding: 6px 14px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 700;
+  transform-origin: 0 50%;
+  animation: pip-says-in 0.4s var(--ease-out) 0.15s both;
+}
+.pip-says::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+  border-radius: 2px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+.pip-says.is-celebrate {
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+.pip-says.is-worried {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+@keyframes pip-says-in {
+  from {
+    transform: scale(0.94);
+  }
+}
+
+/* Section heading chips: one soft violet tint; green or amber only when the section is done or owed. */
+.icon-chip {
+  flex: none;
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: var(--accent-ink);
+}
+.icon-chip.small {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+}
+.icon-chip.is-success {
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+.icon-chip.is-warning {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+.dash-h2 .icon-chip,
+.tf-h2 .icon-chip {
+  margin-right: -2px;
+}
+
+/* Empty states: Pip at rest, one line, the next action under it. */
+.empty-state {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0;
+  text-align: left;
+}
+.empty-state-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+.empty-state-body {
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.grid td.empty .empty-state {
+  padding: 0;
+}
+
+/* Pip's idle motion: small, per pose, and only where it means something (wave hello, cheer, breathe). */
+.pip {
+  flex: none;
+  display: block;
+  overflow: visible;
+}
+.pip-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pip-blink 5.5s ease-in-out 2.5s infinite;
+}
+.pip-float {
+  animation: pip-float 4.5s ease-in-out infinite;
+}
+.pip-wave {
+  transform-origin: 95px 56px;
+  animation: pip-wave 1.2s ease-in-out 0.4s 2;
+}
+/* Hovering Pip waves again. */
+.pip-hello:hover .pip-wave {
+  animation: pip-wave-again 1.2s ease-in-out;
+}
+.pip-hop {
+  transform-origin: 60px 104px;
+  animation: pip-hop 0.9s var(--ease-out) 0.2s 3;
+}
+.pip-celebrate .pip-bar {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: pip-bar 0.45s ease-in-out 0.2s 8 alternate;
+}
+.pip-celebrate .pip-bar:nth-child(2) {
+  animation-delay: 0.35s;
+}
+.pip-celebrate .pip-bar:nth-child(3) {
+  animation-delay: 0.5s;
+}
+.pip-cheer-l {
+  transform-origin: 26px 54px;
+  animation: pip-cheer 0.45s ease-in-out 0.2s 8 alternate;
+}
+.pip-cheer-r {
+  transform-origin: 94px 54px;
+  animation: pip-cheer 0.45s ease-in-out 0.42s 8 alternate-reverse;
+}
+.pip-sparkles {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pip-twinkle 1.8s ease-in-out 3;
+}
+.pip-drop {
+  animation: pip-drop 3.2s ease-in 1s infinite;
+}
+.pip-breathe {
+  transform-origin: 60px 104px;
+  animation: pip-breathe 4s ease-in-out infinite;
+}
+.pip-z {
+  animation: pip-z 4s ease-in-out infinite;
+}
+.pip-z2 {
+  animation-delay: 1.3s;
+}
+@keyframes pip-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes pip-float {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes pip-wave {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-16deg);
+  }
+  50% {
+    transform: rotate(6deg);
+  }
+  75% {
+    transform: rotate(-12deg);
+  }
+}
+@keyframes pip-wave-again {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-16deg);
+  }
+  50% {
+    transform: rotate(6deg);
+  }
+  75% {
+    transform: rotate(-12deg);
+  }
+}
+@keyframes pip-hop {
+  0%,
+  100% {
+    transform: none;
+  }
+  35% {
+    transform: translateY(-7px) scale(0.98, 1.03);
+  }
+  65% {
+    transform: translateY(0) scale(1.04, 0.96);
+  }
+}
+@keyframes pip-bar {
+  to {
+    transform: scaleY(0.55);
+  }
+}
+@keyframes pip-cheer {
+  to {
+    transform: rotate(-9deg);
+  }
+}
+@keyframes pip-twinkle {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.94);
+  }
+}
+@keyframes pip-drop {
+  0% {
+    transform: translateY(-2px);
+    opacity: 0;
+  }
+  15%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(5px);
+    opacity: 0;
+  }
+}
+@keyframes pip-breathe {
+  50% {
+    transform: scale(1.025, 1.04);
+  }
+}
+@keyframes pip-z {
+  0%,
+  100% {
+    transform: translate(0, 0);
+    opacity: 1;
+  }
+  50% {
+    transform: translate(2px, -4px);
+    opacity: 0.35;
+  }
+}
+/* Pip arriving for a milestone (week complete, quarter done). */
+@keyframes pip-enter {
+  0% {
+    transform: translateY(10px) scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: translateY(-3px) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* Week-complete confetti: one burst from "Still to see", brand colors only, then gone. */
+.confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  overflow: hidden;
+  pointer-events: none;
+}
+.confetti i {
+  position: absolute;
+  left: var(--ox);
+  top: var(--oy);
+  width: 8px;
+  height: 12px;
+  margin: -6px 0 0 -4px;
+  border-radius: 2px;
+  background: var(--c);
+  animation-name: confetti-burst;
+  animation-timing-function: cubic-bezier(0.15, 0.7, 0.3, 1);
+  animation-fill-mode: both;
+  will-change: transform, opacity;
+}
+.confetti i.confetti-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.confetti i.confetti-strip {
+  width: 4px;
+  height: 15px;
+}
+@keyframes confetti-burst {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0deg) scale(0.4);
+  }
+  30% {
+    opacity: 1;
+    transform: translate(calc(var(--x) * 0.75), var(--y)) rotate(calc(var(--r) * 0.35)) scale(1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.85, 0.55);
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--x), calc(var(--y) + var(--fall))) rotate(var(--r)) scale(1);
+  }
+}
+
+/* Progress Reports: a quarter with every report written and sent. */
+.pr-tile.is-done {
+  background: color-mix(in srgb, var(--success-soft) 55%, var(--surface));
+  border-color: color-mix(in srgb, var(--success) 26%, transparent);
+}
+.pr-tile.is-done .pr-pct {
+  color: var(--success-ink);
+}
+.pr-done-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--success-ink);
+}
+.pr-tile.is-fresh .pip {
+  animation: pip-enter 0.7s var(--ease-out) both;
+}
+
+/* After Undo: a short confirmation in the same toast spot. */
+.undo-toast.is-undone {
+  padding: 10px 18px 10px 14px;
+}
+.undo-check {
+  color: color-mix(in srgb, var(--success) 70%, var(--bg));
+}
+
+.settings-name {
+  max-width: 320px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pip,
+  .pip *,
+  .pip-says,
+  .tf-allseen.is-fresh p {
+    animation: none !important;
+  }
+  .confetti {
+    display: none;
+  }
+}
+/* ===== end Pip and moments ===== */

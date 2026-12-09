@@ -65,7 +65,7 @@ export default function Dismissals() {
         onAdd={() => add('dismissals', newDismissal('', todayISO()))}
         onDelete={(r) => remove('dismissals', r.id, deletedLabel('dismissal', personName(data, r.studentId)))}
         defaultSort={{ key: 'date', dir: -1 }}
-        emptyText="No dismissals logged."
+        emptyText="No dismissals yet. Use Add row when a student leaves speech."
       />
     </Page>
   );

@@ -170,7 +170,7 @@ export default function InitialEvals() {
         onAdd={() => add('initialEvals', newInitialEval())}
         onDelete={(r) => remove('initialEvals', r.id, deletedLabel('initial eval', fullName(r)))}
         addLabel="Add initial eval"
-        emptyText="No initial evals yet."
+        emptyText="No initial evals yet. Use Add initial eval when a referral comes in."
       />
     </Page>
   );

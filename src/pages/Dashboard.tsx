@@ -1,20 +1,39 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Cake, CalendarDays, Check, ChevronRight, CircleAlert, Clock } from 'lucide-react';
-import { Page, Stat } from '../components/Page';
+import {
+  Cake,
+  CalendarCheck,
+  CalendarClock,
+  CalendarDays,
+  Check,
+  ChevronRight,
+  CircleAlert,
+  ClipboardCheck,
+  ClipboardList,
+  Clock,
+  FileText,
+  GraduationCap,
+  ListTodo,
+  UsersRound,
+} from 'lucide-react';
+import { IconChip, Page, Stat } from '../components/Page';
 import { CalendarExportDialog } from '../components/CalendarExportDialog';
+import { Mascot } from '../components/Mascot';
 import { useStore } from '../lib/store';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { MONTH_NAMES, fmtDowMD, fmtMD, today } from '../lib/dates';
 import { computeDashboard, type ComingItem, type DashEntry } from '../lib/dashboard';
+import { pipGreeting } from '../lib/pip';
 
 const fmtNum = (n: number) => (Number.isInteger(n) ? n.toLocaleString() : n.toFixed(1));
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 /** How many names a list shows before "and n more". */
 const TOP = 5;
 
-function greeting(now: Date): string {
+/** "Good morning, Sarah" ("Good morning" without a name). */
+function greeting(now: Date, name: string): string {
   const h = now.getHours();
-  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const hello = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  return name ? `${hello}, ${name}` : hello;
 }
 
 const Chev = () => <ChevronRight size={16} strokeWidth={2.2} className="dash-chev" aria-hidden />;
@@ -114,13 +133,19 @@ export default function Dashboard() {
   const overdue = d.attention.filter((it) => it.tone === 'past').length;
   const dueSoon = d.attention.length - overdue;
   const toSessions = () => go('sessionLogs');
+  const pip = pipGreeting(d, data.settings.tracker.sessionDays, new Date());
 
-  // The greeting moment is the page header (greeting, date, caseload line). The open space between the
-  // summary line and Export is reserved for the mascot / illustration pass; keep the body below free of it.
+  // The greeting moment is the page header: Pip and its line for the week, the date, the caseload line.
   return (
     <Page
-      title={greeting(new Date())}
-      subtitle={now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+      title={greeting(new Date(), data.settings.userName.trim())}
+      art={<Mascot pose={pip.pose} size={96} className="dash-pip" />}
+      subtitle={
+        <>
+          {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+          <span className={`pip-says is-${pip.pose}`}>{pip.line}</span>
+        </>
+      }
       stats={
         <>
           <Stat value={d.caseloadSize} label={plural(d.caseloadSize, 'student')} onClick={() => go('caseload')} />
@@ -163,6 +188,7 @@ export default function Dashboard() {
 
           <section className="dash-section" data-area="week" aria-labelledby="dash-week-title">
             <h2 id="dash-week-title" className="dash-h2">
+              <IconChip icon={CalendarCheck} tone={d.weekExpected > 0 && d.toSee === 0 ? 'success' : undefined} />
               This week
               {d.weekExpected > 0 && (
                 <span className="dash-h2-note">
@@ -182,7 +208,7 @@ export default function Dashboard() {
                 ) : d.toSee === 0 ? (
                   <p className="dash-empty tone-success">
                     <Check size={18} strokeWidth={2.6} aria-hidden />
-                    Everyone has been seen this week.
+                    Everyone's seen this week.
                   </p>
                 ) : (
                   <>
@@ -228,6 +254,7 @@ export default function Dashboard() {
 
           <section className="dash-section" data-area="coming-up" aria-labelledby="dash-coming-title">
             <h2 id="dash-coming-title" className="dash-h2">
+              <IconChip icon={CalendarClock} />
               Coming up
               <span className="dash-h2-note">next two weeks</span>
             </h2>
@@ -239,7 +266,7 @@ export default function Dashboard() {
               </ul>
             ) : (
               <p className="dash-empty">
-                {d.attention.length ? 'Nothing else due in the next two weeks.' : 'Nothing due in the next two weeks.'}
+                {d.attention.length ? 'Nothing else due in the next two weeks.' : 'Nothing due in the next two weeks. A calm stretch.'}
               </p>
             )}
           </section>
@@ -247,6 +274,7 @@ export default function Dashboard() {
           <section className="dash-section dash-pair" data-area="paperwork">
             <div>
               <h2 className="dash-h2">
+                <IconChip icon={UsersRound} />
                 IEP meetings
                 {d.meetingsLeftMonth > 0 && (
                   <span className="dash-h2-note">
@@ -269,6 +297,7 @@ export default function Dashboard() {
             </div>
             <div>
               <h2 className="dash-h2">
+                <IconChip icon={ClipboardList} />
                 Evals
                 <span className="dash-h2-note">due in 60 days</span>
               </h2>
@@ -295,7 +324,14 @@ export default function Dashboard() {
         <aside className="dash-side">
           {d.progress && (
             <section className="dash-side-section" data-area="progress-reports">
-              <h3 className="dash-h3">Progress reports</h3>
+              <h3 className="dash-h3">
+                <IconChip
+                  icon={FileText}
+                  small
+                  tone={d.progress.expected > 0 && d.progress.written >= d.progress.expected ? 'success' : undefined}
+                />
+                Progress reports
+              </h3>
               <button type="button" className="dash-block" onClick={() => go('progressReports')}>
                 <span className="dash-block-line">
                   <b>Q{d.progress.quarter}</b> due {fmtDowMD(d.progress.due)}
@@ -324,7 +360,10 @@ export default function Dashboard() {
           )}
 
           <section className="dash-side-section" data-area="follow-up">
-            <h3 className="dash-h3">Follow up</h3>
+            <h3 className="dash-h3">
+              <IconChip icon={ListTodo} small />
+              Follow up
+            </h3>
             <ul className="dash-list">
               <li>
                 <button type="button" className="dash-name" onClick={() => go('billing')}>
@@ -375,7 +414,7 @@ export default function Dashboard() {
           {d.birthdays.length > 0 && (
             <section className="dash-side-section" data-area="birthdays">
               <h3 className="dash-h3">
-                <Cake size={17} strokeWidth={2.2} className="dash-cake" aria-hidden />
+                <IconChip icon={Cake} small />
                 Birthdays this week
               </h3>
               <ul className="dash-list">
@@ -395,7 +434,10 @@ export default function Dashboard() {
           )}
 
           <section className="dash-side-section" data-area="caseload">
-            <h3 className="dash-h3">Caseload</h3>
+            <h3 className="dash-h3">
+              <IconChip icon={GraduationCap} small />
+              Caseload
+            </h3>
             {d.byGrade.length > 0 && (
               <p className="dash-grades">
                 {d.byGrade.map((g) => (
@@ -414,7 +456,10 @@ export default function Dashboard() {
           </section>
 
           <section className="dash-side-section" data-area="evaluations">
-            <h3 className="dash-h3">Evaluations this year</h3>
+            <h3 className="dash-h3">
+              <IconChip icon={ClipboardCheck} small />
+              Evaluations this year
+            </h3>
             <ul className="dash-facts">
               <Fact label="Completed" value={d.evals.completed} />
               <Fact label="In progress" value={d.evals.inProgress} />

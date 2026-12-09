@@ -64,6 +64,64 @@ export function trackerWeeks(data: AppData): TrackerWeek[] {
 const NOT_EXCUSED: Record<string, true> = { Present: true, Makeup: true, 'SLP Absent': true, 'SLP Unavailable': true };
 const SLP_MISS: Record<string, true> = { 'SLP Absent': true, 'SLP Unavailable': true };
 
+/** Sessions a student is expected to get in one week of `type` (only Weekly and 3:1 Model plans set a weekly count). */
+function weekSessions(per: string, n: number, type: WeekType | ''): number {
+  if (per === '3:1 Model') return type === 'Direct' ? n : 0;
+  if (per === 'Weekly') return type === 'Direct' || type === 'Indirect' ? n : 0;
+  return 0;
+}
+
+/**
+ * Direct weeks in a row in which every student with a weekly expectation received all of their sessions
+ * (attended or made up; a missed session breaks the run even when it was logged), counting back from this week
+ * once it is complete, otherwise from last week. Indirect and no-school weeks neither count nor break the run.
+ */
+export function weekStreak(data: AppData, today: Date): number {
+  const cm = toISO(mondayOf(today));
+  const received = new Map<string, number>();
+  for (const l of data.sessionLogs) {
+    const d = l.studentId && (l.attendance === 'Present' || l.attendance === 'Makeup') ? parseISO(l.date) : null;
+    if (!d) continue;
+    const key = `${l.studentId}|${toISO(mondayOf(d))}`;
+    received.set(key, (received.get(key) ?? 0) + 1);
+  }
+  const firstMonday = data.settings.tracker.firstMonday;
+  const students = activeStudents(data).map((s) => ({ s, start: startMonday(s.dateAdded, firstMonday) }));
+  /** True / false for a Direct week with someone expected; null when the week says nothing about the run. */
+  const complete = (monday: string): boolean | null => {
+    let anyone = false;
+    for (const { s, start } of students) {
+      const want = monday >= start ? weekSessions(s.perPeriod, s.sessionsPerPeriod ?? 0, 'Direct') : 0;
+      if (!want) continue;
+      anyone = true;
+      if ((received.get(`${s.id}|${monday}`) ?? 0) < want) return false;
+    }
+    return anyone ? true : null;
+  };
+
+  const direct = trackerWeeks(data).filter((w) => w.type === 'Direct' && w.monday <= cm);
+  let streak = 0;
+  for (let i = direct.length - 1; i >= 0; i--) {
+    const ok = complete(direct[i].monday);
+    if (ok === null) continue;
+    if (!ok) {
+      if (direct[i].monday === cm) continue; // this week is still in progress
+      break;
+    }
+    streak++;
+  }
+  return streak;
+}
+
+/** The Monday a student's expectations start: the Monday on/after dateAdded, never before the first Monday. */
+function startMonday(dateAdded: string, firstMonday: string): string {
+  const added = parseISO(dateAdded);
+  if (!added) return firstMonday;
+  const wd = weekdayMon0(added);
+  const addMon = toISO(wd === 0 ? added : addDays(added, 7 - wd));
+  return addMon > firstMonday ? addMon : firstMonday;
+}
+
 export function computeTracker(data: AppData, today: Date): TrackerResult {
   const weeks = trackerWeeks(data);
   const sessionDays = Math.max(1, data.settings.tracker.sessionDays || 1);
@@ -96,14 +154,7 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
     const per = s.perPeriod;
     const logs = logsByStudent.get(s.id) ?? [];
 
-    // Start: the Monday on/after dateAdded, never before the first Monday.
-    const added = parseISO(s.dateAdded);
-    let st = firstMonday;
-    if (added) {
-      const wd = weekdayMon0(added);
-      const addMon = toISO(wd === 0 ? added : addDays(added, 7 - wd));
-      if (addMon > st) st = addMon;
-    }
+    const st = startMonday(s.dateAdded, firstMonday);
     const inc = cm >= st;
     let dwBase = 0;
     let twBase = 0;
@@ -146,16 +197,7 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
     const base = expected - done - excused;
     const sMiss = dow + 1 < sessionDays ? slpMissThisWeek : 0;
     const owed = Math.max(0, base, sMiss - Math.max(0, -base));
-    const exWeek =
-      per === '3:1 Model'
-        ? ct === 'Direct'
-          ? n
-          : 0
-        : per === 'Weekly'
-          ? ct === 'Direct' || ct === 'Indirect'
-            ? n
-            : 0
-          : 0;
+    const exWeek = weekSessions(per, n, ct);
     rows.push({
       studentId: s.id,
       name,

@@ -45,7 +45,7 @@ export default function CaregiverLog() {
         toolbar={
           <Select value={who} options={personOptions(data)} onCommit={setWho} className="filter" placeholder="All students" />
         }
-        emptyText="No caregiver contacts logged."
+        emptyText="No caregiver contacts yet. Use Log contact after a call, email or note home."
       />
     </Page>
   );

@@ -13,19 +13,20 @@ colors:
   danger-red-soft: "#fce9ed"
   danger-red-ink: "#b02a42"
   white-ground: "#ffffff"
-  lavender-sunken: "#f6f4fb"
-  hover-wash: "#f8f6fc"
+  warm-ground: "#fffcfa"
+  lavender-sunken: "#f8f3f9"
+  hover-wash: "#faf5fa"
   ink: "#2b2838"
   muted-ink: "#6e6a7c"
   faint-ink: "#a7a3b6"
-  hairline: "#eeebf5"
-  hairline-strong: "#ddd8e8"
-  night-ground: "#17151f"
-  night-sunken: "#1e1b29"
-  night-surface: "#1f1c2a"
+  hairline: "#efe9f3"
+  hairline-strong: "#e0d8e8"
+  night-ground: "#19151f"
+  night-sunken: "#201b28"
+  night-surface: "#221d2b"
   night-ink: "#ecebf3"
   night-muted: "#a7a2b9"
-  night-hairline: "#2d2a3b"
+  night-hairline: "#2f2a3b"
 typography:
   headline:
     fontFamily: "Nunito, Segoe UI, system-ui, -apple-system, sans-serif"
@@ -142,7 +143,7 @@ components:
 
 <!-- impeccable:design-map -->
 Name: SLP Planner
-Colors: primary: violet-accent #7c5cfa; secondary: done-green #2fa36b; tertiary: makeup-amber #e59a1a; neutral: lavender-sunken #f6f4fb; tertiary: danger-red #d9435b; neutral: ink #2b2838 (+6 more in the sidecar)
+Colors: primary: violet-accent #7c5cfa; secondary: done-green #2fa36b; tertiary: makeup-amber #e59a1a; neutral: lavender-sunken #f8f3f9; tertiary: danger-red #d9435b; neutral: ink #2b2838 (+6 more in the sidecar)
 Fonts: Nunito (headline, title, title-small, name, body, input, label)
 Spacing: xs 4px, s 8px, m 12px, l 16px, xl 20px, xxl 24px, section 36px, gutter 40px
 Radius: s 8px, m 12px, l 16px, pill 999px, round 50%
@@ -172,5 +173,6 @@ Do:
 - Do separate regions with the lavender sunken tone and 1px hairlines before reaching for a card or a shadow.
 - Do round by size: 8px controls, 12px buttons and rows, 16px cards and tiles, circles for checks.
 - Do reserve motion for state change and completion, ease-out at 0.15s for states, and honor reduced motion.
+- Do keep Pip (the speech-bubble mascot, `components/Mascot.tsx`) to moments: the Dashboard greeting, week complete, no-school weeks, empty states and done quarters; never as decoration on working rows.
 - (+1 more)
 Full: .impeccable/design-full.md (read a section when you need its detail)

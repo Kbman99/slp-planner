@@ -98,7 +98,7 @@ export default function CaseloadEvals() {
         onAdd={() => add('caseloadEvals', newCaseloadEval())}
         onDelete={(r) => remove('caseloadEvals', r.id, deletedLabel('re-evaluation', personName(data, r.studentId)))}
         addLabel="Add eval"
-        emptyText="No caseload evals yet."
+        emptyText="No caseload evals yet. Use Add eval when a re-evaluation comes up."
       />
     </Page>
   );

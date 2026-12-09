@@ -41,7 +41,7 @@ export default function StaffLog() {
         addLabel="Log contact"
         onDelete={(r) => remove('staffContacts', r.id, 'Deleted staff contact')}
         defaultSort={{ key: 'date', dir: -1 }}
-        emptyText="No staff contacts logged."
+        emptyText="No staff contacts yet. Use Log contact after you talk with a teacher."
       />
     </Page>
   );

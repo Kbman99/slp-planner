@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Pencil, Plus, Users, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, CalendarDays, History, Pencil, Plus, RotateCcw, Users, UsersRound, X } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
-import { Page, Stat } from '../components/Page';
+import { IconChip, Page, Stat } from '../components/Page';
 import { useLogSession } from '../components/LogSession';
 import { Select, toOpts, type Opt } from '../components/cells';
+import { Confetti } from '../components/Confetti';
+import { EmptyState, Mascot } from '../components/Mascot';
 import { emptyGoalScore, newSessionLog } from '../lib/defaults';
 import { MONTH_NAMES, addDays, addDaysISO, fmtDowMD, fmtMD, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
 import { fullName, personName, studentOptions } from '../lib/people';
-import { computeTracker, type TrackerResult } from '../lib/tracker';
+import { computeTracker, weekStreak, type TrackerResult } from '../lib/tracker';
+import { streakLine } from '../lib/pip';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { track } from '../lib/telemetry';
@@ -210,6 +213,15 @@ export default function SessionLogs() {
   const unbilled = data.sessionLogs.filter((l) => !l.billed && counts(l)).length;
   const weekNote = t.weekType && t.weekType !== 'Direct' ? ` · ${t.weekType} week` : '';
 
+  // The week's milestone: the last student still to see gets logged while the page is open. Plays once.
+  const toSeeCount = t.toSee.length;
+  const prevToSee = useRef(toSeeCount);
+  const [milestone, setMilestone] = useState<'none' | 'playing' | 'done'>('none');
+  useEffect(() => {
+    const finished = prevToSee.current > 0 && toSeeCount === 0 && (t.weekType === 'Direct' || t.weekType === 'Indirect');
+    prevToSee.current = toSeeCount;
+    if (finished && milestone === 'none') setMilestone('playing');
+  }, [toSeeCount]);
   return (
     <Page
       title="Sessions"
@@ -258,8 +270,9 @@ export default function SessionLogs() {
         </>
       }
     >
+      {milestone === 'playing' && <Confetti onDone={() => setMilestone('done')} />}
       {view === 'week' ? (
-        <WeekView t={t} who={who} setWho={setWho} />
+        <WeekView t={t} who={who} setWho={setWho} celebrating={milestone !== 'none'} />
       ) : view === 'month' ? (
         <MonthView t={t} who={who} setWho={setWho} />
       ) : (
@@ -273,7 +286,7 @@ export default function SessionLogs() {
           onDelete={(r) => remove('sessionLogs', r.id, deletedLabel('session', personName(data, r.studentId)))}
           defaultSort={{ key: 'date', dir: -1 }}
           toolbar={<Select value={who} options={opts} onCommit={setWho} className="filter" placeholder="All students" />}
-          emptyText="No sessions logged yet."
+          emptyText="No sessions logged yet. Use Log session to add the first one."
         />
       )}
     </Page>
@@ -331,7 +344,7 @@ function useFreshKeys(keys: string[], scope = ''): Set<string> {
   return fresh;
 }
 
-function WeekView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (id: string) => void }) {
+function WeekView({ t, who, setWho, celebrating }: { t: TrackerResult; who: string; setWho: (id: string) => void; celebrating: boolean }) {
   const { data } = useStore();
   const logSession = useLogSession();
   const [picked, setPicked] = useState<string[]>([]);
@@ -359,6 +372,8 @@ function WeekView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (
 
   const dayTitle = day === td ? 'Today' : DOW_LONG[parseISO(day)!.getDay()];
   const weekDone = t.weekType !== 'No School' && t.toSee.length === 0;
+  const streak = useMemo(() => (weekDone ? weekStreak(data, today()) : 0), [weekDone, data]);
+  const sessionsLeft = t.toSee.reduce((n, s) => n + s.left, 0);
 
   return (
     <div className="tf">
@@ -394,6 +409,7 @@ function WeekView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (
         <div className="tf-main">
           <section className="tf-section" aria-labelledby="tf-day-title" data-area="day">
             <h2 id="tf-day-title" className="tf-h2">
+              <IconChip icon={CalendarDays} />
               {dayTitle}
               <span className="tf-h2-note">{fmtDowMD(day)}</span>
             </h2>
@@ -405,6 +421,10 @@ function WeekView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (
                   </li>
                 ))}
               </ul>
+            ) : day === td && weekItems.length === 0 && t.toSee.length > 0 ? (
+              <EmptyState title="Nothing logged yet this week.">
+                Tick a student under Still to see, or press Log session, and it shows up here.
+              </EmptyState>
             ) : (
               <p className="tf-empty">
                 {day > td ? 'Nothing logged for this day yet.' : day === td ? 'Nothing logged yet today. Sessions you log show up here.' : 'Nothing logged on this day.'}
@@ -414,15 +434,18 @@ function WeekView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (
 
           <section className="tf-section" aria-labelledby="tf-tosee-title" data-area="to_see">
             <h2 id="tf-tosee-title" className="tf-h2">
+              <IconChip icon={UsersRound} tone={weekDone ? 'success' : undefined} />
               Still to see this week
               {t.toSee.length > 0 && (
                 <span className="tf-h2-note">
-                  {t.toSee.reduce((n, s) => n + s.left, 0)} sessions · {t.toSee.length} students
+                  {sessionsLeft} {sessionsLeft === 1 ? 'session' : 'sessions'} · {t.toSee.length} {t.toSee.length === 1 ? 'student' : 'students'}
                 </span>
               )}
             </h2>
             {t.weekType === 'No School' ? (
-              <p className="tf-empty">No school this week. Enjoy the break.</p>
+              <EmptyState pose="sleep" title="No school this week.">
+                Enjoy the break. Sessions pick up again next week.
+              </EmptyState>
             ) : t.toSee.length ? (
               <>
                 <ul className="tf-tosee">
@@ -469,12 +492,11 @@ function WeekView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (
                 )}
               </>
             ) : (
-              <div className="tf-allseen">
-                <span className="tf-allseen-mark" aria-hidden>
-                  <Check size={20} strokeWidth={3.2} />
-                </span>
+              <div className={`tf-allseen${celebrating ? ' is-fresh' : ''}`} role="status">
+                <Mascot pose="celebrate" size={88} />
                 <p>
-                  <strong>Everyone's seen this week.</strong> <span className="muted">Nice work.</span>
+                  <strong>Everyone's seen this week.</strong>
+                  <span className="muted">{streak >= 2 ? streakLine(streak) : 'Great week. Nice work.'}</span>
                 </p>
               </div>
             )}
@@ -513,6 +535,7 @@ function SideColumn({ t, who, setWho }: { t: TrackerResult; who: string; setWho:
     <aside className="tf-side">
       <section className="tf-section" aria-labelledby="tf-owed-title" data-area="makeups">
         <h2 id="tf-owed-title" className="tf-h3">
+          <IconChip icon={RotateCcw} small tone={owed.length ? 'warning' : undefined} />
           Makeups owed {owed.length > 0 && <span className="tf-count">{owed.reduce((n, r) => n + r.owed, 0)}</span>}
         </h2>
         {owed.length ? (
@@ -528,19 +551,24 @@ function SideColumn({ t, who, setWho }: { t: TrackerResult; who: string; setWho:
             ))}
           </ul>
         ) : (
-          <p className="tf-empty small">Nobody is owed a makeup.</p>
+          <p className="tf-empty small">Nobody is owed a makeup. All caught up.</p>
         )}
       </section>
 
       <section className="tf-section" aria-labelledby="tf-recent-title" data-area="recent">
         <h2 id="tf-recent-title" className="tf-h3">
+          <IconChip icon={History} small />
           Recently logged
         </h2>
         <div className="tf-filters">
           <Select className="filter" value={who} options={studentOpts(data)} onCommit={setWho} placeholder="All students" />
           <Select className="filter" value={range} options={RANGE_OPTS} onCommit={(v) => setRange((v || 'all') as Range)} />
         </div>
-        {recentDays.length === 0 && <p className="tf-empty small">No sessions in this range.</p>}
+        {recentDays.length === 0 && (
+          <p className="tf-empty small">
+            {data.sessionLogs.length ? 'No sessions in this range.' : 'No sessions yet. They show up here as you log them.'}
+          </p>
+        )}
         {recentDays.map((d) => (
           <div key={d.date} className="tf-recent-day">
             <div className="tf-recent-date">{d.date ? fmtDowMD(d.date) : 'No date'}</div>

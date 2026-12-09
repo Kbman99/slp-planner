@@ -2,6 +2,7 @@ import { Plus, X } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, DateInput, LinkInput, MultiSelect, NumberInput, Select, TextArea, TextInput, type Opt } from './cells';
 import { useDialogs } from './Dialog';
+import { EmptyState } from './Mascot';
 import { NavCtx } from '../lib/nav';
 import { track } from '../lib/telemetry';
 
@@ -97,6 +98,8 @@ export function DataTable<T extends { id: string }>({
       track('feature', 'table_search', page);
     }
   };
+  // The empty state's first sentence is its line; the rest (the next action) goes under it.
+  const [emptyTitle, ...emptyRest] = emptyText.split(/(?<=\.)\s+/);
 
   const shown = useMemo(() => {
     let list = rows;
@@ -253,7 +256,15 @@ export function DataTable<T extends { id: string }>({
             {shown.length === 0 && (
               <tr>
                 <td colSpan={columns.length + (onDelete ? 1 : 0)} className="empty">
-                  <span className="empty-msg">{q ? 'No matches.' : emptyText}</span>
+                  <span className="empty-msg">
+                    {q ? (
+                      'No matches.'
+                    ) : (
+                      <EmptyState title={emptyTitle} size={64}>
+                        {emptyRest.join(' ') || undefined}
+                      </EmptyState>
+                    )}
+                  </span>
                 </td>
               </tr>
             )}

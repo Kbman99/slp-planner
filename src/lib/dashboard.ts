@@ -2,7 +2,7 @@
 import type { AppData, Quarter, Student } from './types';
 import { QUARTERS } from './types';
 import type { NavParams, PageId } from './nav';
-import { computeTracker } from './tracker';
+import { computeTracker, weekStreak, type WeekType } from './tracker';
 import {
   caseloadEvalIepDue,
   checklistProgress,
@@ -83,6 +83,10 @@ export interface DashboardSummary {
   /** Makeups owed in total, and who owes the most first. */
   behind: number;
   owedList: { studentId: string; name: string; owed: number }[];
+  /** Type of the current week ('' outside the school year). */
+  weekType: WeekType | '';
+  /** Direct weeks in a row with everyone seen (see weekStreak). */
+  streak: number;
   caseloadSize: number;
   speechOnly: number;
   minutesWeek: number;
@@ -322,6 +326,8 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     toSee: tracker.toSee.reduce((a, s) => a + s.left, 0),
     toSeeList: tracker.toSee,
     behind: tracker.rows.reduce((a, r) => a + r.owed, 0),
+    weekType: tracker.weekType,
+    streak: weekStreak(data, today),
     owedList: tracker.rows
       .filter((r) => r.owed > 0)
       .sort((a, b) => b.owed - a.owed)

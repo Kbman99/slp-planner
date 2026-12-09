@@ -54,7 +54,7 @@ export default function Goals() {
         toolbar={
           <Select value={who} options={studentOptions(data)} onCommit={setWho} className="filter" placeholder="All students" />
         }
-        emptyText="No goals yet."
+        emptyText="No goals yet. Use Add goal to write the first one."
       />
     </Page>
   );

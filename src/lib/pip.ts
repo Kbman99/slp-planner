@@ -1,0 +1,46 @@
+import type { MascotPose } from '../components/Mascot';
+import type { DashboardSummary } from './dashboard';
+import { weekdayMon0 } from './dates';
+
+const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+/** "Three" for small counts, digits from 11 on; lower-case for mid-sentence use. */
+export const countWord = (n: number, lower = false) => {
+  const w = WORDS[n] ?? String(n);
+  return lower ? w.toLowerCase() : w;
+};
+
+/** "3 weeks in a row with everyone seen" once the run is worth mentioning (2+ weeks). */
+export const streakLine = (streak: number) => (streak >= 2 ? `${streak} weeks in a row with everyone seen.` : '');
+
+/**
+ * Pip's pose and one line for the Dashboard greeting, from how the week is going.
+ * Behind = fewer sessions logged than an even pace over the week's session days would have by now.
+ */
+export function pipGreeting(d: DashboardSummary, sessionDays: number, now: Date): { pose: MascotPose; line: string } {
+  if (d.caseloadSize === 0) return { pose: 'calm', line: "Add your caseload and I'll keep track of who to see each week." };
+  if (d.weekType === 'No School') return { pose: 'sleep', line: 'No school this week. Enjoy the break.' };
+  if (d.weekType === '') return { pose: 'calm', line: "Today is outside the school year, so there's nobody to see." };
+  if (d.weekExpected === 0) return { pose: 'hello', line: 'No sessions expected this week. A good week to catch up on paperwork.' };
+  if (d.toSeeList.length === 0) {
+    const streak = streakLine(d.streak);
+    return { pose: 'celebrate', line: streak ? `Everyone's seen. That's ${streak}` : "Everyone's seen. Great week." };
+  }
+
+  const days = Math.max(1, sessionDays);
+  const dow = weekdayMon0(now);
+  const dueByNow = Math.floor((d.weekExpected * Math.min(dow, days)) / days);
+  const left = d.toSeeList.length;
+  if (d.weekLogged < dueByNow) {
+    const daysLeft = days - dow;
+    return {
+      pose: 'worried',
+      line:
+        daysLeft > 0
+          ? `A little behind: ${countWord(d.toSee, true)} sessions left with ${countWord(daysLeft, true)} ${daysLeft === 1 ? 'day' : 'days'} to go. One at a time.`
+          : `${countWord(d.toSee)} ${d.toSee === 1 ? 'session' : 'sessions'} still to log this week. One at a time.`,
+    };
+  }
+  if (left === 1) return { pose: 'hello', line: `Just ${d.toSeeList[0].name} left to see this week.` };
+  if (d.weekLogged === 0) return { pose: 'hello', line: `A fresh week. ${countWord(left)} students to see.` };
+  return { pose: 'hello', line: `${countWord(left)} students left to see this week.` };
+}

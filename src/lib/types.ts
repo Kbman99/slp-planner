@@ -319,6 +319,8 @@ export interface TrackerSettings {
 }
 
 export interface Settings {
+  /** The user's first name, used to greet them on the Dashboard ('' = greet without a name). */
+  userName: string;
   palette: Palette;
   lists: DropdownLists;
   progressDue: Record<Quarter, ISODate>;

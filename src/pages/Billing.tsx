@@ -101,7 +101,7 @@ export default function Billing() {
             </label>
           </>
         }
-        emptyText="No billable sessions for this selection"
+        emptyText="Nothing to bill for this selection. Sessions you log show up here."
       />
     </Page>
   );

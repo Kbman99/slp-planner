@@ -27,7 +27,7 @@ function pickFile(input: HTMLInputElement | null, accept: string): Promise<{ nam
 }
 
 export default function Settings() {
-  const { data, replaceAll } = useStore();
+  const { data, replaceAll, setSettings } = useStore();
   const { confirm, password } = useDialogs();
   const s = data.settings;
   const fileRef = useRef<HTMLInputElement>(null);
@@ -46,7 +46,7 @@ export default function Settings() {
     const text = JSON.stringify(data, null, 2);
     if (window.desktop) {
       if (await window.desktop.saveFile(name, text)) {
-        setMsg(`Backup saved (${name}).`);
+        setMsg(`Backup saved as ${name}.`);
         track('feature', 'export_backup');
       }
       return;
@@ -57,7 +57,7 @@ export default function Settings() {
     a.download = name;
     a.click();
     URL.revokeObjectURL(url);
-    setMsg(`Backup downloaded (${name}).`);
+    setMsg(`Backup downloaded as ${name}.`);
   };
 
   const restore = async () => {
@@ -90,7 +90,7 @@ export default function Settings() {
     if (!(await confirm({ title: `Restore from ${f.name}?`, message: 'This replaces ALL current data with the backup.', confirmLabel: 'Restore', danger: true }))) return;
     await replaceAll(normalizeData(parsed));
     track('feature', 'restore');
-    setMsg(`Restored from ${f.name}.`);
+    setMsg(`Restored from ${f.name}. You're all set.`);
   };
 
   /** Import a spreadsheet laid out like the original SLP planner Google Sheet. */
@@ -120,7 +120,7 @@ export default function Settings() {
     }
     await replaceAll(result.data);
     taskEnd('import', 'done');
-    setImportMsg(`Imported ${name}.`);
+    setImportMsg(`Imported ${name}. Your caseload is ready.`);
   };
 
   const importXlsx = async () => {
@@ -152,13 +152,26 @@ export default function Settings() {
     await replaceAll(emptyData());
     setEraseText('');
     setReport([]);
-    setMsg('All data erased.');
+    setMsg('All data erased. You have a fresh start.');
   };
 
   return (
-    <Page title="Settings" subtitle="Backups, importing, the app lock and privacy.">
+    <Page title="Settings" subtitle="Your name, backups, importing, the app lock and privacy.">
       <input ref={fileRef} type="file" hidden />
       <div className="cards">
+        <Card title="You">
+          <label className="field settings-name">
+            <span>Your first name</span>
+            <input
+              type="text"
+              autoComplete="given-name"
+              value={s.userName}
+              onChange={(e) => setSettings((st) => ({ ...st, userName: e.target.value }))}
+            />
+          </label>
+          <p className="muted">Pip uses it to say hello on the Dashboard. It stays on this computer.</p>
+        </Card>
+
         <Card title="Backup">
           <div className="settings-actions">
             <button type="button" className="btn btn-primary" onClick={exportBackup}>

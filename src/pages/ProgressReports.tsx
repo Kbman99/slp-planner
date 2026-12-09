@@ -1,13 +1,14 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import { Page } from '../components/Page';
+import { Mascot } from '../components/Mascot';
 import { DataTable, type Column } from '../components/DataTable';
 import { DateInput, ProgressBar } from '../components/cells';
 import { useStore } from '../lib/store';
 import { useNav } from '../lib/nav';
 import { fmtDate } from '../lib/dates';
 import { sortStudents } from '../lib/people';
-import { quarterSummary, reportNotExpected } from '../lib/evals';
+import { quarterSummary, reportNotExpected, type QuarterSummary } from '../lib/evals';
 import { QUARTERS, type ProgressReportMark, type Quarter, type Student } from '../lib/types';
 
 const QUARTER_INFO: Record<Quarter, { label: string; short: string; color: string }> = {
@@ -30,6 +31,18 @@ export default function ProgressReports() {
   const { data, setData, setSettings, patch } = useStore();
   const nav = useNav();
   const due = data.settings.progressDue;
+
+  // A quarter is done when every expected report is written and sent. Pip pops in when that happens on this page.
+  const summaries = useMemo(() => QUARTERS.map((q) => quarterSummary(data, q)), [data]);
+  const doneSig = QUARTERS.filter((_, i) => isDone(summaries[i])).join();
+  const prevDone = useRef(doneSig);
+  const [fresh, setFresh] = useState<string[]>([]);
+  useEffect(() => {
+    const before = prevDone.current.split(',');
+    prevDone.current = doneSig;
+    const added = doneSig.split(',').filter((q) => q && !before.includes(q));
+    if (added.length) setFresh(added);
+  }, [doneSig]);
 
   const rows = useMemo(
     (): Row[] =>
@@ -129,11 +142,12 @@ export default function ProgressReports() {
       }
     >
       <div className="pr-tiles">
-        {QUARTERS.map((q) => {
-          const s = quarterSummary(data, q);
+        {QUARTERS.map((q, i) => {
+          const s = summaries[i];
           const info = QUARTER_INFO[q];
+          const done = isDone(s);
           return (
-            <div key={q} className="pr-tile" >
+            <div key={q} className={`pr-tile${done ? ' is-done' : ''}${fresh.includes(q) ? ' is-fresh' : ''}`}>
               <div className="pr-tile-head">
                 {info.label}
               </div>
@@ -142,16 +156,26 @@ export default function ProgressReports() {
                 value={due[q]}
                 onCommit={(v) => setSettings((st) => ({ ...st, progressDue: { ...st.progressDue, [q]: v } }))}
               />
-              <img className="pr-img" src={s.image} alt={`${info.short} progress stage ${s.stage}`} />
+              {done ? (
+                <Mascot pose="celebrate" size={110} className="pr-img" label={`${info.short} done`} />
+              ) : (
+                <img className="pr-img" src={s.image} alt={`${info.short} progress stage ${s.stage}`} />
+              )}
               <div className="pr-pct">
-                {Math.round(s.pct * 100)}% written
+                {done ? `${info.short} is done` : `${Math.round(s.pct * 100)}% written`}
               </div>
               <div className="muted pr-sub">
                 {s.written} of {s.expected} written
               </div>
-              <ProgressBar value={s.sent} max={s.expected} color="var(--accent)" />
-              <div className="muted pr-sub">
-                {s.sent} of {s.expected} sent to caregivers
+              <ProgressBar value={s.sent} max={s.expected} color={done ? 'var(--success)' : 'var(--accent)'} />
+              <div className={`pr-sub ${done ? 'pr-done-note' : 'muted'}`}>
+                {done ? (
+                  <>
+                    <Check size={15} strokeWidth={3} aria-hidden /> Every report sent to caregivers
+                  </>
+                ) : (
+                  `${s.sent} of ${s.expected} sent to caregivers`
+                )}
               </div>
             </div>
           );
@@ -166,8 +190,10 @@ export default function ProgressReports() {
         columns={columns}
         onPatch={onPatch}
         rowClass={(r) => (r.student.dismissed ? 'row-grey' : undefined)}
-        emptyText="Add students on the Caseload tab to see them here."
+        emptyText="No students yet. Add students on the Caseload page and they show up here."
       />
     </Page>
   );
 }
+
+const isDone = (s: QuarterSummary) => s.expected > 0 && s.written >= s.expected && s.sent >= s.expected;

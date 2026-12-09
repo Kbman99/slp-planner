@@ -84,7 +84,7 @@ export default function IepMeetings() {
         addLabel="Add meeting"
         rowClass={(r) => (r.done ? 'row-grey' : undefined)}
         defaultSort={{ key: 'date', dir: 1 }}
-        emptyText="No IEP meetings yet."
+        emptyText="No IEP meetings yet. Use Add meeting to put the first one on the calendar."
       />
       {exporting && <CalendarExportDialog onClose={() => setExporting(false)} />}
     </Page>

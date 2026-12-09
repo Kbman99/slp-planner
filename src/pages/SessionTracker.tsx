@@ -110,7 +110,7 @@ export default function SessionTracker() {
           rows={rows}
           columns={COLUMNS}
           onPatch={() => undefined}
-          emptyText="No active students on the caseload."
+          emptyText="No active students yet. Add students on the Caseload page and they show up here."
         />
         <Card title="Weeks" className="tracker-weeks">
           {t.weeks.length === 0 && <p className="muted">Set the first Monday and last day.</p>}

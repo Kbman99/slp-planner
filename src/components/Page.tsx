@@ -1,22 +1,26 @@
 import type { ReactNode } from 'react';
+import type { LucideIcon } from 'lucide-react';
 
-/** Standard page frame: title with an optional subtitle and summary line, actions on the right, then content. */
+/** Standard page frame: optional art (Pip), title with an optional subtitle and summary line, actions on the right, then content. */
 export function Page({
   title,
   subtitle,
   stats,
   actions,
+  art,
   children,
 }: {
   title: string;
   subtitle?: ReactNode;
   stats?: ReactNode;
   actions?: ReactNode;
+  art?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div className="page">
-      <header className="page-head" data-area="header">
+      <header className={`page-head${art ? ' has-art' : ''}`} data-area="header">
+        {art && <div className="page-art">{art}</div>}
         <div className="page-titles">
           <h1>{title}</h1>
           {subtitle && <p className="page-sub">{subtitle}</p>}
@@ -26,6 +30,15 @@ export function Page({
       </header>
       <div className="page-body">{children}</div>
     </div>
+  );
+}
+
+/** The soft tinted icon in front of a section heading. Violet by default; a status tone only when the section is that status. */
+export function IconChip({ icon: Icon, tone, small }: { icon: LucideIcon; tone?: 'success' | 'warning'; small?: boolean }) {
+  return (
+    <span className={`icon-chip${tone ? ` is-${tone}` : ''}${small ? ' small' : ''}`} aria-hidden>
+      <Icon size={small ? 14 : 16} strokeWidth={2.4} />
+    </span>
   );
 }
 

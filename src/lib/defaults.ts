@@ -96,6 +96,7 @@ export function defaultSettings(): Settings {
     initialEvalDays: 40,
     caseloadEvalDays: 60,
     initialIepDays: 30,
+    userName: '',
     theme: 'light',
     backupFolder: '',
     autoLockMinutes: 15,
@@ -341,6 +342,7 @@ export function normalizeData(raw: Partial<AppData>): AppData {
       lists: { ...base.settings.lists, ...s.lists },
       progressDue: { ...base.settings.progressDue, ...s.progressDue },
       tracker: { ...base.settings.tracker, ...s.tracker },
+      userName: typeof s.userName === 'string' ? s.userName : '',
     },
     sessionLogs: (raw.sessionLogs ?? []).map((l) =>
       isLegacyLog(l)
