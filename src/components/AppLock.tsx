@@ -35,7 +35,7 @@ export function LockGate({ children }: { children: ReactNode }) {
 
 function LockProvider({ enabled, refresh, children }: { enabled: boolean; refresh: () => Promise<void>; children: ReactNode }) {
   const lockNow = useCallback(async (reason: 'manual' | 'auto' = 'manual') => {
-    track('lock', reason);
+    track('feature', 'lock', reason);
     // The data store registers its flush through flushHook (see AutoLock).
     await flushHook.current?.();
     await window.desktop?.lock.lock();

@@ -92,7 +92,7 @@ export default function Dashboard() {
                 type="button"
                 className="dash-link"
                 style={{ '--tile': l.color } as CSSProperties}
-                onClick={() => go(l.id)}
+                onClick={() => go(l.id, {}, 'quick_link')}
               >
                 <span>{l.icon}</span>
                 {l.label}

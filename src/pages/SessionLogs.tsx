@@ -198,10 +198,10 @@ export default function SessionLogs() {
       actions={
         <>
           <div className="seg" role="tablist">
-            <button type="button" className={view === 'week' ? 'on' : ''} onClick={() => (setView('week'), track('view', 'sessions', 'week'))}>
+            <button type="button" className={view === 'week' ? 'on' : ''} onClick={() => (setView('week'), track('feature', 'view', 'sessions', 'week'))}>
               This week
             </button>
-            <button type="button" className={view === 'table' ? 'on' : ''} onClick={() => (setView('table'), track('view', 'sessions', 'table'))}>
+            <button type="button" className={view === 'table' ? 'on' : ''} onClick={() => (setView('table'), track('feature', 'view', 'sessions', 'table'))}>
               Table
             </button>
           </div>

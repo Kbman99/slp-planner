@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNav } from '../lib/nav';
 import { useStore, type ReportPayload } from '../lib/store';
-import { recentActivity, track } from '../lib/telemetry';
+import { recentActivity, taskEnd, track, useTask } from '../lib/telemetry';
 import type { AppData } from '../lib/types';
 
 /** Bug reports, feedback and the first-run usage-data question. */
@@ -87,6 +87,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [sentId, setSentId] = useState('');
+  useTask(bug ? 'bug_report' : 'feedback', nav.page);
 
   useEffect(() => {
     if (!bug) return;
@@ -135,7 +136,11 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
     try {
       const r = await window.desktop.report.send(payload);
       setSentId(r.id);
-      track('report', kind);
+      taskEnd(bug ? 'bug_report' : 'feedback', 'done');
+      if (!bug) {
+        track('report', 'category', category);
+        if (rating) track('report', 'rating', rating);
+      }
     } catch (e) {
       setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, ''));
     } finally {
@@ -288,7 +293,7 @@ function ConsentPrompt() {
           times” or “a group session was logged”?
         </p>
         <ul className="consent-list">
-          <li>✅ Which pages and features are used, app version, Windows or Mac</li>
+          <li>✅ Which pages and features are used, roughly how long things take, whether tasks get finished, screen size, app version, Windows or Mac</li>
           <li>🚫 Never student or staff names, notes, dates, or anything you type</li>
           <li>🚫 No ID that could tell your computer apart from anyone else's</li>
         </ul>

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useStore } from '../lib/store';
+import { track } from '../lib/telemetry';
 
 const SHOW_MS = 8000;
 
@@ -26,6 +27,7 @@ export function UndoToast() {
       if (inField(document.activeElement)) return;
       e.preventDefault();
       runUndo();
+      track('feature', 'undo', 'keyboard');
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -38,7 +40,14 @@ export function UndoToast() {
   return (
     <div key={undo.id} className="undo-toast" role="status">
       <span className="undo-msg">{undo.label}</span>
-      <button type="button" className="undo-btn" onClick={runUndo}>
+      <button
+        type="button"
+        className="undo-btn"
+        onClick={() => {
+          runUndo();
+          track('feature', 'undo', 'button');
+        }}
+      >
         Undo
       </button>
       <button type="button" className="undo-x" aria-label="Dismiss" title="Dismiss" onClick={dismissUndo}>

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { GOAL_NUMBERS, GOAL_STATUSES, type Goal } from '../lib/types';
+import { useTask } from '../lib/telemetry';
 
 /** Inline add/edit form for one IEP goal. Changes apply on Save. */
 export function GoalForm({
@@ -18,6 +19,7 @@ export function GoalForm({
   const [d, setD] = useState<Goal>(goal);
   const set = (p: Partial<Goal>) => setD((x) => ({ ...x, ...p }));
   const valid = Boolean(d.goal && (d.nickname.trim() || d.fullGoal.trim()));
+  useTask(isNew ? 'add_goal' : null, 'student');
 
   return (
     <form

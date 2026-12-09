@@ -9,6 +9,7 @@ import { DismissDialog, PaperworkCard, reactivate } from '../components/Paperwor
 import { GoalForm } from '../components/GoalForm';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
+import { taskEnd } from '../lib/telemetry';
 import { useNav } from '../lib/nav';
 import { ageNow, fmtDate, fmtMD, fmtShort, today, todayISO } from '../lib/dates';
 import { sortStudents, studentOptions } from '../lib/people';
@@ -199,12 +200,14 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const saveInfo = (next: typeof s) => {
     patch('students', studentId, next);
     setEditing(false);
+    if (isNew) taskEnd('add_student', 'done');
     if (isNew || params.edit) go('caseload', { studentId, period });
   };
   const cancelInfo = () => {
     setEditing(false);
     // A student created by "+ Add student" and never saved is discarded.
     if (isNew) {
+      taskEnd('add_student', 'cancel');
       remove('students', studentId);
       go('caseload');
     }
@@ -242,7 +245,10 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const blankGoal = (): Goal => ({ ...newGoal(), studentId, goal: GOAL_NUMBERS.find((n) => !usedNumbers.has(n)) ?? '' });
   const saveGoal = (g: Goal) => {
     if (data.goals.some((x) => x.id === g.id)) patch('goals', g.id, g);
-    else add('goals', g);
+    else {
+      add('goals', g);
+      taskEnd('add_goal', 'done');
+    }
     setGoalEdit('');
   };
   const deleteGoal = async (g: Goal) => {

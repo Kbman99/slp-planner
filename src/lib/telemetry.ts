@@ -1,22 +1,47 @@
+import { useEffect } from 'react';
+
 /**
- * Anonymous usage events. Only these fixed names (plus short code-chosen details like a page id or a
- * size bucket) are ever counted: never names, notes, dates or anything typed by the user.
- * Counting only happens after the user agrees (see electron/telemetry.cjs).
+ * Anonymous, UX-focused usage counts (see server/README.md for the full key catalog).
+ *
+ * Everything is a count of a code-chosen key like "task:log_session:done" or "page_time:goals:30s-2m".
+ * Keys are built only from fixed names, page ids and coarse buckets: never names, notes, dates or
+ * anything typed. Counts are summed per day on this computer and sent once a day without any install
+ * ID, and only after the user agrees (electron/telemetry.cjs).
+ *
+ * The metrics follow Google's HEART framework:
+ *   Happiness   report:rating:*, report:category:*
+ *   Engagement  engagement:active_min, page_view, page_time
+ *   Adoption    feature:*, state:*
+ *   Retention   retention:* (computed locally from dates that never leave the computer)
+ *   Task success task:*, task_time:*, task_source:*, confirm:*, friction:*, error:*
  */
 export type UsageEvent =
   | 'page_view'
+  | 'page_time'
+  | 'task'
+  | 'task_time'
+  | 'task_source'
   | 'session_logged'
-  | 'student_dismissed'
-  | 'student_reactivated'
-  | 'record_added'
-  | 'import'
-  | 'export'
-  | 'restore'
-  | 'undo'
-  | 'lock'
-  | 'view'
+  | 'feature'
+  | 'confirm'
+  | 'friction'
+  | 'error'
+  | 'perf'
+  | 'env'
   | 'state'
+  | 'engagement'
   | 'report';
+
+/** User goals whose start, finish and abandonment are counted. */
+export type Task =
+  | 'log_session'
+  | 'add_student'
+  | 'add_goal'
+  | 'dismiss'
+  | 'import'
+  | 'calendar_export'
+  | 'bug_report'
+  | 'feedback';
 
 /** Recent events, kept in memory only, so a bug report can show what led up to it. */
 const trail: { t: number; key: string }[] = [];
@@ -47,5 +72,105 @@ export function bucket(n: number): string {
   if (n <= 10) return '6-10';
   if (n <= 25) return '11-25';
   if (n <= 50) return '26-50';
-  return '51+';
+  return '51_plus';
+}
+
+const S = 1000;
+const M = 60 * S;
+const pick = (ms: number, steps: [number, string][], last: string) => steps.find(([max]) => ms < max)?.[1] ?? last;
+
+/** Time spent on a page per visit. */
+export const pageTimeBucket = (ms: number) =>
+  pick(ms, [[10 * S, 'lt10s'], [30 * S, '10-30s'], [2 * M, '30s-2m'], [10 * M, '2-10m']], '10m_plus');
+
+/** Time from starting a task to finishing it. */
+export const taskTimeBucket = (ms: number) =>
+  pick(ms, [[10 * S, 'lt10s'], [30 * S, '10-30s'], [M, '30s-1m'], [2 * M, '1-2m'], [5 * M, '2-5m']], '5m_plus');
+
+// ----- Tasks: open → done / cancel (or a task-specific outcome) -----
+const openTasks = new Map<Task, number>();
+
+/** A task was started; `source` is where (usually the current page). */
+export function taskOpen(task: Task, source?: string) {
+  openTasks.set(task, Date.now());
+  track('task', task, 'open');
+  if (source) track('task_source', task, source);
+}
+
+/**
+ * A task ended. 'done' (and 'save_next') record how long it took. Only the first end after an open
+ * counts, so "close" after "done" is not also counted as a cancel.
+ */
+export function taskEnd(task: Task, outcome: 'done' | 'cancel' | 'save_next' | 'delete' | `error_${string}`) {
+  const start = openTasks.get(task);
+  if (start === undefined) return;
+  openTasks.delete(task);
+  track('task', task, outcome);
+  if (outcome === 'done' || outcome === 'save_next') track('task_time', task, taskTimeBucket(Date.now() - start));
+}
+
+// ----- Background signals: active minutes, rage clicks, errors -----
+let started = false;
+let currentPage = 'dashboard';
+export const setTelemetryPage = (page: string) => {
+  currentPage = page;
+};
+
+/** Install the app-wide listeners once (called from the app shell). */
+export function startUsageSignals() {
+  if (started) return;
+  started = true;
+
+  // Engagement: count minutes in which the user actually used the app.
+  let active = false;
+  const mark = () => {
+    active = true;
+  };
+  for (const e of ['mousedown', 'keydown', 'wheel', 'mousemove'] as const) window.addEventListener(e, mark, { passive: true });
+  window.setInterval(() => {
+    if (active && document.hasFocus()) track('engagement', 'active_min');
+    active = false;
+  }, M);
+
+  // Friction: 3+ clicks within a short time on (nearly) the same spot.
+  let burst = { x: 0, y: 0, t: 0, n: 0 };
+  window.addEventListener(
+    'click',
+    (e) => {
+      // Double/triple-clicks to select text or edit a field aren't frustration.
+      if ((e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]') || window.getSelection()?.toString()) return;
+      const near = Math.abs(e.clientX - burst.x) < 24 && Math.abs(e.clientY - burst.y) < 24;
+      burst = near && e.timeStamp - burst.t < 700 ? { ...burst, t: e.timeStamp, n: burst.n + 1 } : { x: e.clientX, y: e.clientY, t: e.timeStamp, n: 1 };
+      if (burst.n === 3) track('friction', 'rage_click', currentPage);
+    },
+    { capture: true, passive: true },
+  );
+
+  // Errors: counted only (the message stays on this computer, in bug-report diagnostics).
+  window.addEventListener('error', () => track('error', 'uncaught'));
+  window.addEventListener('unhandledrejection', () => track('error', 'rejection'));
+}
+
+/** Screen and setup facts that shape layout decisions, once per launch. */
+export function trackEnvironment(dark: boolean) {
+  const w = window.innerWidth;
+  track('env', 'width', w < 1280 ? 'lt1280' : w < 1600 ? '1280-1599' : w < 1920 ? '1600-1919' : '1920_plus');
+  track('env', 'theme', dark ? 'dark' : 'light');
+  track('env', 'lang', (navigator.language || 'xx').slice(0, 2));
+}
+
+/** Window-open to first screen, when no password screen was in between. */
+export function trackStartup() {
+  const ms = performance.now();
+  track('perf', 'startup', pick(ms, [[S, 'lt1s'], [2 * S, '1-2s'], [5 * S, '2-5s']], '5s_plus'));
+}
+
+/** Counts a dialog/panel as a task: opened on mount, 'cancel' on unmount unless it ended first. */
+export function useTask(task: Task | null, source?: string) {
+  useEffect(() => {
+    if (!task) return;
+    taskOpen(task, source);
+    return () => taskEnd(task, 'cancel');
+    // Opened once per mount; the source is read at open time.
+  }, [task]);
 }

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { track } from '../lib/telemetry';
 
 /** In-app replacement for window.confirm / alert / prompt, styled like the rest of the app. */
 
@@ -61,6 +62,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
 
   const current = queue[0];
   const finish = (ok: boolean, text: string) => {
+    if (current?.kind === 'confirm') track('confirm', current.danger ? 'danger' : 'normal', ok ? 'yes' : 'no');
     current?.resolve(ok, text);
     setQueue((q) => q.slice(1));
   };

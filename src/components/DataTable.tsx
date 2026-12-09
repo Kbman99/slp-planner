@@ -1,6 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, DateInput, LinkInput, MultiSelect, NumberInput, Select, TextArea, TextInput, type Opt } from './cells';
 import { useDialogs } from './Dialog';
+import { NavCtx } from '../lib/nav';
+import { track } from '../lib/telemetry';
 
 /**
  * Spreadsheet-style editable table.
@@ -82,6 +84,15 @@ export function DataTable<T extends { id: string }>({
   const { confirm } = useDialogs();
   const [sort, setSort] = useState(defaultSort ?? null);
   const [q, setQ] = useState('');
+  const page = useContext(NavCtx)?.page ?? 'other';
+  const searched = useRef(false);
+  const search = (v: string) => {
+    setQ(v);
+    if (v && !searched.current) {
+      searched.current = true;
+      track('feature', 'table_search', page);
+    }
+  };
 
   const shown = useMemo(() => {
     let list = rows;
@@ -160,7 +171,7 @@ export function DataTable<T extends { id: string }>({
           {toolbar}
           <div className="spacer" />
           {searchable && (
-            <input className="search" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="search" placeholder="Search…" value={q} onChange={(e) => search(e.target.value)} />
           )}
         </div>
       )}
@@ -183,7 +194,10 @@ export function DataTable<T extends { id: string }>({
                   key={c.key}
                   style={{ minWidth: c.width, width: c.width, ...stickyStyle(i) }}
                   className={i < stickyCount ? 'sticky' : undefined}
-                  onClick={() => clickHeader(c.key)}
+                  onClick={() => {
+                    clickHeader(c.key);
+                    track('feature', 'table_sort', page);
+                  }}
                 >
                   {c.header}
                   {sort?.key === c.key && <span className="sort-ind">{sort.dir === 1 ? ' ▲' : ' ▼'}</span>}

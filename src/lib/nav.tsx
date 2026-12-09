@@ -23,10 +23,13 @@ export type PageId =
 /** Optional page parameters, e.g. caseload { studentId, period } opens that student's snapshot. */
 export type NavParams = Record<string, string>;
 
+/** How the user reached a page (for anonymous usage counts). */
+export type NavVia = 'start' | 'sidebar' | 'quick_link' | 'link';
+
 export interface Nav {
   page: PageId;
   params: NavParams;
-  go(page: PageId, params?: NavParams): void;
+  go(page: PageId, params?: NavParams, via?: NavVia): void;
 }
 
 export const NavCtx = createContext<Nav | null>(null);

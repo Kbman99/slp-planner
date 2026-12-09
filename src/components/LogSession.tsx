@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
-import { bucket, track } from '../lib/telemetry';
+import { bucket, taskEnd, track, useTask } from '../lib/telemetry';
+import { useNav } from '../lib/nav';
 import { useDialogs } from './Dialog';
 import { emptyGoalScore, newSessionLog, uid } from '../lib/defaults';
 import { todayISO, today } from '../lib/dates';
@@ -157,6 +158,7 @@ function LogSessionPanel({
   const { data, setData } = useStore();
   const [d, setD] = useState<Draft>(() => draftFor(data, req));
   const editing = d.originalIds.length > 0;
+  useTask('log_session', useNav().page);
 
   const studentName = (id: string) => {
     const s = data.students.find((x) => x.id === id);
@@ -232,6 +234,7 @@ function LogSessionPanel({
       return { ...x, sessionLogs: [...updated, ...added] };
     });
     track('session_logged', d.originalIds.length ? 'edit' : 'new', d.entries.length > 1 ? 'group' : 'single', bucket(d.entries.length));
+    taskEnd('log_session', andNext && nextId ? 'save_next' : 'done');
     if (andNext && nextId) onOpen({ studentIds: [nextId] });
     else onClose();
   };
@@ -249,6 +252,7 @@ function LogSessionPanel({
     const who = first && data.students.find((s) => s.id === first.studentId);
     const label = ids.size > 1 ? `Deleted group session (${ids.size} students)` : deletedLabel('session', who ? fullName(who) : '');
     setData((x) => ({ ...x, sessionLogs: x.sessionLogs.filter((l) => !ids.has(l.id)) }), label);
+    taskEnd('log_session', 'delete');
     onClose();
   };
 

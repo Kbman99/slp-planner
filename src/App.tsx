@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ComponentType } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ComponentType } from 'react';
 import { DataProvider, useStore } from './lib/store';
 import { LogSessionProvider } from './components/LogSession';
 import { DialogProvider } from './components/Dialog';
@@ -6,7 +6,7 @@ import { AutoBackup } from './components/AutoBackup';
 import { AutoLock, LockGate, useAppLock } from './components/AppLock';
 import { UpdateBanner } from './components/UpdateBanner';
 import { UndoToast } from './components/UndoToast';
-import { NavCtx, type Nav, type NavParams, type PageId } from './lib/nav';
+import { NavCtx, type Nav, type NavParams, type NavVia, type PageId } from './lib/nav';
 import Dashboard from './pages/Dashboard';
 import Caseload from './pages/Caseload';
 import Availability from './pages/Availability';
@@ -26,7 +26,7 @@ import AgeCalc from './pages/AgeCalc';
 import Settings from './pages/Settings';
 import Customize from './pages/Customize';
 import { ReportProvider, useReports } from './components/Feedback';
-import { bucket, track } from './lib/telemetry';
+import { bucket, pageTimeBucket, setTelemetryPage, startUsageSignals, track, trackEnvironment, trackStartup } from './lib/telemetry';
 
 interface NavItem {
   id: PageId;
@@ -104,27 +104,46 @@ function useDarkTheme(theme: 'light' | 'dark' | 'system'): boolean {
 
 function Shell() {
   const { data, saveError } = useStore();
-  const [state, setState] = useState<{ page: PageId; params: NavParams }>({ page: 'dashboard', params: {} });
+  const { enabled: lockEnabled } = useAppLock();
+  const [state, setState] = useState<{ page: PageId; params: NavParams; via: NavVia }>({ page: 'dashboard', params: {}, via: 'start' });
   const nav = useMemo<Nav>(
     () => ({
-      ...state,
-      go: (page, params = {}) => {
-        setState({ page, params });
+      page: state.page,
+      params: state.params,
+      go: (page, params = {}, via = 'link') => {
+        setState({ page, params, via });
         document.querySelector('.main')?.scrollTo(0, 0);
       },
     }),
     [state],
   );
-  useEffect(() => track('page_view', state.page), [state.page]);
-  // How the app is set up (no data), once per launch.
+  const dark = useDarkTheme(data.settings.theme);
+
+  // Page views (with how the user got there) and time spent on each page.
+  const visit = useRef({ page: '', start: 0 });
   useEffect(() => {
+    const prev = visit.current;
+    if (prev.page && prev.page !== state.page) track('page_time', prev.page, pageTimeBucket(Date.now() - prev.start));
+    if (prev.page !== state.page) {
+      track('page_view', state.page, state.via);
+      visit.current = { page: state.page, start: Date.now() };
+      setTelemetryPage(state.page);
+    }
+  }, [state]);
+
+  // Once per launch: how the app is set up and the screen it runs on (no data).
+  useEffect(() => {
+    startUsageSignals();
+    if (!lockEnabled) trackStartup();
+    trackEnvironment(dark);
     const s = data.settings;
     track('state', 'theme', s.theme);
     track('state', 'auto_backup', s.backupFolder ? 'on' : 'off');
+    track('state', 'lock', lockEnabled ? 'on' : 'off');
+    if (lockEnabled) track('state', 'auto_lock', s.autoLockMinutes);
     track('state', 'caseload', bucket(data.students.filter((x) => !x.dismissed).length));
   }, []);
   const p = data.settings.palette;
-  const dark = useDarkTheme(data.settings.theme);
   const vars = {
     '--purple': p.purple,
     '--pink': p.pink,
@@ -160,7 +179,7 @@ function Shell() {
                   key={i.id}
                   type="button"
                   className={`nav-item${i.id === state.page ? ' active' : ''}`}
-                  onClick={() => nav.go(i.id)}
+                  onClick={() => nav.go(i.id, {}, 'sidebar')}
                 >
                   <span className="nav-icon">{i.icon}</span>
                   {i.label}

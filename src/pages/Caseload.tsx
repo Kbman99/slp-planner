@@ -10,7 +10,7 @@ import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow } from '../lib/tracker';
 import { HOW_ADDED_OPTIONS, type AppData, type Caregiver, type Student } from '../lib/types';
 import { StudentSnapshot } from './Snapshot';
-import { track } from '../lib/telemetry';
+import { taskOpen, track } from '../lib/telemetry';
 
 type View = 'roster' | 'sheet';
 const VIEW_KEY = 'slp-caseload-view';
@@ -106,7 +106,7 @@ function CaseloadTable() {
   const setView = (v: View) => {
     localStorage.setItem(VIEW_KEY, v);
     setViewState(v);
-    track('view', 'caseload', v);
+    track('feature', 'view', 'caseload', v);
   };
   const columns = useMemo(
     () => buildColumns(data, (studentId) => nav.go('caseload', { studentId })),
@@ -124,6 +124,7 @@ function CaseloadTable() {
   const addStudent = () => {
     const s = newStudent();
     add('students', s);
+    taskOpen('add_student', 'caseload');
     nav.go('caseload', { studentId: s.id, edit: '1', new: '1' });
   };
 

@@ -212,6 +212,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       })
       .catch((e) => {
         setSaveError(`Could not read saved data: ${e}`);
+        track('error', 'load_failed');
         setDataState(emptyData());
       });
   }, []);
@@ -227,7 +228,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       : Promise.resolve(localStorage.setItem(LS_KEY, JSON.stringify(next)));
     return write.then(
       () => setSaveError(null),
-      (e) => setSaveError(`Save failed: ${e}`),
+      (e) => {
+        setSaveError(`Save failed: ${e}`);
+        track('error', 'save_failed');
+      },
     );
   }, []);
 
@@ -266,7 +270,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     dismissUndo();
     if (!rec) return;
     setData((d) => applyUndo(d, rec.before, rec.after, COLLECTIONS));
-    track('undo');
   }, [setData, dismissUndo]);
 
   const replaceAll = useCallback(async (all: AppData) => {
@@ -293,7 +296,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setSettings: (fn) => setData((d) => ({ ...d, settings: fn(d.settings) })),
       add: (key, rec) => {
         setData((d) => ({ ...d, [key]: [...(d[key] as unknown[]), rec] }));
-        track('record_added', key);
+        track('feature', 'record_added', key);
       },
       patch: (key, id, p) =>
         setData((d) => ({

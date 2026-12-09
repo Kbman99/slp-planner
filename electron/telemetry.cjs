@@ -27,11 +27,17 @@ const readJson = (f, fallback) => {
 };
 const writeJson = (f, v) => fs.writeFileSync(f, JSON.stringify(v));
 
-/** null = not asked yet, true/false = the user's answer. */
+/**
+ * telemetry.json: { consent, firstSeen, activeDays }. consent is null until asked. firstSeen and
+ * activeDays (local dates) never leave this computer: they only turn into coarse buckets
+ * ("installed 8-30 days ago", "used 3 of the last 7 days") added to each day's counts.
+ */
+let prefs = { consent: null, firstSeen: '', activeDays: [] };
 let consent = null;
 /** { 'YYYY-MM-DD': { key: count } } — local days, written to disk so counts survive restarts. */
 let pending = {};
 let dirty = false;
+const savePrefs = () => writeJson(PREFS(), prefs);
 
 const localDay = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -40,10 +46,33 @@ const appInfo = () => ({ version: app.getVersion(), platform: platform() });
 
 function track(key) {
   if (consent !== true || typeof key !== 'string' || !KEY.test(key)) return;
-  const day = (pending[localDay()] ??= {});
+  const today = localDay();
+  if (!prefs.activeDays.includes(today)) {
+    prefs.activeDays = [...prefs.activeDays, today].slice(-30);
+    savePrefs();
+  }
+  const day = (pending[today] ??= {});
   if (!(key in day) && Object.keys(day).length >= MAX_KEYS_PER_DAY) return;
   day[key] = Math.min((day[key] ?? 0) + 1, 100000);
   dirty = true;
+}
+
+const DAY_MS = 86400000;
+const dayNum = (iso) => Math.round(Date.parse(`${iso}T12:00:00Z`) / DAY_MS);
+const pickBucket = (n, steps, last) => steps.find(([max]) => n < max)?.[1] ?? last;
+
+/** The day's counts plus derived engagement/retention buckets (one of each per install-day). */
+function withDerived(day, counts) {
+  const d = dayNum(day);
+  const age = prefs.firstSeen ? d - dayNum(prefs.firstSeen) : 0;
+  const daysUsed7 = prefs.activeDays.filter((a) => d - dayNum(a) >= 0 && d - dayNum(a) < 7).length || 1;
+  const minutes = counts['engagement:active_min'] ?? 0;
+  return {
+    ...counts,
+    [`retention:install_age:${pickBucket(age, [[1, '0d'], [8, '1-7d'], [31, '8-30d'], [91, '31-90d'], [366, '91-365d']], '365d_plus')}`]: 1,
+    [`retention:active_days_7:${daysUsed7}`]: 1,
+    [`engagement:day_active:${pickBucket(minutes, [[5, '0-5m'], [15, '5-15m'], [30, '15-30m'], [60, '30-60m'], [120, '1-2h']], '2h_plus')}`]: 1,
+  };
 }
 
 function save() {
@@ -70,7 +99,7 @@ async function sendFinishedDays() {
     for (const day of Object.keys(pending).sort()) {
       if (day >= today) continue;
       if (day >= oldest && Object.keys(pending[day]).length) {
-        const res = await post('/v1/usage', { v: 1, day, app: appInfo(), counts: pending[day] });
+        const res = await post('/v1/usage', { v: 1, day, app: appInfo(), counts: withDerived(day, pending[day]) });
         // 4xx means the server will never accept this batch: drop it rather than retry forever.
         if (res.status >= 500 || res.status === 429) break;
       }
@@ -87,10 +116,13 @@ async function sendFinishedDays() {
 
 function setConsent(value) {
   consent = value;
-  writeJson(PREFS(), { consent });
+  prefs = { ...prefs, consent };
+  savePrefs();
   if (!value) {
     pending = {};
     dirty = false;
+    prefs = { ...prefs, activeDays: [] };
+    savePrefs();
     fs.rmSync(PENDING(), { force: true });
   }
 }
@@ -130,7 +162,10 @@ function diagnostics(win) {
 }
 
 function start() {
-  consent = readJson(PREFS(), { consent: null }).consent ?? null;
+  const saved = readJson(PREFS(), {});
+  prefs = { consent: saved.consent ?? null, firstSeen: saved.firstSeen || localDay(), activeDays: saved.activeDays ?? [] };
+  if (!saved.firstSeen) savePrefs();
+  consent = prefs.consent;
   if (consent === true) pending = readJson(PENDING(), {});
   track('app:open');
   setInterval(save, 30000);

@@ -7,7 +7,7 @@ import { importFromXlsx } from '../lib/importXlsx';
 import { useStore, type BackupStatus, type UpdateState } from '../lib/store';
 import { useAppLock } from '../components/AppLock';
 import type { AppData } from '../lib/types';
-import { track } from '../lib/telemetry';
+import { taskEnd, taskOpen, track } from '../lib/telemetry';
 import { useReports } from '../components/Feedback';
 
 /** Browser fallback for window.desktop.openFile. */
@@ -47,7 +47,7 @@ export default function Settings() {
     if (window.desktop) {
       if (await window.desktop.saveFile(name, text)) {
         setMsg(`✅ Backup saved (${name}).`);
-        track('export', 'backup');
+        track('feature', 'export_backup');
       }
       return;
     }
@@ -89,7 +89,7 @@ export default function Settings() {
     }
     if (!(await confirm({ title: `Restore from ${f.name}?`, message: 'This replaces ALL current data with the backup.', confirmLabel: 'Restore', danger: true }))) return;
     await replaceAll(normalizeData(parsed));
-    track('restore');
+    track('feature', 'restore');
     setMsg(`✅ Restored from ${f.name}.`);
   };
 
@@ -100,6 +100,7 @@ export default function Settings() {
       result = importFromXlsx(bytes, s);
     } catch (e) {
       setImportMsg(`❌ Could not read ${name}: ${e}`);
+      taskEnd('import', 'error_unreadable');
       return;
     }
     setReport(result.report);
@@ -112,20 +113,24 @@ export default function Settings() {
       }))
     ) {
       setImportMsg('Import cancelled.');
+      taskEnd('import', 'cancel');
       return;
     }
     await replaceAll(result.data);
-    track('import', /^Google Sheet/.test(name) ? 'link' : 'xlsx');
+    taskEnd('import', 'done');
     setImportMsg(`✅ Imported ${name}.`);
   };
 
   const importXlsx = async () => {
+    taskOpen('import', 'xlsx');
     const f = await openFile('xlsx');
     if (f) await importSheet(f.name, f.bytes);
+    else taskEnd('import', 'cancel');
   };
 
   const importLink = async () => {
     if (!window.desktop || !sheetUrl.trim()) return;
+    taskOpen('import', 'link');
     setBusy(true);
     setImportMsg('Downloading the sheet from Google…');
     try {
@@ -133,7 +138,9 @@ export default function Settings() {
       setImportMsg('');
       await importSheet(f.name, f.bytes);
     } catch (e) {
-      setImportMsg(`❌ ${String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '')}`);
+      const msg = String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '');
+      setImportMsg(`❌ ${msg}`);
+      taskEnd('import', /Anyone with the link/.test(msg) ? 'error_not_shared' : /doesn't look like/.test(msg) ? 'error_bad_link' : 'error_download');
     } finally {
       setBusy(false);
     }
@@ -570,7 +577,7 @@ function PrivacyCard() {
         Share anonymous usage counts to help improve the app
       </label>
       <p className="muted">
-        Once a day the app sends counts like “Sessions page opened 12 times” along with the app version and Windows/Mac.
+        Once a day the app sends counts like “Sessions page opened 12 times” or “a session took 1-2 minutes to log”, plus screen size, app version and Windows/Mac.
         Never student or staff names, notes, dates or anything typed — and no ID that identifies this computer.
         Bug reports and feedback are only sent when you send one.
       </p>
