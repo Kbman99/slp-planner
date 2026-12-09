@@ -64,7 +64,11 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "SLP-Planner-Setup-${version}.${ext}"
+      "artifactName": "SLP-Planner-Setup-${version}.${ext}",
+      "include": "build/installer.nsh",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SLP Planner"
     },
     "portable": {
       "artifactName": "SLP-Planner-Portable-${version}.${ext}"
