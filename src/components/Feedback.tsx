@@ -289,7 +289,7 @@ function ConsentPrompt() {
       <div className="dlg" role="dialog" aria-label="Share anonymous usage data?">
         <h2>📊 Help improve SLP Planner?</h2>
         <p>
-          May the app send <b>anonymous</b> usage counts once a day — things like “the Sessions page was opened 12
+          May the app send <b>anonymous</b> usage counts — things like “the Sessions page was opened 12
           times” or “a group session was logged”?
         </p>
         <ul className="consent-list">

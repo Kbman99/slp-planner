@@ -78,3 +78,11 @@ test("report: rejects invalid fields", () => {
     assert.ok(!validateReport(report(over)).ok, JSON.stringify(over).slice(0, 80));
   }
 });
+
+test("usage: partial flag is optional and must be a boolean", () => {
+  const full = validateUsage(usage(), NOW);
+  assert.ok(full.ok && full.value.partial === false);
+  const part = validateUsage(usage({ partial: true }), NOW);
+  assert.ok(part.ok && part.value.partial === true);
+  assert.ok(!validateUsage(usage({ partial: "yes" }), NOW).ok);
+});

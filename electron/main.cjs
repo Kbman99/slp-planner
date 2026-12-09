@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, nativeTheme } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -235,6 +235,9 @@ function createWindow() {
     // Development runs get a "DEV" badge so they're easy to tell apart from the installed app.
     icon: app.isPackaged ? path.join(__dirname, '..', 'dist', 'icon.png') : path.join(__dirname, '..', 'build', 'icon-dev.png'),
     autoHideMenuBar: true,
+    // Shown once the first frame (the loading screen) is painted, so the window never flashes blank white.
+    show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#15161f' : '#f7f9fb',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -253,6 +256,9 @@ function createWindow() {
       if (/^(https?:|mailto:|tel:)/i.test(url)) shell.openExternal(url);
     }
   });
+  win.once('ready-to-show', () => win.show());
+  // Safety net in case the first paint is unusually slow (e.g. a cold start while antivirus scans the app).
+  setTimeout(() => !win.isDestroyed() && !win.isVisible() && win.show(), 2000);
   if (process.env.VITE_DEV_URL) win.loadURL(process.env.VITE_DEV_URL);
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   telemetry.watchWindow(win);

@@ -12,11 +12,13 @@ const API = process.env.SLP_API_URL || 'https://slpplanner.kbdot.dev';
 const KEY = /^[a-z0-9_]{1,40}(:[a-z0-9_.-]{1,40}){0,3}$/;
 const MAX_KEYS_PER_DAY = 200;
 const KEEP_DAYS = 30;
-const SEND_EVERY_MS = 60 * 60 * 1000;
+const SEND_EVERY_MS = 15 * 60 * 1000;
 
 const file = (name) => path.join(app.getPath('userData'), name);
 const PREFS = () => file('telemetry.json');
 const PENDING = () => file('usage-pending.json');
+/** Per day, the counts already sent as in-progress updates. */
+const SENT = () => file('usage-sent.json');
 
 const readJson = (f, fallback) => {
   try {
@@ -36,6 +38,7 @@ let prefs = { consent: null, firstSeen: '', activeDays: [] };
 let consent = null;
 /** { 'YYYY-MM-DD': { key: count } } — local days, written to disk so counts survive restarts. */
 let pending = {};
+let sent = {};
 let dirty = false;
 const savePrefs = () => writeJson(PREFS(), prefs);
 
@@ -79,6 +82,15 @@ function save() {
   if (!dirty) return;
   dirty = false;
   writeJson(PENDING(), pending);
+  writeJson(SENT(), sent);
+}
+
+/** What hasn't been sent yet for a day: its counts minus what earlier partial updates already sent. */
+function unsent(day) {
+  const done = sent[day] ?? {};
+  const out = {};
+  for (const [key, n] of Object.entries(pending[day] ?? {})) if (n > (done[key] ?? 0)) out[key] = n - (done[key] ?? 0);
+  return out;
 }
 
 const post = (route, body) =>
@@ -89,21 +101,39 @@ const post = (route, body) =>
   });
 
 let sending = false;
-/** Send every finished day (never today, which is still counting). Kept for a retry when offline. */
-async function sendFinishedDays() {
-  if (consent !== true || sending || !app.isPackaged && !process.env.SLP_API_URL) return;
+/**
+ * Today's new counts go out every 15 minutes as an in-progress ("partial") update so the dashboard
+ * stays current. Once a day is over, the rest is sent along with the once-per-day buckets
+ * (active time, days used, install age). Unsent days are kept for a retry when offline.
+ */
+async function sendUsage() {
+  if (consent !== true || sending || (!app.isPackaged && !process.env.SLP_API_URL)) return;
   sending = true;
   try {
     const today = localDay();
-    const oldest = localDay(new Date(Date.now() - KEEP_DAYS * 86400000));
+    const oldest = localDay(new Date(Date.now() - KEEP_DAYS * DAY_MS));
     for (const day of Object.keys(pending).sort()) {
-      if (day >= today) continue;
-      if (day >= oldest && Object.keys(pending[day]).length) {
-        const res = await post('/v1/usage', { v: 1, day, app: appInfo(), counts: withDerived(day, pending[day]) });
+      const snapshot = { ...pending[day] };
+      const counts = unsent(day);
+      if (day >= today) {
+        if (!Object.keys(counts).length) continue;
+        const res = await post('/v1/usage', { v: 1, day, app: appInfo(), counts, partial: true });
+        if (res.status >= 500 || res.status === 429) break;
+        // Counts added while the request was in flight stay unsent for the next round.
+        sent[day] = snapshot;
+        dirty = true;
+        continue;
+      }
+      if (day >= oldest) {
+        // Buckets use the whole day's numbers; only the not-yet-sent part of the counts goes along.
+        const derived = withDerived(day, pending[day]);
+        for (const key of Object.keys(pending[day])) delete derived[key];
+        const res = await post('/v1/usage', { v: 1, day, app: appInfo(), counts: { ...counts, ...derived } });
         // 4xx means the server will never accept this batch: drop it rather than retry forever.
         if (res.status >= 500 || res.status === 429) break;
       }
       delete pending[day];
+      delete sent[day];
       dirty = true;
     }
   } catch {
@@ -123,7 +153,9 @@ function setConsent(value) {
     dirty = false;
     prefs = { ...prefs, activeDays: [] };
     savePrefs();
+    sent = {};
     fs.rmSync(PENDING(), { force: true });
+    fs.rmSync(SENT(), { force: true });
   }
 }
 
@@ -166,11 +198,14 @@ function start() {
   prefs = { consent: saved.consent ?? null, firstSeen: saved.firstSeen || localDay(), activeDays: saved.activeDays ?? [] };
   if (!saved.firstSeen) savePrefs();
   consent = prefs.consent;
-  if (consent === true) pending = readJson(PENDING(), {});
+  if (consent === true) {
+    pending = readJson(PENDING(), {});
+    sent = readJson(SENT(), {});
+  }
   track('app:open');
   setInterval(save, 30000);
-  setTimeout(sendFinishedDays, 20000);
-  setInterval(sendFinishedDays, SEND_EVERY_MS);
+  setTimeout(sendUsage, 20000);
+  setInterval(sendUsage, SEND_EVERY_MS);
   app.on('before-quit', save);
 
   ipcMain.handle('telemetry:consent', () => consent);
@@ -179,7 +214,8 @@ function start() {
     if (v === true) track('app:open');
   });
   ipcMain.on('telemetry:track', (_e, key) => track(key));
-  ipcMain.handle('telemetry:pending', () => pending);
+  // Only what hasn't been sent yet, which is what the user is asking about.
+  ipcMain.handle('telemetry:pending', () => Object.fromEntries(Object.keys(pending).map((d) => [d, unsent(d)]).filter(([, c]) => Object.keys(c).length)));
 
   ipcMain.handle('report:diagnostics', (e) => diagnostics(BrowserWindow.fromWebContents(e.sender)));
   ipcMain.handle('report:screenshot', async (e) => {

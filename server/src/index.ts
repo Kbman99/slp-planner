@@ -74,8 +74,10 @@ async function api(
 async function handleUsage(request: IncomingRequest, env: Env, body: unknown): Promise<Response> {
   const result = validateUsage(body, new Date());
   if (!result.ok) return json({ error: result.error }, 400);
-  const { day, app, counts } = result.value;
-  const rows: [string, number][] = [...counts, [INSTALL_DAY_KEY, 1]];
+  const { day, app, counts, partial } = result.value;
+  // Partial (in-progress) updates add counts only; the final send for the day also counts one install-day.
+  const rows: [string, number][] = partial ? counts : [...counts, [INSTALL_DAY_KEY, 1]];
+  if (rows.length === 0) return new Response(null, { status: 204 });
 
   if (env.USAGE) {
     const country = request.cf?.country ?? "";

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useStore } from '../lib/store';
 import { LockScreen } from './LockScreen';
+import { Splash } from './Splash';
 import { track } from '../lib/telemetry';
 
 /** App lock: shows the password screen before any data is loaded, and re-locks after inactivity. */
@@ -28,7 +29,7 @@ export function LockGate({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  if (!state) return null;
+  if (!state) return <Splash />;
   if (!state.unlocked) return <LockScreen onUnlocked={() => setState({ enabled: true, unlocked: true })} />;
   return <LockProvider enabled={state.enabled} refresh={refresh}>{children}</LockProvider>;
 }

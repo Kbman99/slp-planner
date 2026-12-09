@@ -3,6 +3,7 @@ import type { AppData, CollectionKey, Settings } from './types';
 import { emptyData, needsMigration, normalizeData } from './defaults';
 import { applyUndo } from './undo';
 import { track } from './telemetry';
+import { Splash } from '../components/Splash';
 
 /** Changes sent to the SQLite layer (electron/db.cjs). `data` fields are JSON text. */
 export interface SaveOps {
@@ -310,6 +311,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     };
   }, [data, setData, saveError, replaceAll, flush, undo, runUndo, dismissUndo]);
 
-  if (!store) return <div className="loading">Loading…</div>;
+  if (!store) return <Splash />;
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }

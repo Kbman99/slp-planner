@@ -15,6 +15,8 @@ export interface UsagePayload {
   app: AppInfo;
   /** Entries in request order; keys are validated and unique. */
   counts: [key: string, count: number][];
+  /** true for an hourly in-progress update of today; the final send for a day is not partial and counts the install-day. */
+  partial: boolean;
 }
 
 export interface ReportPayload {
@@ -58,7 +60,7 @@ const CATEGORIES: readonly string[] = ["idea", "confusing", "problem", "praise",
 
 type FieldSet = Record<string, true>;
 
-const USAGE_FIELDS: FieldSet = { v: true, day: true, app: true, counts: true };
+const USAGE_FIELDS: FieldSet = { v: true, day: true, app: true, counts: true, partial: true };
 const APP_FIELDS: FieldSet = { version: true, platform: true };
 const REPORT_FIELDS: FieldSet = {
   v: true, kind: true, app: true, title: true, message: true, expected: true, steps: true,
@@ -151,7 +153,8 @@ export function validateUsage(body: unknown, now: Date): Result<UsagePayload> {
         fail(`count for ${key} must be an integer 1..${MAX_COUNT}`);
       }
     }
-    return { day, app, counts: counts as [string, number][] };
+    if (obj.partial !== undefined && typeof obj.partial !== "boolean") fail("partial must be a boolean");
+    return { day, app, counts: counts as [string, number][], partial: obj.partial === true };
   });
 }
 

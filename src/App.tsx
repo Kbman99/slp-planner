@@ -80,6 +80,11 @@ function Shell() {
     [state],
   );
   const dark = useDarkTheme(data.settings.theme);
+  // The loading screen in index.html uses this to start in the right theme next time.
+  useEffect(() => {
+    localStorage.setItem('slp-dark', dark ? '1' : '0');
+    document.documentElement.classList.toggle('dark', dark);
+  }, [dark]);
 
   // Page views (with how the user got there) and time spent on each page.
   const visit = useRef({ page: '', start: 0 });

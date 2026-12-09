@@ -3,7 +3,6 @@ import { useDialogs } from '../components/Dialog';
 import { Card, Page } from '../components/Page';
 import { emptyData, normalizeData } from '../lib/defaults';
 import { todayISO } from '../lib/dates';
-import { importFromXlsx } from '../lib/importXlsx';
 import { useStore, type BackupStatus, type UpdateState } from '../lib/store';
 import { useAppLock } from '../components/AppLock';
 import type { AppData } from '../lib/types';
@@ -97,6 +96,8 @@ export default function Settings() {
   const importSheet = async (name: string, bytes: ArrayBuffer) => {
     let result: { data: AppData; report: string[] };
     try {
+      // Code-split: SheetJS is large and only needed when importing, so keep it out of the startup bundle.
+      const { importFromXlsx } = await import('../lib/importXlsx');
       result = importFromXlsx(bytes, s);
     } catch (e) {
       setImportMsg(`❌ Could not read ${name}: ${e}`);
@@ -577,7 +578,7 @@ function PrivacyCard() {
         Share anonymous usage counts to help improve the app
       </label>
       <p className="muted">
-        Once a day the app sends counts like “Sessions page opened 12 times” or “a session took 1-2 minutes to log”, plus screen size, app version and Windows/Mac.
+        Every 15 minutes or so the app sends counts like “Sessions page opened 12 times” or “a session took 1-2 minutes to log”, plus screen size, app version and Windows/Mac.
         Never student or staff names, notes, dates or anything typed — and no ID that identifies this computer.
         Bug reports and feedback are only sent when you send one.
       </p>
