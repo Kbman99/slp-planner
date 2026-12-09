@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('desktop', {
   writeBackup: (folder, text) => ipcRenderer.invoke('backup:write', folder, text),
   openBackupFolder: (folder) => ipcRenderer.invoke('backup:openFolder', folder),
   appVersion: () => ipcRenderer.invoke('app:version'),
+  isDev: () => ipcRenderer.invoke('app:isDev'),
   lock: {
     status: () => ipcRenderer.invoke('lock:status'),
     unlock: (password) => ipcRenderer.invoke('lock:unlock', password),

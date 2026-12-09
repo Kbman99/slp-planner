@@ -4,6 +4,8 @@ export interface Env {
   USAGE?: AnalyticsEngineDataset;
   USAGE_LIMIT: RateLimit;
   REPORT_LIMIT: RateLimit;
+  /** Sign-in attempts on /admin/login, keyed by connecting IP. */
+  LOGIN_LIMIT: RateLimit;
   /** Email Routing send_email binding; optional, notifications are skipped without it. */
   EMAIL?: SendEmail;
   /** Sender address on the Email Routing zone. */
@@ -12,6 +14,6 @@ export interface Env {
   NOTIFY_EMAIL?: string;
   /** Public origin used for links in notification emails. */
   PUBLIC_URL: string;
-  /** Secret: password for the "admin" user on /admin. */
+  /** Secret: the /admin sign-in password. Without it nobody can sign in. */
   ADMIN_PASSWORD?: string;
 }

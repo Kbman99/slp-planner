@@ -7,7 +7,8 @@ export const SECURITY_HEADERS: Record<string, string> = {
   "X-Robots-Tag": "noindex, nofollow",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "same-origin",
-  "Cache-Control": "no-store",
+  // no-transform stops Cloudflare from rewriting the HTML (e.g. injecting the Web Analytics beacon).
+  "Cache-Control": "no-store, no-transform",
 };
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -148,4 +149,11 @@ dt { color:var(--muted); } dd { margin:0; } .text { white-space:pre-wrap; overfl
 pre { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow:auto; max-height:600px; font-size:12px; }
 img.shot { max-width:100%; border:1px solid var(--line); border-radius:8px; }
 code { font-family:ui-monospace, Consolas, monospace; font-size:12px; }
+header.top { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:12px; }
+.account { display:flex; gap:8px; } .account form { margin:0; }
+section.login { max-width:360px; margin:12vh auto 0; }
+.login label { display:block; margin:0 0 6px; color:var(--muted); }
+.login input[type=password] { display:block; width:100%; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); margin:0 0 12px; }
+.login .error { color:var(--bug); margin:0 0 12px; }
+button.primary { background:var(--accent); color:#fff; border-color:var(--accent); padding:6px 16px; }
 `;

@@ -27,6 +27,8 @@ export interface DesktopBridge {
   /** Download a link-shared Google Sheet as .xlsx. */
   downloadSheet(url: string): Promise<{ name: string; bytes: ArrayBuffer }>;
   appVersion(): Promise<string>;
+  /** true when running from source (npm run app), not an installed build */
+  isDev(): Promise<boolean>;
   lock: {
     status(): Promise<{ enabled: boolean; unlocked: boolean }>;
     unlock(password: string): Promise<boolean>;

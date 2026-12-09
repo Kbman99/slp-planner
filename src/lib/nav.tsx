@@ -24,7 +24,7 @@ export type PageId =
 export type NavParams = Record<string, string>;
 
 /** How the user reached a page (for anonymous usage counts). */
-export type NavVia = 'start' | 'sidebar' | 'quick_link' | 'link';
+export type NavVia = 'start' | 'sidebar' | 'quick_link' | 'tab' | 'link';
 
 export interface Nav {
   page: PageId;

@@ -5,7 +5,9 @@ bug reports and feedback from the SLP Planner desktop app, and serves a small ad
 
 - `src/index.ts`: routing and the `/v1` API
 - `src/validate.ts`: request validation (pure functions, tested in `test/`)
-- `src/admin.ts`: `/admin` auth, routes, dashboard layout and report pages
+- `src/admin.ts`: `/admin` sign-in, routes, dashboard layout and report pages
+- `src/session.ts`: admin session tokens, cookie and `next` handling (pure parts tested)
+- `src/csv.ts`: CSV escaping for the admin exports (tested)
 - `src/metrics.ts`: turns usage keys into UX metrics (pure, tested)
 - `src/ux.ts`: the UX metric sections of the dashboard
 - `src/html.ts`: shared HTML helpers (escaping, histograms, page shell)
@@ -48,7 +50,8 @@ consistent), so a burst can get a few requests past the limit before 429s start.
 
 ## Storage
 
-- **D1** `slp-planner`: `usage_daily` (upserted counts), `reports`, `report_screenshots` (JPEG bytes).
+- **D1** `slp-planner`: `usage_daily` (upserted counts), `reports`, `report_screenshots` (JPEG bytes),
+  `admin_sessions` (SHA-256 of admin session tokens with created / expires / last-seen times).
 - **Analytics Engine** dataset `slp_planner_usage`: one datapoint per usage key plus one for
   `_install_day`. `index1` = key (truncated to 96 bytes), `blob1..5` = day, key, version, platform,
   country, `double1` = count. Optional: without the `USAGE` binding the Worker writes D1 only.
@@ -62,8 +65,43 @@ consistent), so a burst can get a few requests past the limit before 429s start.
 
 ## Admin
 
-`/admin` uses HTTP Basic auth: user `admin`, password = the `ADMIN_PASSWORD` secret. Pages
-send a CSP that blocks all scripts, and `X-Robots-Tag: noindex`.
+Every admin page sends a CSP that blocks all scripts, `X-Robots-Tag: noindex` and `Cache-Control: no-store`.
+
+### Sign-in
+
+- `GET /admin/login` shows a password form (no JavaScript). `POST /admin/login` checks the password
+  against the `ADMIN_PASSWORD` secret (both sides SHA-256 hashed, compared in constant time). It is
+  limited to 5 attempts per minute per IP (`LOGIN_LIMIT` binding, in-memory key only); a wrong
+  password re-shows the form with 401, too many attempts with 429.
+- Success creates a session: 32 random bytes, base64url, in the cookie `__Host-slp_admin`
+  (`Path=/; Secure; HttpOnly; SameSite=Strict`, no `Domain`). D1 stores only the token's SHA-256.
+  Sessions end after 7 days, or after 12 hours without use; `last_seen` is updated at most every
+  5 minutes. Dead rows are deleted when they are next looked up and on every sign-in.
+- Afterwards the browser goes to `next` (from the query string of the login page), which must be a
+  path under `/admin`; anything else (absolute or `//` URLs, backslashes, other paths) means `/admin`.
+- Without a valid session, `GET /admin…` redirects (303) to `/admin/login?next=<path and query>`
+  and `POST /admin…` returns 403. Every POST must also come from this origin (`Sec-Fetch-Site`,
+  `Origin`, then `Referer` are checked), which with `SameSite=Strict` is the CSRF defense.
+- Links from other sites (e.g. the notification email) arrive without the `SameSite=Strict` cookie,
+  so such navigations get a page that reloads itself once from this origin before falling back to
+  the sign-in redirect.
+- The dashboard header has **Sign out** (`POST /admin/logout`: deletes this session, clears the
+  cookie) and **Sign out everywhere** (`POST /admin/logout-all`: deletes every session, e.g. after
+  a cookie leaked). Changing `ADMIN_PASSWORD` does not end existing sessions; use sign out everywhere.
+
+### CSV exports
+
+Both need a session and download as attachments (UTF-8 with BOM, CRLF):
+
+- `GET /admin/export.csv?days=7|30|90` (default 30): `usage_daily` rows from the last N UTC days
+  through today, columns `day,key,version,platform,count`, file `slp-planner-usage-<from>-to-<to>.csv`.
+  Linked as **Download CSV** next to the range selector (uses the selected range).
+- `GET /admin/reports.csv[?kind=…&status=…]`: reports with `id, created` (ISO), `kind, status,
+  version, platform, category, rating, title, message, expected, steps, contact`; no diagnostics or
+  screenshots. Linked next to the report filters (uses the selected filters).
+
+Cells with commas, quotes or line breaks are quoted; text starting with `=`, `+`, `-`, `@`, tab or
+CR gets a leading `'` so spreadsheets don't evaluate it as a formula.
 
 The dashboard has one range selector (7/30/90 UTC days) that applies to every usage section:
 

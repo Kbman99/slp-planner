@@ -1682,3 +1682,114 @@ p.small {
   padding-bottom: 12px;
   margin-bottom: -12px;
 }
+
+/* ===== Development build marker ===== */
+.dev-pill {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: white;
+  background: #ff7a1a;
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+/* ===== end Development build marker ===== */
+
+/* ===== Sidebar groups and page tabs ===== */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+}
+.sidebar .nav-footer {
+  margin-top: auto;
+}
+.nav-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 8px 10px 5px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.nav-group:hover {
+  color: var(--text);
+  background: var(--offwhite);
+}
+.nav-chevron {
+  display: inline-block;
+  width: 12px;
+  transition: transform 0.12s ease-out;
+}
+.nav-chevron.open {
+  transform: rotate(90deg);
+}
+.nav-count {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--offwhite);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 7px;
+}
+.nav-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--purple);
+}
+.nav-group-items {
+  animation: dlg-fade 0.12s ease-out;
+}
+.footer-btn.active {
+  border-color: var(--purple);
+  background: var(--purple);
+  color: white;
+}
+.footer-btn.active span {
+  color: white;
+}
+.page-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 14px 22px 0;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.page-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--muted);
+  background: none;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  padding: 8px 14px;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+.page-tabs button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.page-tabs button.on {
+  color: var(--purple);
+  background: var(--surface);
+  border-color: var(--border);
+}
+/* ===== end Sidebar groups and page tabs ===== */

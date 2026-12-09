@@ -18,7 +18,8 @@
   "analytics_engine_datasets": [{ "binding": "USAGE", "dataset": "slp_planner_usage" }],
   "ratelimits": [
     { "name": "USAGE_LIMIT", "namespace_id": "73511", "simple": { "limit": 30, "period": 60 } },
-    { "name": "REPORT_LIMIT", "namespace_id": "73512", "simple": { "limit": 5, "period": 60 } }
+    { "name": "REPORT_LIMIT", "namespace_id": "73512", "simple": { "limit": 5, "period": 60 } },
+    { "name": "LOGIN_LIMIT", "namespace_id": "73513", "simple": { "limit": 5, "period": 60 } }
   ],
   // No destination_address: the recipient comes from the NOTIFY_EMAIL secret and must be a
   // verified Email Routing destination address on the account.

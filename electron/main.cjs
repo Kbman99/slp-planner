@@ -222,6 +222,7 @@ ipcMain.handle('link:open', (_e, url) => {
 });
 
 ipcMain.handle('app:version', () => app.getVersion());
+ipcMain.handle('app:isDev', () => !app.isPackaged);
 
 // ----- Window -----
 function createWindow() {
@@ -230,8 +231,9 @@ function createWindow() {
     height: 900,
     minWidth: 1000,
     minHeight: 640,
-    title: 'SLP Planner',
-    icon: path.join(__dirname, '..', 'dist', 'icon.png'),
+    title: app.isPackaged ? 'SLP Planner' : 'SLP Planner (DEV)',
+    // Development runs get a "DEV" badge so they're easy to tell apart from the installed app.
+    icon: app.isPackaged ? path.join(__dirname, '..', 'dist', 'icon.png') : path.join(__dirname, '..', 'build', 'icon-dev.png'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -261,6 +263,7 @@ app.whenReady().then(() => {
   db = open(path.join(dataDir(), 'slp-planner.db'));
   readLock();
   Menu.setApplicationMenu(null);
+  if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(path.join(__dirname, '..', 'build', 'icon-dev.png'));
   createWindow();
   updates.start();
   telemetry.start();

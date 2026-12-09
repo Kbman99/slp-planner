@@ -1,8 +1,16 @@
 import type { Env } from "./env.ts";
+import { toCsv } from "./csv.ts";
 import { esc, fmt, htmlResponse, meter, page, SECURITY_HEADERS, type Bucket } from "./html.ts";
 import { aggregate } from "./metrics.ts";
+import {
+  clearedSessionCookie, createSession, deleteAllSessions, deleteSession, isValidSession, requestToken, safeNext, sessionCookie,
+} from "./session.ts";
 import { adoptionSection, engagementSection, environmentSection, frictionSection, navigationSection, overviewSection, taskSection } from "./ux.ts";
 import { addDays, INSTALL_DAY_KEY, utcDay } from "./validate.ts";
+
+const LOGIN_PATH = "/admin/login";
+const LOGIN_MAX_BYTES = 8 * 1024;
+const PASSWORD_MAX_LENGTH = 1024;
 
 const STATUSES: readonly string[] = ["new", "seen", "done"];
 const KINDS: readonly string[] = ["bug", "feedback"];
@@ -28,47 +36,130 @@ interface ReportRow {
 }
 
 export async function handleAdmin(request: Request, env: Env, url: URL): Promise<Response> {
-  if (!(await isAuthorized(request, env))) {
-    return new Response("Authentication required\n", {
-      status: 401,
-      headers: {
-        ...SECURITY_HEADERS,
-        "Content-Type": "text/plain; charset=utf-8",
-        "WWW-Authenticate": 'Basic realm="SLP Planner admin", charset="UTF-8"',
-      },
-    });
+  const read = request.method === "GET" || request.method === "HEAD";
+  const post = request.method === "POST";
+  if (!read && !post) return new Response(null, { status: 405, headers: { ...SECURITY_HEADERS, Allow: "GET, HEAD, POST" } });
+  // CSRF defense: the session cookie is SameSite=Strict, and every POST must come from our own pages.
+  if (post && !isSameOrigin(request, url)) return plain("Cross-site request refused\n", 403);
+
+  if (url.pathname === LOGIN_PATH) return read ? loginForm(request, env, url) : login(request, env);
+  // Signing out works even when the session already expired, so a stale tab can still clear its cookie.
+  if (url.pathname === "/admin/logout" && post) return logout(request, env);
+
+  const token = requestToken(request);
+  if (token === null || !(await isValidSession(env.DB, token, Date.now()))) {
+    if (!read) return plain("Sign-in required\n", 403);
+    // SameSite=Strict cookies are not sent on navigations that start on another site (a link in the
+    // notification email). Reload from our own origin once so a signed-in browser gets in directly.
+    if (token === null && request.headers.get("Sec-Fetch-Site") === "cross-site") {
+      return htmlResponse(page("SLP Planner admin", `<meta http-equiv="refresh" content="0"><p><a href="${esc(url.pathname + url.search)}">Continue</a></p>`));
+    }
+    return redirect(`${LOGIN_PATH}?next=${encodeURIComponent(url.pathname + url.search)}`);
   }
 
+  if (url.pathname === "/admin/logout-all" && post) {
+    await deleteAllSessions(env.DB);
+    return redirect(LOGIN_PATH, clearedSessionCookie());
+  }
   const parts = url.pathname.split("/").filter(Boolean); // ["admin", "reports", id, action?]
-  const read = request.method === "GET" || request.method === "HEAD";
   if (parts.length === 1 && read) return dashboard(env, url);
+  if (parts.length === 2 && parts[1] === "export.csv" && read) return usageCsv(env, url);
+  if (parts.length === 2 && parts[1] === "reports.csv" && read) return reportsCsv(env, url);
   if (parts[1] === "reports" && parts.length >= 3) {
     const id = parts[2];
     if (parts.length === 3 && read) return reportPage(env, id);
     if (parts.length === 4 && parts[3] === "screenshot" && read) return screenshot(env, id);
-    if (parts.length === 4 && parts[3] === "status" && request.method === "POST") return setStatus(request, env, url, id);
+    if (parts.length === 4 && parts[3] === "status" && post) return setStatus(request, env, id);
   }
   return htmlResponse(page("Not found", "<h1>Not found</h1>"), 404);
 }
 
-async function isAuthorized(request: Request, env: Env): Promise<boolean> {
-  const header = request.headers.get("Authorization");
-  if (!env.ADMIN_PASSWORD || !header?.startsWith("Basic ")) return false;
-  let credentials: string;
+/** Rejects POSTs whose Sec-Fetch-Site, Origin or Referer show they came from another site. */
+function isSameOrigin(request: Request, url: URL): boolean {
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (site && site !== "same-origin") return false;
+  const origin = request.headers.get("Origin");
+  if (origin) return origin === url.origin;
+  const referer = request.headers.get("Referer");
+  if (!referer) return true;
   try {
-    credentials = new TextDecoder().decode(Uint8Array.from(atob(header.slice(6).trim()), (c) => c.charCodeAt(0)));
+    return new URL(referer).origin === url.origin;
   } catch {
     return false;
   }
-  const colon = credentials.indexOf(":");
-  if (colon < 0) return false;
+}
+
+// ---------------------------------------------------------------------------
+// Sign-in
+
+async function loginForm(request: Request, env: Env, url: URL): Promise<Response> {
+  const next = safeNext(url.searchParams.get("next"));
+  const token = requestToken(request);
+  if (token !== null && (await isValidSession(env.DB, token, Date.now()))) return redirect(next);
+  return loginPage(next);
+}
+
+async function login(request: Request, env: Env): Promise<Response> {
+  // The connecting IP is only used as an in-memory rate-limit key; it is never stored or logged.
+  const { success } = await env.LOGIN_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unknown" });
+  if (Number(request.headers.get("Content-Length") ?? 0) > LOGIN_MAX_BYTES) return plain("Request too large\n", 413);
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return loginPage("/admin", "Sign-in failed.", 400);
+  }
+  const nextField = form.get("next");
+  const next = safeNext(typeof nextField === "string" ? nextField : null);
+  if (!success) return loginPage(next, "Too many sign-in attempts. Wait a minute and try again.", 429);
+
+  const password = form.get("password");
+  if (typeof password !== "string" || !(await passwordMatches(password, env.ADMIN_PASSWORD))) {
+    return loginPage(next, "Wrong password.", 401);
+  }
+  return redirect(next, sessionCookie(await createSession(env.DB, Date.now())));
+}
+
+async function passwordMatches(given: string, expected: string | undefined): Promise<boolean> {
+  if (!expected || given.length > PASSWORD_MAX_LENGTH) return false;
   // Hash both sides so the constant-time comparison always sees equal-length inputs.
   const encoder = new TextEncoder();
-  const [given, expected] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(`${credentials.slice(0, colon)}\n${credentials.slice(colon + 1)}`)),
-    crypto.subtle.digest("SHA-256", encoder.encode(`admin\n${env.ADMIN_PASSWORD}`)),
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(given)),
+    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
   ]);
-  return crypto.subtle.timingSafeEqual(given, expected);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+async function logout(request: Request, env: Env): Promise<Response> {
+  const token = requestToken(request);
+  if (token !== null) await deleteSession(env.DB, token);
+  return redirect(LOGIN_PATH, clearedSessionCookie());
+}
+
+function loginPage(next: string, error = "", status = 200): Response {
+  const body = `
+<section class="login">
+  <h1>SLP Planner admin</h1>
+  <form method="post" action="${LOGIN_PATH}">
+    <input type="hidden" name="next" value="${esc(next)}">
+    <label for="password">Password</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+    ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
+    <button type="submit" class="primary">Sign in</button>
+  </form>
+</section>`;
+  return htmlResponse(page("Sign in - SLP Planner admin", body), status);
+}
+
+function redirect(location: string, cookie?: string): Response {
+  const headers = new Headers({ ...SECURITY_HEADERS, Location: location });
+  if (cookie) headers.set("Set-Cookie", cookie);
+  return new Response(null, { status: 303, headers });
+}
+
+function plain(text: string, status: number): Response {
+  return new Response(text, { status, headers: { ...SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
 }
 
 // ---------------------------------------------------------------------------
@@ -81,22 +172,13 @@ function buckets(result: D1Result): Bucket[] {
 async function dashboard(env: Env, url: URL): Promise<Response> {
   const params = url.searchParams;
   const range = RANGES.find((r) => String(r) === params.get("range")) ?? DEFAULT_RANGE;
-  const kind = KINDS.find((k) => k === params.get("kind")) ?? "";
-  const status = STATUSES.find((s) => s === params.get("status")) ?? "";
+  const { kind, status, where, values: filterValues } = reportFilter(params);
   const today = utcDay(new Date());
   const since = addDays(today, -(range - 1));
-
-  const filters: string[] = [];
-  const filterValues: string[] = [];
-  if (kind) {
-    filters.push("kind = ?");
-    filterValues.push(kind);
-  }
-  if (status) {
-    filters.push("status = ?");
-    filterValues.push(status);
-  }
-  const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
+  const csvParams = new URLSearchParams();
+  if (kind) csvParams.set("kind", kind);
+  if (status) csvParams.set("status", status);
+  const reportsCsvHref = `/admin/reports.csv${csvParams.size ? `?${csvParams}` : ""}`;
 
   const db = env.DB;
   const [installs, keys, versions, platforms, reports, reportCounts] = await db.batch([
@@ -136,10 +218,15 @@ async function dashboard(env: Env, url: URL): Promise<Response> {
   };
 
   const body = `
-<h1>SLP Planner</h1>
+<header class="top"><h1>SLP Planner</h1>
+  <div class="account">
+    <form method="post" action="/admin/logout"><button type="submit">Sign out</button></form>
+    <form method="post" action="/admin/logout-all"><button type="submit" title="End every admin session on every device, including this one">Sign out everywhere</button></form>
+  </div></header>
 <nav class="tabs"><span class="muted">Range:</span>${RANGES.map((r) =>
     r === range ? `<strong>${r} days</strong>` : `<a href="${esc(query({ range: String(r) }))}">${r} days</a>`).join("")}
-  <span class="muted">(UTC days, through ${esc(today)})</span></nav>
+  <span class="muted">(UTC days, through ${esc(today)})</span>
+  <a href="/admin/export.csv?days=${range}">Download CSV</a></nav>
 
 ${overviewSection(metrics, range)}
 
@@ -178,10 +265,65 @@ ${environmentSection(metrics, buckets(versions), buckets(platforms))}
       ${STATUSES.map((s) => `<option value="${s}"${s === status ? " selected" : ""}>${s} (${countWhere(kind, s)})</option>`).join("")}
     </select></label>
     <button type="submit">Filter</button>
+    <a href="${esc(reportsCsvHref)}">Download CSV</a>
   </form>
   ${reportTable(reports.results as unknown as ReportRow[])}
 </section>`;
   return htmlResponse(page("SLP Planner admin", body));
+}
+
+/** Kind/status filter shared by the reports list and its CSV export. */
+function reportFilter(params: URLSearchParams): { kind: string; status: string; where: string; values: string[] } {
+  const kind = KINDS.find((k) => k === params.get("kind")) ?? "";
+  const status = STATUSES.find((s) => s === params.get("status")) ?? "";
+  const filters: string[] = [];
+  const values: string[] = [];
+  if (kind) {
+    filters.push("kind = ?");
+    values.push(kind);
+  }
+  if (status) {
+    filters.push("status = ?");
+    values.push(status);
+  }
+  return { kind, status, where: filters.length ? `WHERE ${filters.join(" AND ")}` : "", values };
+}
+
+// ---------------------------------------------------------------------------
+// CSV exports
+
+async function usageCsv(env: Env, url: URL): Promise<Response> {
+  const days = RANGES.find((r) => String(r) === url.searchParams.get("days")) ?? DEFAULT_RANGE;
+  const to = utcDay(new Date());
+  const from = addDays(to, -(days - 1));
+  const rows = await env.DB.prepare(
+    "SELECT day, key, version, platform, count FROM usage_daily WHERE day >= ?1 AND day <= ?2 ORDER BY day, key, version, platform",
+  ).bind(from, to).raw<[string, string, string, string, number]>();
+  return csvResponse(toCsv(["day", "key", "version", "platform", "count"], rows), `slp-planner-usage-${from}-to-${to}.csv`);
+}
+
+async function reportsCsv(env: Env, url: URL): Promise<Response> {
+  const { where, values } = reportFilter(url.searchParams);
+  const { results } = await env.DB.prepare(
+    `SELECT id, created, kind, status, version, platform, category, rating, title, message, expected, steps, contact
+      FROM reports ${where} ORDER BY created DESC`,
+  ).bind(...values).all<ReportRow>();
+  const rows = results.map((r) => [
+    r.id, new Date(r.created).toISOString(), r.kind, r.status, r.version, r.platform, r.category, r.rating,
+    r.title, r.message, r.expected, r.steps, r.contact,
+  ]);
+  const header = ["id", "created", "kind", "status", "version", "platform", "category", "rating", "title", "message", "expected", "steps", "contact"];
+  return csvResponse(toCsv(header, rows), `slp-planner-reports-${utcDay(new Date())}.csv`);
+}
+
+function csvResponse(body: string, filename: string): Response {
+  return new Response(body, {
+    headers: {
+      ...SECURITY_HEADERS,
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+    },
+  });
 }
 
 function installSummary(days: Bucket[]): string {
@@ -340,13 +482,7 @@ async function screenshot(env: Env, id: string): Promise<Response> {
   });
 }
 
-async function setStatus(request: Request, env: Env, url: URL, id: string): Promise<Response> {
-  // Basic-auth credentials are sent automatically by browsers, so refuse cross-site form posts.
-  const site = request.headers.get("Sec-Fetch-Site");
-  const origin = request.headers.get("Origin");
-  if ((site && site !== "same-origin") || (origin && origin !== url.origin)) {
-    return new Response("Cross-site request refused\n", { status: 403, headers: SECURITY_HEADERS });
-  }
+async function setStatus(request: Request, env: Env, id: string): Promise<Response> {
   const status = (await request.formData()).get("status");
   if (typeof status !== "string" || !STATUSES.includes(status)) {
     return new Response("Invalid status\n", { status: 400, headers: SECURITY_HEADERS });
