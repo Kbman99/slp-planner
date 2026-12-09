@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, PartyPopper, Plus, Users, X } from 'lucide-react';
+import { Check, PartyPopper, Pencil, Plus, Users, X } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page, Stat } from '../components/Page';
 import { useLogSession } from '../components/LogSession';
@@ -110,7 +110,7 @@ function columns(data: AppData, edit: (id: string) => void): Column<SessionLog>[
       width: 70,
       render: (r) => (
         <button type="button" className="btn btn-small" title="Open in the session form" onClick={() => edit(r.id)}>
-          ✎ Edit
+          <Pencil size={14} strokeWidth={2.4} aria-hidden /> Edit
         </button>
       ),
     },
@@ -134,7 +134,7 @@ function columns(data: AppData, edit: (id: string) => void): Column<SessionLog>[
       render: (r) => {
         if (!r.groupId) return '';
         const n = data.sessionLogs.filter((l) => l.groupId === r.groupId).length;
-        return <span title={`Group session (${n} students)`}>👥 {n}</span>;
+        return <span className="grp-count" title={`Group session (${n} students)`}><Users size={14} strokeWidth={2.4} aria-hidden /> {n}</span>;
       },
       sortValue: (r) => r.groupId,
     },
@@ -249,6 +249,7 @@ export default function SessionLogs() {
           onPatch={(id, p) => patch('sessionLogs', id, p)}
           onAdd={() => add('sessionLogs', { ...newSessionLog(), studentId: who })}
           addLabel="Blank row"
+          addPlain
           onDelete={(r) => remove('sessionLogs', r.id, deletedLabel('session', personName(data, r.studentId)))}
           defaultSort={{ key: 'date', dir: -1 }}
           toolbar={<Select value={who} options={opts} onCommit={setWho} className="filter" placeholder="All students" />}

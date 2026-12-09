@@ -434,18 +434,18 @@ function LogSessionPanel({
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
+          {!editing && nextId && (
+            <SaveGate form="log_session" missing={missing}>
+              <button type="button" className="btn" disabled={!canSave} onClick={() => save(true)}>
+                Save &amp; next: {studentName(nextId).split(' ')[0]}
+              </button>
+            </SaveGate>
+          )}
           <SaveGate form="log_session" missing={missing}>
             <button type="button" className="btn btn-primary" disabled={!canSave} onClick={() => save(false)}>
               Save
             </button>
           </SaveGate>
-          {!editing && nextId && (
-            <SaveGate form="log_session" missing={missing}>
-              <button type="button" className="btn" disabled={!canSave} onClick={() => save(true)}>
-                Save &amp; next: {studentName(nextId).split(' ')[0]} ›
-              </button>
-            </SaveGate>
-          )}
         </footer>
       </aside>
     </div>

@@ -1,3 +1,4 @@
+import { CalendarDays } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { CalendarExportDialog } from '../components/CalendarExportDialog';
 import { Page, Stat } from '../components/Page';
@@ -27,7 +28,7 @@ export default function IepMeetings() {
         header: 'Month',
         kind: 'computed',
         width: 90,
-        render: (r) => <b>{monthOf(r.date, MONTH_NAMES).toUpperCase()}</b>,
+        render: (r) => <b>{monthOf(r.date, MONTH_NAMES)}</b>,
         sortValue: (r) => r.date,
         searchText: (r) => monthOf(r.date, MONTH_NAMES),
       },
@@ -53,7 +54,7 @@ export default function IepMeetings() {
       },
       { key: 'meetingType', header: 'Meeting type', kind: 'select', width: 120, options: toOpts(lists.meetingType) },
       progressColumn<IepChecklist, IepMeeting>(),
-      ...checklistColumns<IepChecklist, IepMeeting>('IEP MEETING CHECKLIST', IEP_CHECKLIST_ITEMS),
+      ...checklistColumns<IepChecklist, IepMeeting>('IEP meeting checklist', IEP_CHECKLIST_ITEMS),
       { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
     ];
   }, [data, lists]);
@@ -63,14 +64,14 @@ export default function IepMeetings() {
       title="IEP Meetings"
       actions={
         <button type="button" className="btn" onClick={() => setExporting(true)}>
-          📅 Export calendar
+          <CalendarDays size={16} strokeWidth={2.2} /> Export calendar
         </button>
       }
       stats={
         <>
-          <Stat label="Meetings completed to date" value={stats.completed} />
-          <Stat label="Meetings remaining" value={stats.remaining} />
-          <Stat label="Meetings remaining this month" value={stats.thisMonth} />
+          <Stat label="meetings completed to date" value={stats.completed} />
+          <Stat label="meetings remaining" value={stats.remaining} />
+          <Stat label="meetings remaining this month" value={stats.thisMonth} />
         </>
       }
     >
@@ -80,7 +81,7 @@ export default function IepMeetings() {
         onPatch={(id, p) => patch('iepMeetings', id, p)}
         onAdd={() => add('iepMeetings', newIepMeeting())}
         onDelete={(r) => remove('iepMeetings', r.id, deletedLabel('IEP meeting', personName(data, r.person)))}
-        addLabel="+ Add meeting"
+        addLabel="Add meeting"
         rowClass={(r) => (r.done ? 'row-grey' : undefined)}
         defaultSort={{ key: 'date', dir: 1 }}
         emptyText="No IEP meetings yet."

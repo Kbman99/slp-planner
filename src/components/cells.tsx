@@ -1,3 +1,4 @@
+import { ExternalLink } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { openLink } from '../lib/store';
 
@@ -213,7 +214,7 @@ export function LinkInput({ value, onCommit }: { value: string; onCommit: (v: st
       <TextInput value={value} onCommit={onCommit} type="url" placeholder="https://…" />
       {value && (
         <button type="button" className="icon-btn" title="Open link" onClick={() => openLink(value)}>
-          🔗
+          <ExternalLink size={16} strokeWidth={2.2} />
         </button>
       )}
     </div>
@@ -231,12 +232,12 @@ export function ProgressBar({ value, max, color }: { value: number; max: number;
 }
 
 /** Copy-to-clipboard button. */
-export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+export function CopyButton({ text, label = 'Copy', className = 'btn btn-small' }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
-      className="btn btn-small"
+      className={className}
       onClick={() =>
         navigator.clipboard.writeText(text).then(() => {
           setDone(true);
@@ -244,7 +245,7 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
         })
       }
     >
-      {done ? 'Copied ✓' : label}
+      {done ? 'Copied' : label}
     </button>
   );
 }

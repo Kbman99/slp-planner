@@ -1,3 +1,4 @@
+import { Mail } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page } from '../components/Page';
 import { uid } from '../lib/defaults';
@@ -19,7 +20,7 @@ const COLUMNS: Column<Staff>[] = [
     render: (r) =>
       r.email ? (
         <button type="button" className="icon-btn" title={`Email ${r.email}`} onClick={() => openLink(`mailto:${r.email}`)}>
-          ✉️
+          <Mail size={16} strokeWidth={2.2} />
         </button>
       ) : null,
   },
@@ -33,7 +34,7 @@ export default function StaffInfo() {
       title="Staff Contact Info"
       actions={
         <button type="button" className="btn" onClick={() => nav.go('staffLog')}>
-          📝 Staff contact log
+          Staff contact log
         </button>
       }
     >
@@ -42,7 +43,7 @@ export default function StaffInfo() {
         columns={COLUMNS}
         onPatch={(id, p) => patch('staff', id, p)}
         onAdd={() => add('staff', { id: uid(), name: '', position: '', room: '', ext: '', email: '' })}
-        addLabel="+ Add staff"
+        addLabel="Add staff"
         onDelete={(r) => remove('staff', r.id, `Deleted ${r.name || 'staff member'}`)}
         defaultSort={{ key: 'name', dir: 1 }}
         emptyText="No staff added yet."

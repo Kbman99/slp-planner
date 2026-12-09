@@ -47,7 +47,7 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
         }}
         onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
-        <h2>📅 Export calendar</h2>
+        <h2>Export calendar</h2>
         <p className="muted">
           Upcoming IEP meetings, annual/triennial due dates, eval deadlines and progress report dates, each with a
           reminder the day before.

@@ -35,7 +35,7 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
       >
         <img src="./icon.png" alt="" className="lock-icon" />
         <h1>SLP Planner</h1>
-        <p className="muted">🔒 Locked to protect student information</p>
+        <p className="muted">Locked to protect student information</p>
         <input
           ref={input}
           type="password"

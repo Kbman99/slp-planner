@@ -65,10 +65,10 @@ function dataSummary(d: AppData) {
 }
 
 const CATEGORIES: [NonNullable<ReportPayload['category']>, string][] = [
-  ['idea', '💡 Idea or wish'],
-  ['confusing', '🤔 Something confusing'],
-  ['praise', '💜 Something I love'],
-  ['other', '💬 Other'],
+  ['idea', 'Idea or wish'],
+  ['confusing', 'Something confusing'],
+  ['praise', 'Something I love'],
+  ['other', 'Other'],
 ];
 
 function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: string; onClose: () => void }) {
@@ -156,7 +156,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
   if (sentId)
     return (
       <Overlay onClose={onClose}>
-        <h2>{bug ? '🐞 Bug report sent' : '💜 Thanks for the feedback!'}</h2>
+        <h2>{bug ? 'Bug report sent' : 'Thanks for the feedback'}</h2>
         <p>
           {bug ? 'Thank you — this helps a lot.' : 'Every note gets read.'} Reference: <b>{sentId}</b>
         </p>
@@ -171,7 +171,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
 
   return (
     <Overlay onClose={onClose} wide>
-      <h2>{bug ? '🐞 Report a bug' : '💬 Send feedback'}</h2>
+      <h2>{bug ? 'Report a bug' : 'Send feedback'}</h2>
       {bug ? (
         <>
           <label className="field">
@@ -206,7 +206,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
           <div className="field">
             <span>How is the app working for you? (optional)</span>
             <div className="fb-rating" role="radiogroup">
-              {['😣', '🙁', '😐', '🙂', '🤩'].map((f, i) => (
+              {['Poorly', 'Not great', 'Okay', 'Well', 'Great'].map((f, i) => (
                 <button key={f} type="button" role="radio" aria-checked={rating === i + 1} className={rating === i + 1 ? 'on' : ''} onClick={() => setRating(rating === i + 1 ? 0 : i + 1)}>
                   {f}
                 </button>
@@ -245,7 +245,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
           {withShot && (
             <>
               <p className="backup-warn">
-                ⚠️ The screenshot shows whatever was on screen, which may include student names. Only include it if
+                The screenshot shows whatever was on screen, which may include student names. Only include it if
                 that's OK under your district's rules.
               </p>
               <img className="report-shot" src={screenshot} alt="Screenshot that will be sent" />
@@ -284,23 +284,23 @@ function Overlay({ children, onClose, wide }: { children: ReactNode; onClose: ()
 export function WhatWeCollect() {
   return (
     <ul className="consent-list">
-      <li>✅ Which pages and features are used, how often, and whether tasks get finished</li>
-      <li>
-        ✅ Where things go wrong: errors, slow clicks, a save blocked by an empty required field (which field, not what
+      <li className="cl-yes">Which pages and features are used, how often, and whether tasks get finished</li>
+      <li className="cl-yes">
+        Where things go wrong: errors, slow clicks, a save blocked by an empty required field (which field, not what
         you typed), searches with no results (never the search text), and your answer if you rate how easy something was
       </li>
-      <li>
-        ✅ Roughly how much the app is used: minutes per day, days used in the last week, weeks since installing (worked
+      <li className="cl-yes">
+        Roughly how much the app is used: minutes per day, days used in the last week, weeks since installing (worked
         out on your computer and sent only as ranges)
       </li>
-      <li>
-        ✅ The order of steps within one sitting, e.g. “opened Sessions → started logging → saved 1–2 minutes later”,
+      <li className="cl-yes">
+        The order of steps within one sitting, e.g. “opened Sessions → started logging → saved 1–2 minutes later”,
         under a random code that's thrown away when you close the app, so sittings can't be linked to each other or to
         you
       </li>
-      <li>✅ App version, Windows or Mac, screen size, theme, language, startup speed, which settings are on (backups, app lock) and caseload size as a rough range (like “11–25”)</li>
-      <li>🚫 Never student or staff names, notes, dates, or anything you type</li>
-      <li>🚫 No ID for your computer or account, and no location or IP address is stored</li>
+      <li className="cl-yes">App version, Windows or Mac, screen size, theme, language, startup speed, which settings are on (backups, app lock) and caseload size as a rough range (like “11–25”)</li>
+      <li className="cl-no">Never student or staff names, notes, dates, or anything you type</li>
+      <li className="cl-no">No ID for your computer or account, and no location or IP address is stored</li>
     </ul>
   );
 }
@@ -319,7 +319,7 @@ function ConsentPrompt() {
   return (
     <div className="dlg-overlay">
       <div className="dlg dlg-wide" role="dialog" aria-label="Share anonymous usage data?">
-        <h2>📊 Help improve SLP Planner?</h2>
+        <h2>Help improve SLP Planner?</h2>
         {ask.changed && (
           <p className="consent-changed">
             <b>What we collect has changed</b>: it now also includes the order of steps within one sitting and more

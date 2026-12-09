@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { useStore, type Store } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { taskEnd, track, useTask } from '../lib/telemetry';
@@ -65,27 +66,25 @@ export function PaperworkCard({ student }: { student: Student }) {
 
   return (
     <Card
-      title={
-        <span className="snap-export-title">
-          📋 Paperwork
-          <span className="pw-head-actions no-print">
-            <button type="button" className="btn btn-small" onClick={addMeeting}>
-              + IEP meeting
-            </button>
-            <button type="button" className="btn btn-small" onClick={addEval}>
-              + Re-eval
-            </button>
-          </span>
+      title="Paperwork"
+      actions={
+        <span className="pw-head-actions no-print">
+          <button type="button" className="btn btn-small" onClick={addMeeting}>
+            <Plus size={16} strokeWidth={2.2} /> IEP meeting
+          </button>
+          <button type="button" className="btn btn-small" onClick={addEval}>
+            <Plus size={16} strokeWidth={2.2} /> Re-eval
+          </button>
         </span>
       }
       className="pw"
     >
-      <h4 className="pw-sub">
+      <h3 className="pw-sub">
         IEP meetings
         <button type="button" className="link-btn" onClick={() => go('iep')}>
-          All meetings ›
+          All meetings
         </button>
-      </h4>
+      </h3>
       {meetings.length === 0 && <p className="muted">No IEP meetings yet.</p>}
       {meetings.map((m) => {
         const p = checklistProgress(m.checklist, m.ready);
@@ -106,8 +105,8 @@ export function PaperworkCard({ student }: { student: Student }) {
                 <span className="pw-bar">
                   <ProgressBar value={p.value} max={p.max} />
                 </span>
-                <span className="muted">{m.ready ? 'Ready 🎉' : `${p.value}/${p.max}`}</span>
-                <span className="pw-caret">{open === m.id ? '▾' : '▸'}</span>
+                <span className="muted">{m.ready ? 'Ready' : `${p.value}/${p.max}`}</span>
+                <span className="pw-caret">{open === m.id ? <ChevronDown size={16} strokeWidth={2.2} /> : <ChevronRight size={16} strokeWidth={2.2} />}</span>
               </button>
             </div>
             {open === m.id && (
@@ -130,7 +129,7 @@ export function PaperworkCard({ student }: { student: Student }) {
                     </Chip>
                   ))}
                   <Chip on={m.ready} ready onClick={() => set({ ready: !m.ready })}>
-                    I'm ready! 🎉
+                    I'm ready
                   </Chip>
                 </div>
                 <Notes value={m.notes} onChange={(notes) => set({ notes })} />
@@ -149,12 +148,12 @@ export function PaperworkCard({ student }: { student: Student }) {
         );
       })}
 
-      <h4 className="pw-sub">
+      <h3 className="pw-sub">
         Re-evaluations
         <button type="button" className="link-btn" onClick={() => go('caseloadEvals')}>
-          All caseload evals ›
+          All caseload evals
         </button>
-      </h4>
+      </h3>
       {evals.length === 0 && <p className="muted">No re-evaluations.</p>}
       {evals.map((ev) => {
         const p = checklistProgress(ev.checklist, ev.ready);
@@ -172,8 +171,8 @@ export function PaperworkCard({ student }: { student: Student }) {
                 <span className="pw-bar">
                   <ProgressBar value={p.value} max={p.max} />
                 </span>
-                <span className="muted">{ev.ready ? 'Ready 🎉' : `${p.value}/${p.max}`}</span>
-                <span className="pw-caret">{open === ev.id ? '▾' : '▸'}</span>
+                <span className="muted">{ev.ready ? 'Ready' : `${p.value}/${p.max}`}</span>
+                <span className="pw-caret">{open === ev.id ? <ChevronDown size={16} strokeWidth={2.2} /> : <ChevronRight size={16} strokeWidth={2.2} />}</span>
               </button>
             </div>
             {open === ev.id && (
@@ -217,7 +216,7 @@ export function PaperworkCard({ student }: { student: Student }) {
                     </Chip>
                   ))}
                   <Chip on={ev.ready} ready onClick={() => set({ ready: !ev.ready })}>
-                    I'm ready! 🎉
+                    I'm ready
                   </Chip>
                 </div>
                 <Notes value={ev.notes} onChange={(notes) => set({ notes })} />
@@ -236,12 +235,12 @@ export function PaperworkCard({ student }: { student: Student }) {
         );
       })}
 
-      <h4 className="pw-sub">
+      <h3 className="pw-sub">
         Progress reports
         <button type="button" className="link-btn" onClick={() => go('progressReports')}>
-          All progress reports ›
+          All progress reports
         </button>
-      </h4>
+      </h3>
       <div className="pw-quarters">
         {QUARTERS.map((q, i) => {
           const due = data.settings.progressDue[q];
@@ -374,7 +373,7 @@ function ListSelect({ value, options, onChange }: { value: string; options: read
 function Chip({ on, ready, onClick, children }: { on: boolean; ready?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" className={`pw-chip${on ? ' on' : ''}${ready ? ' ready' : ''}`} aria-pressed={on} onClick={onClick}>
-      {on ? '✓ ' : ''}
+      {on && <Check size={14} strokeWidth={2.6} />}
       {children}
     </button>
   );

@@ -29,7 +29,7 @@ export default function StaffLog() {
       title="Staff Contact Log"
       actions={
         <button type="button" className="btn" onClick={() => nav.go('staffInfo')}>
-          🏫 Staff contact info
+          Staff contact info
         </button>
       }
     >
@@ -38,7 +38,7 @@ export default function StaffLog() {
         columns={columns(data)}
         onPatch={(id, p) => patch('staffContacts', id, p)}
         onAdd={() => add('staffContacts', { id: uid(), date: todayISO(), staffId: '', contactType: '', notes: '' })}
-        addLabel="+ Log contact"
+        addLabel="Log contact"
         onDelete={(r) => remove('staffContacts', r.id, 'Deleted staff contact')}
         defaultSort={{ key: 'date', dir: -1 }}
         emptyText="No staff contacts logged."

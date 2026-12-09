@@ -47,7 +47,7 @@ export default function Goals() {
         columns={columns(data)}
         onPatch={(id, p) => patch('goals', id, p)}
         onAdd={() => add('goals', { ...newGoal(), studentId: who })}
-        addLabel="+ Add goal"
+        addLabel="Add goal"
         onDelete={(r) => remove('goals', r.id, deletedLabel('goal', personName(data, r.studentId)))}
         rowClass={(r) => (r.status === 'Mastered' || r.status === 'Discontinued' ? 'row-grey' : undefined)}
         defaultSort={{ key: 'studentId', dir: 1 }}

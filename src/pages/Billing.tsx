@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { useDialogs } from '../components/Dialog';
 import { DataTable, type Column } from '../components/DataTable';
@@ -22,7 +23,7 @@ const COLUMNS: Column<BillingRow>[] = [
   { key: 'minutes', header: 'Minutes', kind: 'computed', get: (r) => r.log.minutes, render: (r) => r.log.minutes ?? '' },
   {
     key: 'note',
-    header: 'Progress note (click → copy → paste into Frontline)',
+    header: 'Progress note',
     kind: 'computed',
     width: 480,
     render: (r) => (
@@ -32,7 +33,7 @@ const COLUMNS: Column<BillingRow>[] = [
       </div>
     ),
   },
-  { key: 'billed', header: 'Billed ✓', kind: 'check' },
+  { key: 'billed', header: 'Billed', kind: 'check' },
 ];
 
 export default function Billing() {
@@ -60,9 +61,9 @@ export default function Billing() {
       title="Billing Log"
       stats={
         <>
-          <Stat label="Sessions" value={rows.length} />
-          <Stat label="Minutes" value={minutes} />
-          <Stat label="Not billed" value={notBilled} tone={notBilled ? 'warning' : undefined} />
+          <Stat label="sessions" value={rows.length} />
+          <Stat label="minutes" value={minutes} />
+          <Stat label="not billed" value={notBilled} tone={notBilled ? 'warning' : undefined} />
         </>
       }
       actions={
@@ -76,9 +77,9 @@ export default function Billing() {
               markBilled(new Set(rows.map((r) => r.id)), true)
             }
           >
-            ✓ Mark all shown as billed
+            <Check size={16} strokeWidth={2.2} /> Mark all shown as billed
           </button>
-          <CopyButton text={allNotes} label="📋 Copy all notes" />
+          <CopyButton text={allNotes} label="Copy all notes" className="btn" />
         </>
       }
     >
@@ -98,9 +99,6 @@ export default function Billing() {
               Show
               <Select value={show} options={SHOW_OPTS} onCommit={(v) => setShow(v || 'not')} className="filter" />
             </label>
-            <span className="muted">
-              {rows.length} sessions · {minutes} minutes · {notBilled} not billed
-            </span>
           </>
         }
         emptyText="No billable sessions for this selection"

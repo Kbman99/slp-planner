@@ -1,3 +1,4 @@
+import { Check as CheckIcon, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useDialogs } from '../components/Dialog';
 import { Card, Page } from '../components/Page';
@@ -198,7 +199,7 @@ export default function Availability() {
                   removeCategory(c.id);
                 }}
               >
-                ✕
+                <X size={16} strokeWidth={2.2} />
               </button>
             </div>
           ))}
@@ -227,7 +228,7 @@ export default function Availability() {
                   {slotCells(r)}
                   <td>
                     <button type="button" className="icon-btn del" title="Remove row" onClick={() => removeRow(r)}>
-                      🗑
+                      <Trash2 size={16} strokeWidth={2.2} />
                     </button>
                   </td>
                 </tr>
@@ -255,7 +256,7 @@ export default function Availability() {
             <thead>
               <tr>
                 <th className="sticky av-label-head" title="Tick students to find times when they are all available">
-                  ✓ Student
+                  Student
                 </th>
                 <th>Teacher</th>
                 <th>Gr.</th>
@@ -296,7 +297,7 @@ export default function Availability() {
                         Copy from grade
                       </button>
                       <button type="button" className="icon-btn del" title="Remove row" onClick={() => removeRow(r)}>
-                        🗑
+                        <Trash2 size={16} strokeWidth={2.2} />
                       </button>
                     </td>
                   </tr>
@@ -305,14 +306,14 @@ export default function Availability() {
               {!studentRows.length && (
                 <tr>
                   <td className="empty" colSpan={AVAILABILITY_SLOT_COUNT + 4}>
-                    No students yet — add your caseload below.
+                    No students yet. Add your caseload below.
                   </td>
                 </tr>
               )}
               {chosen.length > 0 && (
                 <tr className="av-open-row">
                   <td className="sticky av-label">
-                    ✨ Open for all {chosen.length} selected
+                    Open for all {chosen.length} selected
                   </td>
                   <td />
                   <td />
@@ -322,7 +323,7 @@ export default function Availability() {
                       className={`av-slot av-open${open ? ' yes' : ''}${i % 4 === 0 ? ' av-hour' : ''}`}
                       title={`${SLOT_LABELS[i]} · ${open ? 'Everyone available' : 'Someone is busy'}`}
                     >
-                      {open ? '✓' : ''}
+                      {open ? <CheckIcon size={16} strokeWidth={2.2} /> : ''}
                     </td>
                   ))}
                   <td>

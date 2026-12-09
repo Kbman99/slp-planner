@@ -40,20 +40,11 @@ export function monthlyMinutes(s: Student): number {
   }
 }
 
-/** MASCOT stage 0 (all caught up) … 4 (way behind, 31+). */
-export function mascotStage(behind: number): number {
-  if (behind <= 0) return 0;
-  if (behind <= 5) return 1;
-  if (behind <= 15) return 2;
-  if (behind <= 30) return 3;
-  return 4;
-}
-
 export type ComingTone = 'past' | 'today' | 'soon' | '';
 
 export interface ComingItem {
   date: string;
-  /** "⚠️ m/d" (past), "TODAY", or "ddd m/d" */
+  /** "m/d" (past), "Today", or "ddd m/d" */
   dateLabel: string;
   text: string;
   tone: ComingTone;
@@ -63,8 +54,6 @@ export interface ComingItem {
 
 export interface DashboardSummary {
   behind: number;
-  mascot: number;
-  caption: string;
   caseloadSize: number;
   speechOnly: number;
   minutesWeek: number;
@@ -99,7 +88,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   for (const m of data.iepMeetings) {
     if (!m.done && inRange(m.date)) {
       const name = personName(data, m.person);
-      raw.push({ date: m.date, text: `ARD${m.meetingType ? ` (${m.meetingType})` : ''} – ${name}`, page: 'iep' });
+      raw.push({ date: m.date, text: `ARD${m.meetingType ? ` (${m.meetingType})` : ''}${name ? ` – ${name}` : ''}`, page: 'iep' });
     }
   }
   for (const ev of data.caseloadEvals) {
@@ -132,14 +121,12 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   raw.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const comingUp: ComingItem[] = raw.map((r) => {
     const tone: ComingTone = r.date < t ? 'past' : r.date === t ? 'today' : r.date <= soon ? 'soon' : '';
-    const dateLabel = tone === 'past' ? `⚠️ ${fmtMD(r.date)}` : tone === 'today' ? 'TODAY' : fmtDowMD(r.date);
+    const dateLabel = tone === 'past' ? fmtMD(r.date) : tone === 'today' ? 'Today' : fmtDowMD(r.date);
     return { ...r, tone, dateLabel };
   });
 
   return {
     behind,
-    mascot: mascotStage(behind),
-    caption: behind === 0 ? 'All caught up! 🎉' : `${behind} session${behind === 1 ? '' : 's'} behind`,
     caseloadSize: activeStudents(data).length,
     speechOnly: data.students.filter((s) => s.speechOnly).length,
     minutesWeek: notDismissed.reduce((a, s) => a + weeklyMinutes(s), 0),

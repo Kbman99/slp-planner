@@ -1,3 +1,4 @@
+import { Plus, X } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, DateInput, LinkInput, MultiSelect, NumberInput, Select, TextArea, TextInput, type Opt } from './cells';
 import { useDialogs } from './Dialog';
@@ -56,6 +57,8 @@ interface Props<T extends { id: string }> {
   onAdd?: () => void;
   onDelete?: (row: T) => void;
   addLabel?: string;
+  /** Plain instead of primary add button, for pages whose header already has the primary action. */
+  addPlain?: boolean;
   rowClass?: (row: T) => string | undefined;
   /** Initial sort; omitted = rows in given order. */
   defaultSort?: { key: string; dir: 1 | -1 };
@@ -74,7 +77,8 @@ export function DataTable<T extends { id: string }>({
   onPatch,
   onAdd,
   onDelete,
-  addLabel = '+ Add row',
+  addLabel = 'Add row',
+  addPlain = false,
   rowClass,
   defaultSort,
   searchable = true,
@@ -178,8 +182,8 @@ export function DataTable<T extends { id: string }>({
       {(searchable || onAdd || toolbar) && (
         <div className="table-toolbar">
           {onAdd && (
-            <button type="button" className="btn btn-primary" onClick={onAdd}>
-              {addLabel}
+            <button type="button" className={`btn${addPlain ? '' : ' btn-primary'}`} onClick={onAdd}>
+              <Plus size={17} strokeWidth={2.6} aria-hidden /> {addLabel}
             </button>
           )}
           {toolbar}
@@ -240,7 +244,7 @@ export function DataTable<T extends { id: string }>({
                       title="Delete row"
                       onClick={async () => (await confirm({ title: 'Delete this row?', confirmLabel: 'Delete', danger: true })) && onDelete(row)}
                     >
-                      ✕
+                      <X size={16} strokeWidth={2.2} />
                     </button>
                   </td>
                 )}
@@ -249,7 +253,7 @@ export function DataTable<T extends { id: string }>({
             {shown.length === 0 && (
               <tr>
                 <td colSpan={columns.length + (onDelete ? 1 : 0)} className="empty">
-                  {q ? 'No matches.' : emptyText}
+                  <span className="empty-msg">{q ? 'No matches.' : emptyText}</span>
                 </td>
               </tr>
             )}

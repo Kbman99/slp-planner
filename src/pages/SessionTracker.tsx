@@ -62,14 +62,14 @@ export default function SessionTracker() {
       title="Session Tracker"
       stats={
         <>
-          <Stat label={`Direct weeks so far · as of ${fmtMD(td)}`} value={t.directWeeksSoFar} />
+          <Stat label={`direct weeks so far, as of ${fmtMD(td)}`} value={t.directWeeksSoFar} />
           <Stat
-            label="Makeups owed"
+            label="makeups owed"
             value={totalOwed}
             tone={totalOwed ? 'warning' : undefined}
             onClick={goSessions}
           />
-          <Stat label="Students tracked" value={t.rows.length} />
+          <Stat label="students tracked" value={t.rows.length} />
         </>
       }
       actions={
@@ -125,7 +125,7 @@ export default function SessionTracker() {
               {t.weeks.map((w) => (
                 <tr key={w.monday} className={w.monday === cm ? 'current-week' : undefined}>
                   <td>{fmtDate(w.monday)}</td>
-                  <td className={w.type === 'No School' ? 'warn-60' : w.type === 'Indirect' ? 'late' : undefined}>
+                  <td>
                     <Select
                       value={w.type}
                       options={toOpts(WEEK_TYPES)}

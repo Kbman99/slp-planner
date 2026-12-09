@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import { useMemo } from 'react';
 import { Page, Stat } from '../components/Page';
 import { DataTable, type Column } from '../components/DataTable';
@@ -94,7 +95,7 @@ export default function InitialEvals() {
         render: (r) => ageString(r.dob, r.assessmentDate),
       },
       progressColumn<InitialEvalChecklist, InitialEval>('Progress'),
-      ...checklistColumns<InitialEvalChecklist, InitialEval>('EVALUATION CHECKLIST', [
+      ...checklistColumns<InitialEvalChecklist, InitialEval>('Evaluation checklist', [
         ['consent', 'Consent to eval'],
         ['sendCaregiverInput', 'Send caregiver input'],
         ['sendTeacherInput', 'Send teacher input'],
@@ -120,7 +121,7 @@ export default function InitialEvals() {
               title="Open student snapshot"
               onClick={() => nav.go('caseload', { studentId: r.addedStudentId })}
             >
-              On caseload ✓
+              <Check size={16} strokeWidth={2.2} /> On caseload
             </button>
           ) : r.qualifies === MY_CASELOAD ? (
             <button
@@ -146,19 +147,19 @@ export default function InitialEvals() {
       title="Initial Evals"
       stats={
         <>
-          <Stat label="Peer review due within 60 days" value={peerDue} tone="danger" />
+          <Stat label="peer review due within 60 days" value={peerDue} tone={peerDue ? 'danger' : undefined} />
           <Stat
-            label="Qualifies for speech (added to caseload this year)"
+            label="qualified for speech (added to caseload this year)"
             value={qualified}
           />
-          <Stat label="Evals in progress" value={counts.inProgress} />
-          <Stat label="Evals completed" value={counts.completed} />
-          <Stat label="Evals not started" value={counts.notStarted} />
+          <Stat label="evals in progress" value={counts.inProgress} />
+          <Stat label="evals completed" value={counts.completed} />
+          <Stat label="evals not started" value={counts.notStarted} />
         </>
       }
       actions={
         <button type="button" className="btn" onClick={() => nav.go('caregiverLog')}>
-          🔗 Caregiver contact log
+          Caregiver contact log
         </button>
       }
     >
@@ -168,7 +169,7 @@ export default function InitialEvals() {
         onPatch={(id, p) => patch('initialEvals', id, p)}
         onAdd={() => add('initialEvals', newInitialEval())}
         onDelete={(r) => remove('initialEvals', r.id, deletedLabel('initial eval', fullName(r)))}
-        addLabel="+ Add initial eval"
+        addLabel="Add initial eval"
         emptyText="No initial evals yet."
       />
     </Page>

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { X } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { track } from '../lib/telemetry';
 
@@ -14,7 +15,7 @@ function inField(el: Element | null): boolean {
   );
 }
 
-/** Bottom-center "Deleted … · Undo ✕" toast for the store's last labelled change. */
+/** Bottom-center "Deleted … · Undo"  toast for the store's last labelled change. */
 export function UndoToast() {
   const { undo, runUndo, dismissUndo } = useStore();
   const id = undo?.id;
@@ -51,7 +52,7 @@ export function UndoToast() {
         Undo
       </button>
       <button type="button" className="undo-x" aria-label="Dismiss" title="Dismiss" onClick={dismissUndo}>
-        ✕
+        <X size={16} strokeWidth={2.2} aria-hidden />
       </button>
     </div>
   );

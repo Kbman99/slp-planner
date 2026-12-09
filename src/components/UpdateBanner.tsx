@@ -14,7 +14,7 @@ export function UpdateBanner() {
   if (!state || state.status !== 'ready' || hidden) return null;
   return (
     <div className="update-bar">
-      ✨ A new version ({state.version}) is ready.
+      A new version ({state.version}) is ready.
       <button type="button" className="btn btn-small btn-primary" onClick={() => void window.desktop?.updates.install()}>
         Restart to update
       </button>

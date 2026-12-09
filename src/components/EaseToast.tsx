@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { track, type Task } from '../lib/telemetry';
 
 const EVENT = 'slp-ease';
@@ -33,7 +34,7 @@ export function EaseToast() {
       <div className="ease-head">
         <b>How easy was {LABELS[task] ?? 'that'}?</b>
         <button type="button" className="undo-x" aria-label="No thanks" title="No thanks" onClick={() => answer('skipped')}>
-          ✕
+          <X size={16} strokeWidth={2.2} aria-hidden />
         </button>
       </div>
       <div className="ease-scale">

@@ -46,7 +46,7 @@ export default function Settings() {
     const text = JSON.stringify(data, null, 2);
     if (window.desktop) {
       if (await window.desktop.saveFile(name, text)) {
-        setMsg(`✅ Backup saved (${name}).`);
+        setMsg(`Backup saved (${name}).`);
         track('feature', 'export_backup');
       }
       return;
@@ -57,7 +57,7 @@ export default function Settings() {
     a.download = name;
     a.click();
     URL.revokeObjectURL(url);
-    setMsg(`✅ Backup downloaded (${name}).`);
+    setMsg(`Backup downloaded (${name}).`);
   };
 
   const restore = async () => {
@@ -77,20 +77,20 @@ export default function Settings() {
         if (!pw) return;
         const plain = await window.desktop?.lock.openBackup(text, pw);
         if (!plain) {
-          setMsg('❌ Wrong password for that backup.');
+          setMsg('Wrong password for that backup.');
           return;
         }
         text = plain;
         parsed = JSON.parse(text);
       }
     } catch (e) {
-      setMsg(`❌ ${f.name} is not a valid backup: ${e}`);
+      setMsg(`${f.name} is not a valid backup: ${e}`);
       return;
     }
     if (!(await confirm({ title: `Restore from ${f.name}?`, message: 'This replaces ALL current data with the backup.', confirmLabel: 'Restore', danger: true }))) return;
     await replaceAll(normalizeData(parsed));
     track('feature', 'restore');
-    setMsg(`✅ Restored from ${f.name}.`);
+    setMsg(`Restored from ${f.name}.`);
   };
 
   /** Import a spreadsheet laid out like the original SLP planner Google Sheet. */
@@ -101,7 +101,7 @@ export default function Settings() {
       const { importFromXlsx } = await import('../lib/importXlsx');
       result = importFromXlsx(bytes, s);
     } catch (e) {
-      setImportMsg(`❌ Could not read ${name}: ${e}`);
+      setImportMsg(`Could not read ${name}: ${e}`);
       taskEnd('import', 'error_unreadable');
       return;
     }
@@ -120,7 +120,7 @@ export default function Settings() {
     }
     await replaceAll(result.data);
     taskEnd('import', 'done');
-    setImportMsg(`✅ Imported ${name}.`);
+    setImportMsg(`Imported ${name}.`);
   };
 
   const importXlsx = async () => {
@@ -141,7 +141,7 @@ export default function Settings() {
       await importSheet(f.name, f.bytes);
     } catch (e) {
       const msg = String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '');
-      setImportMsg(`❌ ${msg}`);
+      setImportMsg(`${msg}`);
       taskEnd('import', /Anyone with the link/.test(msg) ? 'error_not_shared' : /doesn't look like/.test(msg) ? 'error_bad_link' : 'error_download');
     } finally {
       setBusy(false);
@@ -152,11 +152,11 @@ export default function Settings() {
     await replaceAll(emptyData());
     setEraseText('');
     setReport([]);
-    setMsg('🧹 All data erased.');
+    setMsg('All data erased.');
   };
 
   return (
-    <Page title="Settings">
+    <Page title="Settings" subtitle="Backups, importing, the app lock and privacy.">
       <input ref={fileRef} type="file" hidden />
       <div className="cards">
         <Card title="Backup">
@@ -228,11 +228,17 @@ export default function Settings() {
 
         <Card title="Start over">
           <p className="muted">Erases every student, log and setting. Type ERASE to confirm.</p>
-          <div className="row">
-            <input className="cell-input" value={eraseText} onChange={(e) => setEraseText(e.target.value)} />
+          <div className="row erase-row">
+            <input
+              className="dlg-input"
+              aria-label="Type ERASE to confirm"
+              placeholder="ERASE"
+              value={eraseText}
+              onChange={(e) => setEraseText(e.target.value)}
+            />
             <button
               type="button"
-              className="btn"
+              className="btn btn-danger"
               disabled={eraseText !== 'ERASE'}
               onClick={() => void erase()}
             >
@@ -268,9 +274,9 @@ function FolderBackupCard() {
   const backupNow = async () => {
     try {
       const r = await desktop.writeBackup(folder, JSON.stringify(data));
-      setMsg(`✅ Saved ${r.name}`);
+      setMsg(`Saved ${r.name}`);
     } catch (e) {
-      setMsg(`❌ ${e}`);
+      setMsg(`${e}`);
     }
     refresh();
   };
@@ -285,13 +291,13 @@ function FolderBackupCard() {
       {folder ? (
         <>
           <p className="backup-folder" title={folder}>
-            📁 {folder}
+            {folder}
           </p>
           <p className={status && !status.ok ? 'backup-warn' : 'muted'}>
             {status === null
               ? 'Checking…'
               : !status.ok
-                ? "⚠️ Can't find this folder. Is Google Drive (or your sync app) running?"
+                ? "Can't find this folder. Is Google Drive (or your sync app) running?"
                 : status.latest
                   ? `Last backup: ${new Date(status.latest.time).toLocaleString()}`
                   : 'No backups here yet.'}
@@ -306,7 +312,7 @@ function FolderBackupCard() {
             <button type="button" className="btn" onClick={choose}>
               Change folder…
             </button>
-            <button type="button" className="btn btn-danger" onClick={() => setFolder('')}>
+            <button type="button" className="btn btn-quiet" onClick={() => setFolder('')}>
               Turn off
             </button>
           </div>
@@ -361,9 +367,9 @@ function LockCard() {
       await desktop.lock.enable(pw1);
       await refresh();
       reset();
-      setMsg('🔒 The lock is on. Your data is encrypted.');
+      setMsg('The lock is on. Your data is encrypted.');
     } catch (e) {
-      setMsg(`❌ ${e}`);
+      setMsg(`${e}`);
     } finally {
       setBusy(false);
     }
@@ -375,8 +381,8 @@ function LockCard() {
       await flushNow();
       if (await desktop.lock.change(cur, pw1)) {
         reset();
-        setMsg('✅ Password changed.');
-      } else setMsg('❌ The current password is not right.');
+        setMsg('Password changed.');
+      } else setMsg('The current password is not right.');
     } finally {
       setBusy(false);
     }
@@ -394,7 +400,7 @@ function LockCard() {
       await flushNow();
       if (await desktop.lock.disable(pw)) {
         await refresh();
-        setMsg('🔓 The lock is off.');
+        setMsg('The lock is off.');
       } else await alert({ title: 'Wrong password', message: 'The lock is still on.' });
     } finally {
       setBusy(false);
@@ -435,7 +441,7 @@ function LockCard() {
         </>
       ) : (
         <>
-          <p>🔒 On — data is encrypted and the app asks for the password when it opens.</p>
+          <p>On. Data is encrypted and the app asks for the password when it opens.</p>
           <label className="field">
             <span>Lock automatically after</span>
             <select
@@ -473,7 +479,7 @@ function LockCard() {
               <button type="button" className="btn" onClick={() => setChanging(true)}>
                 Change password
               </button>
-              <button type="button" className="btn btn-danger" disabled={busy} onClick={turnOff}>
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={turnOff}>
                 Turn off
               </button>
             </div>
@@ -532,17 +538,17 @@ function AboutCard() {
       </div>
       <div className="about-credits">
         <p>
-          Made with 💜 by <b>kbman99</b>, based on the SLP Planner Google Sheet. Free and open source.
+          Made by <b>kbman99</b>, based on the SLP Planner Google Sheet. Free and open source.
         </p>
         <div className="settings-actions">
           <button type="button" className="btn" onClick={() => void desktop.openLink(REPO_URL)}>
             View on GitHub
           </button>
           <button type="button" className="btn" onClick={() => reports.open('bug')}>
-            🐞 Report a bug
+            Report a bug
           </button>
           <button type="button" className="btn" onClick={() => reports.open('feedback')}>
-            💬 Send feedback
+            Send feedback
           </button>
         </div>
         <p className="muted small">

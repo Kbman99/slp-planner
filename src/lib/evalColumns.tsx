@@ -6,7 +6,7 @@ import { checklistProgress } from './evals';
 
 type WithChecklist<C> = { id: string; checklist: C; ready: boolean };
 
-/** One check column per checklist item (in the given order) plus "I'm ready! 🎉", under a header band. */
+/** One check column per checklist item (in the given order) plus "I'm ready!", under a header band. */
 export function checklistColumns<C extends object, T extends WithChecklist<C>>(
   group: string,
   items: [keyof C & string, string][],
@@ -23,7 +23,7 @@ export function checklistColumns<C extends object, T extends WithChecklist<C>>(
         set: (v: boolean, r) => ({ checklist: { ...r.checklist, [k]: v } }) as Partial<T>,
       }),
     ),
-    { key: 'ready', header: "I'm ready! 🎉", kind: 'check', group, width: 70 },
+    { key: 'ready', header: "I'm ready!", kind: 'check', group, width: 70 },
   ];
 }
 

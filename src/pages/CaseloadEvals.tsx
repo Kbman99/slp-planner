@@ -74,7 +74,7 @@ export default function CaseloadEvals() {
         render: (r) => ageString(studentOf(r)?.dob ?? '', r.assessmentDate),
       },
       progressColumn<CaseloadEvalChecklist, CaseloadEval>(),
-      ...checklistColumns<CaseloadEvalChecklist, CaseloadEval>('EVALUATION CHECKLIST', CASELOAD_EVAL_CHECKLIST_ITEMS),
+      ...checklistColumns<CaseloadEvalChecklist, CaseloadEval>('Evaluation checklist', CASELOAD_EVAL_CHECKLIST_ITEMS),
       { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
     ];
   }, [data, lists]);
@@ -84,10 +84,10 @@ export default function CaseloadEvals() {
       title="Caseload Evals"
       stats={
         <>
-          <Stat label="Peer review due within 60 days" value={peerDue} tone="danger" />
-          <Stat label="Evals in progress" value={counts.inProgress} />
-          <Stat label="Evals completed" value={counts.completed} />
-          <Stat label="Evals not started" value={counts.notStarted} />
+          <Stat label="peer review due within 60 days" value={peerDue} tone={peerDue ? 'danger' : undefined} />
+          <Stat label="evals in progress" value={counts.inProgress} />
+          <Stat label="evals completed" value={counts.completed} />
+          <Stat label="evals not started" value={counts.notStarted} />
         </>
       }
     >
@@ -97,7 +97,7 @@ export default function CaseloadEvals() {
         onPatch={(id, p) => patch('caseloadEvals', id, p)}
         onAdd={() => add('caseloadEvals', newCaseloadEval())}
         onDelete={(r) => remove('caseloadEvals', r.id, deletedLabel('re-evaluation', personName(data, r.studentId)))}
-        addLabel="+ Add eval"
+        addLabel="Add eval"
         emptyText="No caseload evals yet."
       />
     </Page>

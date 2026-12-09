@@ -5,7 +5,7 @@ import { Card } from './Page';
 import { MultiSelect } from './cells';
 import { SaveGate } from './SaveGate';
 
-/** Edit form for one caseload student; the same four groups as the snapshot cards. Changes apply on Save. */
+/** Edit form for one caseload student; the same four sections as the student profile. Changes apply on Save. */
 export function StudentForm({
   student,
   onSave,
@@ -91,8 +91,9 @@ export function StudentForm({
       }}
       onKeyDown={(e) => e.key === 'Escape' && onCancel()}
     >
-      <div className="cards snap-cards">
-        <Card title="Student">
+      <Card className="snap-profile">
+        <section className="snap-section">
+          <h3>Student</h3>
           <div className="sf-grid">
             {text('First name', 'firstName')}
             {text('Last name', 'lastName')}
@@ -104,8 +105,9 @@ export function StudentForm({
           <Field label="Notes">
             <textarea rows={3} value={d.notes} onChange={(e) => set({ notes: e.target.value })} />
           </Field>
-        </Card>
-        <Card title="IEP & Dates">
+        </section>
+        <section className="snap-section">
+          <h3>IEP & dates</h3>
           <div className="sf-grid">
             {select('Meeting type this year', 'meetingType', l.meetingType)}
             {text('Annual IEP due', 'annualDue', 'date')}
@@ -113,8 +115,9 @@ export function StudentForm({
             {text('Date added', 'dateAdded', 'date')}
             {select('How added', 'howAdded', HOW_ADDED_OPTIONS)}
           </div>
-        </Card>
-        <Card title="Services">
+        </section>
+        <section className="snap-section">
+          <h3>Services</h3>
           <div className="sf-grid">
             {num('Service minutes', 'serviceMinutes')}
             {select('Per period', 'perPeriod', l.perPeriod)}
@@ -132,14 +135,15 @@ export function StudentForm({
             </div>
           </div>
           {check('Speech only', 'speechOnly')}
-        </Card>
-        <Card title="Family & Language">
+        </section>
+        <section className="snap-section">
+          <h3>Family & language</h3>
           <div className="sf-grid">{text('Home language', 'homeLanguage')}</div>
           {check('Interpreter needed', 'interpreter')}
           {caregiver('Caregiver 1', 'caregiver1')}
           {caregiver('Caregiver 2', 'caregiver2')}
-        </Card>
-      </div>
+        </section>
+      </Card>
       <div className="sf-actions">
         {onDelete && (
           <button type="button" className="btn btn-danger" onClick={onDelete}>

@@ -235,7 +235,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
   const tab = (name: string): Tab | null => {
     const real = tabNames.get(normHeader(name));
     if (!real) {
-      report.push(`⚠️ Tab "${name}" not found — skipped.`);
+      report.push(`Warning: Tab "${name}" not found — skipped.`);
       return null;
     }
     return new Tab(wb.Sheets[real], real);
@@ -245,7 +245,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
     const t = tab(name);
     if (!t) return null;
     if (!t.useHeader(headerRow, probe)) {
-      report.push(`⚠️ ${name}: header row not found (looked for "${probe}") — skipped.`);
+      report.push(`Warning: ${name}: header row not found (looked for "${probe}") — skipped.`);
       return null;
     }
     return t;
@@ -259,7 +259,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
       out[k] = t.col(h, letter);
       if (out[k] < 0) missing.push(h);
     }
-    if (missing.length) report.push(`⚠️ ${t.name}: column(s) not found: ${missing.join(', ')}.`);
+    if (missing.length) report.push(`Warning: ${t.name}: column(s) not found: ${missing.join(', ')}.`);
     return out;
   };
   const noteUnmatched = (name: string, tabName: string) => {
@@ -380,7 +380,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
       };
       data.students.push(s);
       const key = nameKey(fullName(s));
-      if (studentByName.has(key)) report.push(`⚠️ CASELOAD: duplicate name "${fullName(s)}" (row ${r}); references go to the first.`);
+      if (studentByName.has(key)) report.push(`Warning: CASELOAD: duplicate name "${fullName(s)}" (row ${r}); references go to the first.`);
       else studentByName.set(key, s.id);
     }
   }
@@ -652,7 +652,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
         const i = studentIdx.get(id);
         if (link && i !== undefined) data.students[i] = { ...data.students[i], dataLink: link };
       }
-    } else report.push('⚠️ PROGRESS REPORTS: header row not found — only due dates imported.');
+    } else report.push('Warning: PROGRESS REPORTS: header row not found — only due dates imported.');
   }
 
   // ----- CAREGIVER CONTACT LOG -----
@@ -821,7 +821,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
     }
     if (unmatchedGoals)
       report.push(
-        `⚠️ SESSION LOGS: ${unmatchedGoals} goal pick(s) had no matching goal on the GOALS tab; their scores were kept without a goal.`,
+        `Warning: SESSION LOGS: ${unmatchedGoals} goal pick(s) had no matching goal on the GOALS tab; their scores were kept without a goal.`,
       );
   }
 
@@ -926,7 +926,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
   ];
   report.unshift(...counts.map(([label, n]) => `${label}: ${n}`));
   for (const [name, tabs] of unmatched) {
-    report.push(`⚠️ "${name}" (${[...tabs].join(', ')}) doesn't match anyone on the caseload — imported without a student.`);
+    report.push(`Warning: "${name}" (${[...tabs].join(', ')}) doesn't match anyone on the caseload — imported without a student.`);
   }
   return { data, report };
 }

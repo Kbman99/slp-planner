@@ -39,7 +39,7 @@ export default function CaregiverLog() {
         columns={columns(data)}
         onPatch={(id, p) => patch('caregiverContacts', id, p)}
         onAdd={() => add('caregiverContacts', { id: uid(), date: todayISO(), person: who, contactType: '', notes: '' })}
-        addLabel="+ Log contact"
+        addLabel="Log contact"
         onDelete={(r) => remove('caregiverContacts', r.id, deletedLabel('caregiver contact', personName(data, r.person)))}
         defaultSort={{ key: 'date', dir: -1 }}
         toolbar={

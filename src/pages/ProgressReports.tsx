@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { Check } from 'lucide-react';
 import { Page } from '../components/Page';
 import { DataTable, type Column } from '../components/DataTable';
 import { DateInput, ProgressBar } from '../components/cells';
@@ -96,7 +97,7 @@ export default function ProgressReports() {
         header: 'Active?',
         kind: 'computed',
         width: 70,
-        render: (r) => (r.student.dismissed ? '—' : '✓'),
+        render: (r) => (r.student.dismissed ? '—' : <Check size={16} strokeWidth={2.6} aria-label="Active" />),
         sortValue: (r) => (r.student.dismissed ? 0 : 1),
       },
       {
@@ -123,7 +124,7 @@ export default function ProgressReports() {
       title="Progress Reports"
       actions={
         <button type="button" className="btn" onClick={() => nav.go('caseload')}>
-          👧🏽 Caseload
+          Caseload
         </button>
       }
     >
@@ -132,8 +133,8 @@ export default function ProgressReports() {
           const s = quarterSummary(data, q);
           const info = QUARTER_INFO[q];
           return (
-            <div key={q} className="pr-tile" style={{ borderColor: info.color }}>
-              <div className="pr-tile-head" style={{ background: info.color }}>
+            <div key={q} className="pr-tile" >
+              <div className="pr-tile-head">
                 {info.label}
               </div>
               <DateInput
@@ -142,13 +143,13 @@ export default function ProgressReports() {
                 onCommit={(v) => setSettings((st) => ({ ...st, progressDue: { ...st.progressDue, [q]: v } }))}
               />
               <img className="pr-img" src={s.image} alt={`${info.short} progress stage ${s.stage}`} />
-              <div className="pr-pct" style={{ color: info.color }}>
+              <div className="pr-pct">
                 {Math.round(s.pct * 100)}% written
               </div>
               <div className="muted pr-sub">
                 {s.written} of {s.expected} written
               </div>
-              <ProgressBar value={s.sent} max={s.expected} color={info.color} />
+              <ProgressBar value={s.sent} max={s.expected} color="var(--accent)" />
               <div className="muted pr-sub">
                 {s.sent} of {s.expected} sent to caregivers
               </div>
@@ -157,7 +158,7 @@ export default function ProgressReports() {
         })}
       </div>
       <p className="muted pr-hint">
-        Students are listed automatically from the caseload, sorted by last name. Blue cells: the student joined after that
+        Students are listed automatically from the caseload, sorted by last name. Shaded cells: the student joined after that
         quarter's due date, so no report is expected.
       </p>
       <DataTable
