@@ -1,17 +1,21 @@
 # SLP Planner server
 
 Cloudflare Worker behind `https://slpplanner.kbdot.dev` that receives anonymous usage counts,
-bug reports and feedback from the SLP Planner desktop app, and serves a small admin dashboard.
+anonymous session event streams, bug reports and feedback from the SLP Planner desktop app, and
+serves a small admin dashboard.
 
 - `src/index.ts`: routing and the `/v1` API
 - `src/validate.ts`: request validation (pure functions, tested in `test/`)
 - `src/admin.ts`: `/admin` sign-in, routes, dashboard layout and report pages
 - `src/session.ts`: admin session tokens, cookie and `next` handling (pure parts tested)
 - `src/csv.ts`: CSV escaping for the admin exports (tested)
-- `src/metrics.ts`: turns usage keys into UX metrics (pure, tested)
+- `src/metrics.ts`: turns usage keys into UX metrics, plus rate / sample-size helpers (pure, tested)
+- `src/targets.ts`: the "Needs attention" rules and their targets (edit targets here)
+- `src/attention.ts`: evaluates those rules per range and version, for the dashboard and the digest (pure, tested)
+- `src/journeys.ts`: turns session event streams into paths, funnels, exit pages (pure, tested)
 - `src/ux.ts`: the UX metric sections of the dashboard
 - `src/html.ts`: shared HTML helpers (escaping, histograms, page shell)
-- `src/email.ts`: new-report email notification
+- `src/email.ts`: new-report email notification and the daily "needs attention" digest
 - `migrations/`: D1 schema
 
 ## Privacy
@@ -24,6 +28,16 @@ bug reports and feedback from the SLP Planner desktop app, and serves a small ad
   sends one request per install per finished day).
 - No location is stored anywhere: not the IP address and not the country.
 - Report contact details are stored only when the user typed them into the report form.
+- Session tracking (`/v1/session`) shows the order of steps within one sitting without any
+  identifier that outlives it:
+  - The client makes a random session id per app session and throws it away when the app quits.
+    Nothing stored can link two sessions to each other or to an install: no IP, no user agent, no
+    country, and no server-side receive time (session rows have no `created` column, and sessions
+    are deliberately not written to Analytics Engine, which timestamps every datapoint).
+  - Events are fixed keys from the same key catalog as usage (same regex; `_…` keys rejected) with
+    whole seconds since the session started. No free text.
+  - Raw session data (`sessions`, `session_events`) is kept 90 days and then deleted by a daily cron.
+    The aggregated `usage_daily` counts are not affected.
 
 ## API
 
@@ -32,18 +46,28 @@ Every `/v1` request must send `X-SLP-Client: desktop/<semver>`; requests without
 | Endpoint | Body | Success | Rate limit |
 | --- | --- | --- | --- |
 | `POST /v1/usage` | `{ v: 1, day, app: { version, platform }, counts }` | 204 | 30/min per IP |
-| `POST /v1/report` | `{ v: 1, kind, app, message, title?, expected?, steps?, category?, rating?, contact?, diagnostics?, screenshot? }` | 200 `{ "id": "..." }` | 5/min per IP |
+| `POST /v1/session` | `{ v: 1, session, day, app: { version, platform }, seq, events }` | 204 | shares the usage limit |
+| `POST /v1/report` | `{ v: 1, kind, app, message, title?, expected?, steps?, category?, rating?, contact?, diagnostics?, screenshot?, page? }` | 200 `{ "id": "..." }` | 5/min per IP |
 
 Validation is strict: unknown fields, wrong types or out-of-range values return 400 with
-`{ "error": "..." }`; bodies over 64 KB (usage) or 3 MB (report) return 413; rate-limited requests return 429.
+`{ "error": "..." }`; bodies over 64 KB (usage, session) or 3 MB (report) return 413; rate-limited requests return 429.
 See `src/validate.ts` for the exact rules. Notes:
 
 - Usage `day` must be between 35 days ago and tomorrow (UTC). Keys match
   `^[a-z0-9_]{1,40}(:[a-z0-9_.-]{1,40}){0,3}$`; keys starting with `_` are reserved for the server.
   At most 200 keys, each count an integer 1..100000. `counts` may be empty (the install was active
   but sent no events).
+- Session chunks: `session` is the session's random id, 22 characters `[A-Za-z0-9_-]` (16 random
+  bytes, base64url). `day` is the client's local day when the session started, with the same window
+  as usage. `seq` (integer 0..20000) is the index of the chunk's first event within the session.
+  `events` is 1..300 `[key, t]` pairs: keys as for usage, `t` whole seconds since the session
+  started, 0..172800, never decreasing within a chunk. A session arrives as several chunks (about
+  every 5 minutes and at quit). Resending a chunk is harmless: events are stored per
+  (session, seq) and existing ones are kept, so retries need no deduplication on the client.
 - Optional report fields may be omitted, `null` or `""`. `screenshot` must be a
   `data:image/jpeg;base64,` URL of at most 1.5 MB decoded; `diagnostics` a JSON object of at most 300 KB.
+  `page` is the app page the report was sent from, `^[a-z][a-z0-9_]{0,39}$` (stored in `reports.page`,
+  migration 0004); omitted or `null` means unknown.
 
 Cloudflare's rate limiting binding is approximate (counters are per location and eventually
 consistent), so a burst can get a few requests past the limit before 429s start.
@@ -51,7 +75,19 @@ consistent), so a burst can get a few requests past the limit before 429s start.
 ## Storage
 
 - **D1** `slp-planner`: `usage_daily` (upserted counts), `reports`, `report_screenshots` (JPEG bytes),
-  `admin_sessions` (SHA-256 of admin session tokens with created / expires / last-seen times).
+  `admin_sessions` (SHA-256 of admin session tokens with created / expires / last-seen times),
+  `sessions` and `session_events` (below).
+- **Session tables** (`migrations/0003_sessions.sql`):
+  - `sessions(session_id PK, day, version, platform, events, duration)`: one row per session,
+    upserted by every chunk with `events = max(events, seq + chunk length)` and
+    `duration = max(duration, last t)`. `version` / `platform` / `day` come from the first chunk
+    received. Indexed on `day`.
+  - `session_events(session_id, seq, key, t)`, primary key `(session_id, seq)`; inserted with
+    `ON CONFLICT DO NOTHING`.
+  - Retention: the cron `17 3 * * *` (UTC, `triggers.crons` in `wrangler.jsonc`) runs `scheduled()`
+    in `src/index.ts`, which deletes sessions and their events with `day` before today (UTC) minus
+    90 days. Test it locally with `npx wrangler dev --test-scheduled` and
+    `curl "http://localhost:8787/__scheduled?cron=17+3+*+*+*"`.
 - **Analytics Engine** dataset `slp_planner_usage`: one datapoint per usage key plus one for
   `_install_day`. `index1` = key (truncated to 96 bytes), `blob1..4` = day, key, version, platform,
   `double1` = count. Optional: without the `USAGE` binding the Worker writes D1 only.
@@ -96,30 +132,69 @@ Both need a session and download as attachments (UTF-8 with BOM, CRLF):
 - `GET /admin/export.csv?days=7|30|90` (default 30): `usage_daily` rows from the last N UTC days
   through today, columns `day,key,version,platform,count`, file `slp-planner-usage-<from>-to-<to>.csv`.
   Linked as **Download CSV** next to the range selector (uses the selected range).
-- `GET /admin/reports.csv[?kind=…&status=…]`: reports with `id, created` (ISO), `kind, status,
-  version, platform, category, rating, title, message, expected, steps, contact`; no diagnostics or
+- `GET /admin/reports.csv[?kind=…&status=…&page=…]`: reports with `id, created` (ISO), `kind, status,
+  version, platform, page, category, rating, title, message, expected, steps, contact`; no diagnostics or
   screenshots. Linked next to the report filters (uses the selected filters).
+- `GET /admin/sessions.csv?days=7|30|90` (default 30): session events of sessions whose day is in
+  the last N UTC days through today, columns `day,session_id,version,platform,seq,key,t`, ordered by
+  day, session and seq; file `slp-planner-sessions-<from>-to-<to>.csv`. Linked from the Sessions
+  section header (uses the selected range).
 
 Cells with commas, quotes or line breaks are quoted; text starting with `=`, `+`, `-`, `@`, tab or
 CR gets a leading `'` so spreadsheets don't evaluate it as a formula.
 
-The dashboard has one range selector (7/30/90 UTC days) that applies to every usage section:
+The dashboard has one range selector (7/30/90 UTC days) that applies to every usage section. Rates
+are shown per 100 install-days or per 100 sessions rather than as totals, and percentages carry their
+sample size (`n=…`); percentages and rates with n < 20 are greyed out.
 
-1. **Overview**: install-days, launches, active minutes (total and per install-day), bug reports and
+1. **Needs attention**: every rule in `src/targets.ts` evaluated for the selected range and the range
+   of the same length before it. An item is flagged when it misses its target or got a lot worse than
+   the previous range (only compared when both ranges have the rule's minimum n). Flags are sorted by
+   relative miss × n and show now / target / previous with n, why, bug and feedback reports for the
+   item's page, and a link to the section that explains it. Items on target are listed collapsed;
+   items below their minimum n show "not enough data yet". Also flagged: an error kind that appears in
+   a version when the next older version (with at least 10 install-days) had none.
+   Rules: task success = (done + save_next) / opened (log_session ≥ 90%, others ≥ 80%); logging a
+   session takes ≥ 1 min ≤ 30%; errors per 100 install-days = 0; rage clicks per 100 sessions not up
+   ≥ 50%; blocked saves, no-result searches and slow interactions per 100 install-days (top 3 fields /
+   pages); empty state ≤ 25% of a page's views; dangerous confirms backed out ≤ 30%; ease ≥ 5.5
+   (n ≥ 5, `skipped` excluded); startup ≥ 2 s ≤ 20%; first-day activation (session logged on day 0) ≥ 50%.
+2. **Overview**: install-days, launches, active minutes (total and per install-day), bug reports and
    feedback sent, average rating.
-2. **Active installs per day**: bar chart and table from `_install_day`.
-3. **Engagement & retention**: histograms of active time per install-day, days used in the last 7
+3. **Version comparison**: the rule metrics for the 3 newest versions seen in the range, with
+   install-days per version; values that miss their target are red.
+4. **Active installs per day**: bar chart and table from `_install_day`.
+5. **Engagement & retention**: histograms of active time per install-day, days used in the last 7
    (stickiness), install age.
-4. **Task success**: per task, opened / done / cancelled, success rate (done / opened), other steps,
-   time-to-done histogram and where the task was started; sessions logged by new/edit, single/group, size.
-5. **Navigation**: per page, views, how the user got there and time-on-page histogram.
-6. **Friction & errors**: rage clicks by page, errors by kind, confirm dialog accept rates, undo use
-   next to accepted danger confirms, startup time.
-7. **Feature adoption**: `feature:*` uses grouped by feature, per 100 install-days, with details.
-8. **Environment & settings**: versions, platforms, every `env:*` and `state:*` distribution.
-9. **All keys**: every key grouped by first segment, for anything the sections above don't cover.
-10. **Reports** inbox (all time), filterable by kind and status. Each report page shows all fields,
-    the screenshot and diagnostics, with buttons to set the status (new, seen, done).
+6. **First week**: per activation milestone, the share of day-0 and day-1-7 install-days that reached
+   it (`activation:<milestone>:<age>` / `retention:install_age:<age>`).
+7. **Task success**: per task, opens per 100 install-days, success and cancel rates, the stage cancels
+   happened at, other steps, ease (1-7), time-to-done histogram and where the task was started;
+   sessions logged by new/edit, single/group, size.
+8. **Navigation**: per page, views per 100 install-days, how the user got there, time on page, share
+   of views showing an empty state, no-result searches, slow interactions and errors per 100
+   install-days, and bug / feedback reports sent from that page (all time, linking to the filtered list).
+9. **Friction & errors**: rage clicks per 100 sessions by page and area, blocked saves by form and
+   field, errors by kind and by page, no-result searches and slow interactions by page, confirm
+   dialog accept / back-out rates, undo use, startup time.
+10. **Sessions** (from `/v1/session`, by session day): sessions per day (all sessions in range), then
+   from the most recent sessions in range (at most 5,000 sessions and 200,000 events are read; the
+   page says when the cap applies): session length (`<1m … 1h+`) and events-per-session histograms,
+   median length and events; **paths**, the first 4 pages visited (`page_view:<page>:…`, repeats
+   collapsed), where paths seen in fewer than 3 sessions are grouped into "other"; **task funnels
+   within a session**, per task the sessions that opened it and the share of those that reached
+   done / cancel / `error_*` after the first open, with the median time from first open to first done;
+   **before giving up**, the event right before each `task:<task>:cancel[:<stage>]` (grouped per task)
+   and `friction:rage_click:*`; **exit pages**, the last page viewed in sessions from the day before
+   yesterday or earlier (top 10); **time to first session logged** (`session_logged:*`).
+11. **Adoption**: share of install-days that visited each page, used each feature, opened / finished
+   each task and logged a session (`reach:*`); `feature:*` uses per 100 install-days; the most sorted
+   table columns per page (`feature:table_sort:<page>:<column>`).
+12. **Environment & settings**: versions, platforms, every `env:*` and `state:*` distribution.
+13. **All keys**: every key grouped by first segment, for anything the sections above don't cover.
+14. **Reports** inbox (all time), filterable by kind, status and page (`/admin?page=<page>`, linked
+    from Navigation and Needs attention). Each report page shows all fields including the page, the
+    screenshot and diagnostics, with buttons to set the status (new, seen, done).
 
 ## Key catalog
 
@@ -137,14 +212,21 @@ catalog are still accepted and appear under **All keys**.
 | `retention:active_days_7:<1..7>` | One per install-day: days used in the last 7 (stickiness without IDs) |
 | `page_view:<page>:<start\|sidebar\|quick_link\|link>` | Page view and how the user got there |
 | `page_time:<page>:<lt10s\|10-30s\|30s-2m\|2-10m\|10m_plus>` | Time on a page per visit |
-| `task:<task>:<step>` | Task funnel. Tasks: `log_session`, `add_student`, `add_goal`, `dismiss`, `import`, `calendar_export`, `bug_report`, `feedback`. Steps: `open`, `done`, `cancel`, plus `save_next` and `delete` (log_session) and `error_<kind>` (import) |
+| `task:<task>:<step>[:<stage>]` | Task funnel. Tasks: `log_session`, `add_student`, `add_goal`, `dismiss`, `import`, `calendar_export`, `bug_report`, `feedback`. Steps: `open`, `done`, `cancel`, plus `save_next` and `delete` (log_session) and `error_<kind>` (import). Cancels carry the form's stage: `cancel:<empty\|partial\|filled>` (v1.2 clients send plain `cancel`) |
 | `task_time:<task>:<lt10s\|10-30s\|30s-1m\|1-2m\|2-5m\|5m_plus>` | Time from open to done |
 | `task_source:<task>:<where>` | Where the task was started (`dashboard`, `sessions`, `student`, `tracker`, `sidebar`, …) |
 | `session_logged:<new\|edit>:<single\|group>:<size>` | Sessions saved; size is `0\|1\|2-3\|4-5\|6-10\|11-25\|26-50\|51_plus` |
-| `feature:<name>[:<detail>…]` | Feature use, e.g. `feature:undo:keyboard`, `feature:table_sort:<page>`, `feature:view:caseload:sheet`, `feature:export:backup` |
+| `feature:<name>[:<detail>…]` | Feature use, e.g. `feature:undo:keyboard`, `feature:table_sort:<page>:<column>`, `feature:view:caseload:sheet`, `feature:export:backup` |
+| `reach:<page\|feature\|task_open\|task_done>:<name>`, `reach:session_logged` | One per install-day that used it; adoption = sum / install-days |
+| `activation:<session_logged\|student_added\|goal_added\|imported>:<install age bucket>` | One per install-day that reached the milestone, bucketed like `retention:install_age` |
+| `ease:<task>:<1-7\|skipped>` | Post-task ease rating |
 | `confirm:<normal\|danger>:<yes\|no>` | Confirm dialogs accepted vs backed out |
-| `friction:rage_click:<page>` | 3+ fast clicks on the same spot |
-| `error:<uncaught\|rejection\|save_failed\|load_failed>` | Error counts (no messages) |
+| `friction:rage_click:<page>:<area>` | 3+ fast clicks on the same spot; area is `sidebar`, `sidebar_footer`, `tabs`, `header`, `card`, `table`, `roster`, `log_panel`, `undo`, `confirm_dialog`, `report_dialog`, `calendar_dialog`, `dismiss_dialog`, `ease` or `other` (v1.2 clients send no area) |
+| `friction:blocked_save:<form>:<field>` | Save blocked by validation |
+| `friction:search_empty:<page>` | Search with no results |
+| `empty:<page>` | Page showed its empty state |
+| `error:<uncaught\|rejection\|save_failed\|load_failed>:<page>` | Error counts (no messages); v1.2 clients send no page |
+| `perf:slow_interaction:<page>` | Slow interaction on a page |
 | `perf:startup:<lt1s\|1-2s\|2-5s\|5s_plus>` | Startup time |
 | `env:width:<lt1280\|1280-1599\|1600-1919\|1920_plus>`, `env:theme:<light\|dark>`, `env:lang:<xx>`, `env:zoom:<percent>` | Environment, one per install-day |
 | `state:<setting>:<value>` | Settings snapshot, one per install-day, e.g. `state:auto_lock:15`, `state:caseload:<size>` (same size buckets as above) |
@@ -159,6 +241,11 @@ Each new report is emailed through the Email Routing `send_email` binding `EMAIL
 `slpplanner@kbdot.dev` to the address in the `NOTIFY_EMAIL` secret. That address must be a
 verified destination address in Email Routing for `kbdot.dev`. If the binding or the secret is
 missing, notifications are skipped; a failed send is logged and never fails the request.
+
+The daily cron (`17 3 * * *` UTC) also evaluates the "Needs attention" rules for the last 7 days
+against the 7 days before. If anything is flagged it emails a short plain-text digest (each flag
+with value, n, target, previous value and why) with a link to `/admin?range=7`; nothing is sent when
+nothing is flagged or when the binding or `NOTIFY_EMAIL` is missing.
 
 ## Setup and deploy
 

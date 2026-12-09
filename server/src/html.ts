@@ -28,6 +28,19 @@ export function pct(part: number, whole: number): string {
   return whole ? `${Math.round((part / whole) * 100)}%` : "–";
 }
 
+/** Below this sample size a percentage or rate is shown greyed out. */
+export const SMALL_N = 20;
+
+/** An already-escaped value with its sample size, greyed out when n < SMALL_N. */
+export function sampled(value: string, n: number): string {
+  return `<span${n < SMALL_N ? ` class="muted"` : ""}>${value}</span> <small class="n">n=${fmt(n)}</small>`;
+}
+
+/** part / n as a percentage with its sample size. */
+export function pctN(part: number, n: number): string {
+  return sampled(pct(part, n), n);
+}
+
 /** Escaped display label for a bucket: "lt10s" reads as "<10s", "2h_plus" as "2h+". */
 export function bucketLabel(bucket: string): string {
   return esc(/^lt\d/.test(bucket) ? `<${bucket.slice(2)}` : bucket.replace(/_plus$/, "+"));
@@ -85,6 +98,38 @@ export function shareTable(rows: Bucket[], label: string): string {
   return `<table><thead><tr><th>${esc(label)}</th><th></th><th class="num">Install-days</th><th class="num">Share</th></tr></thead><tbody>${rows
     .map(([name, n]) => `<tr><td>${esc(name)}</td><td class="meter-cell">${meter(n, max)}</td><td class="num">${fmt(n)}</td><td class="num">${pct(n, total)}</td></tr>`)
     .join("")}</tbody></table>`;
+}
+
+/** Daily bar chart (one bar per YYYY-MM-DD bucket, oldest first). */
+export function barChart(points: Bucket[], label: string): string {
+  const width = 760;
+  const height = 200;
+  const left = 40;
+  const bottom = 22;
+  const top = 10;
+  const plotHeight = height - top - bottom;
+  const max = Math.max(1, ...points.map(([, n]) => n));
+  const slot = (width - left) / points.length;
+  const barWidth = slot * 0.72;
+  const labelEvery = points.length <= 30 ? 5 : 15;
+  const y = (value: number) => top + plotHeight - (value / max) * plotHeight;
+
+  const grid = [max, Math.round(max / 2), 0]
+    .filter((v, i, all) => all.indexOf(v) === i)
+    .map((v) => `<line x1="${left}" x2="${width}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`)
+    .join("");
+  const bars = points
+    .map(([day, n], i) => {
+      const x = left + i * slot + (slot - barWidth) / 2;
+      const h = (n / max) * plotHeight;
+      const fromEnd = points.length - 1 - i;
+      const label = fromEnd % labelEvery === 0
+        ? `<text x="${fromEnd === 0 ? x + barWidth : x + barWidth / 2}" y="${height - 6}" text-anchor="${fromEnd === 0 ? "end" : "middle"}">${esc(day.slice(5))}</text>`
+        : "";
+      return `<rect x="${x.toFixed(1)}" y="${(top + plotHeight - h).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${h.toFixed(1)}" rx="2"><title>${esc(day)}: ${n}</title></rect>${label}`;
+    })
+    .join("");
+  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(label)}">${grid}${bars}</svg>`;
 }
 
 export function htmlResponse(body: string, status = 200): Response {
@@ -156,4 +201,9 @@ section.login { max-width:360px; margin:12vh auto 0; }
 .login input[type=password] { display:block; width:100%; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); margin:0 0 12px; }
 .login .error { color:var(--bug); margin:0 0 12px; }
 button.primary { background:var(--accent); color:#fff; border-color:var(--accent); padding:6px 16px; }
+small.n { color:var(--muted); font-size:11px; font-weight:normal; white-space:nowrap; }
+.miss { color:var(--bug); font-weight:600; }
+table.attention td { vertical-align:baseline; } .attention .why { color:var(--muted); font-size:12px; }
+p.low-n { color:var(--muted); font-size:13px; margin:10px 0 0; }
+h2 a.anchor, h3 a.anchor { font-weight:normal; font-size:12px; margin-left:6px; }
 `;

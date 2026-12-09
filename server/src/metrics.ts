@@ -7,6 +7,8 @@ export type Counts = Map<string, number>;
 
 export interface TaskStats {
   steps: Counts;
+  /** Stage of `task:<task>:cancel:<stage>` (empty | partial | filled); "(unknown)" for 3-segment cancels. */
+  cancelStages: Counts;
   time: Counts;
   sources: Counts;
 }
@@ -32,8 +34,28 @@ export interface UxMetrics {
   /** `session_logged:` remainder, e.g. "new:group:3-4" */
   sessionsLogged: Counts;
   pages: Map<string, PageStats>;
+  /** Rage clicks by page. */
   rageClicks: Counts;
+  /** Rage clicks by "<page>:<area>"; area "(unknown)" for v1.2 clients. */
+  rageSpots: Counts;
+  /** Errors by kind. */
   errors: Counts;
+  /** Errors by page; v1.2 clients send no page. */
+  errorPages: Counts;
+  /** friction:blocked_save by "<form>:<field>". */
+  blockedSaves: Counts;
+  /** friction:search_empty by page. */
+  searchEmpty: Counts;
+  /** empty:<page>: an empty state was shown. */
+  emptyPages: Counts;
+  /** perf:slow_interaction by page. */
+  slowInteractions: Counts;
+  /** ease:<task>:<1-7|skipped> by task. */
+  ease: Map<string, Counts>;
+  /** reach:<kind>[:<name>], one per install-day: kind (page | feature | task_open | task_done | session_logged) → name → install-days. */
+  reach: Map<string, Counts>;
+  /** activation:<milestone>:<install age bucket>, one per install-day. */
+  activation: Map<string, Counts>;
   /** "<normal|danger>:<yes|no>" */
   confirms: Counts;
   startup: Counts;
@@ -56,6 +78,43 @@ export const BUCKETS = {
   size: ["0", "1", "2-3", "4-5", "6-10", "11-25", "26-50", "51_plus"],
 } as const;
 
+/** A rate and the sample size behind it; value is null when n is 0. */
+export interface Measure {
+  value: number | null;
+  n: number;
+}
+
+/** part / whole as a fraction (0.25 = 25%), n = whole. */
+export function ratio(part: number, whole: number): Measure {
+  return { value: whole > 0 ? part / whole : null, n: whole };
+}
+
+/** Events per 100 of base (install-days, sessions), n = base. */
+export function per100(count: number, base: number): Measure {
+  return { value: base > 0 ? (count / base) * 100 : null, n: base };
+}
+
+/** Numeric bucket labels with their weight (e.g. ease 1..7 without "skipped") as a mean, n = numeric samples. */
+export function average(counts: Counts): Measure {
+  let n = 0;
+  for (const [label, count] of counts) if (Number.isFinite(Number(label))) n += count;
+  return { value: mean(counts), n };
+}
+
+/** Semver order, newest first; a prerelease sorts before its release. */
+export function compareVersionsDesc(a: string, b: string): number {
+  const parse = (v: string) => {
+    const [core, pre] = v.split("-", 2);
+    return { parts: core.split(".").map(Number), pre };
+  };
+  const [x, y] = [parse(a), parse(b)];
+  for (let i = 0; i < 3; i++) if (x.parts[i] !== y.parts[i]) return (y.parts[i] ?? 0) - (x.parts[i] ?? 0);
+  if (x.pre === y.pre) return 0;
+  if (x.pre === undefined) return -1;
+  if (y.pre === undefined) return 1;
+  return y.pre.localeCompare(x.pre, "en", { numeric: true });
+}
+
 export function add(counts: Counts, key: string, n: number): void {
   counts.set(key, (counts.get(key) ?? 0) + n);
 }
@@ -66,7 +125,7 @@ export function sum(counts: Counts): number {
   return total;
 }
 
-function entry<V>(map: Map<string, V>, key: string, create: () => V): V {
+export function entry<V>(map: Map<string, V>, key: string, create: () => V): V {
   let value = map.get(key);
   if (value === undefined) {
     value = create();
@@ -103,10 +162,11 @@ export function aggregate(rows: Iterable<readonly [key: string, n: number]>): Ux
     installDays: 0, launches: 0, activeMinutes: 0, bugReports: 0, feedback: 0,
     ratings: new Map(), categories: new Map(), dayActive: new Map(), activeDays7: new Map(),
     installAge: new Map(), tasks: new Map(), sessionsLogged: new Map(), pages: new Map(),
-    rageClicks: new Map(), errors: new Map(), confirms: new Map(), startup: new Map(),
-    features: new Map(), env: new Map(), state: new Map(),
+    rageClicks: new Map(), rageSpots: new Map(), errors: new Map(), errorPages: new Map(), blockedSaves: new Map(),
+    searchEmpty: new Map(), emptyPages: new Map(), slowInteractions: new Map(), ease: new Map(), reach: new Map(),
+    activation: new Map(), confirms: new Map(), startup: new Map(), features: new Map(), env: new Map(), state: new Map(),
   };
-  const task = (name: string) => entry(m.tasks, name, () => ({ steps: new Map(), time: new Map(), sources: new Map() }));
+  const task = (name: string) => entry(m.tasks, name, () => ({ steps: new Map(), cancelStages: new Map(), time: new Map(), sources: new Map() }));
   const page = (name: string) => entry(m.pages, name, () => ({ views: 0, via: new Map(), time: new Map() }));
 
   for (const [key, n] of rows) {
@@ -140,7 +200,11 @@ export function aggregate(rows: Iterable<readonly [key: string, n: number]>): Ux
         if (a !== undefined && b !== undefined) add(page(a).time, b, n);
         break;
       case "task":
-        if (a !== undefined && b !== undefined) add(task(a).steps, b, n);
+        // task:<task>:<step>[:<stage>]; the step is always the third segment.
+        if (a !== undefined && b !== undefined) {
+          add(task(a).steps, b, n);
+          if (b === "cancel") add(task(a).cancelStages, more[0] ?? "(unknown)", n);
+        }
         break;
       case "task_time":
         if (a !== undefined && b !== undefined) add(task(a).time, b, n);
@@ -158,13 +222,35 @@ export function aggregate(rows: Iterable<readonly [key: string, n: number]>): Ux
         if (a !== undefined && b !== undefined) add(m.confirms, `${a}:${b}`, n);
         break;
       case "friction":
-        if (a === "rage_click") add(m.rageClicks, b ?? "(unknown)", n);
+        if (a === "rage_click") {
+          add(m.rageClicks, b ?? "(unknown)", n);
+          add(m.rageSpots, `${b ?? "(unknown)"}:${more[0] ?? "(unknown)"}`, n);
+        } else if (a === "blocked_save" && b !== undefined) {
+          add(m.blockedSaves, `${b}:${more[0] ?? "(unknown)"}`, n);
+        } else if (a === "search_empty" && b !== undefined) {
+          add(m.searchEmpty, b, n);
+        }
+        break;
+      case "empty":
+        if (a !== undefined) add(m.emptyPages, a, n);
         break;
       case "error":
+        // error:<kind>[:<page>]
         if (a !== undefined) add(m.errors, a, n);
+        if (b !== undefined) add(m.errorPages, b, n);
+        break;
+      case "ease":
+        if (a !== undefined && b !== undefined) add(entry(m.ease, a, () => new Map()), b, n);
+        break;
+      case "reach":
+        if (a !== undefined) add(entry(m.reach, a, () => new Map()), tail ?? "", n);
+        break;
+      case "activation":
+        if (a !== undefined && b !== undefined) add(entry(m.activation, a, () => new Map()), b, n);
         break;
       case "perf":
         if (a === "startup" && b !== undefined) add(m.startup, b, n);
+        else if (a === "slow_interaction" && b !== undefined) add(m.slowInteractions, b, n);
         break;
       case "env":
       case "state":
