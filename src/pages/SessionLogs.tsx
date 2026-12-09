@@ -426,12 +426,15 @@ function WeekView({ who, setWho }: { who: string; setWho: (id: string) => void }
                     return (
                       <li key={s.studentId} className={`${on ? 'on' : ''}${freshStudents.has(s.studentId) ? ' fresh' : ''}`}>
                         <label className="tf-pick">
-                          <input
-                            type="checkbox"
-                            className="tf-check"
-                            checked={on || freshStudents.has(s.studentId)}
-                            onChange={() => togglePick(s.studentId)}
-                          />
+                          <span className="tf-check-wrap">
+                            <input
+                              type="checkbox"
+                              className="tf-check"
+                              checked={on || freshStudents.has(s.studentId)}
+                              onChange={() => togglePick(s.studentId)}
+                            />
+                            {freshStudents.has(s.studentId) && <Burst />}
+                          </span>
                           <span className="tf-name">{s.name}</span>
                           <span className="tf-left">
                             {s.left} of {total} left
@@ -545,18 +548,22 @@ function DoneRow({ item, fresh, onOpen }: { item: SessionItem; fresh: boolean; o
     <button type="button" className={`tf-done${fresh ? ' fresh' : ''}${missed ? ' missed' : ''}`} onClick={onOpen} title="Open in the session form">
       <span className="tf-done-mark" aria-hidden>
         {missed ? <X size={15} strokeWidth={3} /> : <Check size={16} strokeWidth={3.2} />}
-        {fresh && (
-          <span className="tf-burst">
-            <i />
-            <i />
-            <i />
-            <i />
-          </span>
-        )}
+        {fresh && <Burst />}
       </span>
       <span className="tf-done-who">{names}</span>
       <span className="tf-done-meta">{meta}</span>
     </button>
+  );
+}
+
+/** The confetti around a check that was just logged. */
+function Burst() {
+  return (
+    <span className="tf-burst" aria-hidden>
+      {Array.from({ length: 8 }, (_, i) => (
+        <i key={i} />
+      ))}
+    </span>
   );
 }
 

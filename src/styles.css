@@ -1303,43 +1303,90 @@ tr.av-open-row td { font-weight: 700; background: var(--sunken); }
   white-space: nowrap;
 }
 .tf-done.fresh .tf-done-mark {
-  animation: tf-pop 0.5s var(--ease-out);
+  animation:
+    tf-pop 0.55s var(--ease-out),
+    tf-ring-ok 0.7s var(--ease-out);
+}
+.tf-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 .tf-burst i {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 5px;
-  height: 5px;
-  margin: -2.5px;
+  width: 6px;
+  height: 6px;
+  margin: -3px;
   border-radius: 50%;
   background: var(--success);
-  animation: tf-burst 0.7s var(--ease-out) forwards;
+  opacity: 0;
+  animation: tf-burst 0.75s var(--ease-out) 0.08s forwards;
 }
+/* Eight pieces around the check; every other one in the accent or amber, a few as short dashes. */
 .tf-burst i:nth-child(1) {
-  --dx: -22px;
-  --dy: -14px;
+  --dx: 0px;
+  --dy: -30px;
 }
 .tf-burst i:nth-child(2) {
-  --dx: 20px;
-  --dy: -18px;
+  --dx: 22px;
+  --dy: -22px;
   background: var(--accent);
+  width: 4px;
+  height: 9px;
+  border-radius: 2px;
+  --rot: 45deg;
 }
 .tf-burst i:nth-child(3) {
-  --dx: 22px;
-  --dy: 14px;
+  --dx: 31px;
+  --dy: 0px;
+  background: var(--warning);
 }
 .tf-burst i:nth-child(4) {
-  --dx: -18px;
-  --dy: 18px;
+  --dx: 22px;
+  --dy: 22px;
+  width: 4px;
+  height: 9px;
+  border-radius: 2px;
+  --rot: -45deg;
+}
+.tf-burst i:nth-child(5) {
+  --dx: 0px;
+  --dy: 31px;
+  background: var(--accent);
+}
+.tf-burst i:nth-child(6) {
+  --dx: -22px;
+  --dy: 22px;
   background: var(--warning);
+  width: 4px;
+  height: 9px;
+  border-radius: 2px;
+  --rot: 45deg;
+}
+.tf-burst i:nth-child(7) {
+  --dx: -31px;
+  --dy: 0px;
+}
+.tf-burst i:nth-child(8) {
+  --dx: -22px;
+  --dy: -22px;
+  background: var(--accent);
+  width: 4px;
+  height: 9px;
+  border-radius: 2px;
+  --rot: -45deg;
 }
 @keyframes tf-pop {
   0% {
     transform: scale(0.6);
   }
-  60% {
-    transform: scale(1.12);
+  55% {
+    transform: scale(1.18);
+  }
+  80% {
+    transform: scale(0.96);
   }
   100% {
     transform: scale(1);
@@ -1347,12 +1394,39 @@ tr.av-open-row td { font-weight: 700; background: var(--sunken); }
 }
 @keyframes tf-burst {
   0% {
-    transform: translate(0, 0) scale(1);
+    transform: translate(0, 0) rotate(var(--rot, 0deg)) scale(0.6);
+    opacity: 1;
+  }
+  70% {
     opacity: 1;
   }
   100% {
-    transform: translate(var(--dx), var(--dy)) scale(0.4);
+    transform: translate(var(--dx), var(--dy)) rotate(var(--rot, 0deg)) scale(0.9);
     opacity: 0;
+  }
+}
+@keyframes tf-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+@keyframes tf-ring-ok {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 50%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 14px color-mix(in srgb, var(--success) 0%, transparent);
+  }
+}
+@keyframes tf-draw {
+  from {
+    clip-path: inset(100% 0 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
   }
 }
 
@@ -1381,6 +1455,11 @@ tr.av-open-row td { font-weight: 700; background: var(--sunken); }
   cursor: pointer;
   min-width: 0;
 }
+.tf-check-wrap {
+  position: relative;
+  flex: none;
+  display: grid;
+}
 .tf-check {
   appearance: none;
   flex: none;
@@ -1395,14 +1474,22 @@ tr.av-open-row td { font-weight: 700; background: var(--sunken); }
   cursor: pointer;
   transition:
     border-color 0.15s var(--ease-out),
-    background-color 0.15s var(--ease-out);
+    background-color 0.15s var(--ease-out),
+    transform 0.15s var(--ease-out);
 }
 .tf-check:hover {
   border-color: var(--accent);
+  transform: scale(1.06);
+}
+.tf-check:active {
+  transform: scale(0.9);
 }
 .tf-check:checked {
   background: var(--accent);
   border-color: var(--accent);
+  animation:
+    tf-pop 0.45s var(--ease-out),
+    tf-ring 0.6s var(--ease-out);
 }
 .tf-check:checked::after {
   content: '';
@@ -1412,6 +1499,7 @@ tr.av-open-row td { font-weight: 700; background: var(--sunken); }
   border: solid #ffffff;
   border-width: 0 3px 3px 0;
   transform: rotate(45deg);
+  animation: tf-draw 0.3s var(--ease-out) 0.1s both;
 }
 .tf-name {
   font-weight: 700;
@@ -1572,7 +1660,9 @@ tr.av-open-row td { font-weight: 700; background: var(--sunken); }
 .tf-tosee li.fresh .tf-check {
   background: var(--success);
   border-color: var(--success);
-  animation: tf-pop 0.5s var(--ease-out);
+  animation:
+    tf-pop 0.55s var(--ease-out),
+    tf-ring-ok 0.7s var(--ease-out);
 }
 .grp-count {
   display: inline-flex;
