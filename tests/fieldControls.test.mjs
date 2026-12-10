@@ -1,24 +1,18 @@
 // Markup contracts of the shared form controls (src/components/cells.tsx) and the fields that rely on them.
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const cacheDir = path.join(os.tmpdir(), `slp-field-controls-${process.pid}`);
 
 let server, cells, defaults, nav, dialog, log;
 
 before(async () => {
   globalThis.__TEST_FIELD_STORE__ = { data: null, setData: () => {}, add: () => {}, patch: () => {} };
-  server = await createServer({
-    configFile: false,
-    cacheDir,
+  server = await createTestLoader({
     plugins: [
       {
         name: 'test-mock-field-store',
@@ -28,14 +22,10 @@ before(async () => {
         load: (id) => (id === '\0test-field-store' ? 'export const useStore = () => globalThis.__TEST_FIELD_STORE__;' : null),
       },
     ],
-    logLevel: 'error',
-    optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    appType: 'custom',
   });
   [cells, defaults, nav, dialog, log] = await Promise.all(
     ['components/cells.tsx', 'lib/defaults.ts', 'lib/nav.tsx', 'components/Dialog.tsx', 'components/LogSession.tsx'].map((f) =>
-      server.ssrLoadModule(`/src/${f}`),
+      server.load(`/src/${f}`),
     ),
   );
 });
@@ -43,7 +33,6 @@ before(async () => {
 after(async () => {
   delete globalThis.__TEST_FIELD_STORE__;
   await server?.close();
-  await rm(cacheDir, { recursive: true, force: true });
 });
 
 const select = (props) =>

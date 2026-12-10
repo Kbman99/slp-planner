@@ -3,15 +3,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
 let server, blur, defaults;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  blur = await server.ssrLoadModule('/src/lib/piiBlur.ts');
-  defaults = await server.ssrLoadModule('/src/lib/defaults.ts');
+  server = await createTestLoader();
+  ({ piiBlur: blur, defaults } = await server.loadLibs(['piiBlur', 'defaults']));
 });
-after(() => server.close());
+after(() => server?.close());
 
 // ---- A tiny DOM: just what applyPiiBlur touches (selectors used by PII_SELECTOR_LIST, closest, text walking). ----
 
