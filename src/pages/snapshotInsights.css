@@ -1,0 +1,120 @@
+/* Scoped styles for the Student Snapshot Action & review panel (uses shared tokens from styles.css). */
+
+.snap-review {
+  margin: 0 0 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.snap-review-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--sunken);
+  border-bottom: 1px solid var(--line);
+}
+
+.snap-review-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.snap-review-local {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.snap-review-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.snap-review-row {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 16px;
+  padding: 13px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.snap-review-row:first-child {
+  border-top: 0;
+}
+
+.snap-review-label {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--muted);
+  padding-top: 2px;
+}
+
+.snap-review-body {
+  min-width: 0;
+}
+
+.snap-review-main {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.snap-review-main b {
+  font-weight: 800;
+}
+
+.snap-review-detail {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.snap-review-detail b {
+  font-weight: 800;
+  color: var(--text);
+}
+
+.snap-review-limit {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.snap-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 820px) {
+  .snap-review-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .snap-review-actions {
+    justify-content: flex-start;
+    margin-top: 2px;
+  }
+}
+
+@media print {
+  .snap-review {
+    break-inside: avoid;
+  }
+}

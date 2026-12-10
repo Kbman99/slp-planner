@@ -6,19 +6,16 @@ import { DataTable, type Column } from '../components/DataTable';
 import { DateInput } from '../components/cells';
 import { useStore } from '../lib/store';
 import { useNav } from '../lib/nav';
-import { daysUntil, fmtDate, fmtDowMD, toISO, today } from '../lib/dates';
+import { daysUntil, fmtDate, fmtDowMD, today } from '../lib/dates';
 import { fullName, sortStudents } from '../lib/people';
 import { quarterSummary, reportNotExpected, type QuarterSummary } from '../lib/evals';
+import {
+  EMPTY_PROGRESS_MARK,
+  QUARTER_INFO,
+  defaultProgressQuarter,
+  progressReportStep,
+} from '../lib/progressReports';
 import { QUARTERS, type ProgressReportMark, type Quarter, type Student } from '../lib/types';
-
-const QUARTER_INFO: Record<Quarter, { label: string; short: string }> = {
-  q1: { label: '1st quarter', short: 'Q1' },
-  q2: { label: '2nd quarter', short: 'Q2' },
-  q3: { label: '3rd quarter', short: 'Q3' },
-  q4: { label: '4th quarter', short: 'Q4' },
-};
-
-const EMPTY_MARK: ProgressReportMark = { written: false, sent: false, notes: '' };
 
 /** Table row: the student plus their progress-report marks (data.progressReports[student.id]). */
 interface Row {
@@ -27,9 +24,8 @@ interface Row {
   marks: Partial<Record<Quarter, ProgressReportMark>>;
 }
 
-function defaultQuarter(due: Record<Quarter, string>): Quarter {
-  const t = toISO(today());
-  return QUARTERS.find((q) => due[q] && due[q] >= t) ?? 'q4';
+function isQuarter(v: string | undefined): v is Quarter {
+  return !!v && (QUARTERS as readonly string[]).includes(v);
 }
 
 function NoteInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
@@ -56,7 +52,12 @@ export default function ProgressReports() {
   const { data, setData, setSettings, patch } = useStore();
   const nav = useNav();
   const due = data.settings.progressDue;
-  const [activeQ, setActiveQ] = useState<Quarter>(() => defaultQuarter(due));
+  const [activeQ, setActiveQ] = useState<Quarter>(() =>
+    isQuarter(nav.params.quarter) ? nav.params.quarter : defaultProgressQuarter(due, today()),
+  );
+  useEffect(() => {
+    if (isQuarter(nav.params.quarter)) setActiveQ(nav.params.quarter);
+  }, [nav.params.quarter]);
   const [view, setView] = useState<'checklist' | 'table'>('checklist');
   const [filter, setFilter] = useState<'all' | 'write' | 'send' | 'done'>('all');
   const [query, setQuery] = useState('');
@@ -86,7 +87,7 @@ export default function ProgressReports() {
   const updateMark = (studentId: string, q: Quarter, patchMark: Partial<ProgressReportMark>) => {
     setData((d) => {
       const prevStudent = d.progressReports[studentId] ?? {};
-      const prev = prevStudent[q] ?? EMPTY_MARK;
+      const prev = prevStudent[q] ?? EMPTY_PROGRESS_MARK;
       return {
         ...d,
         progressReports: {
@@ -113,8 +114,8 @@ export default function ProgressReports() {
         width,
         group,
         cellClass,
-        get: (r) => (r.marks[q] ?? EMPTY_MARK)[k],
-        set: (v: ProgressReportMark[K], r) => ({ marks: { ...r.marks, [q]: { ...(r.marks[q] ?? EMPTY_MARK), [k]: v } } }),
+        get: (r) => (r.marks[q] ?? EMPTY_PROGRESS_MARK)[k],
+        set: (v: ProgressReportMark[K], r) => ({ marks: { ...r.marks, [q]: { ...(r.marks[q] ?? EMPTY_PROGRESS_MARK), [k]: v } } }),
       });
       return [field('written', 'Written', 'check', 70), field('sent', 'Sent to caregiver', 'check', 80), field('notes', 'Notes', 'text', 160)];
     };
@@ -182,15 +183,15 @@ export default function ProgressReports() {
   const activeDays = daysUntil(activeDue);
 
   const needle = query.trim().toLowerCase();
-  const expectedRows = rows.filter((r) => !r.student.dismissed && !reportNotExpected(r.student, activeDue));
+  const expectedRows = rows.filter((r) => progressReportStep(r.student, activeDue, r.marks[activeQ]) !== 'not_expected');
   const filteredRows = expectedRows.filter((r) => {
     if (needle && !fullName(r.student).toLowerCase().includes(needle) && !r.student.grade.toLowerCase().includes(needle)) {
       return false;
     }
-    const m = r.marks[activeQ] ?? EMPTY_MARK;
-    if (filter === 'write') return !m.written;
-    if (filter === 'send') return m.written && !m.sent;
-    if (filter === 'done') return m.written && m.sent;
+    const step = progressReportStep(r.student, activeDue, r.marks[activeQ]);
+    if (filter === 'write') return step === 'write';
+    if (filter === 'send') return step === 'send';
+    if (filter === 'done') return step === 'done';
     return true;
   });
 
@@ -340,7 +341,7 @@ export default function ProgressReports() {
               ) : (
                 <ul className="pr-list">
                   {filteredRows.map((r) => {
-                    const m = r.marks[activeQ] ?? EMPTY_MARK;
+                    const m = r.marks[activeQ] ?? EMPTY_PROGRESS_MARK;
                     const rowDone = m.written && m.sent;
                     return (
                       <li key={r.id} className={`pr-row${rowDone ? ' is-done' : ''}`}>

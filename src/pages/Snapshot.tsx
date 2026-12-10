@@ -30,7 +30,10 @@ import {
   periodLabel,
   type GoalSummary,
   type SnapPeriod,
+  type Snapshot,
 } from '../lib/snapshot';
+import type { StudentProgressAction } from '../lib/progressReports';
+import './snapshotInsights.css';
 
 const ICON = { size: 16, strokeWidth: 2.2 } as const;
 
@@ -73,11 +76,230 @@ const caregiverLine = (c: { name: string; phone: string; email: string }) => {
   return ln || c.email ? [ln, c.email].filter(Boolean).join('\n') : '—';
 };
 
+function progressActionTone(a: StudentProgressAction): string | undefined {
+  if (a.status === 'all_done') return 'tone-success';
+  if (a.status === 'not_expected') return 'muted';
+  if (a.urgency === 'overdue') return 'tone-danger';
+  if (a.urgency === 'soon') return 'tone-warning';
+  if (a.urgency === 'unscheduled') return 'muted';
+  return undefined;
+}
+
+function goalCoveragePreview(items: { label: string }[], max = 2): string {
+  const shown = items.slice(0, max).map((i) => i.label);
+  const rest = items.length - shown.length;
+  return rest > 0 ? `${shown.join(', ')} +${rest} more` : shown.join(', ');
+}
+
+/** Calm, hairline-divided Action & review band for the Student Snapshot overview. */
+function ActionReviewPanel({
+  snap,
+  onOpenProgressReports,
+  onSwitchPeriod,
+  onOpenGoals,
+  onOpenTracker,
+  onOpenFrequency,
+}: {
+  snap: Snapshot;
+  onOpenProgressReports: (quarter?: SnapPeriod) => void;
+  onSwitchPeriod: (period: SnapPeriod) => void;
+  onOpenGoals: () => void;
+  onOpenTracker: () => void;
+  onOpenFrequency: () => void;
+}) {
+  const pa = snap.progressAction;
+  const gc = snap.goalCoverage;
+  const sc = snap.serviceCoverage;
+  const paused = snap.student.dismissed || sc.status === 'pending_enrollment';
+
+  const gapParts: string[] = [];
+  if (gc.untargeted.length) {
+    gapParts.push(`0 sessions: ${goalCoveragePreview(gc.untargeted)}`);
+  }
+  if (gc.unscored.length) {
+    gapParts.push(`Targeted, no numeric score: ${goalCoveragePreview(gc.unscored)}`);
+  }
+  if (gc.limited.length) {
+    gapParts.push(`1–2 numeric scores: ${goalCoveragePreview(gc.limited)}`);
+  }
+
+  return (
+    <section className="snap-review" aria-label="Action and review">
+      <header className="snap-review-head">
+        <h2>Action &amp; review</h2>
+        <span className="snap-review-local">Calculated locally from this planner</span>
+      </header>
+      <ul className="snap-review-list">
+        {/* 1. Prioritized next outstanding progress report action */}
+        <li className="snap-review-row">
+          <span className="snap-review-label">Progress report</span>
+          <div className="snap-review-body">
+            <p className={`snap-review-main ${progressActionTone(pa) ?? ''}`}>{pa.summary}</p>
+            {pa.status === 'action' && (
+              <p className="snap-review-detail">
+                <b>{pa.doneCount}</b> of <b>{pa.expectedCount}</b> expected reports complete this year
+                {pa.outstandingCount > 1 && <> · <b>{pa.outstandingCount - 1}</b> more open</>}
+                {snap.progressActionRange && (
+                  <>
+                    {' '}
+                    · {pa.quarterLabel} window {fmtDate(snap.progressActionRange.from)} – {fmtDate(snap.progressActionRange.to)}
+                  </>
+                )}
+              </p>
+            )}
+            {pa.status === 'all_done' && (
+              <p className="snap-review-detail">
+                <b>{pa.doneCount}</b> of <b>{pa.expectedCount}</b> expected reports written and sent this school year.
+              </p>
+            )}
+          </div>
+          <div className="snap-review-actions no-print">
+            {pa.status === 'action' && pa.quarter !== snap.period && (
+              <button type="button" className="btn btn-quiet btn-small" onClick={() => onSwitchPeriod(pa.quarter)}>
+                View {pa.quarterLabel}
+              </button>
+            )}
+            {pa.status !== 'not_expected' && (
+              <button
+                type="button"
+                className="btn btn-quiet btn-small"
+                onClick={() => onOpenProgressReports(pa.status === 'action' ? pa.quarter : undefined)}
+              >
+                Progress Reports
+              </button>
+            )}
+          </div>
+        </li>
+
+        {/* 2. Goal measurement coverage for the selected report period */}
+        <li className="snap-review-row">
+          <span className="snap-review-label">Goal data · {snap.label}</span>
+          <div className="snap-review-body">
+            {paused ? (
+              <p className="snap-review-main muted">
+                {snap.student.dismissed
+                  ? 'Student dismissed — goal measurement review paused'
+                  : `${sc.pendingNote} — goal measurement review starts after enrollment`}
+              </p>
+            ) : gc.activeGoals === 0 ? (
+              <p className="snap-review-main muted">
+                No active goals in {snap.label} ({fmtDate(gc.from)} – {fmtDate(gc.to)})
+              </p>
+            ) : gc.needingData > 0 ? (
+              <>
+                <p className="snap-review-main tone-warning">
+                  <b>{gc.needingData}</b> of <b>{gc.activeGoals}</b> active {gc.activeGoals === 1 ? 'goal needs' : 'goals need'} usable numeric scores
+                </p>
+                <p className="snap-review-detail">
+                  {gapParts.join(' · ')}
+                  {' · '}
+                  <b>{gc.numericObservations}</b> numeric of <b>{gc.totalObservations}</b> logged{' '}
+                  {gc.totalObservations === 1 ? 'entry' : 'entries'} ({fmtDate(gc.from)} – {fmtDate(gc.to)})
+                </p>
+                <p className="snap-review-limit">
+                  Missing or fewer than 3 numeric scores reflect unlogged data, not poor progress.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="snap-review-main tone-success">
+                  All <b>{gc.activeGoals}</b> active {gc.activeGoals === 1 ? 'goal has' : 'goals have'} 3+ numeric scores
+                </p>
+                <p className="snap-review-detail">
+                  <b>{gc.numericObservations}</b> numeric of <b>{gc.totalObservations}</b> logged{' '}
+                  {gc.totalObservations === 1 ? 'entry' : 'entries'} ({fmtDate(gc.from)} – {fmtDate(gc.to)})
+                </p>
+              </>
+            )}
+          </div>
+          <div className="snap-review-actions no-print">
+            {!paused && (
+              <button type="button" className="btn btn-quiet btn-small" onClick={onOpenGoals}>
+                View goals
+              </button>
+            )}
+          </div>
+        </li>
+
+        {/* 3. Service delivery & open makeups (year to date) */}
+        <li className="snap-review-row">
+          <span className="snap-review-label">Service &amp; makeups</span>
+          <div className="snap-review-body">
+            {sc.status === 'dismissed' ? (
+              <p className="snap-review-main muted">Student dismissed — service tracking paused</p>
+            ) : sc.status === 'pending_enrollment' ? (
+              <p className="snap-review-main muted">{sc.pendingNote} — sessions paused until enrolled</p>
+            ) : sc.status === 'consult' ? (
+              <p className="snap-review-main muted">Consult only — no direct makeup count</p>
+            ) : sc.status === 'unscheduled' ? (
+              <p className="snap-review-main muted">Service frequency not set — add frequency to track makeups</p>
+            ) : sc.owed > 0 ? (
+              <>
+                <p className="snap-review-main tone-warning">
+                  <b>{sc.owed}</b> {sc.owed === 1 ? 'makeup' : 'makeups'} owed
+                </p>
+                <p className="snap-review-detail">
+                  <b>{sc.done}</b> of <b>{sc.expected}</b> expected sessions completed · <b>{sc.excused}</b> excused ·{' '}
+                  <b>{sc.makeupsDone}</b> makeups logged
+                  {sc.weekLeft > 0 && <> · <b>{sc.weekLeft}</b> left this week</>}
+                  {sc.from && <> ({fmtDate(sc.from)} – {fmtDate(sc.to)})</>}
+                </p>
+              </>
+            ) : sc.expected > 0 ? (
+              <>
+                <p className="snap-review-main tone-success">No makeups owed</p>
+                <p className="snap-review-detail">
+                  <b>{sc.done}</b> of <b>{sc.expected}</b> expected sessions completed
+                  {sc.excused > 0 && <> · <b>{sc.excused}</b> excused</>}
+                  {sc.weekLeft > 0 && <> · <b>{sc.weekLeft}</b> left this week</>}
+                  {sc.from && <> ({fmtDate(sc.from)} – {fmtDate(sc.to)})</>}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="snap-review-main muted">No sessions expected yet</p>
+                <p className="snap-review-detail">
+                  <b>{sc.done}</b> logged so far{sc.from && <> ({fmtDate(sc.from)} – {fmtDate(sc.to)})</>}
+                </p>
+              </>
+            )}
+          </div>
+          <div className="snap-review-actions no-print">
+            {sc.status === 'unscheduled' ? (
+              <button type="button" className="btn btn-quiet btn-small" onClick={onOpenFrequency}>
+                Set frequency
+              </button>
+            ) : sc.status === 'active' ? (
+              <button type="button" className="btn btn-quiet btn-small" onClick={onOpenTracker}>
+                Session Tracker
+              </button>
+            ) : null}
+          </div>
+        </li>
+      </ul>
+    </section>
+  );
+}
+
 /** Compact, scannable goal progress row with objectives, notes, and on-demand full details. */
 function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) {
   const grey = s.goal.status === 'Mastered' || s.goal.status === 'Discontinued';
-  const progressTone =
-    s.making === 'Yes' ? 'tone-success' : s.making === 'No' || s.making.startsWith('Review') ? 'tone-warning' : 'muted';
+  const missingData = s.sessions === 0 || s.cnt < 3;
+  const progressLabel =
+    s.sessions === 0
+      ? `No sessions in ${fmtShort(s.from)}–${fmtShort(s.to)}`
+      : s.cnt === 0
+        ? `No numeric scores (${s.sessions} targeted — missing data)`
+        : s.cnt < 3
+          ? `Limited data (${s.cnt} of 3 numeric scores)`
+          : `Progress: ${s.making}`;
+  const progressTone = missingData
+    ? 'muted'
+    : s.making === 'Yes'
+      ? 'tone-success'
+      : s.making === 'No'
+        ? 'tone-warning'
+        : 'muted';
   const metTone = s.met.startsWith('Mastered') ? 'tone-success' : 'muted';
   const objectives = s.goal.objectives ?? [];
 
@@ -101,7 +323,7 @@ function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) 
             )}
           </div>
           <div className="snap-goal-meta">
-            <span className={progressTone}>Progress: {s.making}</span>
+            <span className={progressTone}>{progressLabel}</span>
             <span className="snap-sep" aria-hidden>·</span>
             <span className={metTone}>{s.met}</span>
             {s.latestSupport && (
@@ -794,7 +1016,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                       ['Triennial', <Due iso={s.triennialDue} />],
                       ...(isTransfer(s) ? ([['Transfer IEP', s.transferIepDone ? `Done ${fmtDate(s.transferIepDone)}` : <Due iso={transferDue} />]] as [string, ReactNode][]) : []),
                       ['Date added', s.dateAdded ? `${fmtDate(s.dateAdded)}${s.howAdded ? ` (${s.howAdded})` : ''}` : 'Start of year'],
-                      ['Next progress report', snap.nextProgressDue],
+                      ['Next progress report', <span className={progressActionTone(snap.progressAction)}>{snap.nextProgressDue}</span>],
                     ]}
                   />
                 </Section>
@@ -829,6 +1051,15 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
               </div>
             </details>
           </section>
+
+          <ActionReviewPanel
+            snap={snap}
+            onOpenProgressReports={(q) => go('progressReports', q && q !== 'year' ? { quarter: q } : undefined)}
+            onSwitchPeriod={(p) => go('caseload', { studentId, period: p, tab })}
+            onOpenGoals={() => setTab('goals')}
+            onOpenTracker={() => go('tracker')}
+            onOpenFrequency={() => openEdit(true)}
+          />
 
           <div className="cards snap-cards">
             <Card
