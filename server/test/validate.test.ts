@@ -143,13 +143,38 @@ test("session: day window, seq range and unknown fields", () => {
 });
 
 test("report: optional page id", () => {
+  const omitted = validateReport(report());
+  assert.ok(omitted.ok);
+  assert.equal(omitted.value.page, null);
   const ok = validateReport(report({ page: "caseload" }));
   assert.ok(ok.ok);
   assert.equal(ok.value.page, "caseload");
+  const snake = validateReport(report({ page: "caseload_evals" }));
+  assert.ok(snake.ok);
+  assert.equal(snake.value.page, "caseload_evals");
   const none = validateReport(report({ page: null }));
   assert.ok(none.ok);
   assert.equal(none.value.page, null);
-  for (const page of ["", "Caseload", "1page", "a".repeat(41), "case-load", 3]) {
+  for (const page of ["", "Caseload", "unknownPage", "fooBar", "caseLoadEvals", "toString", "__proto__", "1page", "a".repeat(41), "case-load", 3]) {
     assert.ok(!validateReport(report({ page })).ok, String(page));
+  }
+});
+
+test("report: canonicalizes known legacy camelCase page ids from installed clients", () => {
+  const legacy: [string, string][] = [
+    ["caseloadEvals", "caseload_evals"],
+    ["initialEvals", "initial_evals"],
+    ["progressReports", "progress_reports"],
+    ["caregiverLog", "caregiver_log"],
+    ["staffInfo", "staff_info"],
+    ["staffLog", "staff_log"],
+    ["sessionLogs", "session_logs"],
+    ["logSession", "log_session"],
+    ["ageCalc", "age_calc"],
+  ];
+  for (const [raw, canonical] of legacy) {
+    const res = validateReport(report({ page: raw }));
+    assert.ok(res.ok, raw);
+    assert.equal(res.value.page, canonical);
   }
 });

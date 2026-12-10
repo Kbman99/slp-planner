@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNav } from '../lib/nav';
+import { useNav, type PageId } from '../lib/nav';
 import { captureWithPiiBlur, collectPiiTerms, containsPii, piiPattern } from '../lib/piiBlur';
 import { describeError, removeKnownNames, type Problem } from '../lib/problems';
 import { useStore, type ReportPayload } from '../lib/store';
-import { recentActivity, taskEnd, track, useTask, type CancelStage } from '../lib/telemetry';
+import { recentActivity, taskEnd, telemetryPageId, track, useTask, type CancelStage } from '../lib/telemetry';
 import { SaveGate } from './SaveGate';
 import type { AppData } from '../lib/types';
 
@@ -85,6 +85,46 @@ const CATEGORIES: [NonNullable<ReportPayload['category']>, string][] = [
   ['other', 'Other'],
 ];
 
+export interface ReportDraft {
+  kind: Kind;
+  page: PageId;
+  title: string;
+  message: string;
+  expected: string;
+  steps: string;
+  category: NonNullable<ReportPayload['category']>;
+  rating: number;
+  contact: string;
+  withDiag: boolean;
+  diag: Record<string, unknown> | null;
+  withShot: boolean;
+  screenshot: string;
+}
+
+export function buildReportPayload(draft: ReportDraft): ReportPayload {
+  const page = telemetryPageId(draft.page);
+  return draft.kind === 'bug'
+    ? {
+        kind: draft.kind,
+        page,
+        title: draft.title.trim(),
+        message: draft.message.trim() || 'Sent from an error message, with nothing added.',
+        expected: draft.expected.trim() || undefined,
+        steps: draft.steps.trim() || undefined,
+        contact: draft.contact.trim() || undefined,
+        diagnostics: draft.withDiag && draft.diag ? draft.diag : undefined,
+        screenshot: draft.withShot && draft.screenshot ? draft.screenshot : undefined,
+      }
+    : {
+        kind: draft.kind,
+        page,
+        category: draft.category,
+        rating: draft.rating || undefined,
+        message: draft.message.trim(),
+        contact: draft.contact.trim() || undefined,
+      };
+}
+
 function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screenshot: string; about?: Problem; onClose: () => void }) {
   const { data, saveError } = useStore();
   const nav = useNav();
@@ -113,7 +153,7 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
       setDiag({
         // Error text is the only free text here: the desktop side strips it by shape, this strips known names.
         ...removeKnownNames({ ...(about?.error ? { reportedError: describeError(about.error).slice(0, 4000) } : {}), ...main }, data),
-        page: nav.page,
+        page: telemetryPageId(nav.page),
         settings: {
           theme: s.theme,
           autoLockMinutes: s.autoLockMinutes,
@@ -136,26 +176,21 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
     if (!window.desktop || !valid) return;
     setSending(true);
     setError('');
-    const payload: ReportPayload = bug
-      ? {
-          kind,
-          page: nav.page,
-          title: title.trim(),
-          message: message.trim() || 'Sent from an error message, with nothing added.',
-          expected: expected.trim() || undefined,
-          steps: steps.trim() || undefined,
-          contact: contact.trim() || undefined,
-          diagnostics: withDiag && diag ? diag : undefined,
-          screenshot: withShot && screenshot ? screenshot : undefined,
-        }
-      : {
-          kind,
-          page: nav.page,
-          category,
-          rating: rating || undefined,
-          message: message.trim(),
-          contact: contact.trim() || undefined,
-        };
+    const payload = buildReportPayload({
+      kind,
+      page: nav.page,
+      title,
+      message,
+      expected,
+      steps,
+      category,
+      rating,
+      contact,
+      withDiag,
+      diag,
+      withShot,
+      screenshot,
+    });
     try {
       const r = await window.desktop.report.send(payload);
       setSentId(r.id);

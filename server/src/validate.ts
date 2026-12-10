@@ -60,6 +60,22 @@ const SESSION_ID_RE = /^[A-Za-z0-9_-]{22}$/;
 /** App page ids (reports.page, the report list's page filter). */
 export const PAGE_RE = /^[a-z][a-z0-9_]{0,39}$/;
 
+/**
+ * Legacy camelCase page ids sent by v1.3–v1.5 desktop clients in report payloads,
+ * mapped to the canonical snake_case keys used by `page_view:<page>` and admin joins.
+ */
+const LEGACY_PAGES: Record<string, string> = {
+  caseloadEvals: "caseload_evals",
+  initialEvals: "initial_evals",
+  progressReports: "progress_reports",
+  caregiverLog: "caregiver_log",
+  staffInfo: "staff_info",
+  staffLog: "staff_log",
+  sessionLogs: "session_logs",
+  logSession: "log_session",
+  ageCalc: "age_calc",
+};
+
 /** Key reserved for the server-side "active install" row; clients may not send keys starting with "_". */
 export const INSTALL_DAY_KEY = "_install_day";
 
@@ -269,8 +285,14 @@ export function validateReport(body: unknown): Result<ReportPayload> {
       screenshot = decodeScreenshot(obj.screenshot);
     }
 
-    const page = obj.page ?? null;
-    if (page !== null && (typeof page !== "string" || !PAGE_RE.test(page))) fail("page must match ^[a-z][a-z0-9_]{0,39}$");
+    const rawPage = obj.page ?? null;
+    let page: string | null = null;
+    if (rawPage !== null) {
+      if (typeof rawPage !== "string") fail("page must match ^[a-z][a-z0-9_]{0,39}$");
+      const canonical = Object.hasOwn(LEGACY_PAGES, rawPage) ? LEGACY_PAGES[rawPage] : rawPage;
+      if (!PAGE_RE.test(canonical)) fail("page must match ^[a-z][a-z0-9_]{0,39}$");
+      page = canonical;
+    }
 
     return {
       kind: obj.kind as ReportKind,
@@ -284,7 +306,7 @@ export function validateReport(body: unknown): Result<ReportPayload> {
       contact: optionalString(obj, "contact", 200),
       diagnostics,
       screenshot,
-      page: page as string | null,
+      page,
     };
   });
 }

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import type { PageId } from './nav';
 
 /**
  * Anonymous, UX-focused usage counts (see server/README.md for the full key catalog).
@@ -55,6 +56,9 @@ const part = (p: string | number) =>
     .toLowerCase()
     .replace(/[^a-z0-9_.-]/g, '_')
     .slice(0, 40);
+
+/** Canonical snake_case page key used in usage events (`page_view:<page>`) and report submissions. */
+export const telemetryPageId = (page: PageId): string => part(page);
 
 export function track(event: UsageEvent, ...details: (string | number)[]) {
   const key = [event, ...details.slice(0, 3).map(part)].join(':');
