@@ -397,6 +397,7 @@ test('planned-row defaults prefill setting and minutes, honor effective particip
 
   // Zero/invalid planned minutes falls back to student's serviceMinutes
   const req3 = logMod.plannedOpenRequest(eff3, '2026-12-10');
+  assert.equal(logMod.plannedOpenRequest({ ...eff3, setting: undefined }, '2026-12-10').setting, 'Individual');
   assert.deepEqual(req3, { studentIds: ['s1'], date: '2026-12-10', setting: 'Individual' });
   const d3 = logMod.draftFor(data, req3, undefined);
   assert.equal(d3.setting, 'Individual');

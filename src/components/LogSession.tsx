@@ -97,7 +97,8 @@ export function plannedSessionDefaults(
   studentCount: number,
   fallbackMinutes: number | null,
 ): { setting: string; minutes: number | null } {
-  const setting = plan.setting.trim() || (studentCount > 1 ? 'Group' : 'Individual');
+  const savedSetting = typeof plan.setting === 'string' ? plan.setting.trim() : '';
+  const setting = savedSetting || (studentCount > 1 ? 'Group' : 'Individual');
   const minutes =
     typeof plan.minutes === 'number' && Number.isFinite(plan.minutes) && plan.minutes > 0
       ? plan.minutes
