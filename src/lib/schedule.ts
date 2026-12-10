@@ -306,12 +306,13 @@ export function recurringPlanWarnings(data: AppData, plan: PlannedSession, from:
   return Array.from(firstOccurrence, ([line, date]) => `${fmtMD(date)} · ${line}`);
 }
 
-const rowHasPaint = (r: AvailabilityRow | undefined): boolean =>
+/** True when a row has any painted slot on its every-day layer or any weekday override. */
+export const hasPaint = (r: AvailabilityRow | undefined): boolean =>
   !!r && (r.slots.some(Boolean) || Object.values(r.days).some((s) => s?.some(Boolean)));
 
 /** True when a student has at least some availability painted on their own row or their matching grade row. */
 export function hasAvailabilityInfo(data: AppData, student: Pick<Student, 'id' | 'grade'>): boolean {
-  return rowHasPaint(studentRowFor(data.availability, student.id)) || rowHasPaint(gradeRowFor(data.availability, student.grade));
+  return hasPaint(studentRowFor(data.availability, student.id)) || hasPaint(gradeRowFor(data.availability, student.grade));
 }
 
 export interface SessionSuggestion {

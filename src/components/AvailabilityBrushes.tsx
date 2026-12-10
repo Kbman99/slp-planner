@@ -2,6 +2,7 @@ import { Check, Eraser, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { TextInput } from './cells';
 import { useDialogs } from './Dialog';
+import { RESET_BRUSH } from '../lib/availabilityPaint';
 import { uid } from '../lib/defaults';
 import { FREE_SLOT } from '../lib/schedule';
 import { useStore } from '../lib/store';
@@ -9,7 +10,7 @@ import { track } from '../lib/telemetry';
 import type { AvailabilityCategory } from '../lib/types';
 
 /** The paint brush: a category id, FREE_SLOT, or RESET (follow the layer below). */
-export const RESET_BRUSH = 'reset';
+export { RESET_BRUSH };
 
 /** Theme-safe category hues: no greens, ambers or reds (those mean done, owed, danger) and away from the violet accent. */
 export const CATEGORY_HUES: { color: string; name: string }[] = [

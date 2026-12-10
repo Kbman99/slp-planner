@@ -1,12 +1,20 @@
 import { AlertTriangle, CalendarPlus, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
-import { AvailabilityBrushes, catColor, catName, RESET_BRUSH } from '../components/AvailabilityBrushes';
+import { AvailabilityBrushes, catColor, catName } from '../components/AvailabilityBrushes';
 import { AvailabilityCalendar } from '../components/AvailabilityCalendar';
 import { TextInput } from '../components/cells';
 import { useDialogs } from '../components/Dialog';
 import { EmptyState } from '../components/Mascot';
 import { Page } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
+import {
+  applyPaint,
+  brushValue,
+  hasPaint,
+  RESET_BRUSH,
+  type AvailabilityDay as Day,
+  type PaintTarget as Target,
+} from '../lib/availabilityPaint';
 import { addDays, fmtDowMD, fmtMD, toISO, today, todayISO, validISO, weekdayMon0 } from '../lib/dates';
 import { newPlannedSession, uid } from '../lib/defaults';
 import { activeStudents, canHaveSessions, listName, listShortName } from '../lib/people';
@@ -39,11 +47,6 @@ import { useStore } from '../lib/store';
 import { track } from '../lib/telemetry';
 import { WEEKDAYS, type AppData, type AvailabilityRow, type PlannedSession, type Student, type Weekday } from '../lib/types';
 import './availabilityEditor.css';
-
-type Day = Weekday | 'all';
-
-/** Who a stroke writes to: a grade row, or a student's exception row (its id made up front when it doesn't exist yet). */
-type Target = { kind: 'grade'; rowId: string } | { kind: 'student'; rowId: string; studentId: string };
 
 /** One paintable row as shown for the viewed day. */
 interface GridRow {
@@ -113,44 +116,6 @@ function nextSchoolDay(): string {
   const t = today();
   const wd = weekdayMon0(t);
   return toISO(wd > 4 ? addDays(t, 7 - wd) : t);
-}
-
-const hasPaint = (r: AvailabilityRow) => r.slots.some(Boolean) || Object.values(r.days).some((s) => s?.some(Boolean));
-
-/** Write `value` into slots [from, to] of the target's layer for `day`. Returns `d` itself when nothing changes. */
-function applyPaint(d: AppData, target: Target, from: number, to: number, value: string, day: Day): AppData {
-  const existing = d.availability.find((r) => r.id === target.rowId);
-  if (!existing && (target.kind !== 'student' || value === '')) return d;
-  const row: AvailabilityRow = existing ?? { id: target.rowId, kind: 'student', grade: '', studentId: target.kind === 'student' ? target.studentId : '', slots: blankSlots(), days: {} };
-  const layer = (day === 'all' ? row.slots : row.days[day]) ?? blankSlots();
-  const next = blankSlots().map((_, i) => layer[i] ?? '');
-  let changed = false;
-  for (let i = from; i <= to; i++) {
-    if (next[i] === value) continue;
-    next[i] = value;
-    changed = true;
-  }
-  if (!changed) return d;
-  let updated: AvailabilityRow;
-  if (day === 'all') updated = { ...row, slots: next };
-  else {
-    const days = { ...row.days };
-    if (next.some(Boolean)) days[day] = next;
-    else delete days[day];
-    updated = { ...row, days };
-  }
-  if (!existing) return { ...d, availability: [...d.availability, updated] };
-  // A student back to following their grade everywhere keeps no exception row.
-  if (updated.kind === 'student' && updated.studentId && !hasPaint(updated))
-    return { ...d, availability: d.availability.filter((r) => r !== existing) };
-  return { ...d, availability: d.availability.map((r) => (r === existing ? updated : r)) };
-}
-
-/** What the active brush writes on a row: Free is '' on a grade's every-day layer (the bottom), else "free on purpose". */
-function brushValue(brush: string, kind: GridRow['kind'], day: Day): string {
-  if (brush === RESET_BRUSH) return '';
-  if (brush === FREE_SLOT) return kind === 'grade' && day === 'all' ? '' : FREE_SLOT;
-  return brush;
 }
 
 /** Contiguous runs of `true` in `flags`, as [start, end) slot pairs. */
