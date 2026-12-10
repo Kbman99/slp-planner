@@ -603,7 +603,7 @@ function WeekView({
     if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     // Arrows keep their meaning in fields, and while a panel or dialog is open.
     if ((e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable="true"]')) return;
-    if (document.querySelector('dialog[open], .ls-panel[role="dialog"]')) return;
+    if (document.querySelector('dialog[open]')) return;
     e.preventDefault();
     goWeek(offset + (e.key === 'ArrowLeft' ? -1 : 1));
   });
