@@ -43,7 +43,7 @@ import { canHaveSessions, listName, listShortName, parseScore, scoreLabel, sortS
 import { goalCriterion, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
 import { nextSession, stillToSee } from '../lib/sessionNext';
-import { plansOn } from '../lib/schedule';
+import { canParticipateInPlans, plansOn } from '../lib/schedule';
 import { gapWords, inFinalize, sessionGaps, type SessionGap } from '../lib/sessionGaps';
 import {
   ATTENDANCE_OPTIONS,
@@ -83,8 +83,40 @@ export interface OpenRequest {
   logId?: string;
   /** Date for a new session (ISO); default today. */
   date?: string;
+  /** Default setting for a new session (e.g. from a planned row). */
+  setting?: string;
+  /** Default minutes for a new session (e.g. from a planned row). */
+  minutes?: number | null;
   /** Pick up this unfinished session. */
   draftId?: string;
+}
+
+/** Default setting and minutes derived from a planned session (plan notes are intentionally excluded). */
+export function plannedSessionDefaults(
+  plan: Pick<PlannedSession, 'setting' | 'minutes'>,
+  studentCount: number,
+  fallbackMinutes: number | null,
+): { setting: string; minutes: number | null } {
+  const setting = plan.setting.trim() || (studentCount > 1 ? 'Group' : 'Individual');
+  const minutes =
+    typeof plan.minutes === 'number' && Number.isFinite(plan.minutes) && plan.minutes > 0
+      ? plan.minutes
+      : fallbackMinutes;
+  return { setting, minutes };
+}
+
+/** Build an OpenRequest for starting a session from a specific dated planned row (honoring its effective participant list). */
+export function plannedOpenRequest(
+  plan: Pick<PlannedSession, 'studentIds' | 'setting' | 'minutes'>,
+  date: string,
+): OpenRequest {
+  const { setting, minutes } = plannedSessionDefaults(plan, plan.studentIds.length, null);
+  return {
+    studentIds: [...plan.studentIds],
+    date,
+    setting,
+    ...(minutes !== null ? { minutes } : {}),
+  };
 }
 
 type RemovedStudent = SessionDraft['removed'][number];
@@ -105,7 +137,7 @@ function draftLabel(data: AppData, x: SessionDraft): string {
 }
 
 /** The unfinished session a request would otherwise duplicate: same saved log, or same students on the same day. */
-function matchingDraft(data: AppData, r: OpenRequest): SessionDraft | undefined {
+export function matchingDraft(data: AppData, r: OpenRequest): SessionDraft | undefined {
   const drafts = liveDrafts(data);
   if (r.logId) return drafts.find((x) => x.draft.originalIds.includes(r.logId!));
   if (!r.studentIds?.length) return undefined;
@@ -260,7 +292,7 @@ function newEntry(data: AppData, studentId: string, date: string, attendance = '
   return { logId: null, billed: false, studentId, attendance, goals: syncGoals(data, [], studentId, date), notes: '' };
 }
 
-function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | undefined): Draft {
+export function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | undefined): Draft {
   if (saved) {
     const d = saved.draft;
     return {
@@ -295,11 +327,13 @@ function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | undefin
   const date = req.date ?? todayISO();
   const ids = req.studentIds ?? [];
   const first = data.students.find((s) => s.id === ids[0]);
+  const plannedMinutes =
+    typeof req.minutes === 'number' && Number.isFinite(req.minutes) && req.minutes > 0 ? req.minutes : null;
   return {
     groupId: '',
     date,
-    setting: ids.length > 1 ? 'Group' : '',
-    minutes: first?.serviceMinutes ?? null,
+    setting: req.setting !== undefined ? req.setting : ids.length > 1 ? 'Group' : '',
+    minutes: plannedMinutes ?? first?.serviceMinutes ?? null,
     groupNotes: '',
     originalIds: [],
     entries: ids.map((id) => newEntry(data, id, date, req.attendance)),
@@ -703,7 +737,7 @@ export function LogSessionEditor({
   // Today's planned sessions/groups for 1-click group launch.
   const todayPlans = useMemo(
     () => (d.date ? plansOn(data, d.date).filter((p) => p.studentIds.length > 0) : []),
-    [data.plannedSessions, data.students, data.settings, d.date], // eslint-disable-line react-hooks/exhaustive-deps
+    [data.plannedSessions, data.students, data.dismissals, data.settings, d.date], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   // Students still to see in the session's week (for quick-start picks and Save & next).
@@ -849,17 +883,21 @@ export function LogSessionEditor({
 
   /** Load an entire scheduled plan (solo or group) in one click. */
   const loadPlannedSession = (plan: PlannedSession) => {
+    const targetDate = d.date || todayISO();
     const validIds = plan.studentIds.filter((id) => {
       const s = data.students.find((st) => st.id === id);
-      return s && !s.dismissed && canHaveSessions(s, d.date || todayISO());
+      return s && canParticipateInPlans(data, s, targetDate);
     });
     if (!validIds.length) return;
-    setD((x) => ({
-      ...x,
-      setting: plan.setting || (validIds.length > 1 ? 'Group' : 'Individual'),
-      minutes: plan.minutes || x.minutes,
-      entries: validIds.map((id) => newEntry(data, id, x.date)),
-    }));
+    setD((x) => {
+      const first = data.students.find((s) => s.id === validIds[0]);
+      const defaults = plannedSessionDefaults(plan, validIds.length, x.minutes ?? first?.serviceMinutes ?? null);
+      return {
+        ...x,
+        ...defaults,
+        entries: validIds.map((id) => newEntry(data, id, x.date)),
+      };
+    });
     setActiveIdx(0);
   };
 

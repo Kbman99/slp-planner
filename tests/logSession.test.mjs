@@ -289,3 +289,223 @@ test('LogSessionPage renders active learner Last time strip, draft undo state, a
   const nxt = sessionNext.nextSession(toSee, data.sessionDrafts[0].draft);
   assert.deepEqual(nxt, { studentId: 's3', date: '2026-12-10' });
 });
+
+test('planned-row defaults prefill setting and minutes, honor effective participants, and exclude plan notes', () => {
+  const data = defaults.emptyData();
+  const s1 = {
+    ...defaults.newStudent(),
+    id: 's1',
+    firstName: 'Maya',
+    lastName: 'Lopez',
+    grade: '3rd',
+    dateAdded: '2026-08-17',
+    serviceMinutes: 30,
+  };
+  const s2 = {
+    ...defaults.newStudent(),
+    id: 's2',
+    firstName: 'Theo',
+    lastName: 'Nguyen',
+    grade: '3rd',
+    dateAdded: '2026-08-17',
+    serviceMinutes: 30,
+    dismissed: true,
+  };
+  const s3 = {
+    ...defaults.newStudent(),
+    id: 's3',
+    firstName: 'Zoe',
+    lastName: 'Patel',
+    grade: '3rd',
+    dateAdded: '2026-08-17',
+    serviceMinutes: 30,
+    enrolled: true,
+    enrolledDate: '2026-12-14',
+  };
+  data.students = [s1, s2, s3];
+  data.dismissals = [{ id: 'dis-1', studentId: 's2', date: '2026-12-10', reason: 'Dismissed from Speech', notes: '' }];
+
+  const g1 = { ...defaults.newGoal(), id: 'g1', studentId: 's1', goal: 'Goal 1', nickname: '/r/ words', start: '2026-08-17', status: 'Active' };
+  data.goals = [g1];
+
+  const planWithExplicit = {
+    id: 'plan-1',
+    studentIds: ['s1', 's2', 's3'],
+    start: 9 * 60,
+    minutes: 20,
+    date: '2026-12-03',
+    everyWeeks: 1,
+    weekdays: ['thu'],
+    until: '',
+    setting: 'Push-In',
+    notes: 'Bring board game and visual schedule',
+  };
+  const planBlankSetting = {
+    id: 'plan-2',
+    studentIds: ['s1', 's2'],
+    start: 10 * 60,
+    minutes: 25,
+    date: '2026-12-03',
+    everyWeeks: 1,
+    weekdays: ['thu'],
+    until: '',
+    setting: '',
+    notes: 'Room 204 push-in note',
+  };
+  const planZeroMinutes = {
+    id: 'plan-3',
+    studentIds: ['s1'],
+    start: 11 * 60,
+    minutes: 0,
+    date: '2026-12-10',
+    everyWeeks: 0,
+    weekdays: [],
+    until: '',
+    setting: '',
+    notes: 'Zero minutes fallback note',
+  };
+  data.plannedSessions = [planWithExplicit, planBlankSetting, planZeroMinutes];
+
+  // On 2026-12-10: s2 is dismissed on 2026-12-10 (excluded) and s3 enrolls 2026-12-14 (excluded) -> only s1 is effective
+  const dec10Plans = schedule.plansOn(data, '2026-12-10', '2026-12-10');
+  const eff1 = dec10Plans.find((p) => p.id === 'plan-1');
+  const eff2 = dec10Plans.find((p) => p.id === 'plan-2');
+  const eff3 = dec10Plans.find((p) => p.id === 'plan-3');
+  assert.deepEqual(eff1?.studentIds, ['s1']);
+  assert.deepEqual(eff2?.studentIds, ['s1']);
+  assert.deepEqual(eff3?.studentIds, ['s1']);
+
+  // Explicit setting & minutes override student's default 30m serviceMinutes, and plan notes never enter clinical notes
+  const req1 = logMod.plannedOpenRequest(eff1, '2026-12-10');
+  assert.deepEqual(req1, { studentIds: ['s1'], date: '2026-12-10', setting: 'Push-In', minutes: 20 });
+  const d1 = logMod.draftFor(data, req1, undefined);
+  assert.equal(d1.date, '2026-12-10');
+  assert.equal(d1.setting, 'Push-In');
+  assert.equal(d1.minutes, 20);
+  assert.equal(d1.groupNotes, '');
+  assert.deepEqual(d1.entries.map((e) => e.studentId), ['s1']);
+  assert.equal(d1.entries[0].notes, '');
+
+  // Blank plan setting falls back to 'Individual' for 1 effective student (same as Use plan)
+  const req2 = logMod.plannedOpenRequest(eff2, '2026-12-10');
+  assert.deepEqual(req2, { studentIds: ['s1'], date: '2026-12-10', setting: 'Individual', minutes: 25 });
+  const d2 = logMod.draftFor(data, req2, undefined);
+  assert.equal(d2.setting, 'Individual');
+  assert.equal(d2.minutes, 25);
+  assert.equal(d2.groupNotes, '');
+  assert.equal(d2.entries[0].notes, '');
+
+  // Zero/invalid planned minutes falls back to student's serviceMinutes
+  const req3 = logMod.plannedOpenRequest(eff3, '2026-12-10');
+  assert.deepEqual(req3, { studentIds: ['s1'], date: '2026-12-10', setting: 'Individual' });
+  const d3 = logMod.draftFor(data, req3, undefined);
+  assert.equal(d3.setting, 'Individual');
+  assert.equal(d3.minutes, 30);
+
+  // On 2026-12-03 (before s2's 2026-12-10 dismissal cutoff): both s1 and s2 are effective -> blank setting defaults to 'Group'
+  const dec03Plans = schedule.plansOn(data, '2026-12-03', '2026-12-10');
+  const eff2Hist = dec03Plans.find((p) => p.id === 'plan-2');
+  assert.deepEqual(eff2Hist?.studentIds, ['s1', 's2']);
+  const req2Hist = logMod.plannedOpenRequest(eff2Hist, '2026-12-03');
+  assert.deepEqual(req2Hist, { studentIds: ['s1', 's2'], date: '2026-12-03', setting: 'Group', minutes: 25 });
+  const d2Hist = logMod.draftFor(data, req2Hist, undefined);
+  assert.equal(d2Hist.setting, 'Group');
+  assert.equal(d2Hist.minutes, 25);
+  assert.deepEqual(d2Hist.entries.map((e) => e.studentId), ['s1', 's2']);
+  assert.equal(d2Hist.groupNotes, '');
+  assert.ok(d2Hist.entries.every((e) => e.notes === ''));
+
+  // Rendered LogSessionEditor shows the planned defaults in editable controls and excludes plan notes
+  globalThis.__TEST_LOG_SESSION_STORE__.data = data;
+  const html = renderToStaticMarkup(
+    React.createElement(
+      dialogMod.DialogProvider,
+      null,
+      React.createElement(
+        navMod.NavCtx.Provider,
+        { value: { page: 'logSession', params: {}, go: () => {} } },
+        React.createElement(logMod.LogSessionEditor, {
+          req: req1,
+          onClose: () => {},
+          onOpen: () => {},
+        }),
+      ),
+    ),
+  );
+  assert.match(html, /value="2026-12-10"/);
+  assert.match(html, /<option value="Push-In" selected=""/);
+  assert.match(html, /value="20"/);
+  assert.doesNotMatch(html, /Bring board game and visual schedule/);
+});
+
+test('planned-row launch preserves an existing matching draft and leaves unscheduled/edit flows unchanged', () => {
+  const data = defaults.emptyData();
+  const s1 = { ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', grade: '3rd', dateAdded: '2026-08-17', serviceMinutes: 30 };
+  const s2 = { ...defaults.newStudent(), id: 's2', firstName: 'Theo', lastName: 'Nguyen', grade: '3rd', dateAdded: '2026-08-17', serviceMinutes: 25 };
+  data.students = [s1, s2];
+
+  const existingDraft = {
+    id: 'draft-existing',
+    activeIdx: 0,
+    draft: {
+      groupId: '',
+      date: '2026-12-10',
+      setting: 'Evaluation',
+      minutes: 45,
+      groupNotes: 'User group notes',
+      originalIds: [],
+      entries: [
+        { logId: null, billed: false, studentId: 's1', attendance: 'Present', goals: [], notes: 'User clinical note' },
+      ],
+    },
+    skippedGoals: ['s1-g1'],
+    skippedObjectives: [],
+    removed: [],
+  };
+  data.sessionDrafts = [existingDraft];
+
+  const savedLog = {
+    ...defaults.newSessionLog(),
+    id: 'log-1',
+    date: '2026-12-09',
+    studentId: 's1',
+    attendance: 'Present',
+    setting: 'Individual',
+    minutes: 15,
+    notes: 'Existing saved note',
+    groupNotes: '',
+    groupId: '',
+  };
+  data.sessionLogs = [savedLog];
+
+  // Planned row for same student + date matches existing draft and preserves its edited setting/minutes/notes exactly
+  const plannedReq = logMod.plannedOpenRequest(
+    { studentIds: ['s1'], setting: 'Push-In', minutes: 20 },
+    '2026-12-10',
+  );
+  const matched = logMod.matchingDraft(data, plannedReq);
+  assert.equal(matched?.id, 'draft-existing');
+  const resumed = logMod.draftFor(data, { draftId: matched.id }, matched);
+  assert.equal(resumed.setting, 'Evaluation');
+  assert.equal(resumed.minutes, 45);
+  assert.equal(resumed.groupNotes, 'User group notes');
+  assert.equal(resumed.entries[0].notes, 'User clinical note');
+
+  // Normal unscheduled solo keeps blank setting and student's serviceMinutes
+  const unscheduledSolo = logMod.draftFor(data, { studentIds: ['s1'], date: '2026-12-11' }, undefined);
+  assert.equal(unscheduledSolo.setting, '');
+  assert.equal(unscheduledSolo.minutes, 30);
+
+  // Normal unscheduled group keeps 'Group' setting and first student's serviceMinutes
+  const unscheduledGroup = logMod.draftFor(data, { studentIds: ['s2', 's1'], date: '2026-12-11' }, undefined);
+  assert.equal(unscheduledGroup.setting, 'Group');
+  assert.equal(unscheduledGroup.minutes, 25);
+
+  // Editing an existing saved log keeps its saved fields untouched
+  const edited = logMod.draftFor(data, { logId: 'log-1' }, undefined);
+  assert.equal(edited.date, '2026-12-09');
+  assert.equal(edited.setting, 'Individual');
+  assert.equal(edited.minutes, 15);
+  assert.equal(edited.entries[0].notes, 'Existing saved note');
+  assert.deepEqual(edited.originalIds, ['log-1']);
+});

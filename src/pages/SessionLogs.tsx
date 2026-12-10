@@ -18,7 +18,7 @@ import { useNav, type NavParams } from '../lib/nav';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
 import { IconChip, Page, Stat } from '../components/Page';
-import { useLogSession } from '../components/LogSession';
+import { plannedOpenRequest, useLogSession } from '../components/LogSession';
 import { Select, toOpts, type Opt } from '../components/cells';
 import { Confetti } from '../components/Confetti';
 import { EmptyState, Mascot } from '../components/Mascot';
@@ -1220,8 +1220,8 @@ function DayAgenda({
 }
 
 /**
- * The day's planned sessions not logged yet: Log prefills the students and date. Schedule clashes show as amber notes
- * and never block logging.
+ * The day's planned sessions not logged yet: Log prefills the effective students, date, setting, and minutes.
+ * Schedule clashes show as amber notes and never block logging.
  */
 function PlannedList({ iso, plans, hasFrequencies }: { iso: string; plans: PlannedSession[]; hasFrequencies: boolean }) {
   const { data } = useStore();
@@ -1254,7 +1254,7 @@ function PlannedList({ iso, plans, hasFrequencies }: { iso: string; plans: Plann
                 type="button"
                 className="btn btn-quiet btn-small tf-log"
                 title={`Log ${names} on ${fmtDowMD(iso)}`}
-                onClick={() => logSession({ studentIds: p.studentIds, date: iso })}
+                onClick={() => logSession(plannedOpenRequest(p, iso))}
               >
                 Log
               </button>
