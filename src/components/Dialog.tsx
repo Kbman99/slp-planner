@@ -95,7 +95,7 @@ function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, text: str
   return (
     <dialog
       ref={box}
-      className="dlg-overlay dlg-top"
+      className="dlg-overlay"
       onMouseDown={(e) => e.target === e.currentTarget && onDone(false, '')}
       onCancel={(e) => {
         e.preventDefault();

@@ -265,6 +265,26 @@ if (process.type === 'renderer') {
     await until(`!document.querySelector('dialog')`);
     await eq(`document.activeElement === ${feedback}`, true);
 
+    step('undo does not fire behind a modal');
+    await js(`[...document.querySelectorAll('.nav-group')].find((b) => b.textContent.trim().startsWith('Students') && b.getAttribute('aria-expanded') === 'false')?.click()`);
+    await clickText('Contacts');
+    await until(`document.querySelector('.page h1')?.textContent.includes('Caregiver Contact Log')`);
+    await clickText('Expanded');
+    const deleteContact = `document.querySelector('.clog-item button[title="Delete contact"]')`;
+    await until(deleteContact);
+    await js(`${deleteContact}.click()`);
+    const undoButton = `document.querySelector('.undo-toast .undo-btn')`;
+    await until(undoButton);
+    await js(`${feedback}.focus(); ${feedback}.click()`);
+    await until(`document.querySelector('dialog[open]')`);
+    await js(`document.querySelector('dialog[open] button').focus()`);
+    await key('Z', ['control']);
+    await eq(`Boolean(${undoButton})`, true, 'Ctrl+Z leaves the background undo ready');
+    await key('Escape');
+    await until(`!document.querySelector('dialog')`);
+    await key('Z', ['control']);
+    await eq(`Boolean(${undoButton})`, false, 'Ctrl+Z still works when the modal is closed');
+
     assert.deepEqual(outbound, [], 'nothing tried to reach the web');
     const unexpected = errors.filter((m) => !/Print preview failed|PDF not saved from preview/.test(m));
     assert.deepEqual(unexpected, []);

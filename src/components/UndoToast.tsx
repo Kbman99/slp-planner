@@ -29,7 +29,7 @@ export function UndoToast() {
     const timer = window.setTimeout(dismissUndo, SHOW_MS);
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
-      if (inField(document.activeElement)) return;
+      if (inField(document.activeElement) || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       e.preventDefault();
       runUndo();
       setUndone((n) => n + 1);
