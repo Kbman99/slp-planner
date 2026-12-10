@@ -10,6 +10,8 @@ import { WEEKDAYS, type AppData, type AvailabilityRow, type PlannedSession, type
 export const SCHEDULE_START = 7 * 60;
 export const SLOT_MIN = 15;
 export const SCHEDULE_SLOTS = 36;
+/** The furthest a repeating plan's preview checks bookings and availability. */
+export const PLAN_CHECK_DAYS = 56;
 /** A slot marked free on purpose, over a busy layer below. */
 export const FREE_SLOT = 'free';
 /** The planner sheet's grid: 27 slots from 8:00. */
@@ -249,6 +251,24 @@ export function conflictLines(data: AppData, conflicts: Conflict[]): string[] {
   });
 }
 
+/** First date of each distinct conflict within a repeating plan's dated preview. */
+export function recurringPlanWarnings(data: AppData, plan: PlannedSession, from: string): string[] {
+  const start = plan.date > from ? plan.date : from;
+  const end = addDaysISO(start, PLAN_CHECK_DAYS);
+  const students = data.students.filter((s) => plan.studentIds.includes(s.id));
+  const firstOccurrence = new Map<string, string>();
+  for (const date of occurrences(data, plan, start, end)) {
+    const weekday = weekdayOf(date);
+    if (!weekday || !isSchoolDay(data.settings.tracker, date)) continue;
+    const studentIds = students.filter((s) => canHaveSessions(s, date)).map((s) => s.id);
+    if (!studentIds.length) continue;
+    for (const line of conflictLines(data, planConflicts(data, { ...plan, studentIds }, weekday, date))) {
+      if (!firstOccurrence.has(line)) firstOccurrence.set(line, date);
+    }
+  }
+  return Array.from(firstOccurrence, ([line, date]) => `${fmtMD(date)} · ${line}`);
+}
+
 const rowHasPaint = (r: AvailabilityRow | undefined): boolean =>
   !!r && (r.slots.some(Boolean) || Object.values(r.days).some((s) => s?.some(Boolean)));
 
@@ -268,6 +288,8 @@ export interface SessionSuggestion {
 }
 
 export interface SuggestionOptions {
+  /** Ignore times that had already passed when the planner checked availability. */
+  notBefore?: Date;
   /** Max suggestions to return (default 5). */
   limit?: number;
   /** Calendar days on/after draft.date to search for candidate starts (default 14). */
@@ -344,7 +366,9 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
 
   const tracker = data.settings.tracker;
   const repeating = draft.everyWeeks > 0;
-  const searchStart = draft.date;
+  const earliestDate = opts.notBefore ? toISO(opts.notBefore) : '';
+  const earliestMinute = opts.notBefore ? opts.notBefore.getHours() * 60 + opts.notBefore.getMinutes() + opts.notBefore.getSeconds() / 60 : 0;
+  const searchStart = draft.date > earliestDate ? draft.date : earliestDate;
   let searchEnd = addDaysISO(searchStart, maxSearchDays);
   const capEnd = (() => {
     let c = '';
@@ -440,7 +464,7 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
         date: iso,
         weekdays: draft.weekdays.length ? draft.weekdays : [wd],
       };
-      const repeatHorizon = addDaysISO(iso, 56);
+      const repeatHorizon = addDaysISO(iso, PLAN_CHECK_DAYS);
       const occEnd = capEnd && capEnd < repeatHorizon ? capEnd : repeatHorizon;
       checkedDates = [];
       for (const occ of occurrences(data, candPlan, iso, occEnd)) {
@@ -453,6 +477,7 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
 
     let dayCount = 0;
     for (let start = earliestStart; start + draft.minutes <= latestEnd && suggestions.length < limit && dayCount < maxPerDay; start += stepMinutes) {
+      if (iso === earliestDate && start < earliestMinute) continue;
       if (checkedDates.every((occ) => fitsOnDate(occ, start))) {
         suggestions.push({ date: iso, start, minutes: draft.minutes, weekday: wd, checkedDates, repeating });
         dayCount++;

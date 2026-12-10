@@ -98,6 +98,27 @@ test('planConflicts detects overlapping disjoint clinician plans without blockin
   assert.equal(schedule.planConflicts(d, adj, 'mon', '2026-12-07').length, 0);
 });
 
+test('recurring warnings name the first actual conflict and skip alternating plans', () => {
+  const d = makeFixture();
+  const draft = {
+    ...defaults.newPlannedSession(),
+    id: 'recurring-draft',
+    studentIds: ['s1'],
+    start: 10 * 60,
+    minutes: 30,
+    date: '2026-12-07',
+    everyWeeks: 2,
+    weekdays: ['mon'],
+  };
+  d.plannedSessions = [{ ...draft, id: 'opposite-weeks', date: '2026-12-14', studentIds: ['s3'] }];
+  assert.deepEqual(schedule.recurringPlanWarnings(d, draft, '2026-12-07'), []);
+
+  d.plannedSessions.push({ ...d.plannedSessions[0], id: 'same-weeks', date: '2027-01-04' });
+  assert.deepEqual(schedule.recurringPlanWarnings(d, draft, '2026-12-07'), [
+    '1/4 · Clinician booked (Aria P.): 10:00–10:30',
+  ]);
+});
+
 test('suggestSessionStarts respects clinician disjoint bookings, partial/adjacent overlaps, and excludes edited plan', () => {
   const d = makeFixture();
   // On Mon 12/7: 8:00–8:30 grade busy, 8:30–9:00 clinician booked, 9:00–9:15 only 15m gap (too short for 30m!), 9:15–9:45 clinician booked
@@ -123,6 +144,20 @@ test('suggestSessionStarts respects clinician disjoint bookings, partial/adjacen
   const editRes = schedule.suggestSessionStarts(d, editing, { limit: 2 });
   assert.equal(editRes.suggestions[0].date, '2026-12-07');
   assert.equal(editRes.suggestions[0].start, 8 * 60 + 30);
+});
+
+test('suggestSessionStarts skips a past draft date and times that already passed today', () => {
+  const d = makeFixture();
+  const draft = {
+    ...defaults.newPlannedSession(),
+    studentIds: ['s1'],
+    date: '2026-12-04',
+    minutes: 30,
+    everyWeeks: 0,
+  };
+  const { suggestions } = schedule.suggestSessionStarts(d, draft, { notBefore: new Date(2026, 11, 7, 10, 0, 1) });
+  assert.equal(suggestions[0].date, '2026-12-07');
+  assert.equal(suggestions[0].start, 10 * 60 + 15);
 });
 
 test('suggestSessionStarts honors grade/student day overrides, FREE_SLOT, and refuses to guess missing availability', () => {

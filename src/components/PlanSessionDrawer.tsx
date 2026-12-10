@@ -1,7 +1,7 @@
 import { AlertTriangle, Check, Clock, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { FormDrawer } from './FormDrawer';
-import { fmtDowMD, fmtMD } from '../lib/dates';
+import { fmtDowMD, fmtMD, todayISO } from '../lib/dates';
 import { activeStudents, listName } from '../lib/people';
 import {
   conflictLines,
@@ -9,6 +9,7 @@ import {
   fmtRange,
   planConflicts,
   planDays,
+  recurringPlanWarnings,
   suggestSessionStarts,
   WEEKDAY_LABEL,
   weekdayOf,
@@ -53,18 +54,16 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
   const days = planDays(d);
   const repeating = d.everyWeeks > 0;
 
-  // Live warnings, per weekday the plan falls on (a one-off checks its exact date).
-  const warnings: string[] = [];
-  if (d.studentIds.length && d.minutes > 0) {
-    for (const wd of days) {
-      const lines = conflictLines(data, planConflicts(data, d, wd, repeating ? '' : d.date));
-      for (const l of lines) warnings.push(days.length > 1 ? `${WEEKDAY_LABEL[wd]}: ${l}` : l);
-    }
-  }
+  const warnings = useMemo(() => {
+    if (!d.studentIds.length || d.minutes <= 0) return [];
+    if (d.everyWeeks > 0) return recurringPlanWarnings(data, d, todayISO());
+    const day = weekdayOf(d.date);
+    return day ? conflictLines(data, planConflicts(data, d, day, d.date)) : [];
+  }, [data, d]);
 
   const valid = d.studentIds.length > 0 && !!d.date && d.minutes > 0 && days.length > 0;
 
-  const suggestionResult = useMemo(() => suggestSessionStarts(data, d), [data, d]);
+  const suggestionResult = useMemo(() => suggestSessionStarts(data, d, { notBefore: new Date() }), [data, d]);
 
   const setRepeat = (everyWeeks: number) => {
     const first = weekdayOf(d.date);
@@ -258,7 +257,8 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
         {warnings.length > 0 && (
           <div className="plan-warn" role="status">
             <p className="plan-warn-title">
-              <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> Runs into {warnings.length === 1 ? 'something' : `${warnings.length} things`}. You can still save it.
+              <AlertTriangle size={16} strokeWidth={2.2} aria-hidden />
+              {repeating ? 'Conflicts in the 8-week preview. You can still save.' : 'This time has conflicts. You can still save.'}
             </p>
             <ul>
               {warnings.map((w, i) => <li key={i}>{w}</li>)}
