@@ -26,23 +26,9 @@ import {
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import { monthRange, WHOLE_YEAR } from './billing';
 import { addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, parseISO, schoolYearStart, toISO } from './dates';
-import { activeStudents, canHaveSessions, listName, personName } from './people';
+import { activeStudents, canHaveSessions, hasServiceFrequency, listName, personName, weeklyMinutes } from './people';
 
-/** Weekly service minutes as on the CASELOAD header (Monthly ÷ 4, Yearly ÷ 40). */
-export function weeklyMinutes(s: Student): number {
-  const m = s.serviceMinutes ?? 0;
-  switch (s.perPeriod) {
-    case 'Weekly':
-    case '3:1 Model':
-      return m;
-    case 'Monthly':
-      return m / 4;
-    case 'Yearly':
-      return m / 40;
-    default:
-      return 0;
-  }
-}
+export { weeklyMinutes };
 
 /** Monthly service minutes (Weekly × 4, 3:1 Model × 3, Monthly × 1, Yearly ÷ 10). */
 export function monthlyMinutes(s: Student): number {
@@ -366,12 +352,9 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     .map(([grade, count]) => ({ grade, count }))
     .sort((a, b) => rank(a.grade) - rank(b.grade) || a.grade.localeCompare(b.grade));
 
-  const isScheduled = (s: Student) =>
-    s.perPeriod === 'Consult only' ||
-    ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
   const enrolledActive = active.filter((s) => canHaveSessions(s, t));
   const unscheduledStudents = enrolledActive
-    .filter((s) => !isScheduled(s))
+    .filter((s) => !hasServiceFrequency(s))
     .map((s) => ({ studentId: s.id, name: listName(data, s) }));
 
   return {

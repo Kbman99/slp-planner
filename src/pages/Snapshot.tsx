@@ -19,7 +19,15 @@ import { useNav } from '../lib/nav';
 import { ageNow, daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, today, todayISO } from '../lib/dates';
 import { isTransfer, transferIepDue } from '../lib/evals';
 import { stampMastered } from '../lib/goalProgress';
-import { deleteStudentData, listName, pendingEnrollment, scoreLabel, sortStudents, studentOptions } from '../lib/people';
+import {
+  deleteStudentData,
+  hasServiceFrequency,
+  listName,
+  pendingEnrollment,
+  scoreLabel,
+  sortStudents,
+  studentOptions,
+} from '../lib/people';
 import { newGoal, uid } from '../lib/defaults';
 import { ATTENDANCE_OPTIONS, GOAL_NUMBERS, type AppData, type Goal, type SessionLog, type Student } from '../lib/types';
 import {
@@ -818,9 +826,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   };
 
   const name = s.firstName || s.lastName ? `${s.firstName} ${s.lastName}`.trim() : 'New student';
-  const hasSchedule =
-    s.perPeriod === 'Consult only' ||
-    ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
+  const hasSchedule = hasServiceFrequency(s);
   const serviceSummary = [
     s.serviceMinutes !== null ? `${s.serviceMinutes} min` : '',
     s.perPeriod,

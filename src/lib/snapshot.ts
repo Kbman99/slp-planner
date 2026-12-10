@@ -3,7 +3,7 @@ import type { AppData, Goal, Quarter, SessionLog, Settings, Student } from './ty
 import { ATTENDANCE_OPTIONS, LEVEL_OPTIONS, QUARTERS } from './types';
 import { computeTracker, type TrackerRow } from './tracker';
 import { addDaysISO, diffDays, fmtDate, fmtShort, parseISO, schoolYearStart, toISO } from './dates';
-import { caregiverNames, fullName, parseScore, pendingEnrollment } from './people';
+import { caregiverNames, fullName, hasDirectServiceFrequency, isConsultOnly, parseScore, pendingEnrollment } from './people';
 import { goalCriterion, goalTitle, isClosedGoal } from './goalProgress';
 import { nextStudentProgressAction, type StudentProgressAction } from './progressReports';
 
@@ -381,7 +381,7 @@ function summarizeServiceCoverage(
       pendingNote,
     };
   }
-  if (student.perPeriod === 'Consult only') {
+  if (isConsultOnly(student)) {
     return {
       from,
       to: todayStr,
@@ -397,9 +397,7 @@ function summarizeServiceCoverage(
       pendingNote: '',
     };
   }
-  const hasSchedule =
-    (student.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(student.perPeriod);
-  if (!hasSchedule || !trackerRow) {
+  if (!hasDirectServiceFrequency(student) || !trackerRow) {
     return {
       from,
       to: todayStr,

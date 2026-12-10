@@ -27,7 +27,7 @@ import {
   normalizeData,
   uid,
 } from './defaults';
-import { fullName } from './people';
+import { fullName, hasServiceFrequency } from './people';
 import { parseISO } from './dates';
 import { SHEET_SLOT_COUNT, migrateAvailability, type LegacyAvailabilityRow } from './schedule';
 
@@ -964,12 +964,7 @@ export function importFromXlsx(
     warnings.push('SESSION TRACKER: school year dates look incomplete or First Monday is not a Monday — review Session Tracker after importing.');
   }
 
-  const unscheduled = data.students.filter(
-    (s) =>
-      !s.dismissed &&
-      s.perPeriod !== 'Consult only' &&
-      !((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod)),
-  );
+  const unscheduled = data.students.filter((s) => !s.dismissed && !hasServiceFrequency(s));
   if (unscheduled.length > 0) {
     warnings.push(
       `${unscheduled.length} active student${unscheduled.length === 1 ? '' : 's'} had no session frequency set — review their Services section so weekly counts stay accurate.`,

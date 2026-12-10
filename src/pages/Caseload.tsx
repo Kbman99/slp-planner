@@ -9,7 +9,15 @@ import { newStudent } from '../lib/defaults';
 import { daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, relDays, today, todayISO } from '../lib/dates';
 import { transferIepDue } from '../lib/evals';
 import { useNav } from '../lib/nav';
-import { canHaveSessions, deleteStudentData, fullName, pendingEnrollment, sortStudents } from '../lib/people';
+import {
+  canHaveSessions,
+  deleteStudentData,
+  fullName,
+  hasServiceFrequency,
+  pendingEnrollment,
+  sortStudents,
+  weeklyMinutes,
+} from '../lib/people';
 import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow } from '../lib/tracker';
 import { HOW_ADDED_OPTIONS, type AppData, type Caregiver, type Student } from '../lib/types';
@@ -18,22 +26,6 @@ import { taskOpen, track } from '../lib/telemetry';
 
 type View = 'roster' | 'sheet';
 const VIEW_KEY = 'slp-caseload-view';
-
-/** Weekly-equivalent service minutes for one student (sheet header formula). */
-function weeklyMinutes(s: Student): number {
-  const m = s.serviceMinutes ?? 0;
-  switch (s.perPeriod) {
-    case 'Weekly':
-    case '3:1 Model':
-      return m;
-    case 'Monthly':
-      return m / 4;
-    case 'Yearly':
-      return m / 40;
-    default:
-      return 0;
-  }
-}
 
 const dueClass = (iso: string) => {
   const n = daysUntil(iso);
@@ -292,9 +284,7 @@ function Roster({ onAdd }: { onAdd: () => void }) {
   const row = (s: Student) => {
     const t = tracker.get(s.id);
     const pending = pendingEnrollment(s, todayISO());
-    const hasFreq =
-      s.perPeriod === 'Consult only' ||
-      ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
+    const hasFreq = hasServiceFrequency(s);
     return (
       <tr key={s.id} className={s.dismissed ? 'row-grey' : undefined} onClick={() => open(s.id)}>
         <td className="ro-name">

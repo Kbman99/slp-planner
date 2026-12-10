@@ -1,7 +1,7 @@
 import { CheckCircle2, Circle, CircleDot, Compass } from 'lucide-react';
 import { useNav } from '../lib/nav';
 import { todayISO } from '../lib/dates';
-import { activeStudents, canHaveSessions, listName } from '../lib/people';
+import { activeStudents, canHaveSessions, hasServiceFrequency, listName } from '../lib/people';
 import { useStore } from '../lib/store';
 import { useLogSession } from './LogSession';
 import '../pages/dashboardOnboarding.css';
@@ -15,11 +15,8 @@ export function GettingStarted() {
 
   const students = activeStudents(data);
   const first = students[0];
-  const hasFrequency = (s: (typeof students)[number]) =>
-    s.perPeriod === 'Consult only' ||
-    ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
-  const withFrequency = students.filter(hasFrequency);
-  const unscheduled = students.find((s) => !hasFrequency(s)) ?? first;
+  const withFrequency = students.filter(hasServiceFrequency);
+  const unscheduled = students.find((s) => !hasServiceFrequency(s)) ?? first;
   const scheduled = withFrequency.length > 0;
   const canStart = withFrequency.find((s) => canHaveSessions(s, todayISO()));
   const activeIds = new Set(students.map((s) => s.id));

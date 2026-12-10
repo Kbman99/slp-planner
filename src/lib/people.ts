@@ -66,6 +66,35 @@ export function pendingEnrollment(s: Student, iso: string): string {
   return s.enrolled !== false && s.enrolledDate ? `Enrolls ${fmtDate(s.enrolledDate)}` : 'Pending enrollment';
 }
 
+const DIRECT_SERVICE_PERIODS = new Set(['Weekly', 'Monthly', 'Yearly', '3:1 Model']);
+
+/** True when a student is on a consult-only plan (no direct session count expected). */
+export const isConsultOnly = (s: Pick<Student, 'perPeriod'>) => s.perPeriod === 'Consult only';
+
+/** True when a student has a direct session schedule (Weekly, Monthly, Yearly, or 3:1 Model with > 0 sessions). */
+export const hasDirectServiceFrequency = (s: Pick<Student, 'perPeriod' | 'sessionsPerPeriod'>) =>
+  (s.sessionsPerPeriod ?? 0) > 0 && DIRECT_SERVICE_PERIODS.has(s.perPeriod);
+
+/** True when a student's service frequency is configured (either Consult only or a direct schedule). */
+export const hasServiceFrequency = (s: Pick<Student, 'perPeriod' | 'sessionsPerPeriod'>) =>
+  isConsultOnly(s) || hasDirectServiceFrequency(s);
+
+/** Weekly-equivalent service minutes for one student (Monthly ÷ 4, Yearly ÷ 40). */
+export function weeklyMinutes(s: Pick<Student, 'serviceMinutes' | 'perPeriod'>): number {
+  const m = s.serviceMinutes ?? 0;
+  switch (s.perPeriod) {
+    case 'Weekly':
+    case '3:1 Model':
+      return m;
+    case 'Monthly':
+      return m / 4;
+    case 'Yearly':
+      return m / 40;
+    default:
+      return 0;
+  }
+}
+
 export function sortStudents<T extends { firstName: string; lastName: string }>(list: T[]): T[] {
   return [...list].sort(
     (a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName),
