@@ -23,6 +23,24 @@ const draft = (id, entries, x = {}) => ({
   removed: [],
 });
 
+test('unfinished edits to valid evaluation sessions remain resumable using their original ids', () => {
+  const data = defaults.emptyData();
+  data.initialEvals = [{ ...defaults.newInitialEval(), id: 'eval-1' }];
+  data.sessionLogs = [{ ...defaults.newSessionLog(), id: 'evaluation-log', studentId: 'eval-1' }];
+  const saved = draft('evaluation-draft', [entry('eval-1', { notes: 'Synthetic evaluation note' }), entry('deleted')], {
+    setting: 'Evaluation',
+    originalIds: ['evaluation-log'],
+  });
+  data.sessionDrafts = [saved];
+
+  assert.deepEqual(lib.liveDrafts(data), [saved]);
+  assert.equal(lib.matchingDraft(data, { logId: 'evaluation-log' }), saved);
+  const resumed = lib.draftFor(data, { draftId: saved.id }, saved);
+  assert.deepEqual(resumed.entries.map(({ studentId, notes }) => ({ studentId, notes })), [
+    { studentId: 'eval-1', notes: 'Synthetic evaluation note' },
+  ]);
+});
+
 test('planned-row defaults prefill setting and minutes, honor effective participants, and exclude plan notes', () => {
   const data = defaults.emptyData();
   const s1 = {

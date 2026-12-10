@@ -59,9 +59,14 @@ export function plannedOpenRequest(
   };
 }
 
-/** Unfinished sessions that still have a student in the planner. */
+/** Raw ids are retained so an evaluation session stays associated with the original referral. */
+function draftPersonIds(data: AppData) {
+  return new Set([...data.students.map((s) => s.id), ...data.initialEvals.map((e) => e.id)]);
+}
+
+/** Unfinished sessions that still have a person in the planner. */
 export function liveDrafts(data: AppData): SessionDraft[] {
-  const ids = new Set(data.students.map((s) => s.id));
+  const ids = draftPersonIds(data);
   return data.sessionDrafts.filter((x) => x.draft.entries.some((e) => ids.has(e.studentId)));
 }
 
@@ -128,12 +133,13 @@ export function newEntry(data: AppData, studentId: string, date: string, attenda
 export function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | undefined): Draft {
   if (saved) {
     const d = saved.draft;
+    const ids = draftPersonIds(data);
     return {
       ...d,
       originalIds: d.originalIds.filter((id) => data.sessionLogs.some((l) => l.id === id)),
       // Goals, objectives or the student may have changed since the draft was left.
       entries: d.entries
-        .filter((e) => data.students.some((s) => s.id === e.studentId))
+        .filter((e) => ids.has(e.studentId))
         .map((e) => ({ ...e, goals: syncGoals(data, e.goals, e.studentId, d.date) })),
     };
   }
