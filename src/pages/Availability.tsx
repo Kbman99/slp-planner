@@ -6,7 +6,7 @@ import { useDialogs } from '../components/Dialog';
 import { EmptyState } from '../components/Mascot';
 import { Page } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
-import { addDays, fmtDowMD, fmtMD, toISO, today, todayISO, weekdayMon0 } from '../lib/dates';
+import { addDays, fmtDowMD, fmtMD, toISO, today, todayISO, validISO, weekdayMon0 } from '../lib/dates';
 import { newPlannedSession, uid } from '../lib/defaults';
 import { activeStudents, canHaveSessions, listName, listShortName } from '../lib/people';
 import { isSchoolDay } from '../lib/schoolDays';
@@ -31,6 +31,7 @@ import {
   studentDay,
   studentRowFor,
   WEEKDAY_LABEL,
+  weekdayOf,
   type Layer,
 } from '../lib/schedule';
 import { useStore } from '../lib/store';
@@ -627,7 +628,12 @@ export default function Availability() {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => openPlan(viewMode === 'calendar' ? { date: calDate || nextSchoolDay() } : {})}
+            onClick={() => {
+              if (viewMode === 'editor') return openPlan();
+              const date = validISO(calDate) || nextSchoolDay();
+              const weekday = weekdayOf(date);
+              openPlan({ date, weekdays: weekday ? [weekday] : [] });
+            }}
           >
             <CalendarPlus size={17} strokeWidth={2.2} aria-hidden /> Plan session
           </button>

@@ -97,16 +97,21 @@ function Shell() {
       params: state.params,
       go: (page, params = {}, via = 'link') => {
         const turn = ++latestGo.current;
-        const show = () => {
+        const show = (nextParams = params) => {
           if (turn !== latestGo.current) return;
           enterPage(page, via);
-          setState({ page, params });
+          setState({ page, params: nextParams });
           document.querySelector('.main')?.scrollTo(0, 0);
         };
         // A tour step points at something on its page, so it waits for the page rather than open pointing at nothing.
         const target = deferred(page);
-        if (params.tour && target && !target.isReady()) target.load().then(show, show);
-        else show();
+        if (params.tour && target && !target.isReady()) {
+          void target.load().then(() => show(), () => {
+            const outsideTour = { ...params };
+            delete outsideTour.tour;
+            show(outsideTour);
+          });
+        } else show();
       },
     }),
     [state],

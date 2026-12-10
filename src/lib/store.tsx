@@ -355,7 +355,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       remove: (key, id, undoLabel) =>
         setData((d) => ({ ...d, [key]: (d[key] as { id: string }[]).filter((r) => r.id !== id) }), undoLabel),
     };
-  }, [data, setData, saveError, loadFailed, replaceAll, flush, undo, runUndo, dismissUndo]);
+  }, [data, setData, saveError, lastError, loadFailed, replaceAll, flush, undo, runUndo, dismissUndo]);
 
   const [splashDone, setSplashDone] = useState(false);
   useEffect(() => {

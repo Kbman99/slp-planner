@@ -138,6 +138,7 @@ export function AvailabilityCalendar({
             <button
               type="button"
               className="btn btn-quiet btn-small avcal-day-add"
+              aria-label={`Plan a session on ${fmtDowMD(d.iso)}`}
               onClick={() => onOpenPlan(d.iso, d.weekday!)}
             >
               <CalendarPlus size={14} strokeWidth={2.2} aria-hidden /> Plan
@@ -193,6 +194,7 @@ export function AvailabilityCalendar({
                   <button
                     type="button"
                     className="btn btn-quiet btn-small avcal-log-btn"
+                    aria-label={`Open Sessions for ${fmtDowMD(d.iso)}`}
                     title={`Open Sessions for ${fmtDowMD(d.iso)}`}
                     onClick={() => {
                       track('feature', 'availability_calendar', 'open_sessions');

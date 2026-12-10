@@ -57,7 +57,9 @@ export function GettingStarted() {
       done: logged,
       ready: !!canStart,
       button: 'Log first session',
-      help: 'Open a session with your student already selected. Log a real session when you’re ready.',
+      help: canStart
+        ? 'Open a session with your student already selected. Log a real session when you’re ready.'
+        : 'Your first session can be logged once a student with a set frequency is enrolled.',
       run: () => canStart && logSession({ studentIds: [canStart.id] }),
     },
   ];
@@ -128,6 +130,7 @@ export function GettingStarted() {
         <button
           type="button"
           className="btn btn-primary"
+          disabled={Boolean(action && !action.ready)}
           onClick={
             action
               ? () => start(action.run)
