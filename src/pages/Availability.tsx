@@ -249,8 +249,12 @@ export default function Availability() {
     dayPlans.map((p) => [p.id, conflictLines(named, planConflicts(data, p, day as Weekday, p.everyWeeks === 0 ? iso : ''))]),
   );
 
+  const names = (ids: string[]) =>
+    ids.map((id) => data.students.find((s) => s.id === id)).map((s) => (s ? listShortName(data, s) : 'Unknown student')).join(', ');
+
   // ----- group finder -----
   const pickedRows = rows.filter((r) => r.student && picked.includes(r.student.id));
+  const pickedSet = new Set(picked);
   const busyAt = cols.map((i) =>
     pickedRows.flatMap((r) => {
       const s = r.student!;
@@ -262,7 +266,12 @@ export default function Availability() {
       return why.length ? [`${listShortName(data, s)}: ${why.join(', ')}`] : [];
     }),
   );
-  const freeRanges = picked.length ? runs(busyAt.map((b) => !b.length), from) : [];
+  const clinicianBusyAt = cols.map((i) =>
+    dayPlans
+      .filter((p) => !p.studentIds.some((id) => pickedSet.has(id)) && slotOf(p.start) <= i && i <= slotOf(p.start + p.minutes - 1))
+      .map((p) => `Clinician booked (${names(p.studentIds)}) ${fmtRange(p.start, p.minutes)}`),
+  );
+  const freeRanges = picked.length ? runs(cols.map((_, c) => !busyAt[c]!.length && !clinicianBusyAt[c]!.length), from) : [];
 
   // ----- painting -----
   const write = (targets: { row: GridRow; a: number; b: number }[], value: (row: GridRow) => string, label: string) => {
@@ -437,9 +446,6 @@ export default function Availability() {
     remove('plannedSessions', plan.id, 'Deleted planned session');
     setDrawer(null);
   };
-
-  const names = (ids: string[]) =>
-    ids.map((id) => data.students.find((s) => s.id === id)).map((s) => (s ? listShortName(data, s) : 'Unknown student')).join(', ');
 
   const plans = [...data.plannedSessions].sort(
     (a, b) => WEEKDAYS.indexOf(planDays(a)[0] ?? 'mon') - WEEKDAYS.indexOf(planDays(b)[0] ?? 'mon') || a.start - b.start,
@@ -686,11 +692,20 @@ export default function Availability() {
                 </th>
                 {cols.map((i, c) => {
                   const busy = busyAt[c]!;
+                  const clinBusy = clinicianBusyAt[c]!;
                   const free = picked.length - busy.length;
-                  const tip = `${fmtClock(minOf(i))} · ${busy.length ? `free for ${free} of ${picked.length}\n${busy.join('\n')}` : 'everyone is free'}`;
+                  const allFree = !busy.length && !clinBusy.length;
+                  const reasons = [...busy, ...clinBusy];
+                  const tip = `${fmtClock(minOf(i))} · ${
+                    allFree
+                      ? 'everyone and clinician are free'
+                      : busy.length
+                        ? `free for ${free} of ${picked.length}\n${reasons.join('\n')}`
+                        : `clinician booked\n${clinBusy.join('\n')}`
+                  }`;
                   return (
-                    <td key={i} className={`${busy.length ? '' : 'all'}${minOf(i) % 60 === 0 ? ' hr' : ''}`} title={tip} aria-label={tip}>
-                      {busy.length ? (picked.length < 10 ? `${free}/${picked.length}` : free) : ''}
+                    <td key={i} className={`${allFree ? 'all' : ''}${minOf(i) % 60 === 0 ? ' hr' : ''}`} title={tip} aria-label={tip}>
+                      {busy.length ? (picked.length < 10 ? `${free}/${picked.length}` : free) : clinBusy.length ? '·' : ''}
                     </td>
                   );
                 })}

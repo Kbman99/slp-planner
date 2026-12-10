@@ -1,9 +1,20 @@
-import { AlertTriangle, X } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, Check, Clock, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { FormDrawer } from './FormDrawer';
+import { fmtDowMD, fmtMD } from '../lib/dates';
 import { activeStudents, listName } from '../lib/people';
-import { conflictLines, DEFAULT_SCHOOL_DAY, planConflicts, planDays, WEEKDAY_LABEL, weekdayOf } from '../lib/schedule';
+import {
+  conflictLines,
+  DEFAULT_SCHOOL_DAY,
+  fmtRange,
+  planConflicts,
+  planDays,
+  suggestSessionStarts,
+  WEEKDAY_LABEL,
+  weekdayOf,
+} from '../lib/schedule';
 import { SETTING_OPTIONS, WEEKDAYS, type AppData, type PlannedSession } from '../lib/types';
+import './PlanSessionDrawer.css';
 
 const QUICK_MINUTES = [15, 20, 30, 45];
 const REPEATS = [
@@ -52,6 +63,8 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
   }
 
   const valid = d.studentIds.length > 0 && !!d.date && d.minutes > 0 && days.length > 0;
+
+  const suggestionResult = useMemo(() => suggestSessionStarts(data, d), [data, d]);
 
   const setRepeat = (everyWeeks: number) => {
     const first = weekdayOf(d.date);
@@ -180,6 +193,54 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
             <input type="date" min={d.date} value={d.until} onChange={(e) => set({ until: e.target.value })} />
             <span className="field-hint">Leave blank to run through the school year.</span>
           </label>
+        )}
+
+        {d.studentIds.length > 0 && (
+          <div className="plan-sug" data-area="plan_suggestions">
+            <p className="plan-sug-head">
+              <Clock size={14} strokeWidth={2.3} aria-hidden />
+              Suggested open starts
+            </p>
+            <p className="plan-sug-scope">{suggestionResult.scope}</p>
+            {suggestionResult.blockedReason ? (
+              <p className="plan-sug-note">{suggestionResult.blockedReason}</p>
+            ) : suggestionResult.suggestions.length > 0 ? (
+              <ul className="plan-sug-list" aria-label="Suggested open start times">
+                {suggestionResult.suggestions.map((s) => {
+                  const isCurrent = s.date === d.date && s.start === d.start;
+                  const rangeLabel =
+                    s.repeating && s.checkedDates.length > 1
+                      ? `${s.checkedDates.length} dates (${fmtMD(s.checkedDates[0]!)}–${fmtMD(s.checkedDates[s.checkedDates.length - 1]!)})`
+                      : s.repeating
+                        ? `1 checked date (${fmtMD(s.checkedDates[0]!)})`
+                        : 'Single occurrence';
+                  return (
+                    <li key={`${s.date}-${s.start}`}>
+                      <button
+                        type="button"
+                        className={`plan-sug-btn${isCurrent ? ' is-current' : ''}`}
+                        aria-pressed={isCurrent}
+                        onClick={() => set({ date: s.date, start: s.start })}
+                      >
+                        <span className="plan-sug-when">
+                          <span>{fmtDowMD(s.date)}</span>
+                          <span>{fmtRange(s.start, s.minutes)}</span>
+                        </span>
+                        <span className="plan-sug-meta">
+                          {isCurrent && <Check size={14} strokeWidth={2.5} aria-hidden />}
+                          <span>{isCurrent ? 'Selected' : rangeLabel}</span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="plan-sug-note">
+                No fully open {d.minutes}-minute slot found in this window. Try a shorter length, a later date, or set a time manually.
+              </p>
+            )}
+          </div>
         )}
 
         <label className="field">

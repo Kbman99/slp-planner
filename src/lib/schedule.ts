@@ -1,8 +1,9 @@
 // The layered weekly schedule behind Availability and planned sessions:
 // grade schedule (every day, with day changes) → a student's own exceptions → planned sessions on top.
 
-import { addDays, diffDays, mondayOf, parseISO, toISO, weekdayMon0 } from './dates';
-import { canHaveSessions, fullName, listShortName } from './people';
+import { addDays, addDaysISO, diffDays, fmtMD, mondayOf, parseISO, toISO, weekdayMon0 } from './dates';
+import { canHaveSessions, fullName, listName, listShortName } from './people';
+import { hasSchoolYear, isSchoolDay } from './schoolDays';
 import { WEEKDAYS, type AppData, type AvailabilityRow, type PlannedSession, type Student, type Weekday } from './types';
 
 /** The stored grid: 15-minute slots from 7:00 to 4:00. The school day shown is a window of it (settings.schoolDay). */
@@ -167,29 +168,39 @@ export interface Conflict {
   studentId: string;
   /** A busy category on the student's schedule … */
   categoryId?: string;
-  /** … or another planned session for the same student. */
+  /** … or another planned session (same student, or clinician booked with another group). */
   planId?: string;
+  /** True when another planned session overlaps the clinician's time with a disjoint set of students. */
+  clinician?: boolean;
   start: number;
   end: number;
 }
 
 /**
- * Where a plan runs into a student's schedule or another plan, on `day`.
- * With `iso`, other plans are matched by their exact dates; without it, by weekday (they may only overlap some weeks).
+ * Where a plan runs into a student's schedule or another plan (including disjoint groups booking the clinician), on `day`.
+ * With `iso`, other plans are matched by their exact dates and enrollment; without it, by weekday (they may only overlap some weeks).
  * Warnings only: nothing here blocks saving.
  */
 export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday, iso = ''): Conflict[] {
   const out: Conflict[] = [];
   const from = slotOf(plan.start);
   const to = slotOf(plan.start + plan.minutes - 1) + 1;
-  const t = data.settings.tracker;
-  const others = data.plannedSessions.filter(
+  const others = (
+    iso
+      ? plansOn(data, iso)
+      : data.plannedSessions.filter(
+          (o) =>
+            planDays(o).includes(day) &&
+            (!o.until || !plan.date || o.until >= plan.date) &&
+            (!plan.until || !o.date || o.date <= plan.until),
+        )
+  ).filter(
     (o) =>
       o.id !== plan.id &&
-      (iso ? occursOn(o, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays) : planDays(o).includes(day)) &&
       o.start < plan.start + plan.minutes &&
       plan.start < o.start + o.minutes,
   );
+  const planSet = new Set(plan.studentIds);
   for (const id of plan.studentIds) {
     const s = data.students.find((x) => x.id === id);
     if (!s) continue;
@@ -206,10 +217,21 @@ export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday,
         out.push({ studentId: id, planId: o.id, start: Math.max(o.start, plan.start), end: Math.min(o.start + o.minutes, plan.start + plan.minutes) });
     }
   }
+  for (const o of others) {
+    if (!o.studentIds.some((sid) => planSet.has(sid))) {
+      out.push({
+        studentId: '',
+        clinician: true,
+        planId: o.id,
+        start: Math.max(o.start, plan.start),
+        end: Math.min(o.start + o.minutes, plan.start + plan.minutes),
+      });
+    }
+  }
   return out;
 }
 
-/** "Theo N.: Lunch 11:00–11:30" lines for a plan's conflicts. */
+/** "Theo N.: Lunch 11:00–11:30" or "Clinician booked (Maya L.): 10:15–10:30" lines for a plan's conflicts. */
 export function conflictLines(data: AppData, conflicts: Conflict[]): string[] {
   const cats = new Map(data.availabilityCategories.map((c) => [c.id, c.name]));
   const short = (id: string) => {
@@ -217,9 +239,233 @@ export function conflictLines(data: AppData, conflicts: Conflict[]): string[] {
     return s ? listShortName(data, s) : 'Unknown student';
   };
   return conflicts.map((c) => {
+    if (c.clinician) {
+      const other = c.planId ? data.plannedSessions.find((p) => p.id === c.planId) : undefined;
+      const who = other?.studentIds.length ? other.studentIds.map(short).join(', ') : '';
+      return `Clinician booked${who ? ` (${who})` : ''}: ${fmtClock(c.start)}–${fmtClock(c.end)}`;
+    }
     const what = c.categoryId ? cats.get(c.categoryId) || 'Busy' : 'Another planned session';
     return `${short(c.studentId)}: ${what} ${fmtClock(c.start)}–${fmtClock(c.end)}`;
   });
+}
+
+const rowHasPaint = (r: AvailabilityRow | undefined): boolean =>
+  !!r && (r.slots.some(Boolean) || Object.values(r.days).some((s) => s?.some(Boolean)));
+
+/** True when a student has at least some availability painted on their own row or their matching grade row. */
+export function hasAvailabilityInfo(data: AppData, student: Pick<Student, 'id' | 'grade'>): boolean {
+  return rowHasPaint(studentRowFor(data.availability, student.id)) || rowHasPaint(gradeRowFor(data.availability, student.grade));
+}
+
+export interface SessionSuggestion {
+  date: string;
+  start: number;
+  minutes: number;
+  weekday: Weekday;
+  /** Exact occurrence dates checked free in the finite window. */
+  checkedDates: string[];
+  repeating: boolean;
+}
+
+export interface SuggestionOptions {
+  /** Max suggestions to return (default 5). */
+  limit?: number;
+  /** Calendar days on/after draft.date to search for candidate starts (default 14). */
+  maxSearchDays?: number;
+  /** Max occurrences to verify for a repeating plan within a finite 56-day window (default 4). */
+  repeatOccurrences?: number;
+  /** Minute increment between candidate starts (default 15). */
+  stepMinutes?: number;
+  /** Max suggestions taken from any single day so multiple days can appear (default 3). */
+  maxPerDay?: number;
+}
+
+export interface SuggestionResult {
+  suggestions: SessionSuggestion[];
+  scope: string;
+  missingAvailability: { studentId: string; name: string }[];
+  unenrolled: { studentId: string; name: string; enrolledDate?: string }[];
+  blockedReason?: string;
+}
+
+/**
+ * Suggest a small list of actionable start dates & times on/after `draft.date` using exact-date clinician-wide
+ * booked sessions (including disjoint groups), student + grade day-override availability, enrollment, and school hours.
+ * Excludes `draft.id`, refuses to guess when availability info is missing, and checks only a finite bounded window.
+ */
+export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts: SuggestionOptions = {}): SuggestionResult {
+  const limit = opts.limit ?? 5;
+  const maxSearchDays = opts.maxSearchDays ?? 14;
+  const repeatOccurrences = opts.repeatOccurrences ?? 4;
+  const stepMinutes = opts.stepMinutes ?? SLOT_MIN;
+  const maxPerDay = opts.maxPerDay ?? 3;
+
+  const empty = (scope: string, blockedReason?: string, extra?: Partial<SuggestionResult>): SuggestionResult => ({
+    suggestions: [],
+    scope,
+    missingAvailability: [],
+    unenrolled: [],
+    blockedReason,
+    ...extra,
+  });
+
+  if (!draft.studentIds.length) return empty('Pick at least one student to see open times.');
+  if (!draft.date || !parseISO(draft.date)) return empty('Pick a start date to check open times.', 'Pick a valid start date first.');
+  if (!draft.minutes || draft.minutes <= 0) return empty('Enter a session length to check open times.', 'Enter a session length in minutes.');
+
+  const schoolDay = data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY;
+  const earliestStart = Math.max(schoolDay.start, SCHEDULE_START);
+  const latestEnd = Math.min(schoolDay.end, SCHEDULE_START + SCHEDULE_SLOTS * SLOT_MIN);
+  if (draft.minutes > latestEnd - earliestStart) {
+    return empty(
+      `School day is ${fmtClock(earliestStart)}–${fmtClock(latestEnd)}.`,
+      `A ${draft.minutes}-minute session does not fit inside school hours (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}).`,
+    );
+  }
+
+  const students: Student[] = [];
+  for (const id of draft.studentIds) {
+    const s = data.students.find((x) => x.id === id);
+    if (s) students.push(s);
+  }
+  if (!students.length) return empty('Pick at least one student to see open times.');
+
+  const missingAvailability = students
+    .filter((s) => !hasAvailabilityInfo(data, s))
+    .map((s) => ({ studentId: s.id, name: listName(data, s) }));
+  if (missingAvailability.length > 0) {
+    const who = missingAvailability.map((m) => m.name).join(', ');
+    return empty(
+      'Availability info is required for every selected student before suggesting times.',
+      `No availability schedule is painted yet for ${who}. Paint their grade or student schedule in Availability first.`,
+      { missingAvailability },
+    );
+  }
+
+  const tracker = data.settings.tracker;
+  const repeating = draft.everyWeeks > 0;
+  const searchStart = draft.date;
+  let searchEnd = addDaysISO(searchStart, maxSearchDays);
+  const capEnd = (() => {
+    let c = '';
+    if (repeating && draft.until) c = draft.until;
+    if (hasSchoolYear(tracker) && searchStart <= tracker.lastDay) {
+      c = c && c < tracker.lastDay ? c : tracker.lastDay;
+    }
+    return c;
+  })();
+  if (capEnd && capEnd < searchEnd) searchEnd = capEnd;
+  if (!searchEnd || searchEnd < searchStart) {
+    return empty(
+      `Checked from ${fmtMD(searchStart)}.`,
+      'The selected date is after the plan end date or the end of the school year.',
+    );
+  }
+
+  const unenrolled = students
+    .filter((s) => !canHaveSessions(s, searchEnd))
+    .map((s) => ({ studentId: s.id, name: listName(data, s), enrolledDate: s.enrolledDate || undefined }));
+  if (unenrolled.length > 0) {
+    const who = unenrolled.map((u) => (u.enrolledDate ? `${u.name} (enrolls ${fmtMD(u.enrolledDate)})` : `${u.name} (pending enrollment)`)).join(', ');
+    return empty(
+      `Checked school days ${fmtMD(searchStart)}–${fmtMD(searchEnd)}.`,
+      `Not enrolled during ${fmtMD(searchStart)}–${fmtMD(searchEnd)}: ${who}.`,
+      { unenrolled },
+    );
+  }
+
+  const repeatLabel = draft.everyWeeks === 1 ? 'weekly' : `every-${draft.everyWeeks}-week`;
+  const scope = repeating
+    ? `Checked starts ${fmtMD(searchStart)}–${fmtMD(searchEnd)} (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}), verifying up to ${repeatOccurrences} ${repeatLabel} occurrences against student availability, enrollment, and your booked sessions.`
+    : `Checked open school days ${fmtMD(searchStart)}–${fmtMD(searchEnd)} (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}) against student availability, enrollment, and your booked sessions.`;
+
+  // Cache exact-date booked plans (excluding draft.id) and per-student weekday slots for speed.
+  const bookedCache = new Map<string, PlannedSession[]>();
+  const bookedOn = (iso: string): PlannedSession[] => {
+    let list = bookedCache.get(iso);
+    if (!list) {
+      list = plansOn(data, iso).filter((o) => o.id !== draft.id);
+      bookedCache.set(iso, list);
+    }
+    return list;
+  };
+  const slotCache = new Map<string, string[]>();
+  const studentSlotsOn = (s: Student, wd: Weekday): string[] => {
+    const key = `${s.id}:${wd}`;
+    let slots = slotCache.get(key);
+    if (!slots) {
+      slots = studentDay(data, s, wd).slots;
+      slotCache.set(key, slots);
+    }
+    return slots;
+  };
+
+  const fitsOnDate = (iso: string, start: number): boolean => {
+    const wd = weekdayOf(iso);
+    if (!wd || !isSchoolDay(tracker, iso)) return false;
+    const end = start + draft.minutes;
+    const fromSlot = slotOf(start);
+    const toSlot = slotOf(end - 1);
+    if (fromSlot < 0 || toSlot >= SCHEDULE_SLOTS) return false;
+    for (const s of students) {
+      if (!canHaveSessions(s, iso)) return false;
+      const slots = studentSlotsOn(s, wd);
+      for (let i = fromSlot; i <= toSlot; i++) {
+        if (slots[i]) return false;
+      }
+    }
+    for (const o of bookedOn(iso)) {
+      if (o.start < end && start < o.start + o.minutes) return false;
+    }
+    return true;
+  };
+
+  const suggestions: SessionSuggestion[] = [];
+  const startDate = parseISO(searchStart)!;
+  const endDate = parseISO(searchEnd)!;
+
+  for (let d = startDate; d <= endDate && suggestions.length < limit; d = addDays(d, 1)) {
+    const iso = toISO(d);
+    const wd = weekdayOf(iso);
+    if (!wd || !isSchoolDay(tracker, iso)) continue;
+    if (repeating && draft.weekdays.length > 0 && !draft.weekdays.includes(wd)) continue;
+    if (!students.every((s) => canHaveSessions(s, iso))) continue;
+
+    let checkedDates: string[];
+    if (!repeating) {
+      checkedDates = [iso];
+    } else {
+      const candPlan: PlannedSession = {
+        ...draft,
+        date: iso,
+        weekdays: draft.weekdays.length ? draft.weekdays : [wd],
+      };
+      const repeatHorizon = addDaysISO(iso, 56);
+      const occEnd = capEnd && capEnd < repeatHorizon ? capEnd : repeatHorizon;
+      checkedDates = [];
+      for (const occ of occurrences(data, candPlan, iso, occEnd)) {
+        if (!isSchoolDay(tracker, occ)) continue;
+        checkedDates.push(occ);
+        if (checkedDates.length >= repeatOccurrences) break;
+      }
+      if (!checkedDates.length || !checkedDates.every((occ) => students.every((s) => canHaveSessions(s, occ)))) continue;
+    }
+
+    let dayCount = 0;
+    for (let start = earliestStart; start + draft.minutes <= latestEnd && suggestions.length < limit && dayCount < maxPerDay; start += stepMinutes) {
+      if (checkedDates.every((occ) => fitsOnDate(occ, start))) {
+        suggestions.push({ date: iso, start, minutes: draft.minutes, weekday: wd, checkedDates, repeating });
+        dayCount++;
+      }
+    }
+  }
+
+  return {
+    suggestions,
+    scope,
+    missingAvailability,
+    unenrolled,
+  };
 }
 
 /** Dates in [from, to] (inclusive) on which the plan has a session. */
