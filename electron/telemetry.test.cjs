@@ -150,3 +150,31 @@ test('errors are kept across a restart with personal details stripped, and nothi
   assert.match(errors[0].message, /^data:apply: Error: Could not save/);
   assert.equal(fetches.length, 0);
 });
+
+test('save_next sets task_done reach without double counting and keeps cancel/delete distinct', async () => {
+  const t = load({ consent: true, consentVersion: 2, firstSeen: '2026-12-01', activeDays: [] });
+  t.track('task:log_session:open');
+  t.track('task:log_session:save_next');
+
+  const afterSaveNext = (await ipc('telemetry:pending')).counts['2026-12-09'];
+  assert.equal(afterSaveNext['task:log_session:save_next'], 1);
+  assert.equal(afterSaveNext['reach:task_open:log_session'], 1);
+  assert.equal(afterSaveNext['reach:task_done:log_session'], 1);
+
+  t.track('task:log_session:done');
+  t.track('task:add_goal:open');
+  t.track('task:add_goal:cancel:partial');
+  t.track('task:dismiss:open');
+  t.track('task:dismiss:delete');
+
+  const dayCounts = (await ipc('telemetry:pending')).counts['2026-12-09'];
+  assert.equal(dayCounts['task:log_session:save_next'], 1);
+  assert.equal(dayCounts['task:log_session:done'], 1);
+  assert.equal(dayCounts['reach:task_done:log_session'], 1);
+  assert.equal(dayCounts['reach:task_open:add_goal'], 1);
+  assert.equal(dayCounts['reach:task_done:add_goal'], undefined);
+  assert.equal(dayCounts['task:add_goal:cancel:partial'], 1);
+  assert.equal(dayCounts['reach:task_open:dismiss'], 1);
+  assert.equal(dayCounts['reach:task_done:dismiss'], undefined);
+  assert.equal(dayCounts['task:dismiss:delete'], 1);
+});

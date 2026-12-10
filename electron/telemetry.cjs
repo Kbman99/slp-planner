@@ -66,7 +66,8 @@ function reachKey(key) {
   const [kind, a, b] = key.split(':');
   if (kind === 'page_view') return `reach:page:${a}`;
   if (kind === 'feature') return `reach:feature:${a}`;
-  if (kind === 'task' && (b === 'open' || b === 'done')) return `reach:task_${b}:${a}`;
+  if (kind === 'task' && b === 'open') return `reach:task_open:${a}`;
+  if (kind === 'task' && (b === 'done' || b === 'save_next')) return `reach:task_done:${a}`;
   if (kind === 'session_logged') return 'reach:session_logged';
   return null;
 }

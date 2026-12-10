@@ -74,3 +74,21 @@ test("4-segment cancels count as the task's cancel step and group by task", () =
   assert.equal(stats.tasks.get("add_goal")?.cancelled, 2);
   assert.deepEqual([...stats.beforeGiveUp.keys()], ["task:add_goal:cancel"]);
 });
+
+test("save_next counts as task completion without double counting and keeps cancel/delete distinct", () => {
+  const stats = run({
+    saveNextOnly: [["task:log_session:open", 10], ["task:log_session:save_next", 40]],
+    saveNextThenDone: [["task:log_session:open", 5], ["task:log_session:save_next", 25], ["task:log_session:done", 60]],
+    doneThenSaveNext: [["task:log_session:open", 10], ["task:log_session:done", 30], ["task:log_session:save_next", 50]],
+    beforeOpenThenDelete: [["task:log_session:save_next", 2], ["task:log_session:open", 10], ["task:log_session:delete", 20]],
+    cancelled: [["task:log_session:open", 0], ["task:log_session:cancel:partial", 15]],
+  });
+  assert.deepEqual(stats.tasks.get("log_session"), {
+    opened: 5,
+    done: 3,
+    cancelled: 1,
+    errored: 0,
+    times: [30, 20, 20],
+  });
+  assert.deepEqual([...stats.beforeGiveUp.get("task:log_session:cancel")!], [["task:log_session:open", 1]]);
+});

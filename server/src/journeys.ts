@@ -17,11 +17,11 @@ export type SessionEvent = readonly [key: string, t: number];
 export interface TaskFunnel {
   /** Sessions that opened the task at least once. */
   opened: number;
-  /** Of those, sessions with a done / cancel / error_* after the first open. */
+  /** Of those, sessions with a done (or save_next) / cancel / error_* after the first open. */
   done: number;
   cancelled: number;
   errored: number;
-  /** Seconds from the first open to the first done after it, one per finishing session. */
+  /** Seconds from the first open to the first done or save_next after it, one per finishing session. */
   times: number[];
 }
 
@@ -136,7 +136,7 @@ export function analyzeSessions(sessions: readonly SessionRow[], events: Readonl
         if (step === "open") {
           if (!state) open.set(name, { t, done: false, cancelled: false, errored: false });
         } else if (state) {
-          if (step === "done" && !state.done) {
+          if ((step === "done" || step === "save_next") && !state.done) {
             state.done = true;
             entry(stats.tasks, name, newFunnel).times.push(t - state.t);
           } else if (step === "cancel") {
