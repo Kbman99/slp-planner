@@ -133,3 +133,114 @@ test('who-picker helpers format short, wide, and duplicate labels and selection 
   assert.deepEqual(reports.toggleShownIds(['s1', 's2', 's3'], ['s2', 's3']), ['s1']);
   assert.deepEqual(reports.toggleShownIds(['s1'], []), ['s1']);
 });
+
+test('multi-student reports preserve same-date log order, goal date windows, enrollment, and privacy', () => {
+  const d = sample();
+  d.students.push({
+    ...defaults.newStudent(),
+    id: 's4',
+    firstName: 'Maya',
+    lastName: 'Zuniga',
+    dob: '2019-02-14',
+    idNumber: '88899',
+    teacher: 'Mr. Birch',
+    enrolled: true,
+    enrolledDate: '2027-01-15',
+    serviceMinutes: 30,
+    sessionsPerPeriod: 2,
+    perPeriod: 'Week',
+  });
+  d.goals.push({
+    id: 'g2',
+    studentId: 's1',
+    goal: 'Goal 2',
+    nickname: '/r/',
+    start: '2026-10-15',
+    end: '2026-10-31',
+    fullGoal: '80% accuracy',
+    status: 'Active',
+    sessionWording: '',
+    objectives: [{ id: 'o2', text: 'Vocalic /r/', notes: '', status: 'Active' }],
+  });
+  // Deliberately unsorted, with multiple same-date sessions for s1 and s2 plus an out-of-range log.
+  const log = (id, studentId, date, x = {}) => ({
+    id, billed: false, date, studentId, attendance: 'Present', setting: 'Individual', minutes: 20, goals: [], notes: '', groupNotes: '', groupId: '', ...x,
+  });
+  d.sessionLogs = [
+    log('late', 's1', '2026-10-20', { notes: 'Late Oct', goals: [{ goalId: 'g2', score: '9/10', level: 'Word', rating: '', support: '', objectives: [{ objectiveId: 'o2', score: '90%', notes: 'Strong' }] }] }),
+    log('same-1', 's1', '2026-10-10', { notes: 'Morning slot', minutes: 25, groupNotes: 'With Leo Marsh' }),
+    log('s2-same-1', 's2', '2026-10-10', { notes: 'First slot', minutes: 15 }),
+    log('same-2', 's1', '2026-10-10', { attendance: 'Makeup', notes: 'Afternoon makeup', minutes: 15 }),
+    log('early', 's1', '2026-10-01', { notes: 'Early Oct', goals: [{ goalId: 'g2', score: '2/10', level: 'Word', rating: '', support: '', objectives: [{ objectiveId: 'o2', score: '20%', notes: 'Before goal start' }] }] }),
+    log('s2-same-2', 's2', '2026-10-10', { attendance: 'Student Absent', notes: 'Second slot', minutes: null }),
+    log('s4-pre', 's4', '2026-10-12', { notes: 'Pre-enrollment check', minutes: 30 }),
+    log('blank-date', 's1', '', { notes: 'No date' }),
+  ];
+
+  const multi = opts({ who: ['s1', 's2', 's4'] });
+
+  // Sessions: students sorted by last name (Leo Marsh, Ana Reyes, Maya Zuniga); same-date logs keep original order.
+  const ses = reports.buildReport(d, 'sessions', multi, NOW);
+  assert.deepEqual(ses.sheets.map((sh) => sh.subject), ['Leo Marsh', 'Ana Reyes', 'Maya Zuniga']);
+  const anaCsv = ses.csv.rows.filter((r) => r[1] === 'Ana Reyes');
+  assert.deepEqual(anaCsv.map((r) => [r[0], r[6]]), [
+    ['2026-10-01', 'Early Oct'],
+    ['2026-10-10', 'Morning slot'],
+    ['2026-10-10', 'Afternoon makeup'],
+    ['2026-10-20', 'Late Oct'],
+  ]);
+  const leoCsv = ses.csv.rows.filter((r) => r[1] === 'Leo Marsh');
+  assert.deepEqual(leoCsv.map((r) => [r[0], r[6]]), [
+    ['2026-10-10', 'First slot'],
+    ['2026-10-10', 'Second slot'],
+  ]);
+
+  // Attendance: same-date ordering and makeup/absent totals match per student.
+  const att = reports.buildReport(d, 'attendance', multi, NOW);
+  const anaAttRows = att.csv.rows.filter((r) => r[1] === 'Ana Reyes');
+  assert.deepEqual(anaAttRows.map((r) => [r[0], r[2], r[4]]), [
+    ['2026-10-01', 'Present', '20'],
+    ['2026-10-10', 'Present', '25'],
+    ['2026-10-10', 'Makeup', '15'],
+    ['2026-10-20', 'Present', '20'],
+  ]);
+  const leoAttSheet = att.sheets.find((sh) => sh.subject === 'Leo Marsh');
+  assert.deepEqual(Object.fromEntries(leoAttSheet.blocks[0].items), {
+    Attended: '1 session',
+    'Of those, makeups': '0',
+    Missed: 'Student Absent 1',
+    'Minutes served': '15',
+  });
+
+  // Progress: goal start/end window filters both goal scores and objective averages (only 2026-10-20 counts for g2).
+  const prog = reports.buildReport(d, 'progress', multi, NOW);
+  const anaProgText = JSON.stringify(prog.sheets.find((sh) => sh.subject === 'Ana Reyes'));
+  assert.match(anaProgText, /"Vocalic \/r\/","Active","90%","1"/);
+  assert.doesNotMatch(anaProgText, /20%/);
+
+  // Session data: sorted by date, then student name, with same-date order preserved for the same student.
+  const sd = reports.buildReport(d, 'sessionData', opts(), NOW);
+  assert.deepEqual(sd.csv.rows.map((r) => [r[0], r[1], r[17]]), [
+    ['2026-10-01', 'Ana Reyes', 'Early Oct'],
+    ['2026-10-10', 'Ana Reyes', 'Morning slot'],
+    ['2026-10-10', 'Ana Reyes', 'Afternoon makeup'],
+    ['2026-10-10', 'Leo Marsh', 'First slot'],
+    ['2026-10-10', 'Leo Marsh', 'Second slot'],
+    ['2026-10-12', 'Maya Zuniga', 'Pre-enrollment check'],
+    ['2026-10-20', 'Ana Reyes', 'Late Oct'],
+  ]);
+
+  // Enrollment: future-enrolled s4 is excluded from serviceTime owed rows as of NOW (2026-12-10).
+  const st = reports.buildReport(d, 'serviceTime', opts(), NOW);
+  assert.ok(!st.csv || !st.csv.rows.some((r) => r[0] === 'Maya Zuniga'));
+
+  // Privacy across multiple students: initials + groupNotes=false hides names, DOB, ID, teacher, and group notes.
+  for (const id of ['sessions', 'attendance', 'progress', 'sessionData']) {
+    const priv = reports.buildReport(d, id, { ...multi, initials: true, groupNotes: false }, NOW);
+    const blob = JSON.stringify([priv.sheets, priv.csv]);
+    assert.ok(blob.includes('A.R.'), id);
+    assert.ok(blob.includes('L.M.'), id);
+    assert.ok(blob.includes('M.Z.'), id);
+    assert.doesNotMatch(blob, /Ana|Reyes|Leo|Marsh|Maya|Zuniga|55512|88899|2018-04-09|2019-02-14|Ms\. Alder|Mr\. Birch|With Leo Marsh/, id);
+  }
+});

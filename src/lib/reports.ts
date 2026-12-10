@@ -7,7 +7,7 @@ import { canHaveSessions, caregiverNames, findPerson, fullName, listName, parseS
 import { fmtClock, planDays } from './schedule';
 import { goalSummaries, type GoalSummary } from './snapshot';
 import { computeTracker } from './tracker';
-import { WEEKDAYS, type AppData, type InitialEval, type ObjectiveScore, type SessionLog, type Student } from './types';
+import { WEEKDAYS, type AppData, type Goal, type InitialEval, type ObjectiveScore, type SessionLog, type Student } from './types';
 
 export type ReportId =
   | 'progress' | 'sessions' | 'glance'
@@ -144,19 +144,70 @@ class Ctx {
   readonly everyone: Student[];
   readonly students: Student[];
   readonly goalName: Map<string, string>;
+  private logsByStudent?: Map<string, SessionLog[]>;
+  private allLogsByStudent?: Map<string, SessionLog[]>;
+  private goalsByStudent?: Map<string, Goal[]>;
+  private objectiveTexts?: Map<string, Map<string, string>>;
+  private rowNames = new Map<string, string>();
 
   constructor(readonly data: AppData, readonly o: ReportOptions, readonly today: Date, readonly def: ReportDef) {
     this.t = toISO(today);
     this.everyone = sortStudents(data.students.filter((s) => s.firstName || s.lastName));
-    const { who } = o;
-    this.students = who.length ? this.everyone.filter((s) => who.includes(s.id)) : def.who === 'student' ? [] : this.everyone.filter((s) => !s.dismissed);
+    const whoSet = o.who.length ? new Set(o.who) : null;
+    this.students = whoSet ? this.everyone.filter((s) => whoSet.has(s.id)) : def.who === 'student' ? [] : this.everyone.filter((s) => !s.dismissed);
     this.goalName = new Map(data.goals.map((g) => [g.id, join([g.goal, g.nickname], ': ')]));
   }
 
   inRange = (d: string) => Boolean(d) && d >= this.o.from && d <= this.o.to;
   name = (p: { firstName: string; lastName: string }) => (this.o.initials ? initialsOf(p) : fullName(p));
-  logs = (s: Student) => this.data.sessionLogs.filter((l) => l.studentId === s.id && this.inRange(l.date)).sort((a, b) => a.date.localeCompare(b.date));
-  goals = (s: Student) => this.data.goals.filter((g) => g.studentId === s.id).sort((a, b) => a.goal.localeCompare(b.goal, undefined, { numeric: true }));
+
+  /** In-range logs for a selected student, sorted by date while preserving original order for same-date sessions. */
+  logs = (s: Student): SessionLog[] => {
+    if (!this.logsByStudent) {
+      const byStudent = new Map<string, SessionLog[]>();
+      const wanted = new Set(this.students.map((x) => x.id));
+      for (const l of this.data.sessionLogs) {
+        if (!wanted.has(l.studentId) || !this.inRange(l.date)) continue;
+        const list = byStudent.get(l.studentId);
+        if (list) list.push(l);
+        else byStudent.set(l.studentId, [l]);
+      }
+      for (const list of byStudent.values()) list.sort((a, b) => a.date.localeCompare(b.date));
+      this.logsByStudent = byStudent;
+    }
+    return this.logsByStudent.get(s.id) ?? [];
+  };
+
+  /** All logs for a selected student in original order (used when goals narrow the date range). */
+  studentLogs = (studentId: string): SessionLog[] => {
+    if (!this.allLogsByStudent) {
+      const byStudent = new Map<string, SessionLog[]>();
+      const wanted = new Set(this.students.map((x) => x.id));
+      for (const l of this.data.sessionLogs) {
+        if (!wanted.has(l.studentId)) continue;
+        const list = byStudent.get(l.studentId);
+        if (list) list.push(l);
+        else byStudent.set(l.studentId, [l]);
+      }
+      this.allLogsByStudent = byStudent;
+    }
+    return this.allLogsByStudent.get(studentId) ?? [];
+  };
+
+  studentGoals = (studentId: string): Goal[] => {
+    if (!this.goalsByStudent) {
+      const byStudent = new Map<string, Goal[]>();
+      for (const g of this.data.goals) {
+        const list = byStudent.get(g.studentId);
+        if (list) list.push(g);
+        else byStudent.set(g.studentId, [g]);
+      }
+      this.goalsByStudent = byStudent;
+    }
+    return this.goalsByStudent.get(studentId) ?? [];
+  };
+
+  goals = (s: Student) => [...this.studentGoals(s.id)].sort((a, b) => a.goal.localeCompare(b.goal, undefined, { numeric: true }));
   manager = (s: Student) => s.caseManager || (s.speechOnly ? this.data.settings.userName : '');
 
   service = (s: Student) =>
@@ -180,14 +231,29 @@ class Ctx {
     ]);
 
   /** Name for a table row, where two students with the same name must be told apart. */
-  rowName = (p: Student | InitialEval) => (this.o.initials ? initialsOf(p) : listName(this.data, p));
+  rowName = (p: Student | InitialEval) => {
+    const hit = this.rowNames.get(p.id);
+    if (hit !== undefined) return hit;
+    const v = this.o.initials ? initialsOf(p) : listName(this.data, p);
+    this.rowNames.set(p.id, v);
+    return v;
+  };
   sheet = (s: Student, blocks: ReportBlock[], facts = this.details(s)): ReportSheet => ({ key: s.id, subject: this.name(s), facts, blocks });
 
   objectives = (goalId: string, scores: ObjectiveScore[] | undefined): string[] => {
-    const texts = new Map((this.data.goals.find((g) => g.id === goalId)?.objectives ?? []).map((x) => [x.id, x.text]));
-    return (scores ?? [])
-      .filter((x) => x.score.trim() || x.notes.trim())
-      .map((x) => `${texts.get(x.objectiveId) || 'Objective'}: ${join([scoreText(x.score.trim()), x.notes.trim()])}`);
+    if (!scores?.length) return [];
+    const kept = scores.filter((x) => x.score.trim() || x.notes.trim());
+    if (!kept.length) return [];
+    if (!this.objectiveTexts) {
+      const map = new Map<string, Map<string, string>>();
+      for (const g of this.data.goals) {
+        if (map.has(g.id)) continue;
+        map.set(g.id, new Map((g.objectives ?? []).map((x) => [x.id, x.text])));
+      }
+      this.objectiveTexts = map;
+    }
+    const texts = this.objectiveTexts.get(goalId);
+    return kept.map((x) => `${texts?.get(x.objectiveId) || 'Objective'}: ${join([scoreText(x.score.trim()), x.notes.trim()])}`);
   };
 }
 
@@ -202,7 +268,7 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
     const rows: string[][] = [];
     const sheets = c.students.map((s) => {
       const first = c.o.initials ? initialsOf(s) : s.firstName || fullName(s);
-      const sums = goalSummaries(c.data, s.id, first, c.o);
+      const sums = goalSummaries({ ...c.data, sessionLogs: c.studentLogs(s.id), goals: c.studentGoals(s.id) }, s.id, first, c.o);
       for (const g of sums)
         for (const e of g.entries)
           rows.push([e.date, c.rowName(s), g.goal.goal, g.goal.nickname, e.score, e.value === null ? '' : String(Math.round(e.value)), e.level, e.support, e.rating]);
@@ -427,9 +493,19 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
       'ID number', 'Date of birth', 'Grade', 'Attendance', 'Setting', 'Minutes', 'Group size', 'Goal', 'Full goal',
       'Score', 'Percent', 'Level', 'Support', 'Rating', 'Goal notes', 'Session notes', 'Group notes', 'Billed', 'Progress note',
     )];
+    const whoSet = o.who.length ? new Set(o.who) : null;
+    const sortNames = new Map<string, string>();
+    const sortName = (id: string) => {
+      let v = sortNames.get(id);
+      if (v === undefined) {
+        v = personName(data, id);
+        sortNames.set(id, v);
+      }
+      return v;
+    };
     const rows = data.sessionLogs
-      .filter((l) => c.inRange(l.date) && students.has(l.studentId) && (!o.who.length || o.who.includes(l.studentId)))
-      .sort((a, b) => a.date.localeCompare(b.date) || personName(data, a.studentId).localeCompare(personName(data, b.studentId)))
+      .filter((l) => c.inRange(l.date) && students.has(l.studentId) && (!whoSet || whoSet.has(l.studentId)))
+      .sort((a, b) => a.date.localeCompare(b.date) || sortName(a.studentId).localeCompare(sortName(b.studentId)))
       .flatMap((l) => {
         const s = students.get(l.studentId)!;
         const head = [l.date, c.name(s), o.initials ? '' : s.idNumber, o.initials ? '' : s.dob, s.grade, l.attendance, l.setting, served(l) ? num(l.minutes) : '', served(l) ? String(groupSize.get(l.groupId) ?? 1) : ''];
@@ -493,8 +569,8 @@ function goalBlocks(c: Ctx, g: GoalSummary): ReportBlock[] {
 
   const objectives = (goal.objectives ?? []).filter((x) => x.text.trim());
   if (objectives.length) {
-    const scored = c.data.sessionLogs
-      .filter((l) => l.studentId === goal.studentId && l.date >= g.from && l.date <= g.to)
+    const scored = c.studentLogs(goal.studentId)
+      .filter((l) => l.date >= g.from && l.date <= g.to)
       .flatMap((l) => l.goals.filter((x) => x.goalId === goal.id).flatMap((x) => x.objectives ?? []));
     out.push({
       kind: 'table',
