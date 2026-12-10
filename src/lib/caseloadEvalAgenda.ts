@@ -105,5 +105,4 @@ export function dueWords(date: string, todayISO: string, soonDays = RE_EVAL_SOON
   return { text: `Due ${fmtDowMD(date)}`, sub: tone === 'soon' ? relDays(date) : '', tone };
 }
 
-export const toneClass = (tone: 'overdue' | 'soon' | '') =>
-  tone === 'overdue' ? 'tone-danger' : tone === 'soon' ? 'tone-warning' : '';
+export { toneClass } from './evals';

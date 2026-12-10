@@ -17,7 +17,7 @@ import {
 } from './evals';
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import type { NavParams, PageId } from './nav';
-import { listName, type Person } from './people';
+import { initials, listName, type Person } from './people';
 import { canParticipateInPlans, conflictLines, occurrences, planConflicts, plansOn, weekdayOf } from './schedule';
 import { isSchoolDay, summerEnds } from './schoolDays';
 import {
@@ -56,14 +56,6 @@ export interface CollectCalendarOptions {
   includeAssessments?: boolean;
   /** Include initial eval report parent-copy due dates (used in-app; omitted from ICS). */
   includeInitialReportCopy?: boolean;
-}
-
-function initials(p: { firstName: string; lastName: string }): string {
-  return [p.firstName, p.lastName]
-    .map((n) => n.trim()[0])
-    .filter(Boolean)
-    .map((c) => `${c!.toUpperCase()}.`)
-    .join('');
 }
 
 /**

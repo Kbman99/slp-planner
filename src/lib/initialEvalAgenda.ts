@@ -1,6 +1,6 @@
 // The Initial Evals agenda: every open referral in the section that says what it needs next.
 import { diffDays, fmtDowMD, parseISO, schoolYearStart, toISO } from './dates';
-import { dueTone, initialEvalDue, initialEvalStage, pastInitialTarget, reportFinished, type EvalStage } from './evals';
+import { dueTone, initialEvalDue, initialEvalStage, pastInitialTarget, reportFinished, type DueTone, type EvalStage } from './evals';
 import type { AppData, InitialEval, Settings } from './types';
 
 export const MY_CASELOAD = 'Yes - my caseload';
@@ -17,7 +17,7 @@ export const qualifiesLabel = (value: string) => QUALIFIES_CHOICES.find((c) => c
 /** Ready to add: qualified for this caseload and not on it yet. */
 export const awaitingCaseload = (ev: InitialEval) => ev.qualifies === MY_CASELOAD && !ev.addedStudentId;
 
-export type DueTone = 'overdue' | 'soon' | '';
+export type { DueTone };
 
 /** How a due date reads: "Overdue · Sun 11/29" + "10 days late", "Due Sat 12/19" + "in 10 days", or plain. */
 export function dueWords(date: string, todayISO: string, tone: DueTone): { label: string; sub: string } {

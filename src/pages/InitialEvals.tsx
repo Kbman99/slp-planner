@@ -15,7 +15,7 @@ import { track } from '../lib/telemetry';
 import { newInitialEval, newStudent, uid } from '../lib/defaults';
 import { ageString, fmtDowMD, fmtMD, today, toISO } from '../lib/dates';
 import { fullName } from '../lib/people';
-import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, dueTone, nextChecklistItem } from '../lib/evals';
+import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, dueTone, nextChecklistItem, toneClass } from '../lib/evals';
 import { caregiverColumns, checklistColumns } from '../lib/evalColumns';
 import {
   QUALIFIES_CHOICES,
@@ -32,8 +32,6 @@ import { threeYearsAfter } from '../lib/texasRules';
 import type { InitialEval, Student } from '../lib/types';
 
 type Source = 'agenda' | 'table' | 'drawer' | 'link';
-
-const toneClass = (tone: AgendaItem['tone']) => (tone === 'overdue' ? 'tone-danger' : tone === 'soon' ? 'tone-warning' : '');
 
 /** "7 of 11 · Next: Write report" (or "11 of 11" when every item is ticked). */
 function progressText(ev: InitialEval) {

@@ -3,6 +3,15 @@ import type { AppData, InitialEval, PlannedSession, SessionDraft, Student } from
 
 export const fullName = (p: { firstName: string; lastName: string }) => `${p.firstName} ${p.lastName}`.trim();
 
+/** "M.L.", for privacy-safe calendar exports and reports. */
+export function initials(p: { firstName: string; lastName: string }): string {
+  return [p.firstName, p.lastName]
+    .map((n) => n.trim()[0])
+    .filter(Boolean)
+    .map((c) => `${c!.toUpperCase()}.`)
+    .join('');
+}
+
 /** "Maya L.", for lines that name several students. */
 const shortName = (p: { firstName: string; lastName: string }) => `${p.firstName} ${p.lastName ? `${p.lastName[0]}.` : ''}`.trim();
 

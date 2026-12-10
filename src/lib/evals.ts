@@ -104,12 +104,17 @@ export const evalDone = (ev: CaseloadEval | InitialEval) =>
   ('qualifies' in ev ? initialEvalStage(ev) : caseloadEvalStage(ev)) === 'done';
 
 
+export type DueTone = 'overdue' | 'soon' | '';
+
 /** How urgent a deadline is: overdue (before today), soon (within `soonDays`), or ''. */
-export function dueTone(date: string, todayISO: string, soonDays = 14): 'overdue' | 'soon' | '' {
+export function dueTone(date: string, todayISO: string, soonDays = 14): DueTone {
   if (!parseISO(date) || !parseISO(todayISO)) return '';
   if (date < todayISO) return 'overdue';
   return date <= addDaysISO(todayISO, soonDays) ? 'soon' : '';
 }
+
+export const toneClass = (tone: DueTone) =>
+  tone === 'overdue' ? 'tone-danger' : tone === 'soon' ? 'tone-warning' : '';
 
 /**
  * The date to work toward when there is both a district target and a hard limit: the target while it is

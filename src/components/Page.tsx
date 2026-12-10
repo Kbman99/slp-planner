@@ -1,5 +1,22 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode, type RefObject } from 'react';
 import type { LucideIcon } from 'lucide-react';
+
+/** Focus and select a page's search input on Ctrl+F / Cmd+F, unless a modal dialog or Log Session panel is open. */
+export function useFindShortcut(inputRef?: RefObject<HTMLInputElement | null>) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'f') return;
+      if (document.querySelector('dialog[open], .ls-panel[role="dialog"]')) return;
+      const box = inputRef ? inputRef.current : document.querySelector<HTMLInputElement>('.page input.search');
+      if (!box) return;
+      e.preventDefault();
+      box.focus();
+      box.select();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inputRef]);
+}
 
 /** Standard page frame: optional art (Pip), title with an optional subtitle and summary line, actions on the right, then content. */
 export function Page({

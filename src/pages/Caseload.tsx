@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Phone, Plus } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
-import { Page, Stat } from '../components/Page';
+import { Page, Stat, useFindShortcut } from '../components/Page';
 import { toOpts } from '../components/cells';
 import { EmptyState } from '../components/Mascot';
 import { newStudent } from '../lib/defaults';
@@ -245,18 +245,7 @@ function Roster({ onAdd }: { onAdd: () => void }) {
   const tracker = useMemo(() => new Map(computeTracker(data, today()).rows.map((r) => [r.studentId, r])), [data]);
 
   // Ctrl+F / Cmd+F focuses the caseload search box.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'f') return;
-      if (document.querySelector('dialog[open], .ls-panel[role="dialog"]')) return;
-      if (!searchRef.current) return;
-      e.preventDefault();
-      searchRef.current.focus();
-      searchRef.current.select();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useFindShortcut(searchRef);
 
   const grades = useMemo(() => {
     const set = new Set(data.students.filter((s) => !s.dismissed && s.grade).map((s) => s.grade));

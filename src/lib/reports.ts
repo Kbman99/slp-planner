@@ -3,7 +3,7 @@ import { WEEKDAY_NAMES, ageNow, fmtDate, fmtDowMD, toISO } from './dates';
 import { progressNote } from './billing';
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import { caseloadEvalIepDue, evalDone, transferIepDue } from './evals';
-import { canHaveSessions, caregiverNames, findPerson, fullName, listName, parseScore, personName, sortStudents } from './people';
+import { canHaveSessions, caregiverNames, findPerson, fullName, initials, listName, parseScore, personName, sortStudents } from './people';
 import { fmtClock, planDays } from './schedule';
 import { goalSummaries, type GoalSummary } from './snapshot';
 import { computeTracker } from './tracker';
@@ -119,8 +119,6 @@ export interface Report {
   empty: string;
 }
 
-const initialsOf = (p: { firstName: string; lastName: string }) =>
-  [p.firstName, p.lastName].map((n) => n.trim()[0]).filter(Boolean).map((c) => `${c!.toUpperCase()}.`).join('');
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const pct = (v: number) => `${Math.round(v)}%`;
 const num = (v: number | null) => (v === null ? '' : String(v));
@@ -159,7 +157,7 @@ class Ctx {
   }
 
   inRange = (d: string) => Boolean(d) && d >= this.o.from && d <= this.o.to;
-  name = (p: { firstName: string; lastName: string }) => (this.o.initials ? initialsOf(p) : fullName(p));
+  name = (p: { firstName: string; lastName: string }) => (this.o.initials ? initials(p) : fullName(p));
 
   /** In-range logs for a selected student, sorted by date while preserving original order for same-date sessions. */
   logs = (s: Student): SessionLog[] => {
@@ -234,7 +232,7 @@ class Ctx {
   rowName = (p: Student | InitialEval) => {
     const hit = this.rowNames.get(p.id);
     if (hit !== undefined) return hit;
-    const v = this.o.initials ? initialsOf(p) : listName(this.data, p);
+    const v = this.o.initials ? initials(p) : listName(this.data, p);
     this.rowNames.set(p.id, v);
     return v;
   };
@@ -267,7 +265,7 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
   progress(c) {
     const rows: string[][] = [];
     const sheets = c.students.map((s) => {
-      const first = c.o.initials ? initialsOf(s) : s.firstName || fullName(s);
+      const first = c.o.initials ? initials(s) : s.firstName || fullName(s);
       const sums = goalSummaries({ ...c.data, sessionLogs: c.studentLogs(s.id), goals: c.studentGoals(s.id) }, s.id, first, c.o);
       for (const g of sums)
         for (const e of g.entries)

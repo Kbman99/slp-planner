@@ -7,7 +7,7 @@ import { GoalDrawer } from '../components/GoalDrawer';
 import { MasteredSticker } from '../components/MasteredSticker';
 import { Mascot } from '../components/Mascot';
 import { useLogSession } from '../components/LogSession';
-import { IconChip, Page, Stat } from '../components/Page';
+import { IconChip, Page, Stat, useFindShortcut } from '../components/Page';
 import { GoalSpark } from '../components/charts';
 import { Select, toOpts } from '../components/cells';
 import { fmtMD, todayISO } from '../lib/dates';
@@ -99,19 +99,7 @@ export default function Goals() {
     setEditor({ goal: { ...newGoal(), studentId, goal: studentId ? nextNumber(studentId) : '', status: 'Active' }, isNew: true });
 
   // Ctrl+F (Cmd+F on a Mac) jumps to the page's search box instead of the browser's find, unless a panel is open.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'f') return;
-      if (document.querySelector('dialog[open], .ls-panel[role="dialog"]')) return;
-      const box = document.querySelector<HTMLInputElement>('.page input.search');
-      if (!box) return;
-      e.preventDefault();
-      box.focus();
-      box.select();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useFindShortcut();
 
   const find = (v: string) => {
     setQuery(v);
