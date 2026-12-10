@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ComponentType } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ComponentType } from 'react';
 import { DataProvider, useStore } from './lib/store';
 import { LogSessionProvider } from './components/LogSession';
+import { WelcomeTour } from './components/WelcomeTour';
 import { DialogProvider } from './components/Dialog';
 import { AutoBackup } from './components/AutoBackup';
 import { AutoLock, LockGate, useAppLock } from './components/AppLock';
 import { UpdateBanner } from './components/UpdateBanner';
 import { UndoToast } from './components/UndoToast';
 import { EaseToast } from './components/EaseToast';
+import { SaveErrorBanner } from './components/SaveErrorBanner';
+import { effectivePalette } from './lib/defaults';
 import { NavCtx, type Nav, type NavParams, type NavVia, type PageId } from './lib/nav';
 import Dashboard from './pages/Dashboard';
 import Caseload from './pages/Caseload';
@@ -28,6 +31,7 @@ import Settings from './pages/Settings';
 import Customize from './pages/Customize';
 import { ReportProvider } from './components/Feedback';
 import { PageTabs, Sidebar } from './components/Sidebar';
+import { PipDressProvider } from './components/Mascot';
 import { bucket, pageTimeBucket, setTelemetryPage, startUsageSignals, track, trackEnvironment, trackStartup } from './lib/telemetry';
 
 /** Every page's component; the sidebar layout lives in lib/navModel.ts. */
@@ -78,7 +82,7 @@ function enterPage(page: PageId, via: NavVia) {
 }
 
 function Shell() {
-  const { data, saveError } = useStore();
+  const { data } = useStore();
   const { enabled: lockEnabled } = useAppLock();
   const [state, setState] = useState<{ page: PageId; params: NavParams }>({ page: 'dashboard', params: {} });
   // Recorded when navigating (not in an effect) so the page view comes before anything the new page records.
@@ -117,7 +121,7 @@ function Shell() {
     if (lockEnabled) track('state', 'auto_lock', s.autoLockMinutes);
     track('state', 'caseload', bucket(data.students.filter((x) => !x.dismissed).length));
   }, []);
-  const p = data.settings.palette;
+  const p = effectivePalette(data.settings.palette);
   const vars = {
     '--purple': p.purple,
     '--pink': p.pink,
@@ -133,6 +137,7 @@ function Shell() {
 
   return (
     <NavCtx.Provider value={nav}>
+      <PipDressProvider firstMonday={data.settings.tracker.firstMonday} lastDay={data.settings.tracker.lastDay} dark={dark}>
       <div className="app" style={vars} data-theme={dark ? 'dark' : 'light'}>
         <AutoBackup />
         <AutoLock />
@@ -145,13 +150,15 @@ function Shell() {
         <main className="main">
           <UpdateBanner />
           <PageTabs />
-          {saveError && <div className="banner error">{saveError}</div>}
+          <SaveErrorBanner />
           <Current key={state.page + JSON.stringify(state.params)} />
         </main>
+        <WelcomeTour />
         </LogSessionProvider>
         </ReportProvider>
         </DialogProvider>
       </div>
+      </PipDressProvider>
     </NavCtx.Provider>
   );
 }
@@ -167,10 +174,75 @@ function Brand() {
   }, []);
   return (
     <div className="brand">
-      <img src={dev ? './icon-dev.png' : './icon.png'} alt="" className="brand-icon" />
+      <BrandIcon />
       SLP Planner
       {dev && <span className="dev-pill">DEV</span>}
     </div>
+  );
+}
+
+/** The icon's sound-wave bars from build/icon.svg: x, y, height. */
+const BRAND_BARS: [number, number, number][] = [
+  [318, 430, 100],
+  [404, 370, 220],
+  [490, 320, 320],
+  [576, 390, 180],
+  [662, 440, 80],
+];
+
+/**
+ * The app icon (build/icon.svg) drawn inline so its sound-wave bars can hop, staggered, each time a session is saved.
+ * The class is removed and re-added so a second save restarts the hop cleanly; reduced motion skips it.
+ */
+function BrandIcon() {
+  const ref = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onSaved = () => {
+      const svg = ref.current;
+      if (!svg || reduce.matches) return;
+      svg.classList.remove('is-hopping');
+      void svg.getBoundingClientRect();
+      svg.classList.add('is-hopping');
+    };
+    window.addEventListener('slp:session-saved', onSaved);
+    return () => window.removeEventListener('slp:session-saved', onSaved);
+  }, []);
+  return (
+    <svg ref={ref} className="brand-icon" viewBox="0 0 1024 1024" aria-hidden focusable="false">
+      <defs>
+        <linearGradient id="brand-bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#7B78D6" />
+          <stop offset="0.55" stopColor="#B07FD0" />
+          <stop offset="1" stopColor="#FD83B9" />
+        </linearGradient>
+        <linearGradient id="brand-shine" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.28" />
+          <stop offset="0.5" stopColor="#ffffff" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id="brand-bars" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0" stopColor="#7B78D6" />
+          <stop offset="1" stopColor="#FD83B9" />
+        </linearGradient>
+        <filter id="brand-shadow" x="-20%" y="-20%" width="140%" height="150%">
+          <feDropShadow dx="0" dy="18" stdDeviation="22" floodColor="#3a2a6b" floodOpacity="0.35" />
+        </filter>
+      </defs>
+      <rect x="72" y="72" width="880" height="880" rx="200" fill="url(#brand-bg)" />
+      <rect x="72" y="72" width="880" height="880" rx="200" fill="url(#brand-shine)" />
+      <path
+        d="M300 250 h424 a120 120 0 0 1 120 120 v220 a120 120 0 0 1 -120 120 h-250 l-150 120 l30 -120 h-54 a120 120 0 0 1 -120 -120 v-220 a120 120 0 0 1 120 -120 z"
+        fill="#ffffff"
+        filter="url(#brand-shadow)"
+      />
+      <g fill="url(#brand-bars)">
+        {BRAND_BARS.map(([x, y, h], i) => (
+          <rect key={x} className="brand-bar" x={x} y={y} width="56" height={h} rx="28" style={{ '--i': i } as CSSProperties} />
+        ))}
+      </g>
+      <path d="M800 170 C812 232 830 250 892 262 C830 274 812 292 800 354 C788 292 770 274 708 262 C770 250 788 232 800 170 Z" fill="#FFD95A" />
+      <circle cx="862" cy="380" r="18" fill="#FFD95A" />
+    </svg>
   );
 }
 

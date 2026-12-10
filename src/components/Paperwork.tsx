@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { useStore, type Store } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { taskEnd, track, useTask } from '../lib/telemetry';
@@ -9,9 +10,12 @@ import { newCaseloadEval, newIepMeeting, uid } from '../lib/defaults';
 import { fmtDate, fmtDowMD, todayISO } from '../lib/dates';
 import {
   CASELOAD_EVAL_CHECKLIST_ITEMS,
+  EVAL_STAGE_LABEL,
   IEP_CHECKLIST_ITEMS,
   caseloadEvalIepDue,
+  caseloadEvalStage,
   checklistProgress,
+  evalDone,
   iepMeetingDue,
   reportNotExpected,
 } from '../lib/evals';
@@ -37,7 +41,7 @@ export function PaperworkCard({ student }: { student: Student }) {
     .sort((a, b) => Number(a.done) - Number(b.done) || (a.date || '9999').localeCompare(b.date || '9999'));
   const evals = data.caseloadEvals
     .filter((e) => e.studentId === student.id)
-    .sort((a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || b.consentDate.localeCompare(a.consentDate));
+    .sort((a, b) => Number(evalDone(a)) - Number(evalDone(b)) || b.consentDate.localeCompare(a.consentDate));
 
   const addMeeting = () => {
     const m: IepMeeting = { ...newIepMeeting(), person: student.id, meetingType: student.meetingType, status: 'Tentative' };
@@ -65,31 +69,28 @@ export function PaperworkCard({ student }: { student: Student }) {
 
   return (
     <Card
-      title={
-        <span className="snap-export-title">
-          📋 Paperwork
-          <span className="pw-head-actions no-print">
-            <button type="button" className="btn btn-small" onClick={addMeeting}>
-              + IEP meeting
-            </button>
-            <button type="button" className="btn btn-small" onClick={addEval}>
-              + Re-eval
-            </button>
-          </span>
+      title="Paperwork"
+      actions={
+        <span className="pw-head-actions no-print">
+          <button type="button" className="btn btn-small" onClick={addMeeting}>
+            <Plus size={16} strokeWidth={2.2} /> IEP meeting
+          </button>
+          <button type="button" className="btn btn-small" onClick={addEval}>
+            <Plus size={16} strokeWidth={2.2} /> Re-eval
+          </button>
         </span>
       }
-      color="var(--orange)"
       className="pw"
     >
-      <h4 className="pw-sub">
+      <h3 className="pw-sub">
         IEP meetings
         <button type="button" className="link-btn" onClick={() => go('iep')}>
-          All meetings ›
+          All meetings
         </button>
-      </h4>
+      </h3>
       {meetings.length === 0 && <p className="muted">No IEP meetings yet.</p>}
       {meetings.map((m) => {
-        const p = checklistProgress(m.checklist, m.ready);
+        const p = checklistProgress(m.checklist);
         const due = iepMeetingDue(data, m);
         const set = (x: Partial<IepMeeting>) => patch('iepMeetings', m.id, x);
         return (
@@ -107,8 +108,8 @@ export function PaperworkCard({ student }: { student: Student }) {
                 <span className="pw-bar">
                   <ProgressBar value={p.value} max={p.max} />
                 </span>
-                <span className="muted">{m.ready ? 'Ready 🎉' : `${p.value}/${p.max}`}</span>
-                <span className="pw-caret">{open === m.id ? '▾' : '▸'}</span>
+                <span className="muted">{m.ready ? 'Ready' : `${p.value}/${p.max}`}</span>
+                <span className="pw-caret">{open === m.id ? <ChevronDown size={16} strokeWidth={2.2} /> : <ChevronRight size={16} strokeWidth={2.2} />}</span>
               </button>
             </div>
             {open === m.id && (
@@ -131,7 +132,7 @@ export function PaperworkCard({ student }: { student: Student }) {
                     </Chip>
                   ))}
                   <Chip on={m.ready} ready onClick={() => set({ ready: !m.ready })}>
-                    I'm ready! 🎉
+                    I'm ready
                   </Chip>
                 </div>
                 <Notes value={m.notes} onChange={(notes) => set({ notes })} />
@@ -150,41 +151,52 @@ export function PaperworkCard({ student }: { student: Student }) {
         );
       })}
 
-      <h4 className="pw-sub">
+      <h3 className="pw-sub">
         Re-evaluations
         <button type="button" className="link-btn" onClick={() => go('caseloadEvals')}>
-          All caseload evals ›
+          All caseload evals
         </button>
-      </h4>
+      </h3>
       {evals.length === 0 && <p className="muted">No re-evaluations.</p>}
       {evals.map((ev) => {
-        const p = checklistProgress(ev.checklist, ev.ready);
+        const p = checklistProgress(ev.checklist);
+        const stage = caseloadEvalStage(ev);
         const iepDue = caseloadEvalIepDue(ev, data.settings);
         const set = (x: Partial<CaseloadEval>) => patch('caseloadEvals', ev.id, x);
+        // Consent has one truth: the date drives the "Consent" item (and ticking it fills today's date).
+        const toggleItem = (k: keyof CaseloadEval['checklist']) => {
+          const on = !ev.checklist[k];
+          if (k === 'consent') set({ checklist: { ...ev.checklist, consent: on }, consentDate: on ? ev.consentDate || todayISO() : '' });
+          else set({ checklist: { ...ev.checklist, [k]: on } });
+        };
         return (
-          <div key={ev.id} className={`pw-item${ev.status === 'Completed' ? ' pw-done' : ''}`}>
+          <div key={ev.id} className={`pw-item${stage === 'done' ? ' pw-done' : ''}`}>
             <div className="pw-line">
               <button type="button" className="pw-summary" onClick={() => toggle(ev.id)}>
                 <b>{ev.reasons.join(', ') || 'Re-eval'}</b>
-                <span>{ev.status || 'No status'}</span>
+                <span>{EVAL_STAGE_LABEL[stage]}</span>
                 {ev.consentDate && <span className="muted">consent {fmtDate(ev.consentDate)}</span>}
                 {iepDue && <span className="muted">IEP due {fmtDate(iepDue)}</span>}
                 {ev.peerReviewBy && <span className="muted">peer review by {fmtDate(ev.peerReviewBy)}</span>}
                 <span className="pw-bar">
                   <ProgressBar value={p.value} max={p.max} />
                 </span>
-                <span className="muted">{ev.ready ? 'Ready 🎉' : `${p.value}/${p.max}`}</span>
-                <span className="pw-caret">{open === ev.id ? '▾' : '▸'}</span>
+                <span className="muted">
+                  {p.value} of {p.max}
+                  {ev.ready && stage !== 'done' ? ' · Ready for the IEP meeting' : ''}
+                </span>
+                <span className="pw-caret">{open === ev.id ? <ChevronDown size={16} strokeWidth={2.2} /> : <ChevronRight size={16} strokeWidth={2.2} />}</span>
               </button>
             </div>
             {open === ev.id && (
               <div className="pw-detail">
                 <div className="pw-fields">
-                  <Field label="Status">
-                    <ListSelect value={ev.status} options={data.settings.lists.evalStatus} onChange={(status) => set({ status })} />
-                  </Field>
                   <Field label="Consent received">
-                    <input type="date" value={ev.consentDate} onChange={(e) => set({ consentDate: e.target.value })} />
+                    <input
+                      type="date"
+                      value={ev.consentDate}
+                      onChange={(e) => set({ consentDate: e.target.value, checklist: { ...ev.checklist, consent: !!e.target.value } })}
+                    />
                   </Field>
                   <Field label="Send to peer review by">
                     <input type="date" value={ev.peerReviewBy} onChange={(e) => set({ peerReviewBy: e.target.value })} />
@@ -213,12 +225,12 @@ export function PaperworkCard({ student }: { student: Student }) {
                 </div>
                 <div className="pw-chips">
                   {CASELOAD_EVAL_CHECKLIST_ITEMS.map(([k, label]) => (
-                    <Chip key={k} on={ev.checklist[k]} onClick={() => set({ checklist: { ...ev.checklist, [k]: !ev.checklist[k] } })}>
+                    <Chip key={k} on={ev.checklist[k]} onClick={() => toggleItem(k)}>
                       {label}
                     </Chip>
                   ))}
                   <Chip on={ev.ready} ready onClick={() => set({ ready: !ev.ready })}>
-                    I'm ready! 🎉
+                    Ready for the IEP meeting
                   </Chip>
                 </div>
                 <Notes value={ev.notes} onChange={(notes) => set({ notes })} />
@@ -237,12 +249,12 @@ export function PaperworkCard({ student }: { student: Student }) {
         );
       })}
 
-      <h4 className="pw-sub">
+      <h3 className="pw-sub">
         Progress reports
         <button type="button" className="link-btn" onClick={() => go('progressReports')}>
-          All progress reports ›
+          All progress reports
         </button>
-      </h4>
+      </h3>
       <div className="pw-quarters">
         {QUARTERS.map((q, i) => {
           const due = data.settings.progressDue[q];
@@ -375,7 +387,7 @@ function ListSelect({ value, options, onChange }: { value: string; options: read
 function Chip({ on, ready, onClick, children }: { on: boolean; ready?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" className={`pw-chip${on ? ' on' : ''}${ready ? ' ready' : ''}`} aria-pressed={on} onClick={onClick}>
-      {on ? '✓ ' : ''}
+      {on && <Check size={14} strokeWidth={2.6} />}
       {children}
     </button>
   );

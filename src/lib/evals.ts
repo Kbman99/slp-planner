@@ -4,6 +4,7 @@ import type {
   AppData,
   CaseloadEval,
   CaseloadEvalChecklist,
+  InitialEvalChecklist,
   IepChecklist,
   IepMeeting,
   InitialEval,
@@ -36,6 +37,66 @@ export const CASELOAD_EVAL_CHECKLIST_ITEMS: [keyof CaseloadEvalChecklist, string
   ['report', 'Write report'],
   ['draftIep', 'Write draft IEP'],
 ];
+
+/** INITIAL EVALS checklist: the caseload items with the case history after consent. */
+export const INITIAL_EVAL_CHECKLIST_ITEMS: [keyof InitialEvalChecklist, string][] = [
+  CASELOAD_EVAL_CHECKLIST_ITEMS[0]!,
+  ['caseHistory', 'Case history'],
+  ...CASELOAD_EVAL_CHECKLIST_ITEMS.slice(1),
+];
+
+/**
+ * Where an eval is, worked out from its record (there is no separate status to keep in step):
+ * consent = waiting on consent; active = consent in, checklist under way;
+ * decision = an initial eval whose checklist is done (or marked ready) without an outcome, or that
+ * qualified for this caseload but isn't on it yet; done = finished.
+ */
+export type EvalStage = 'consent' | 'active' | 'decision' | 'done';
+
+export const EVAL_STAGE_LABEL: Record<EvalStage, string> = {
+  consent: 'Waiting on consent',
+  active: 'In progress',
+  decision: 'Decision needed',
+  done: 'Done',
+};
+
+/** Consent is in when its date is set or its checklist box is ticked. */
+export const hasConsent = (ev: { consentDate: string; checklist: { consent: boolean } }) => !!ev.consentDate || ev.checklist.consent;
+
+/** Checked items and total of a checklist (the "ready" flag is separate and never counts as items). */
+export function checklistCount(checklist: object): { done: number; total: number } {
+  const vals = Object.values(checklist) as boolean[];
+  return { done: vals.filter(Boolean).length, total: vals.length };
+}
+
+/** Label of the first unticked item, in the order given; '' when all are ticked. */
+export function nextChecklistItem<C extends object>(checklist: C, items: [keyof C, string][]): string {
+  return items.find(([k]) => !checklist[k])?.[1] ?? '';
+}
+
+const allTicked = (checklist: object) => (Object.values(checklist) as boolean[]).every(Boolean);
+
+export function caseloadEvalStage(ev: CaseloadEval): EvalStage {
+  if (allTicked(ev.checklist)) return 'done';
+  return hasConsent(ev) ? 'active' : 'consent';
+}
+
+export function initialEvalStage(ev: InitialEval): EvalStage {
+  if (ev.qualifies === 'No' || ev.qualifies === 'Yes - not mine' || (ev.qualifies === 'Yes - my caseload' && ev.addedStudentId)) return 'done';
+  if (ev.qualifies || ev.ready || allTicked(ev.checklist)) return 'decision';
+  return hasConsent(ev) ? 'active' : 'consent';
+}
+
+/** True when the eval needs nothing more (it leaves alerts, calendars and counts of open work). */
+export const evalDone = (ev: CaseloadEval | InitialEval) =>
+  ('qualifies' in ev ? initialEvalStage(ev) : caseloadEvalStage(ev)) === 'done';
+
+/** How urgent a deadline is: overdue (before today), soon (within `soonDays`), or ''. */
+export function dueTone(date: string, todayISO: string, soonDays = 14): 'overdue' | 'soon' | '' {
+  if (!date) return '';
+  if (date < todayISO) return 'overdue';
+  return date <= addDaysISO(todayISO, soonDays) ? 'soon' : '';
+}
 
 /** Initial eval due date: the typed override, else consent + settings.initialEvalDays ('' if neither). */
 export function initialEvalDue(ev: InitialEval, settings: Settings): string {
@@ -72,27 +133,22 @@ export function dueWithin(date: string, today: Date, n: number): boolean {
   return date !== '' && date <= toISO(addDays(today, n));
 }
 
-/** Sheet COUNTIFS(peerReview, ">0", peerReview, "<="&TODAY()+60, status, "<>Completed"). */
-export function peerReviewDueCount(evals: { peerReviewBy: string; status: string }[], today: Date, days = 60): number {
-  return evals.filter((e) => e.status !== 'Completed' && dueWithin(e.peerReviewBy, today, days)).length;
+/** Open evals (not done) with a peer-review date on or before today + `days`. */
+export function peerReviewDueCount(evals: (CaseloadEval | InitialEval)[], today: Date, days = 60): number {
+  return evals.filter((e) => !evalDone(e) && dueWithin(e.peerReviewBy, today, days)).length;
 }
 
-export function statusCounts(evals: { status: string }[]) {
-  let completed = 0;
-  let inProgress = 0;
-  let notStarted = 0;
-  for (const e of evals) {
-    if (e.status === 'Completed') completed++;
-    else if (e.status === 'In Progress') inProgress++;
-    else if (e.status === 'Not Started') notStarted++;
-  }
-  return { completed, inProgress, notStarted };
+/** Evals by derived stage. */
+export function stageCounts(evals: (CaseloadEval | InitialEval)[]): Record<EvalStage, number> {
+  const out: Record<EvalStage, number> = { consent: 0, active: 0, decision: 0, done: 0 };
+  for (const e of evals) out['qualifies' in e ? initialEvalStage(e) : caseloadEvalStage(e)]++;
+  return out;
 }
 
-/** Progress-bar value: full when "I'm ready!" is checked, else checked items / total. */
-export function checklistProgress(checklist: object, ready: boolean): { value: number; max: number } {
-  const vals = Object.values(checklist) as boolean[];
-  return ready ? { value: 1, max: 1 } : { value: vals.filter(Boolean).length, max: vals.length };
+/** Progress-bar value: checked items / total ("ready" never fills the bar). */
+export function checklistProgress(checklist: object): { value: number; max: number } {
+  const { done, total } = checklistCount(checklist);
+  return { value: done, max: total };
 }
 
 export function iepMeetingStats(meetings: IepMeeting[], today: Date) {

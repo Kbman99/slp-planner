@@ -1,91 +1,4 @@
-// Minimal SVG charts (no dependencies). Colors are CSS colors, typically var(--purple) etc.
-
-export function BarChart({
-  data,
-  height = 160,
-}: {
-  data: { label: string; value: number; color: string }[];
-  height?: number;
-}) {
-  const max = Math.max(1, ...data.map((d) => d.value));
-  const bw = 56;
-  const gap = 28;
-  const width = data.length * (bw + gap) + gap;
-  const plot = height - 36;
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="chart" role="img">
-      {data.map((d, i) => {
-        const h = (d.value / max) * (plot - 16);
-        const x = gap + i * (bw + gap);
-        const y = plot - h;
-        return (
-          <g key={d.label}>
-            <rect x={x} y={y} width={bw} height={Math.max(h, 1)} rx={6} fill={d.color} />
-            <text x={x + bw / 2} y={y - 4} textAnchor="middle" className="chart-val">
-              {d.value}
-            </text>
-            <text x={x + bw / 2} y={height - 14} textAnchor="middle" className="chart-label">
-              {d.label}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-export function Donut({
-  data,
-  size = 150,
-  center,
-}: {
-  data: { label: string; value: number; color: string }[];
-  size?: number;
-  center?: string;
-}) {
-  const total = data.reduce((a, d) => a + d.value, 0);
-  const r = size / 2 - 14;
-  const c = 2 * Math.PI * r;
-  let offset = 0;
-  return (
-    <div className="donut">
-      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} role="img">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--border)" strokeWidth={22} />
-        {total > 0 &&
-          data.map((d) => {
-            const len = (d.value / total) * c;
-            const el = (
-              <circle
-                key={d.label}
-                cx={size / 2}
-                cy={size / 2}
-                r={r}
-                fill="none"
-                stroke={d.color}
-                strokeWidth={22}
-                strokeDasharray={`${len} ${c - len}`}
-                strokeDashoffset={-offset}
-                transform={`rotate(-90 ${size / 2} ${size / 2})`}
-              />
-            );
-            offset += len;
-            return el;
-          })}
-        <text x="50%" y="50%" dominantBaseline="middle" textAnchor="middle" className="donut-center">
-          {center ?? total}
-        </text>
-      </svg>
-      <ul className="legend">
-        {data.map((d) => (
-          <li key={d.label}>
-            <span className="swatch" style={{ background: d.color }} />
-            {d.label}: <b>{d.value}</b>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+// Minimal SVG charts (no dependencies). Colors are CSS colors: semantic tokens, palette colors only for real categories.
 
 /**
  * Score-over-time line chart (0–100) with an optional dashed target line.
@@ -96,7 +9,7 @@ export function LineChart({
   from,
   to,
   target,
-  color = 'var(--pink)',
+  color = 'var(--accent)',
   height = 170,
   width = 420,
 }: {
@@ -118,7 +31,7 @@ export function LineChart({
     <svg viewBox={`0 0 ${width} ${height}`} className="chart" role="img">
       {[0, 25, 50, 75, 100].map((v) => (
         <g key={v}>
-          <line x1={pad.l} x2={width - pad.r} y1={y(v)} y2={y(v)} stroke="var(--border)" />
+          <line x1={pad.l} x2={width - pad.r} y1={y(v)} y2={y(v)} stroke="var(--line)" />
           <text x={pad.l - 6} y={y(v) + 4} textAnchor="end" className="chart-label">
             {v}
           </text>
@@ -130,7 +43,7 @@ export function LineChart({
           x2={width - pad.r}
           y1={y(target)}
           y2={y(target)}
-          stroke="var(--green)"
+          stroke="var(--success)"
           strokeDasharray="5 4"
           strokeWidth={2}
         />
@@ -147,6 +60,38 @@ export function LineChart({
       <text x={width - pad.r} y={height - 6} textAnchor="end" className="chart-label">
         {to}
       </text>
+    </svg>
+  );
+}
+
+/**
+ * A goal's scores as a small line climbing toward its dashed target, evenly spaced by session.
+ * The floor sits just under the lowest score or target, so a real climb reads as one. Carries its own label.
+ */
+export function GoalSpark({ values, target, width = 168, height = 44 }: {
+  values: number[];
+  target: number | null;
+  width?: number;
+  height?: number;
+}) {
+  const pad = 5;
+  const n = values.length;
+  const lowest = Math.min(...values, target ?? 100);
+  const floor = Math.max(0, Math.floor((lowest - 10) / 10) * 10);
+  const x = (i: number) => (n > 1 ? pad + (i / (n - 1)) * (width - 2 * pad) : width / 2);
+  const y = (v: number) => pad + (1 - (Math.max(floor, Math.min(100, v)) - floor) / (100 - floor)) * (height - 2 * pad);
+  const path = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const label = n
+    ? `Scores: ${values.map((v) => `${Math.round(v)}%`).join(', ')}${target !== null ? `. Target ${target}%` : ''}`
+    : 'No scores yet';
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className="goal-spark" role="img" aria-label={label}>
+      <line x1={pad} x2={width - pad} y1={height - pad} y2={height - pad} className="goal-spark-base" />
+      {target !== null && <line x1={pad} x2={width - pad} y1={y(target)} y2={y(target)} className="goal-spark-target" />}
+      {n > 1 && <path d={path} className="goal-spark-line" />}
+      {values.map((v, i) => (
+        <circle key={i} cx={x(i)} cy={y(v)} r={i === n - 1 ? 3.5 : 2} className={`goal-spark-dot${i === n - 1 ? ' is-last' : ''}`} />
+      ))}
     </svg>
   );
 }

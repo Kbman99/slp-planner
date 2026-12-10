@@ -99,7 +99,8 @@
     }
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "lucide-react": "^1.89.0"
   },
   "repository": {
     "type": "git",

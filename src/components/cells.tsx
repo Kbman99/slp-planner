@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { ExternalLink } from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { openLink } from '../lib/store';
 
 /** Text input that keeps local state while typing and commits on blur / Enter. */
@@ -8,12 +10,14 @@ export function TextInput({
   placeholder,
   className,
   type = 'text',
+  ariaLabel,
 }: {
   value: string;
   onCommit: (v: string) => void;
   placeholder?: string;
   className?: string;
   type?: 'text' | 'email' | 'tel' | 'url';
+  ariaLabel?: string;
 }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
@@ -23,6 +27,7 @@ export function TextInput({
       type={type}
       value={v}
       placeholder={placeholder}
+      aria-label={ariaLabel}
       onChange={(e) => setV(e.target.value)}
       onBlur={() => v !== value && onCommit(v)}
       onKeyDown={(e) => {
@@ -40,12 +45,14 @@ export function TextArea({
   placeholder,
   className,
   rows = 1,
+  ariaLabel,
 }: {
   value: string;
   onCommit: (v: string) => void;
   placeholder?: string;
   className?: string;
   rows?: number;
+  ariaLabel?: string;
 }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
@@ -55,6 +62,7 @@ export function TextArea({
       value={v}
       rows={rows}
       placeholder={placeholder}
+      aria-label={ariaLabel}
       onChange={(e) => setV(e.target.value)}
       onBlur={() => v !== value && onCommit(v)}
     />
@@ -65,10 +73,12 @@ export function NumberInput({
   value,
   onCommit,
   className,
+  ariaLabel,
 }: {
   value: number | null;
   onCommit: (v: number | null) => void;
   className?: string;
+  ariaLabel?: string;
 }) {
   const str = value === null || value === undefined ? '' : String(value);
   const [v, setV] = useState(str);
@@ -78,6 +88,7 @@ export function NumberInput({
       className={className ?? 'cell-input cell-number'}
       inputMode="decimal"
       value={v}
+      aria-label={ariaLabel}
       onChange={(e) => setV(e.target.value)}
       onBlur={() => {
         if (v === str) return;
@@ -90,22 +101,35 @@ export function NumberInput({
   );
 }
 
+/**
+ * Date input. In table cells (no className) an empty date shows a faint "—" instead of the
+ * browser's mm/dd/yyyy until the cell is focused.
+ */
 export function DateInput({
   value,
   onCommit,
   className,
+  ariaLabel,
 }: {
   value: string;
   onCommit: (v: string) => void;
   className?: string;
+  ariaLabel?: string;
 }) {
-  return (
+  const input = (
     <input
       className={className ?? 'cell-input cell-date'}
       type="date"
       value={value}
+      aria-label={ariaLabel}
       onChange={(e) => onCommit(e.target.value)}
     />
+  );
+  if (className) return input;
+  return (
+    <span className="date-cell" data-empty={value ? undefined : ''}>
+      {input}
+    </span>
   );
 }
 
@@ -122,17 +146,24 @@ export function Select({
   onCommit,
   className,
   placeholder = '',
+  ariaLabel,
 }: {
   value: string;
   options: Opt[];
   onCommit: (v: string) => void;
   className?: string;
   placeholder?: string;
+  ariaLabel?: string;
 }) {
   // Keep values that are no longer in the list visible instead of silently blanking them.
   const missing = value && !options.some((o) => o.value === value);
   return (
-    <select className={className ?? 'cell-input cell-select'} value={value} onChange={(e) => onCommit(e.target.value)}>
+    <select
+      className={className ?? 'cell-input cell-select'}
+      value={value}
+      aria-label={ariaLabel}
+      onChange={(e) => onCommit(e.target.value)}
+    >
       <option value="">{placeholder}</option>
       {missing && <option value={value}>{value}</option>}
       {options.map((o) => (
@@ -144,44 +175,96 @@ export function Select({
   );
 }
 
-/** Chip-style multi-select (sheet cells like "Pragmatics, Language"). */
+/** Room the list needs below its button before it opens upward instead. */
+const MULTI_POP_ROOM = 280;
+
+/**
+ * Chip-style multi-select (sheet cells like "Pragmatics, Language"). The list is portaled to the
+ * app root so a table's scroll box can't clip it, and opens upward near the bottom of the window.
+ * Escape, a click outside or tabbing away closes it.
+ */
 export function MultiSelect({
   value,
   options,
   onCommit,
+  ariaLabel,
 }: {
   value: string[];
   options: readonly string[];
   onCommit: (v: string[]) => void;
+  ariaLabel?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<CSSProperties | null>(null);
+  const open = pos !== null;
+  const btn = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  const inside = (t: EventTarget | null) => !!t && (!!btn.current?.contains(t as Node) || !!pop.current?.contains(t as Node));
+
+  const toggle = () => {
+    if (open || !btn.current) return setPos(null);
+    const r = btn.current.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    const up = below < MULTI_POP_ROOM && r.top > below;
+    setPos(up ? { left: r.left, bottom: window.innerHeight - r.top + 4, minWidth: r.width } : { left: r.left, top: r.bottom + 4, minWidth: r.width });
+  };
+
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    pop.current?.querySelector('input')?.focus();
+    const down = (e: MouseEvent) => !inside(e.target) && setPos(null);
+    // The list is fixed to the window, so it closes rather than drift when its table scrolls.
+    const scroll = (e: Event) => !pop.current?.contains(e.target as Node) && setPos(null);
+    const resize = () => setPos(null);
+    document.addEventListener('mousedown', down);
+    document.addEventListener('scroll', scroll, true);
+    window.addEventListener('resize', resize);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('scroll', scroll, true);
+      window.removeEventListener('resize', resize);
+    };
   }, [open]);
+
   const all = [...options, ...value.filter((v) => !options.includes(v))];
+  // React events bubble through the portal, so the wrapper sees the list's keys and focus too.
   return (
-    <div className="multi" ref={ref}>
-      <button type="button" className="multi-btn" onClick={() => setOpen(!open)}>
+    <div
+      className="multi"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !open) return;
+        e.stopPropagation();
+        setPos(null);
+        btn.current?.focus();
+      }}
+      onBlur={(e) => open && e.relatedTarget && !inside(e.relatedTarget) && setPos(null)}
+    >
+      <button
+        ref={btn}
+        type="button"
+        className="multi-btn"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-label={ariaLabel ? `${ariaLabel}: ${value.length ? value.join(', ') : 'none'}` : undefined}
+        onClick={toggle}
+      >
         {value.length ? value.join(', ') : <span className="muted">—</span>}
       </button>
-      {open && (
-        <div className="multi-pop">
-          {all.map((o) => (
-            <label key={o}>
-              <input
-                type="checkbox"
-                checked={value.includes(o)}
-                onChange={(e) => onCommit(e.target.checked ? [...value, o] : value.filter((x) => x !== o))}
-              />
-              {o}
-            </label>
-          ))}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div className="multi-pop" ref={pop} style={pos} role="group" aria-label={ariaLabel}>
+            {all.map((o) => (
+              <label key={o}>
+                <input
+                  type="checkbox"
+                  checked={value.includes(o)}
+                  onChange={(e) => onCommit(e.target.checked ? [...value, o] : value.filter((x) => x !== o))}
+                />
+                {o}
+              </label>
+            ))}
+          </div>,
+          btn.current?.closest('.app') ?? document.body,
+        )}
     </div>
   );
 }
@@ -190,10 +273,12 @@ export function Check({
   value,
   onCommit,
   title,
+  ariaLabel,
 }: {
   value: boolean;
   onCommit: (v: boolean) => void;
   title?: string;
+  ariaLabel?: string;
 }) {
   return (
     <input
@@ -201,42 +286,54 @@ export function Check({
       className="cell-check"
       checked={value}
       title={title}
+      aria-label={ariaLabel}
       onChange={(e) => onCommit(e.target.checked)}
     />
   );
 }
 
 /** Editable URL with an open button. */
-export function LinkInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+export function LinkInput({ value, onCommit, ariaLabel }: { value: string; onCommit: (v: string) => void; ariaLabel?: string }) {
   return (
     <div className="link-cell">
-      <TextInput value={value} onCommit={onCommit} type="url" placeholder="https://…" />
+      <TextInput value={value} onCommit={onCommit} type="url" placeholder="https://…" ariaLabel={ariaLabel} />
       {value && (
-        <button type="button" className="icon-btn" title="Open link" onClick={() => openLink(value)}>
-          🔗
+        <button type="button" className="icon-btn" title="Open link" aria-label="Open link" onClick={() => openLink(value)}>
+          <ExternalLink size={16} strokeWidth={2.2} />
         </button>
       )}
     </div>
   );
 }
 
-/** Horizontal progress bar (the sheet's SPARKLINE bar). */
-export function ProgressBar({ value, max, color }: { value: number; max: number; color?: string }) {
+/** Horizontal progress bar (the sheet's SPARKLINE bar): accent while under way, green when complete. */
+export function ProgressBar({ value, max, color, label }: { value: number; max: number; color?: string; label?: string }) {
   const pct = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
   return (
-    <div className="pbar" title={`${value} / ${max}`}>
-      <div className="pbar-fill" style={{ width: `${pct * 100}%`, background: color ?? 'var(--green)' }} />
+    <div
+      className="pbar"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      aria-valuetext={`${value} of ${max}`}
+    >
+      <div
+        className="pbar-fill"
+        style={{ width: `${pct * 100}%`, background: color ?? (max > 0 && value >= max ? 'var(--success)' : 'var(--accent)') }}
+      />
     </div>
   );
 }
 
 /** Copy-to-clipboard button. */
-export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+export function CopyButton({ text, label = 'Copy', className = 'btn btn-small' }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
-      className="btn btn-small"
+      className={className}
       onClick={() =>
         navigator.clipboard.writeText(text).then(() => {
           setDone(true);
@@ -244,7 +341,7 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
         })
       }
     >
-      {done ? 'Copied ✓' : label}
+      {done ? 'Copied' : label}
     </button>
   );
 }

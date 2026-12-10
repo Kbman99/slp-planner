@@ -20,7 +20,7 @@ const COLUMNS: Column<AgeCalcRow>[] = [
 export default function AgeCalc() {
   const { data, add, patch, remove } = useStore();
   return (
-    <Page title="Age Calculator" icon="🎂">
+    <Page title="Age Calculator">
       <DataTable
         rows={data.ageCalc}
         columns={COLUMNS}

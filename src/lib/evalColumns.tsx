@@ -6,10 +6,14 @@ import { checklistProgress } from './evals';
 
 type WithChecklist<C> = { id: string; checklist: C; ready: boolean };
 
-/** One check column per checklist item (in the given order) plus "I'm ready! 🎉", under a header band. */
+/**
+ * One check column per checklist item (in the given order) under a header band, then the "ready"
+ * flag as its own column (it is a separate judgement, never progress).
+ */
 export function checklistColumns<C extends object, T extends WithChecklist<C>>(
   group: string,
   items: [keyof C & string, string][],
+  readyLabel = 'Ready',
 ): Column<T>[] {
   return [
     ...items.map(
@@ -23,22 +27,30 @@ export function checklistColumns<C extends object, T extends WithChecklist<C>>(
         set: (v: boolean, r) => ({ checklist: { ...r.checklist, [k]: v } }) as Partial<T>,
       }),
     ),
-    { key: 'ready', header: "I'm ready! 🎉", kind: 'check', group, width: 70 },
+    { key: 'ready', header: readyLabel, kind: 'check', width: 90 },
   ];
 }
 
-export function progressColumn<C extends object, T extends WithChecklist<C>>(header = 'Progress bar'): Column<T> {
+/** Checklist progress: "6 of 9" beside a bar (accent while under way, green when complete). */
+export function progressColumn<C extends object, T extends WithChecklist<C>>(header = 'Progress'): Column<T> {
   return {
     key: 'progress',
     header,
     kind: 'computed',
-    width: 110,
+    width: 160,
     render: (r) => {
-      const p = checklistProgress(r.checklist, r.ready);
-      return <ProgressBar value={p.value} max={p.max} color="var(--green)" />;
+      const p = checklistProgress(r.checklist);
+      return (
+        <span className="progress-cell">
+          <span className="progress-count">
+            <b>{p.value}</b> of {p.max}
+          </span>
+          <ProgressBar value={p.value} max={p.max} label={header} />
+        </span>
+      );
     },
     sortValue: (r) => {
-      const p = checklistProgress(r.checklist, r.ready);
+      const p = checklistProgress(r.checklist);
       return p.value / p.max;
     },
   };

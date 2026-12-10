@@ -1,0 +1,440 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T23:20:27.696085+00:00",
+  "title": "Design System: SLP Planner",
+  "extensions": {
+    "colorMeta": {
+      "violet-accent": {
+        "role": "primary",
+        "displayName": "Violet Accent",
+        "tonalRamp": [
+          "oklch(15% 0.067 285)",
+          "oklch(25% 0.100 285)",
+          "oklch(35% 0.133 285)",
+          "oklch(48% 0.177 285)",
+          "oklch(60% 0.183 285)",
+          "oklch(72% 0.143 285)",
+          "oklch(85% 0.100 285)",
+          "oklch(95% 0.067 285)"
+        ],
+        "note": "User-customizable (Settings > Customize); set inline on .app as --purple; old default #8683CB maps to #7C5CFA via effectivePalette."
+      },
+      "done-green": {
+        "role": "secondary",
+        "displayName": "Done Green",
+        "tonalRamp": [
+          "oklch(15% 0.043 155)",
+          "oklch(25% 0.065 155)",
+          "oklch(35% 0.087 155)",
+          "oklch(48% 0.115 155)",
+          "oklch(60% 0.119 155)",
+          "oklch(72% 0.093 155)",
+          "oklch(85% 0.065 155)",
+          "oklch(95% 0.043 155)"
+        ]
+      },
+      "makeup-amber": {
+        "role": "tertiary",
+        "displayName": "Makeup Amber",
+        "tonalRamp": [
+          "oklch(15% 0.050 70)",
+          "oklch(25% 0.075 70)",
+          "oklch(35% 0.100 70)",
+          "oklch(48% 0.132 70)",
+          "oklch(60% 0.137 70)",
+          "oklch(72% 0.107 70)",
+          "oklch(85% 0.075 70)",
+          "oklch(95% 0.050 70)"
+        ]
+      },
+      "danger-red": {
+        "role": "tertiary",
+        "displayName": "Danger Red",
+        "tonalRamp": [
+          "oklch(15% 0.060 15)",
+          "oklch(25% 0.090 15)",
+          "oklch(35% 0.120 15)",
+          "oklch(48% 0.159 15)",
+          "oklch(60% 0.165 15)",
+          "oklch(72% 0.129 15)",
+          "oklch(85% 0.090 15)",
+          "oklch(95% 0.060 15)"
+        ]
+      },
+      "lavender-sunken": {
+        "role": "neutral",
+        "displayName": "Lavender Sunken",
+        "tonalRamp": [
+          "oklch(15% 0.005 295)",
+          "oklch(25% 0.007 295)",
+          "oklch(35% 0.010 295)",
+          "oklch(48% 0.013 295)",
+          "oklch(60% 0.014 295)",
+          "oklch(72% 0.011 295)",
+          "oklch(85% 0.007 295)",
+          "oklch(95% 0.005 295)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "tonalRamp": [
+          "oklch(15% 0.010 295)",
+          "oklch(25% 0.015 295)",
+          "oklch(35% 0.020 295)",
+          "oklch(48% 0.026 295)",
+          "oklch(60% 0.027 295)",
+          "oklch(72% 0.021 295)",
+          "oklch(85% 0.015 295)",
+          "oklch(95% 0.010 295)"
+        ]
+      },
+      "white-ground": {
+        "role": "neutral",
+        "displayName": "White Ground"
+      },
+      "hover-wash": {
+        "role": "neutral",
+        "displayName": "Hover Wash"
+      },
+      "muted-ink": {
+        "role": "neutral",
+        "displayName": "Muted Ink"
+      },
+      "faint-ink": {
+        "role": "neutral",
+        "displayName": "Faint Ink"
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline"
+      },
+      "hairline-strong": {
+        "role": "neutral",
+        "displayName": "Hairline Strong"
+      },
+      "primary-fill": {
+        "role": "primary",
+        "displayName": "Primary Fill",
+        "note": "--primary = color-mix(in srgb, var(--accent) 88%, var(--scrim-ink)); the live accent deepened so white text clears 4.5:1. Hex is the default-violet value."
+      },
+      "scrim-ink": {
+        "role": "neutral",
+        "displayName": "Scrim Ink",
+        "note": "Always-dark backdrop; --scrim is scrim-ink at 48% behind dialogs and drawers in both themes."
+      },
+      "accent-ocean": {
+        "role": "primary",
+        "displayName": "Ocean (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "accent-berry": {
+        "role": "primary",
+        "displayName": "Berry (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "accent-coral": {
+        "role": "primary",
+        "displayName": "Coral (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "accent-plum": {
+        "role": "primary",
+        "displayName": "Plum (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "accent-slate": {
+        "role": "primary",
+        "displayName": "Slate (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "category-slate": {
+        "role": "categorical",
+        "displayName": "Slate (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-cyan": {
+        "role": "categorical",
+        "displayName": "Cyan (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-blue": {
+        "role": "categorical",
+        "displayName": "Blue (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-pink": {
+        "role": "categorical",
+        "displayName": "Pink (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-taupe": {
+        "role": "categorical",
+        "displayName": "Taupe (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-plum": {
+        "role": "categorical",
+        "displayName": "Plum (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-navy": {
+        "role": "categorical",
+        "displayName": "Navy (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-mauve": {
+        "role": "categorical",
+        "displayName": "Mauve (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page title in the page header only."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headings on the working surface; panel headings."
+      },
+      "title-small": {
+        "displayName": "Title Small",
+        "purpose": "Card titles, sub-section heads."
+      },
+      "name": {
+        "displayName": "Name",
+        "purpose": "Student names in checklist rows."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base text; muted summaries with 800-weight numbers."
+      },
+      "input": {
+        "displayName": "Input",
+        "purpose": "Text inside fields and selects."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Field labels, small buttons, meta, pills."
+      }
+    },
+    "shadows": [
+      {
+        "name": "lift",
+        "value": "0 1px 2px rgba(43, 40, 56, 0.06)",
+        "purpose": "Active nav item and on-segment sitting on a sunken track (light theme only)."
+      },
+      {
+        "name": "accent-glow",
+        "value": "0 4px 12px color-mix(in srgb, var(--accent) 24%, transparent)",
+        "purpose": "Primary button only."
+      },
+      {
+        "name": "focus-halo",
+        "value": "0 0 0 3px var(--accent-soft)",
+        "purpose": "Focused inputs."
+      },
+      {
+        "name": "pop",
+        "value": "0 12px 32px rgba(43, 40, 56, 0.14), 0 2px 6px rgba(43, 40, 56, 0.06)",
+        "purpose": "Dialogs, menus, toasts. Dark: 0 12px 32px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.3)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "All state transitions, 0.15s (press 0.1s)."
+      },
+      {
+        "name": "tf-pop",
+        "value": "scale 0.6 → 1.12 → 1, 0.5s ease-out",
+        "purpose": "Check mark appearing on a logged row or completed day."
+      },
+      {
+        "name": "tf-burst",
+        "value": "4 dots translate to --dx/--dy and fade, 0.7s ease-out",
+        "purpose": "Completion burst on a freshly logged row."
+      },
+      {
+        "name": "tf-rise",
+        "value": "translateY(6px) + fade in, 0.2s",
+        "purpose": "Pick bar entering."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "@media (prefers-reduced-motion: reduce) durations 0.01ms",
+        "purpose": "All motion collapses."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sessions-stack",
+        "value": "1180px"
+      },
+      {
+        "name": "dashboard-stack",
+        "value": "960px"
+      },
+      {
+        "name": "snapshot-stack",
+        "value": "900px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one filled action per view (e.g. Log session).",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\"><path d=\"M5 12h14M12 5v14\"/></svg>Log session</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line-strong,#ddd8e8);background:var(--surface,#fff);color:var(--text,#2b2838);border-radius:12px;padding:8px 16px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;font-weight:700;cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1),border-color .15s cubic-bezier(.22,1,.36,1),transform .1s cubic-bezier(.22,1,.36,1)}.ds-btn:active{transform:translateY(1px)}.ds-btn:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}.ds-btn-primary{background:var(--accent,#7c5cfa);border-color:var(--accent,#7c5cfa);color:#fff;font-weight:800;box-shadow:0 4px 12px color-mix(in srgb,var(--accent,#7c5cfa) 24%,transparent)}.ds-btn-primary:hover{background:color-mix(in srgb,var(--accent,#7c5cfa) 88%,#000);border-color:color-mix(in srgb,var(--accent,#7c5cfa) 88%,#000)}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Default button: white surface, strong hairline.",
+      "html": "<button class=\"ds-btn2\">Export</button>",
+      "css": ".ds-btn2{border:1px solid var(--line-strong,#ddd8e8);background:var(--surface,#fff);color:var(--text,#2b2838);border-radius:12px;padding:8px 16px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;font-weight:700;cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1),border-color .15s cubic-bezier(.22,1,.36,1)}.ds-btn2:hover{background:var(--hover,#f8f6fc);border-color:color-mix(in srgb,var(--accent,#7c5cfa) 28%,#fff)}.ds-btn2:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Labelled field; accent border and soft halo on focus.",
+      "html": "<label class=\"ds-field\">Student<input class=\"ds-input\" placeholder=\"Search students\"></label>",
+      "css": ".ds-field{display:flex;flex-direction:column;gap:5px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:13px;font-weight:700;color:var(--muted,#6e6a7c)}.ds-input{font:inherit;font-size:14.5px;font-weight:500;color:var(--text,#2b2838);border:1px solid var(--line-strong,#ddd8e8);border-radius:8px;padding:7px 11px;background:var(--surface,#fff);transition:border-color .15s,box-shadow .15s}.ds-input::placeholder{color:var(--faint,#a7a3b6)}.ds-input:hover{border-color:color-mix(in srgb,var(--accent,#7c5cfa) 28%,#fff)}.ds-input:focus{outline:none;border-color:var(--accent,#7c5cfa);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent,#7c5cfa) 9%,#fff)}"
+    },
+    {
+      "name": "Segmented Switch",
+      "kind": "nav",
+      "refersTo": "segmented-switch",
+      "description": "View switch (This week / Table) on a sunken track.",
+      "html": "<div class=\"ds-seg\"><button class=\"on\">This week</button><button>Table</button></div>",
+      "css": ".ds-seg{display:inline-flex;background:var(--sunken,#f6f4fb);border-radius:12px;padding:3px;gap:2px;font-family:Nunito,'Segoe UI',system-ui,sans-serif}.ds-seg button{border:0;background:none;padding:6px 14px;border-radius:10px;font:inherit;font-size:15px;font-weight:700;color:var(--muted,#6e6a7c);cursor:pointer}.ds-seg button:hover{color:var(--text,#2b2838)}.ds-seg button.on{background:var(--surface,#fff);color:var(--text,#2b2838);box-shadow:0 1px 2px rgba(43,40,56,.08)}.ds-seg button:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
+    },
+    {
+      "name": "Sidebar Nav",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Sunken sidebar; active item returns to the white surface.",
+      "html": "<nav class=\"ds-side\"><button class=\"ds-nav\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><path d=\"M3 10l9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z\"/></svg>Dashboard</button><button class=\"ds-nav active\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\"/><path d=\"M8 12h8\"/></svg>Sessions</button></nav>",
+      "css": ".ds-side{width:236px;background:var(--sunken,#f6f4fb);padding:12px;font-family:Nunito,'Segoe UI',system-ui,sans-serif}.ds-nav{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;padding:8px 12px;margin-bottom:2px;border-radius:12px;font:inherit;font-size:15px;font-weight:650;color:var(--text,#2b2838);cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1)}.ds-nav svg{color:var(--muted,#6e6a7c)}.ds-nav:hover{background:color-mix(in srgb,#fff 60%,transparent)}.ds-nav.active{background:var(--surface,#fff);color:color-mix(in srgb,var(--accent,#7c5cfa) 82%,#000);font-weight:800;box-shadow:0 1px 2px rgba(43,40,56,.06)}.ds-nav.active svg{color:var(--accent,#7c5cfa)}.ds-nav:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
+    },
+    {
+      "name": "Count Pill",
+      "kind": "chip",
+      "refersTo": "count-pill",
+      "description": "Status count (makeups owed).",
+      "html": "<span class=\"ds-pill\">3</span>",
+      "css": ".ds-pill{display:inline-block;padding:1px 9px;border-radius:999px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:13px;font-weight:800;background:var(--warning-soft,#fdf3e1);color:var(--warning-ink,#8f5600)}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Hairline-bordered white container, no shadow.",
+      "html": "<section class=\"ds-card\"><h3>Makeups owed</h3><p>Jayden Brooks · 1 owed</p></section>",
+      "css": ".ds-card{background:var(--surface,#fff);border:1px solid var(--line,#eeebf5);border-radius:16px;padding:16px 20px 18px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;color:var(--text,#2b2838)}.ds-card h3{margin:0 0 8px;font-size:17px;font-weight:800}.ds-card p{margin:0;font-weight:600;color:var(--muted,#6e6a7c)}"
+    },
+    {
+      "name": "Day Tile",
+      "kind": "custom",
+      "refersTo": "day-tile",
+      "description": "Week strip tile; selected today in accent, complete day shows a green check.",
+      "html": "<button class=\"ds-day on\"><span class=\"n\">Wed <span class=\"d\">12/9</span></span><span class=\"mark\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#fff\" stroke-width=\"3.2\"><path d=\"M5 12l5 5 9-10\"/></svg></span><span class=\"m\">Today · 13 sessions</span></button>",
+      "css": ".ds-day{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;width:200px;text-align:left;padding:12px 16px;border:1px solid var(--line,#eeebf5);border-radius:16px;background:var(--surface,#fff);font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;cursor:pointer;transition:border-color .15s,background-color .15s}.ds-day:hover{border-color:color-mix(in srgb,var(--accent,#7c5cfa) 28%,#fff)}.ds-day.on{border-color:var(--accent,#7c5cfa);background:color-mix(in srgb,var(--accent,#7c5cfa) 9%,#fff)}.ds-day .n{font-weight:800;color:color-mix(in srgb,var(--accent,#7c5cfa) 82%,#000)}.ds-day .d{font-weight:600;color:var(--muted,#6e6a7c)}.ds-day .m{grid-column:1;font-size:13px;font-weight:600;color:var(--muted,#6e6a7c)}.ds-day .mark{grid-column:2;grid-row:1/span 2;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--success,#2fa36b)}.ds-day:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
+    },
+    {
+      "name": "Checklist Row",
+      "kind": "custom",
+      "refersTo": "check-circle",
+      "description": "Still-to-see row: large round check, heavy name, hover-revealed Log action.",
+      "html": "<label class=\"ds-row\"><input type=\"checkbox\" class=\"ds-check\"><span class=\"nm\">Harper Kim</span><span class=\"lf\">2 left</span></label>",
+      "css": ".ds-row{display:flex;align-items:center;gap:14px;padding:10px 12px;border-bottom:1px solid var(--line,#eeebf5);border-radius:12px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;cursor:pointer;transition:background-color .15s}.ds-row:hover{background:var(--hover,#f8f6fc)}.ds-check{appearance:none;margin:0;width:28px;height:28px;border-radius:50%;border:2px solid var(--line-strong,#ddd8e8);background:var(--surface,#fff);display:grid;place-items:center;cursor:pointer;transition:border-color .15s,background-color .15s}.ds-check:hover{border-color:var(--accent,#7c5cfa)}.ds-check:checked{background:var(--accent,#7c5cfa);border-color:var(--accent,#7c5cfa)}.ds-check:checked::after{content:'';width:7px;height:12px;border:solid #fff;border-width:0 3px 3px 0;transform:translateY(-2px) rotate(45deg)}.ds-check:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}.ds-row .nm{font-size:16px;font-weight:700;color:var(--text,#2b2838)}.ds-row .lf{margin-left:auto;font-weight:600;color:var(--muted,#6e6a7c)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Checklist",
+    "overview": "**Creative North Star: \"The Quiet Checklist\"**\n\nThe app reads like a personal to-do list rather than an administrative database. The first view of the working surface is the school day and the week: a strip of five day tiles and a single checklist of who still needs a session, ticked off by logging. Everything else (tables, reports, filters) sits one switch away. The ground is white, the sidebar and selected states sink into a soft lavender-gray, and hairlines separate things instead of boxes stacked on boxes.\n\nDensity is moderate and desk-oriented (desktop, 1280–1920 wide, a 40px page gutter). Type is one rounded humanist sans (Nunito, self-hosted, variable 200–1000) carried at heavy weights for names, numbers and titles, with tabular figures everywhere so counts never jitter. Color is disciplined: one violet accent for the primary action, today, selection and focus; green only for done; amber only for makeups owed; red only for danger and overdue. Small celebration is allowed exactly where work completes: a check pops, four dots burst, the day tile fills.\n\nBoth themes are first-class. Dark mode is a set of overrides on the same semantic tokens (night ground, raised plum surfaces, lightened status inks), never a separate design. The accent palette is user-customizable in Settings and is set inline on the app root, so every accent-derived tint is computed with `color-mix` from whatever accent the user chose.",
+    "keyCharacteristics": [
+      "White ground, lavender-gray sunken layer, hairline separation.",
+      "One violet accent; status colors are semantic and never decorative.",
+      "Nunito throughout, weight 800 for titles, names and numbers; tabular figures.",
+      "Generous rounding: 8px controls, 12px buttons and rows, 16px cards and tiles, full circles for checks.",
+      "Flat at rest; one popover shadow; motion only for state change and completion."
+    ],
+    "rules": [
+      {
+        "name": "The One Voice Rule",
+        "body": "Violet is the only accent. One filled primary button per view; every other accent use is a thin line, a tint or accent-ink text.",
+        "section": "colors"
+      },
+      {
+        "name": "The Status Means Status Rule",
+        "body": "Green means done, amber means owed, red means danger. None of them is ever used to decorate, categorize or brighten a screen.",
+        "section": "colors"
+      },
+      {
+        "name": "The Mix-From-Accent Rule",
+        "body": "Accent tints are always `color-mix` of the live accent with the ground, never hard-coded, because the user can change the accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The Heavy Numbers Rule",
+        "body": "Counts and values are set at 800 in ink inside muted 600 sentences (\"**14** of **22** logged\"), always with tabular figures (set globally on the root).",
+        "section": "typography"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "Nunito only. Hierarchy is weight and size; no second typeface, no all-caps labels.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sunk-Not-Stacked Rule",
+        "body": "Separate regions by tone and hairlines, not by shadowed cards. A shadow means \"this floats above the page\" or \"this is the one action\".",
+        "section": "elevation"
+      },
+      {
+        "name": "The Words-Plus-Color Rule",
+        "body": "Urgency is written, then tinted: \"Overdue · 11/9\" in danger ink, \"Due Sat 12/19 · in 10 days\" in amber ink within 14 days, plain otherwise. Never color alone; done items are never toned.",
+        "section": "colors"
+      },
+      {
+        "name": "The Accents-Are-Not-Statuses Rule",
+        "body": "Neither an accent preset nor an Availability category hue may be green, amber or red.",
+        "section": "colors"
+      },
+      {
+        "name": "The Scaled Celebration Rule",
+        "body": "Celebration scales with consequence and inversely with frequency: a check pop and logo hop for routine saves; confetti and Pip only for week complete, goal mastered and add-to-caseload; reduced motion keeps only the end state.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "**Do** keep one filled violet button per view and express every other accent use as a line, tint or accent-ink text.",
+      "**Do** derive accent tints with `color-mix` from the live accent so a customized palette stays coherent.",
+      "**Do** set counts at 800 in ink inside muted 600 sentences, with tabular figures.",
+      "**Do** separate regions with the lavender sunken tone and 1px hairlines before reaching for a card or a shadow.",
+      "**Do** round by size: 8px controls, 12px buttons and rows, 16px cards and tiles, circles for checks.",
+      "**Do** reserve motion for state change and completion, ease-out at 0.15s for states, and honor reduced motion.",
+      "**Do** define every new color as a light value plus a dark-theme override on the same token.",
+      "**Do** write urgency in words with the date, then tint it; leave done items plain.",
+      "**Do** derive status from the record instead of adding a status field.",
+      "**Do** edit records in the right-side drawer from an agenda; keep the Table one switch away."
+    ],
+    "donts": [
+      "**Don't** use green, amber or red for anything but done, owed and danger.",
+      "**Don't** add a second accent hue or a second typeface.",
+      "**Don't** put shadows on cards or tiles at rest; Pop is for floating layers only.",
+      "**Don't** use emoji as icons; use lucide-react line icons.",
+      "**Don't** open a working surface on a grid of colored stat cards or a log table; the day and the checklist come first.",
+      "**Don't** use a category hue outside Availability, or at full strength.",
+      "**Don't** use bounce or elastic easing; ease out.",
+      "**Don't** celebrate a routine action with confetti."
+    ]
+  }
+}

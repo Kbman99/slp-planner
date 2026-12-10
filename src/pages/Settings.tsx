@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, CircleAlert } from 'lucide-react';
 import { useDialogs } from '../components/Dialog';
 import { Card, Page } from '../components/Page';
 import { emptyData, normalizeData } from '../lib/defaults';
 import { todayISO } from '../lib/dates';
+import type { ImportValidation } from '../lib/importXlsx';
 import { useStore, type BackupStatus, type PendingUsage, type UpdateState } from '../lib/store';
 import { useAppLock } from '../components/AppLock';
 import type { AppData } from '../lib/types';
 import { taskEnd, taskOpen, track } from '../lib/telemetry';
 import { useReports, WhatWeCollect } from '../components/Feedback';
 import { SaveGate } from '../components/SaveGate';
+import { useNav } from '../lib/nav';
 
 /** Browser fallback for window.desktop.openFile. */
 function pickFile(input: HTMLInputElement | null, accept: string): Promise<{ name: string; bytes: ArrayBuffer } | null> {
@@ -27,15 +30,25 @@ function pickFile(input: HTMLInputElement | null, accept: string): Promise<{ nam
 }
 
 export default function Settings() {
-  const { data, replaceAll } = useStore();
+  const { data, replaceAll, setSettings } = useStore();
+  const { go, params } = useNav();
   const { confirm, password } = useDialogs();
   const s = data.settings;
   const fileRef = useRef<HTMLInputElement>(null);
+  const importButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (params.setup === 'import') importButtonRef.current?.focus();
+  }, [params.setup]);
   const [msg, setMsg] = useState<string>('');
-  const [report, setReport] = useState<string[]>([]);
   const [eraseText, setEraseText] = useState('');
   const [sheetUrl, setSheetUrl] = useState('');
   const [importMsg, setImportMsg] = useState('');
+  const [pendingImport, setPendingImport] = useState<{
+    name: string;
+    data: AppData | null;
+    validation: ImportValidation;
+    imported?: boolean;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const openFile = (ext: string) =>
@@ -46,7 +59,7 @@ export default function Settings() {
     const text = JSON.stringify(data, null, 2);
     if (window.desktop) {
       if (await window.desktop.saveFile(name, text)) {
-        setMsg(`✅ Backup saved (${name}).`);
+        setMsg(`Backup saved as ${name}.`);
         track('feature', 'export_backup');
       }
       return;
@@ -57,7 +70,7 @@ export default function Settings() {
     a.download = name;
     a.click();
     URL.revokeObjectURL(url);
-    setMsg(`✅ Backup downloaded (${name}).`);
+    setMsg(`Backup downloaded as ${name}.`);
   };
 
   const restore = async () => {
@@ -77,50 +90,73 @@ export default function Settings() {
         if (!pw) return;
         const plain = await window.desktop?.lock.openBackup(text, pw);
         if (!plain) {
-          setMsg('❌ Wrong password for that backup.');
+          setMsg('Wrong password for that backup.');
           return;
         }
         text = plain;
         parsed = JSON.parse(text);
       }
     } catch (e) {
-      setMsg(`❌ ${f.name} is not a valid backup: ${e}`);
+      setMsg(`${f.name} is not a valid backup: ${e}`);
       return;
     }
     if (!(await confirm({ title: `Restore from ${f.name}?`, message: 'This replaces ALL current data with the backup.', confirmLabel: 'Restore', danger: true }))) return;
     await replaceAll(normalizeData(parsed));
     track('feature', 'restore');
-    setMsg(`✅ Restored from ${f.name}.`);
+    setMsg(`Restored from ${f.name}. You're all set.`);
   };
 
-  /** Import a spreadsheet laid out like the original SLP planner Google Sheet. */
+  /** Validate a spreadsheet laid out like the original SLP planner Google Sheet and show a review before replacing data. */
   const importSheet = async (name: string, bytes: ArrayBuffer) => {
-    let result: { data: AppData; report: string[] };
+    setImportMsg('');
+    let result: { data: AppData; report: string[]; validation: ImportValidation };
     try {
       // Code-split: SheetJS is large and only needed when importing, so keep it out of the startup bundle.
       const { importFromXlsx } = await import('../lib/importXlsx');
       result = importFromXlsx(bytes, s);
     } catch (e) {
-      setImportMsg(`❌ Could not read ${name}: ${e}`);
+      setPendingImport({
+        name,
+        data: null,
+        validation: {
+          ok: false,
+          errors: [`Could not open ${name} as an Excel (.xlsx) workbook: ${String(e)}`],
+          warnings: [],
+          notes: [],
+          counts: [],
+          tabsFound: [],
+          tabsMissing: [],
+        },
+      });
       taskEnd('import', 'error_unreadable');
       return;
     }
-    setReport(result.report);
+    if (!result.validation.ok) {
+      setPendingImport({ name, data: null, validation: result.validation });
+      taskEnd('import', 'error_invalid');
+      return;
+    }
+    setPendingImport({ name, data: result.data, validation: result.validation });
+  };
+
+  const confirmPendingImport = async () => {
+    if (!pendingImport?.data) return;
+    const hasExisting = data.students.length > 0 || data.sessionLogs.length > 0;
     if (
+      hasExisting &&
       !(await confirm({
-        title: `Import from ${name}?`,
-        message: `${result.report.join('\n')}\n\nThis replaces ALL current data.`,
-        confirmLabel: 'Import',
+        title: `Replace current data with ${pendingImport.name}?`,
+        message: 'Your current caseload, sessions, goals, and paperwork will be replaced by this spreadsheet.',
+        confirmLabel: 'Replace and import',
         danger: true,
       }))
     ) {
-      setImportMsg('Import cancelled.');
-      taskEnd('import', 'cancel');
       return;
     }
-    await replaceAll(result.data);
+    await replaceAll(pendingImport.data);
     taskEnd('import', 'done');
-    setImportMsg(`✅ Imported ${name}.`);
+    setImportMsg(`Imported ${pendingImport.name}. Your caseload is ready.`);
+    setPendingImport({ ...pendingImport, data: null, imported: true });
   };
 
   const importXlsx = async () => {
@@ -141,7 +177,7 @@ export default function Settings() {
       await importSheet(f.name, f.bytes);
     } catch (e) {
       const msg = String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, '');
-      setImportMsg(`❌ ${msg}`);
+      setImportMsg(`${msg}`);
       taskEnd('import', /Anyone with the link/.test(msg) ? 'error_not_shared' : /doesn't look like/.test(msg) ? 'error_bad_link' : 'error_download');
     } finally {
       setBusy(false);
@@ -151,15 +187,41 @@ export default function Settings() {
   const erase = async () => {
     await replaceAll(emptyData());
     setEraseText('');
-    setReport([]);
-    setMsg('🧹 All data erased.');
+    setPendingImport(null);
+    setMsg('All data erased. You have a fresh start.');
   };
 
   return (
-    <Page title="Settings" icon="⚙️">
+    <Page title="Settings" subtitle="Your name, backups, importing, the app lock and privacy.">
       <input ref={fileRef} type="file" hidden />
       <div className="cards">
-        <Card title="💾 Backup" color="var(--green)">
+        <Card title="You">
+          <label className="field settings-name">
+            <span>Your first name</span>
+            <input
+              type="text"
+              autoComplete="given-name"
+              value={s.userName}
+              onChange={(e) => setSettings((st) => ({ ...st, userName: e.target.value }))}
+            />
+          </label>
+          <p className="muted">Pip uses it to say hello on the Dashboard. It stays on this computer.</p>
+        </Card>
+        <Card title="Getting started">
+          <p className="muted">Replay the first-run tour or follow the Dashboard checklist at your own pace.</p>
+          <div className="settings-actions">
+            {[true, false].map((tour) => (
+              <button key={String(tour)} type="button" className="btn" onClick={() => {
+                setSettings((st) => ({ ...st, gettingStarted: { calendarReviewed: !!st.gettingStarted?.calendarReviewed, hidden: false } }));
+                go('dashboard', tour ? { tour: 'intro' } : undefined);
+              }}>
+                {tour ? 'Replay welcome tour' : 'Open setup guide'}
+              </button>
+            ))}
+          </div>
+        </Card>
+
+        <Card title="Backup">
           <div className="settings-actions">
             <button type="button" className="btn btn-primary" onClick={exportBackup}>
               Export backup (.json)
@@ -179,7 +241,7 @@ export default function Settings() {
           )}
         </Card>
 
-        <Card title="📥 Import from the Google Sheet planner" color="var(--orange)">
+        <Card title="Import from the Google Sheet planner">
           <p className="muted">
             Brings in everything from a spreadsheet laid out like the original SLP planner sheet: caseload, IEP meetings,
             evals, dismissals, progress reports, contacts, staff, goals, sessions, availability, dropdown lists and
@@ -206,17 +268,119 @@ export default function Settings() {
             </div>
           )}
           <div className="settings-actions">
-            <button type="button" className="btn" onClick={importXlsx}>
+            <button ref={importButtonRef} type="button" className="btn" onClick={importXlsx}>
               Import .xlsx file…
             </button>
+            {params.setup === 'import' && (
+              <button type="button" className="btn btn-quiet" onClick={() => go('dashboard')}>Back to setup guide</button>
+            )}
           </div>
-          {importMsg && <p>{importMsg}</p>}
-          {report.length > 0 && (
-            <ul className="import-report">
-              {report.map((r, i) => (
-                <li key={i}>{r}</li>
-              ))}
-            </ul>
+          {importMsg && <p className="import-msg">{importMsg}</p>}
+          {pendingImport && (
+            <div
+              className={`import-validation${!pendingImport.validation.ok ? ' is-error' : pendingImport.validation.warnings.length > 0 ? ' is-warn' : ' is-ok'}`}
+              role="status"
+            >
+              <div className="import-val-head">
+                {!pendingImport.validation.ok ? (
+                  <>
+                    <CircleAlert size={18} strokeWidth={2.3} className="tone-danger" aria-hidden />
+                    <strong>Couldn’t import {pendingImport.name}</strong>
+                  </>
+                ) : pendingImport.imported ? (
+                  <>
+                    <CheckCircle2 size={18} strokeWidth={2.3} className="tone-success" aria-hidden />
+                    <strong>Imported {pendingImport.name}</strong>
+                  </>
+                ) : pendingImport.validation.warnings.length > 0 ? (
+                  <>
+                    <AlertTriangle size={18} strokeWidth={2.3} className="tone-warning" aria-hidden />
+                    <strong>
+                      Ready to import {pendingImport.name} ({pendingImport.validation.warnings.length}{' '}
+                      {pendingImport.validation.warnings.length === 1 ? 'warning' : 'warnings'})
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={18} strokeWidth={2.3} className="tone-success" aria-hidden />
+                    <strong>Ready to import {pendingImport.name}</strong>
+                  </>
+                )}
+              </div>
+
+              {pendingImport.validation.errors.length > 0 && (
+                <ul className="import-val-list is-errors">
+                  {pendingImport.validation.errors.map((err, i) => (
+                    <li key={i}>{err}</li>
+                  ))}
+                </ul>
+              )}
+
+              {pendingImport.validation.counts.some((c) => c.count > 0) && (
+                <ul className="import-val-counts">
+                  {pendingImport.validation.counts
+                    .filter((c) => c.count > 0)
+                    .map((c) => (
+                      <li key={c.label}>
+                        <b>{c.count}</b> {c.label}
+                      </li>
+                    ))}
+                </ul>
+              )}
+
+              {pendingImport.validation.warnings.length > 0 && (
+                <div className="import-val-group">
+                  <p className="import-val-label tone-warning">Warnings to review</p>
+                  <ul className="import-val-list">
+                    {pendingImport.validation.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {pendingImport.validation.notes.length > 0 && (
+                <div className="import-val-group">
+                  <p className="import-val-label muted">Notes</p>
+                  <ul className="import-val-list muted">
+                    {pendingImport.validation.notes.map((n, i) => (
+                      <li key={i}>{n}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="import-val-actions">
+                {pendingImport.validation.ok && !pendingImport.imported && (
+                  <>
+                    <button type="button" className="btn btn-primary" onClick={() => void confirmPendingImport()}>
+                      Import spreadsheet
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-subtle"
+                      onClick={() => {
+                        setPendingImport(null);
+                        setImportMsg('Import cancelled.');
+                        taskEnd('import', 'cancel');
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+                {pendingImport.imported && (
+                  <button type="button" className="btn btn-primary" onClick={() => go('dashboard')}>
+                    Open Dashboard
+                  </button>
+                )}
+                {!pendingImport.validation.ok && (
+                  <button type="button" className="btn btn-subtle" onClick={() => setPendingImport(null)}>
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
           )}
         </Card>
 
@@ -226,13 +390,19 @@ export default function Settings() {
 
         {window.desktop && <FolderBackupCard />}
 
-        <Card title="🧨 Start over" color="var(--red)">
+        <Card title="Start over">
           <p className="muted">Erases every student, log and setting. Type ERASE to confirm.</p>
-          <div className="row">
-            <input className="cell-input" value={eraseText} onChange={(e) => setEraseText(e.target.value)} />
+          <div className="row erase-row">
+            <input
+              className="dlg-input"
+              aria-label="Type ERASE to confirm"
+              placeholder="ERASE"
+              value={eraseText}
+              onChange={(e) => setEraseText(e.target.value)}
+            />
             <button
               type="button"
-              className="btn"
+              className="btn btn-danger"
               disabled={eraseText !== 'ERASE'}
               onClick={() => void erase()}
             >
@@ -268,15 +438,15 @@ function FolderBackupCard() {
   const backupNow = async () => {
     try {
       const r = await desktop.writeBackup(folder, JSON.stringify(data));
-      setMsg(`✅ Saved ${r.name}`);
+      setMsg(`Saved ${r.name}`);
     } catch (e) {
-      setMsg(`❌ ${e}`);
+      setMsg(`${e}`);
     }
     refresh();
   };
 
   return (
-    <Card title="☁️ Automatic backups" color="var(--purple)">
+    <Card title="Automatic backups">
       <p className="muted">
         Once a day the app saves a full backup file into this folder and keeps the last 30. Choose a folder inside{' '}
         <b>Google Drive</b> (with the Google Drive for desktop app), OneDrive or iCloud Drive and the backups are copied off
@@ -285,13 +455,13 @@ function FolderBackupCard() {
       {folder ? (
         <>
           <p className="backup-folder" title={folder}>
-            📁 {folder}
+            {folder}
           </p>
           <p className={status && !status.ok ? 'backup-warn' : 'muted'}>
             {status === null
               ? 'Checking…'
               : !status.ok
-                ? "⚠️ Can't find this folder. Is Google Drive (or your sync app) running?"
+                ? "Can't find this folder. Is Google Drive (or your sync app) running?"
                 : status.latest
                   ? `Last backup: ${new Date(status.latest.time).toLocaleString()}`
                   : 'No backups here yet.'}
@@ -306,7 +476,7 @@ function FolderBackupCard() {
             <button type="button" className="btn" onClick={choose}>
               Change folder…
             </button>
-            <button type="button" className="btn btn-danger" onClick={() => setFolder('')}>
+            <button type="button" className="btn btn-quiet" onClick={() => setFolder('')}>
               Turn off
             </button>
           </div>
@@ -361,9 +531,9 @@ function LockCard() {
       await desktop.lock.enable(pw1);
       await refresh();
       reset();
-      setMsg('🔒 The lock is on. Your data is encrypted.');
+      setMsg('The lock is on. Your data is encrypted.');
     } catch (e) {
-      setMsg(`❌ ${e}`);
+      setMsg(`${e}`);
     } finally {
       setBusy(false);
     }
@@ -375,8 +545,8 @@ function LockCard() {
       await flushNow();
       if (await desktop.lock.change(cur, pw1)) {
         reset();
-        setMsg('✅ Password changed.');
-      } else setMsg('❌ The current password is not right.');
+        setMsg('Password changed.');
+      } else setMsg('The current password is not right.');
     } finally {
       setBusy(false);
     }
@@ -394,7 +564,7 @@ function LockCard() {
       await flushNow();
       if (await desktop.lock.disable(pw)) {
         await refresh();
-        setMsg('🔓 The lock is off.');
+        setMsg('The lock is off.');
       } else await alert({ title: 'Wrong password', message: 'The lock is still on.' });
     } finally {
       setBusy(false);
@@ -417,7 +587,7 @@ function LockCard() {
   );
 
   return (
-    <Card title="🔐 App lock" color="var(--purple)">
+    <Card title="App lock">
       {!enabled ? (
         <>
           <p className="muted">
@@ -435,7 +605,7 @@ function LockCard() {
         </>
       ) : (
         <>
-          <p>🔒 On — data is encrypted and the app asks for the password when it opens.</p>
+          <p>On. Data is encrypted and the app asks for the password when it opens.</p>
           <label className="field">
             <span>Lock automatically after</span>
             <select
@@ -473,7 +643,7 @@ function LockCard() {
               <button type="button" className="btn" onClick={() => setChanging(true)}>
                 Change password
               </button>
-              <button type="button" className="btn btn-danger" disabled={busy} onClick={turnOff}>
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={turnOff}>
                 Turn off
               </button>
             </div>
@@ -513,7 +683,7 @@ function AboutCard() {
                 : 'Updates are checked automatically every few hours.';
 
   return (
-    <Card title="✨ About & updates" color="var(--blue)">
+    <Card title="About & updates">
       <p>
         <b>SLP Planner</b> {version && `version ${version}`}
       </p>
@@ -532,17 +702,17 @@ function AboutCard() {
       </div>
       <div className="about-credits">
         <p>
-          Made with 💜 by <b>kbman99</b>, based on the SLP Planner Google Sheet. Free and open source.
+          Made by <b>kbman99</b>, based on the SLP Planner Google Sheet. Free and open source.
         </p>
         <div className="settings-actions">
           <button type="button" className="btn" onClick={() => void desktop.openLink(REPO_URL)}>
             View on GitHub
           </button>
           <button type="button" className="btn" onClick={() => reports.open('bug')}>
-            🐞 Report a bug
+            Report a bug
           </button>
           <button type="button" className="btn" onClick={() => reports.open('feedback')}>
-            💬 Send feedback
+            Send feedback
           </button>
         </div>
         <p className="muted small">
@@ -576,7 +746,7 @@ function PrivacyCard() {
   const empty = pending && !Object.keys(pending.counts).length && !pending.sessionSteps.length;
 
   return (
-    <Card title="📊 Privacy & usage data" color="var(--green)">
+    <Card title="Privacy & usage data">
       <label className="check">
         <input type="checkbox" checked={consent === true} onChange={(e) => void toggle(e.target.checked)} />
         Share anonymous usage data to help improve the app

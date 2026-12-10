@@ -20,6 +20,7 @@ const COLLECTIONS = [
   'ageCalc',
   'availabilityCategories',
   'availability',
+  'plannedSessions',
 ];
 const KV_KEYS = ['settings', 'progressReports'];
 const KEEP_BACKUPS = 30;

@@ -119,6 +119,7 @@ const COLLECTIONS: CollectionKey[] = [
   'ageCalc',
   'availabilityCategories',
   'availability',
+  'plannedSessions',
 ];
 
 const LS_KEY = 'slp-planner-data';
@@ -169,7 +170,10 @@ export interface Store {
   replaceAll(all: AppData): Promise<void>;
   /** Write any pending changes now (e.g. before locking). */
   flushNow(): Promise<void>;
+  /** A save or load problem, worded for the SLP; null when all is well. */
   saveError: string | null;
+  /** True when the error is that saved data could not be opened (retrying a save won't help). */
+  loadFailed: boolean;
   /** The most recent labelled change that can still be undone (`id` changes with every new one). */
   undo: { label: string; id: number } | null;
   /** Reverse the last labelled change on top of the current data, keeping unrelated edits made since. */
@@ -187,9 +191,15 @@ export function useStore(): Store {
 
 export const useData = () => useStore().data;
 
+export const SAVE_FAILED_MESSAGE =
+  "Couldn't save your last change. Everything before it is safe. Check that the data folder is reachable, then try again.";
+export const LOAD_FAILED_MESSAGE =
+  "Couldn't open your planner data. Nothing was deleted. Restore from a backup in Settings → Backup, or try restarting the app.";
+
 export function DataProvider({ children }: { children: ReactNode }) {
   const [data, setDataState] = useState<AppData | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   const saved = useRef<AppData | null>(null);
   const latest = useRef<AppData | null>(null);
@@ -222,7 +232,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setDataState(d);
       })
       .catch((e) => {
-        setSaveError(`Could not read saved data: ${e}`);
+        console.error('Load failed', e);
+        setSaveError(LOAD_FAILED_MESSAGE);
+        setLoadFailed(true);
         trackError('load_failed');
         setDataState(emptyData());
       });
@@ -240,7 +252,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return write.then(
       () => setSaveError(null),
       (e) => {
-        setSaveError(`Save failed: ${e}`);
+        // Put the failed change back in the queue so Retry (or the next edit) writes it again.
+        if (saved.current === next) saved.current = prev;
+        console.error('Save failed', e);
+        setSaveError(SAVE_FAILED_MESSAGE);
         trackError('save_failed');
       },
     );
@@ -290,6 +305,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     saved.current = all;
     latest.current = all;
     setDataState(all);
+    // A restored copy is on disk, so an earlier save or load problem no longer applies.
+    setSaveError(null);
+    setLoadFailed(false);
     dismissUndo();
   }, [dismissUndo]);
 
@@ -299,6 +317,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       data,
       setData,
       saveError,
+      loadFailed,
       replaceAll,
       flushNow: flush,
       undo,
@@ -317,8 +336,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
       remove: (key, id, undoLabel) =>
         setData((d) => ({ ...d, [key]: (d[key] as { id: string }[]).filter((r) => r.id !== id) }), undoLabel),
     };
-  }, [data, setData, saveError, replaceAll, flush, undo, runUndo, dismissUndo]);
+  }, [data, setData, saveError, loadFailed, replaceAll, flush, undo, runUndo, dismissUndo]);
+
+  const [splashDone, setSplashDone] = useState(false);
+  useEffect(() => {
+    if (!store || splashDone) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setSplashDone(true);
+      return;
+    }
+    const t = window.setTimeout(() => setSplashDone(true), 240);
+    return () => window.clearTimeout(t);
+  }, [store, splashDone]);
 
   if (!store) return <Splash />;
-  return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={store}>
+      {children}
+      {!splashDone && <Splash leaving />}
+    </Ctx.Provider>
+  );
 }

@@ -11,22 +11,45 @@
         var d = localStorage.getItem('slp-dark');
         if (d === '1' || (d === null && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark');
       } catch (e) {}
+      // One short, true tip for the loading screen; components/Splash.tsx shows the same one after React takes over.
+      (function () {
+        var k = /Mac/i.test(navigator.platform) ? 'Cmd' : 'Ctrl';
+        var tips = [
+          k + '+L logs a session from anywhere.',
+          k + '+Enter saves a session.',
+          k + '+F finds a student on Goals.',
+          'Left and Right arrows step through weeks on Sessions.',
+          "Tick students on Availability to see when they're all free.",
+          'Deleted something? Undo shows for a few seconds.',
+          "On a student's page, Left and Right arrows step to the next student.",
+          'Save & next opens the next student still to see this week.',
+        ];
+        window.slpTip = tips[Math.floor(Math.random() * tips.length)];
+      })();
     </script>
     <style>
       /* Loading screen, shown from the very first frame until the app has its data (see components/Splash.tsx). */
-      html, body { margin: 0; background: #f7f9fb; }
-      html.dark, html.dark body { background: #15161f; }
+      html, body { margin: 0; background: #fffcfa; }
+      html.dark, html.dark body { background: #19151f; }
       .splash {
-        position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-        font-family: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', sans-serif; color: #8683cb; font-weight: 800; font-size: 20px;
+        position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+        background: #fffcfa;
+        font-family: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif; color: #7c5cfa; font-weight: 800; font-size: 20px;
+        transition: opacity 0.22s ease-out;
       }
+      html.dark .splash { background: #19151f; }
+      .splash.is-leaving { opacity: 0; pointer-events: none; }
       .splash img { width: 88px; height: 88px; }
-      .splash-dots { display: flex; gap: 6px; height: 10px; opacity: 0; animation: splash-in 0.2s ease-out 0.4s forwards; }
-      .splash-dots i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: splash-bounce 1s ease-in-out infinite; }
-      .splash-dots i:nth-child(2) { animation-delay: 0.15s; }
-      .splash-dots i:nth-child(3) { animation-delay: 0.3s; }
+      .splash-tip {
+        margin: 4px 0 0; max-width: 34ch; text-align: center; color: #6e6a7c; font-size: 13.5px; font-weight: 600; line-height: 1.45;
+        opacity: 0; animation: splash-in 0.26s ease-out var(--splash-delay, 0.18s) forwards;
+      }
+      html.dark .splash-tip { color: #a7a2b9; }
+      @media (prefers-reduced-motion: reduce) {
+        .splash { transition-duration: 0.01ms; }
+        .splash-tip { animation-duration: 0.01s; }
+      }
       @keyframes splash-in { to { opacity: 1; } }
-      @keyframes splash-bounce { 0%, 100% { transform: translateY(0); opacity: 0.4; } 50% { transform: translateY(-5px); opacity: 1; } }
     </style>
   </head>
   <body>
@@ -34,7 +57,8 @@
       <div class="splash" role="status" aria-label="Loading SLP Planner">
         <img src="./icon.png" alt="" />
         SLP Planner
-        <div class="splash-dots"><i></i><i></i><i></i></div>
+        <p class="splash-tip"></p>
+        <script>document.querySelector('.splash-tip').textContent = window.slpTip;</script>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

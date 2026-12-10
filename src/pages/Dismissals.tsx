@@ -1,3 +1,4 @@
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page } from '../components/Page';
 import { toOpts } from '../components/cells';
@@ -44,17 +45,16 @@ export default function Dismissals() {
   return (
     <Page
       title="Dismissals"
-      icon="👋"
       stats={
         missing.length ? (
           <div className="alert warn">
-            ⚠️ {missing.length} dismissed student{missing.length === 1 ? '' : 's'} not logged yet{' '}
+            <AlertTriangle size={16} strokeWidth={2.2} /> {missing.length} dismissed student{missing.length === 1 ? '' : 's'} not logged yet{' '}
             <button type="button" className="btn btn-small btn-primary" onClick={logThem}>
               Log them
             </button>
           </div>
         ) : (
-          <div className="alert ok">✅ All dismissals logged</div>
+          <div className="alert ok"><CheckCircle2 size={16} strokeWidth={2.2} /> All dismissals logged</div>
         )
       }
     >
@@ -65,7 +65,7 @@ export default function Dismissals() {
         onAdd={() => add('dismissals', newDismissal('', todayISO()))}
         onDelete={(r) => remove('dismissals', r.id, deletedLabel('dismissal', personName(data, r.studentId)))}
         defaultSort={{ key: 'date', dir: -1 }}
-        emptyText="No dismissals logged."
+        emptyText="No dismissals yet. Use Add row when a student leaves speech."
       />
     </Page>
   );

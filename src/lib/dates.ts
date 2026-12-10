@@ -130,3 +130,16 @@ export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
+
+const isLeapYear = (y: number) => y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+
+/**
+ * True when `iso` is a birthday of someone born on `dob` (both 'YYYY-MM-DD'; the day of birth counts too).
+ * Feb 29 birthdays fall on Feb 28 in years without a Feb 29.
+ */
+export function isBirthday(dob: string, iso: string): boolean {
+  if (!parseISO(dob) || !parseISO(iso) || iso < dob) return false;
+  const md = dob.slice(4);
+  const day = iso.slice(4);
+  return day === md || (md === '-02-29' && day === '-02-28' && !isLeapYear(+iso.slice(0, 4)));
+}

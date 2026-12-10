@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, Phone, Plus } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
+import { BirthdayCake } from '../components/BirthdayCake';
 import { Page, Stat } from '../components/Page';
 import { toOpts } from '../components/cells';
+import { EmptyState } from '../components/Mascot';
 import { newStudent } from '../lib/defaults';
-import { daysUntil, fmtMD, today } from '../lib/dates';
+import { daysUntil, fmtMD, isBirthday, today, todayISO } from '../lib/dates';
 import { useNav } from '../lib/nav';
 import { fullName, sortStudents } from '../lib/people';
 import { useStore } from '../lib/store';
@@ -60,7 +63,7 @@ function buildColumns(data: AppData, go: (id: string) => void): Column<Student>[
       width: 64,
       render: (r) => (
         <button type="button" className="btn btn-small" title="Open student snapshot" onClick={() => go(r.id)}>
-          View ›
+          View
         </button>
       ),
     },
@@ -125,41 +128,41 @@ function CaseloadTable() {
     const s = newStudent();
     add('students', s);
     taskOpen('add_student', 'caseload');
-    nav.go('caseload', { studentId: s.id, edit: '1', new: '1' });
+    const guided = nav.params.setup === 'student' || nav.params.tour === 'caseload';
+    nav.go('caseload', { studentId: s.id, edit: '1', new: '1', ...(guided && { setup: 'student' }) });
   };
 
   return (
     <Page
       title="Caseload"
-      icon="🧑‍🎓"
       stats={
         <>
-          <Stat label="Caseload size" value={active.length} icon="👥" color="var(--purple)" />
-          <Stat label="Service minutes / week" value={minutes} icon="⏱️" color="var(--pink)" />
-          <Stat label="Speech only" value={speechOnly} icon="🗣️" color="var(--green)" />
+          <Stat label={active.length === 1 ? "student" : "students"} value={active.length} />
+          <Stat label="service minutes a week" value={minutes} />
+          <Stat label="speech only" value={speechOnly} />
         </>
       }
       actions={
         <>
-          <div className="seg" role="tablist">
-            <button type="button" className={view === 'roster' ? 'on' : ''} onClick={() => setView('roster')}>
+          <div className="seg" role="group" aria-label="View">
+            <button type="button" aria-pressed={view === 'roster'} className={view === 'roster' ? 'on' : ''} onClick={() => setView('roster')}>
               Roster
             </button>
-            <button type="button" className={view === 'sheet' ? 'on' : ''} onClick={() => setView('sheet')}>
+            <button type="button" aria-pressed={view === 'sheet'} className={view === 'sheet' ? 'on' : ''} onClick={() => setView('sheet')}>
               Spreadsheet
             </button>
           </div>
-          <button type="button" className="btn" onClick={() => nav.go('caregiverLog')}>
-            📞 Caregiver contact log
+          <button type="button" className="btn btn-quiet" onClick={() => nav.go('caregiverLog')}>
+            <Phone size={16} strokeWidth={2.2} /> Caregiver contact log
           </button>
         </>
       }
     >
       {unlogged.length > 0 && (
-        <p className="hint">
-          ⚠️ {unlogged.map(fullName).join(', ')} {unlogged.length === 1 ? 'is' : 'are'} marked dismissed but not
+        <p className="ro-notice">
+          {unlogged.map(fullName).join(', ')} {unlogged.length === 1 ? 'is' : 'are'} marked dismissed but not
           logged on Dismissals.{' '}
-          <button type="button" className="btn btn-small" onClick={() => nav.go('dismissals')}>
+          <button type="button" className="btn btn-small btn-quiet" onClick={() => nav.go('dismissals')}>
             Go to Dismissals
           </button>
         </p>
@@ -172,10 +175,10 @@ function CaseloadTable() {
           columns={columns}
           onPatch={(id, p) => patch('students', id, p)}
           onAdd={addStudent}
-          addLabel="+ Add student"
+          addLabel="Add student"
           onDelete={(r) => remove('students', r.id, `Deleted ${fullName(r) || 'student'}`)}
           rowClass={(r) => (r.dismissed ? 'row-grey' : undefined)}
-          emptyText="No students yet — add your caseload!"
+          emptyText="No students yet. Use Add student to start your caseload."
         />
       )}
     </Page>
@@ -197,10 +200,9 @@ function DueCell({ s }: { s: Student }) {
   const d = nextDue(s);
   if (!d) return <span className="muted">—</span>;
   const n = daysUntil(d.date) ?? 0;
-  const cls = n < 0 ? 'ro-due past' : n <= 30 ? 'ro-due soon' : n <= 60 ? 'ro-due near' : 'ro-due';
+  const cls = n < 0 ? 'ro-due tone-danger' : n <= 30 ? 'ro-due tone-warning' : 'ro-due';
   return (
     <span className={cls} title={n < 0 ? `${-n} days ago` : `in ${n} days`}>
-      {n <= 30 && '⚠️ '}
       {d.label} {fmtMD(d.date)}
     </span>
   );
@@ -211,7 +213,7 @@ function WeekCell({ r }: { r: TrackerRow | undefined }) {
   const done = r.weekLogged >= r.weekExpected;
   return (
     <span className={done ? 'ro-week done' : 'ro-week'}>
-      {done && '✅ '}
+      {done && <Check size={15} strokeWidth={2.6} />}
       {Math.min(r.weekLogged, r.weekExpected)}/{r.weekExpected}
     </span>
   );
@@ -228,33 +230,79 @@ function Roster({ onAdd }: { onAdd: () => void }) {
   const { data } = useStore();
   const nav = useNav();
   const [q, setQ] = useState('');
+  const [grade, setGrade] = useState('');
+  const [onlyOwed, setOnlyOwed] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
   const tracker = useMemo(() => new Map(computeTracker(data, today()).rows.map((r) => [r.studentId, r])), [data]);
 
+  // Ctrl+F / Cmd+F focuses the caseload search box.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'f') return;
+      if (document.querySelector('dialog[open], .ls-panel[role="dialog"]')) return;
+      if (!searchRef.current) return;
+      e.preventDefault();
+      searchRef.current.focus();
+      searchRef.current.select();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const grades = useMemo(() => {
+    const set = new Set(data.students.filter((s) => !s.dismissed && s.grade).map((s) => s.grade));
+    const order = data.settings.lists.grade;
+    return [...set].sort((a, b) => {
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.localeCompare(b);
+    });
+  }, [data.students, data.settings.lists.grade]);
+
   const needle = q.trim().toLowerCase();
-  const match = (s: Student) =>
-    !needle || [fullName(s), s.teacher, s.grade, s.idNumber].some((x) => x.toLowerCase().includes(needle));
+  const match = (s: Student) => {
+    if (grade && s.grade !== grade) return false;
+    if (onlyOwed && !(tracker.get(s.id)?.owed)) return false;
+    return !needle || [fullName(s), s.teacher, s.grade, s.idNumber].some((x) => x.toLowerCase().includes(needle));
+  };
   const list = data.students.filter(match);
   const active = sortStudents(list.filter((s) => !s.dismissed && (s.firstName || s.lastName)));
   const dismissed = sortStudents(list.filter((s) => s.dismissed && (s.firstName || s.lastName)));
   const unnamed = list.filter((s) => !s.firstName && !s.lastName);
   const open = (id: string) => nav.go('caseload', { studentId: id });
+  const hasFilters = Boolean(needle || grade || onlyOwed);
 
   const row = (s: Student) => {
     const t = tracker.get(s.id);
+    const hasFreq =
+      s.perPeriod === 'Consult only' ||
+      ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
     return (
-      <tr key={s.id} className={s.dismissed ? 'row-grey' : undefined} onClick={() => open(s.id)} title="Open student">
+      <tr key={s.id} className={s.dismissed ? 'row-grey' : undefined} onClick={() => open(s.id)}>
         <td className="ro-name">
-          {s.firstName || s.lastName ? fullName(s) : <span className="muted">(no name)</span>}
+          <button
+            type="button"
+            className="ro-name-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              open(s.id);
+            }}
+          >
+            {s.firstName || s.lastName ? fullName(s) : <span className="muted">(no name)</span>}
+          </button>
+          {!s.dismissed && isBirthday(s.dob, todayISO()) && <BirthdayCake />}
           {s.speechOnly && <span className="ro-tag">Speech only</span>}
         </td>
         <td>{s.grade || '—'}</td>
         <td>{s.teacher || '—'}</td>
-        <td>{service(s)}</td>
+        <td>{hasFreq ? service(s) : <span className="muted">No frequency</span>}</td>
         <td>{s.dismissed ? <span className="muted">Dismissed</span> : <DueCell s={s} />}</td>
         <td>{s.dismissed ? '' : <WeekCell r={t} />}</td>
-        <td className={t && t.owed > 0 ? 'ro-owed' : undefined}>{s.dismissed ? '' : t ? t.owed : '—'}</td>
-        <td className="ro-go">›</td>
+        <td className={t && t.owed > 0 ? 'ro-owed tone-warning' : undefined}>{s.dismissed ? '' : t ? t.owed : '—'}</td>
+        <td className="ro-go">
+          <ChevronRight size={18} strokeWidth={2.2} aria-hidden />
+        </td>
       </tr>
     );
   };
@@ -262,11 +310,42 @@ function Roster({ onAdd }: { onAdd: () => void }) {
   return (
     <div className="table-wrap" data-area="roster">
       <div className="table-toolbar">
-        <button type="button" className="btn btn-primary" onClick={onAdd}>
-          + Add student
+        <button type="button" className="btn btn-primary" data-tour-anchor="add-student" onClick={onAdd}>
+          <Plus size={16} strokeWidth={2.2} /> Add student
+        </button>
+        {grades.length > 1 && (
+          <select
+            className="filter"
+            aria-label="Filter by grade"
+            value={grade}
+            onChange={(e) => setGrade(e.target.value)}
+          >
+            <option value="">All grades</option>
+            {grades.map((g) => (
+              <option key={g} value={g}>
+                Grade {g}
+              </option>
+            ))}
+          </select>
+        )}
+        <button
+          type="button"
+          className={`btn btn-small${onlyOwed ? ' is-active-filter' : ''}`}
+          aria-pressed={onlyOwed}
+          onClick={() => setOnlyOwed((v) => !v)}
+        >
+          Makeups owed
         </button>
         <div className="spacer" />
-        <input className="search" placeholder="Search name, teacher, grade…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input
+          ref={searchRef}
+          type="search"
+          className="search"
+          placeholder="Search name, teacher, grade… (Ctrl+F)"
+          aria-label="Search caseload"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
       </div>
       <table className="grid roster">
         <thead>
@@ -287,14 +366,40 @@ function Roster({ onAdd }: { onAdd: () => void }) {
           {active.length + unnamed.length === 0 && (
             <tr>
               <td colSpan={8} className="empty">
-                {needle ? 'No matches.' : 'No students yet — add your caseload!'}
+                {hasFilters ? (
+                  <>
+                    No students match these filters.{' '}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        setQ('');
+                        setGrade('');
+                        setOnlyOwed(false);
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                  </>
+                ) : (
+                  <EmptyState title="No students yet.">
+                    Use Add student to start your caseload, or import your planner sheet in Settings.
+                  </EmptyState>
+                )}
               </td>
             </tr>
           )}
           {dismissed.length > 0 && (
-            <tr className="ro-section" onClick={() => setShowDismissed((v) => !v)}>
+            <tr className="ro-section">
               <td colSpan={8}>
-                {showDismissed ? '▾' : '▸'} Dismissed ({dismissed.length})
+                <button
+                  type="button"
+                  className="ro-section-btn"
+                  aria-expanded={showDismissed}
+                  onClick={() => setShowDismissed((v) => !v)}
+                >
+                  {showDismissed ? <ChevronDown size={16} strokeWidth={2.2} aria-hidden /> : <ChevronRight size={16} strokeWidth={2.2} aria-hidden />} Dismissed ({dismissed.length})
+                </button>
               </td>
             </tr>
           )}

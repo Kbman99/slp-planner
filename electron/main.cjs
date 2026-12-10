@@ -237,7 +237,7 @@ function createWindow() {
     autoHideMenuBar: true,
     // Shown once the first frame (the loading screen) is painted, so the window never flashes blank white.
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#15161f' : '#f7f9fb',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#19151f' : '#fffcfa',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -256,11 +256,25 @@ function createWindow() {
       if (/^(https?:|mailto:|tel:)/i.test(url)) shell.openExternal(url);
     }
   });
-  win.once('ready-to-show', () => win.show());
-  // Safety net in case the first paint is unusually slow (e.g. a cold start while antivirus scans the app).
-  setTimeout(() => !win.isDestroyed() && !win.isVisible() && win.show(), 2000);
+  const reveal = () => {
+    if (!win.isDestroyed() && !win.isVisible()) win.show();
+  };
+  win.once('ready-to-show', reveal);
+  win.webContents.once('dom-ready', reveal);
+  // Show promptly on the themed loading screen rather than leaving the user waiting on the JS bundle.
+  setTimeout(reveal, 350);
   if (process.env.VITE_DEV_URL) win.loadURL(process.env.VITE_DEV_URL);
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  if (!app.isPackaged) {
+    win.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      const reload = input.key === 'F5' || ((input.control || input.meta) && input.key.toLowerCase() === 'r');
+      if (reload) {
+        event.preventDefault();
+        win.webContents.reloadIgnoringCache();
+      }
+    });
+  }
   telemetry.watchWindow(win);
   return win;
 }
