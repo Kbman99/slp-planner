@@ -115,7 +115,7 @@ export default function Settings() {
   /** Validate a spreadsheet laid out like the original SLP planner Google Sheet and show a review before replacing data. */
   const importSheet = async (name: string, bytes: ArrayBuffer) => {
     setImportMsg('');
-    let result: { data: AppData; report: string[]; validation: ImportValidation };
+    let result: { data: AppData; validation: ImportValidation };
     try {
       // Code-split: SheetJS is large and only needed when importing, so keep it out of the startup bundle.
       const { importFromXlsx } = await import('../lib/importXlsx');

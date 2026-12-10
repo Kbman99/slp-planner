@@ -246,7 +246,7 @@ const CHECK_KEYS_CASELOAD_EVAL = [
 export function importFromXlsx(
   bytes: ArrayBuffer,
   settings?: Settings,
-): { data: AppData; report: string[]; validation: ImportValidation } {
+): { data: AppData; validation: ImportValidation } {
   const wb = XLSX.read(bytes, { type: 'array', cellDates: true, cellStyles: true });
   const base = emptyData();
   const data: AppData = { ...base, settings: settings ? normalizeData({ settings }).settings : base.settings };
@@ -1001,11 +1001,5 @@ export function importFromXlsx(
 
   const ok = errors.length === 0;
   const validation: ImportValidation = { ok, errors, warnings, notes, counts, tabsFound, tabsMissing };
-  const report = [
-    ...counts.map((c) => `${c.label}: ${c.count}`),
-    ...errors.map((e) => `Error: ${e}`),
-    ...warnings.map((w) => `Warning: ${w}`),
-    ...notes,
-  ];
-  return { data, report, validation };
+  return { data, validation };
 }
