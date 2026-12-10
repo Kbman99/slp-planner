@@ -5554,7 +5554,7 @@ p.small {
 }
 /* ===== end Ease question ===== */
 
-/* ===== Select chevrons ===== */
+/* ===== Select chevrons & uniform dropdown styling ===== */
 :root,
 .app {
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236e6a7c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -5564,15 +5564,42 @@ p.small {
 }
 select:not([multiple]) {
   appearance: none;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--text);
+  background-color: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  padding: 7px 30px 7px 11px;
   background-image: var(--chevron);
   background-repeat: no-repeat;
   background-position: right 9px center;
   background-size: 14px;
-  padding-right: 30px;
+  transition: border-color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out);
+}
+select:not([multiple]):hover:not(:disabled) {
+  border-color: var(--accent-line);
+}
+select:not([multiple]):focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 select:not([multiple]) option {
   background: var(--surface);
   color: var(--text);
+}
+/* Inline table-cell selects stay borderless inside DataTable grids */
+.grid td select:not([multiple]) {
+  border-color: transparent;
+  background-color: transparent;
+  padding: 4px 26px 4px 6px;
+}
+.grid td select:not([multiple]):hover,
+.grid td select:not([multiple]):focus {
+  border-color: var(--accent-line);
+  background-color: var(--surface);
 }
 /* ===== end Select chevrons ===== */
 
@@ -6946,18 +6973,30 @@ select:not([multiple]) option {
   box-shadow: none;
 }
 .ls-att-more {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 750;
-  padding: 4px 8px;
-  border-radius: var(--radius-s);
-  cursor: pointer;
+  padding: 5px 28px 5px 10px;
+  font-size: 13.5px;
+  font-weight: 650;
 }
 .ls-att-more.active {
-  background: var(--warning-soft);
+  border-color: var(--warning);
+  background-color: var(--warning-soft);
   color: var(--warning-ink);
+}
+
+/* Undo banner when a student is removed from the session */
+.ls-undo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  font-size: 14px;
+}
+.ls-undo-bar strong {
+  color: var(--text);
 }
 
 /* "Last time" continuity strip */
@@ -7231,16 +7270,54 @@ select:not([multiple]) option {
   width: 100%;
   font-size: 14px;
 }
+.ls-goal-item.is-skipped {
+  opacity: 0.7;
+}
+.ls-goal-item.is-skipped .ls-goal-label {
+  color: var(--muted);
+}
+.ls-goal-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ls-goal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
 .ls-goal-note-field {
   display: grid;
-  gap: 4px;
+  gap: 5px;
   font-size: 13px;
   font-weight: 750;
   color: var(--muted);
 }
-.ls-goal-note-field input {
+.ls-goal-note-field textarea {
   width: 100%;
-  font-size: 14px;
+  min-height: 76px;
+  padding: 8px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  resize: vertical;
+  transition: border-color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out);
+}
+.ls-goal-note-field textarea:hover {
+  border-color: var(--accent-line);
+}
+.ls-goal-note-field textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .ls-obj-list {
   display: grid;
@@ -7256,13 +7333,19 @@ select:not([multiple]) option {
 }
 .ls-obj-row {
   display: grid;
-  grid-template-columns: minmax(150px, 1.3fr) auto minmax(150px, 1.1fr);
+  grid-template-columns: minmax(150px, 1.2fr) auto minmax(180px, 1.3fr) auto;
   gap: 8px 10px;
-  align-items: center;
-  padding: 8px 10px;
+  align-items: start;
+  padding: 10px 12px;
   border-radius: var(--radius-s);
   background: var(--sunken);
   border: 1px solid var(--line);
+}
+.ls-obj-row.is-skipped {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  opacity: 0.68;
+  padding: 7px 12px;
 }
 .ls-obj-row.is-filled {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
@@ -7272,6 +7355,7 @@ select:not([multiple]) option {
   display: grid;
   gap: 2px;
   min-width: 0;
+  padding-top: 3px;
 }
 .ls-obj-text {
   font-size: 13.5px;
@@ -7281,10 +7365,47 @@ select:not([multiple]) option {
   font-size: 13px;
   color: var(--muted);
 }
-.ls-obj-score,
+.ls-obj-score {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  padding: 4px 8px;
+  background: var(--surface);
+  transition: border-color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out);
+}
+.ls-obj-score:hover {
+  border-color: var(--accent-line);
+}
+.ls-obj-score:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
 .ls-obj-notes {
   width: 100%;
-  font-size: 13px;
+  min-height: 52px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  resize: vertical;
+  transition: border-color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out);
+}
+.ls-obj-notes:hover {
+  border-color: var(--accent-line);
+}
+.ls-obj-notes:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .ls-preview-details {
   border-top: 1px solid var(--line);

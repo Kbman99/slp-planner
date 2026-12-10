@@ -18,12 +18,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  EyeOff,
   History,
   Minus,
+  Pencil,
   Plus,
   RotateCcw,
   UserMinus,
   Users,
+  X,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
@@ -35,7 +38,7 @@ import { useDialogs } from './Dialog';
 import { emptyGoalScore, newGoal, newSessionLog, uid } from '../lib/defaults';
 import { fmtMD, todayISO, today } from '../lib/dates';
 import { fullName, parseScore, sortStudents } from '../lib/people';
-import { goalCriterion } from '../lib/goalProgress';
+import { goalCriterion, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
 import { computeTracker } from '../lib/tracker';
 import { plansOn } from '../lib/schedule';
@@ -54,15 +57,16 @@ import {
   type SessionLog,
 } from '../lib/types';
 import { NumberInput, Select, toOpts } from './cells';
-import { GoalForm } from './GoalForm';
+import { GoalDrawer } from './GoalDrawer';
 
 /**
  * Dedicated full-page Session Logger: one calm workspace for a single student or a group session.
  * - Flat hairline-separated session details with quick-tap Minutes presets (15 · 20 · 30).
- * - Pure-selection Student Bank (zero X buttons on navigation) + safe, confirmed student removal.
+ * - Pure-selection Student Bank (zero X buttons on navigation) + undoable student removal.
  * - "Last time" continuity strip showing the active student's previous session scores & notes.
  * - Dual-mode scoring: live + / - trial tally counters AND direct text entry on Goals & Objectives.
- * - Compact click-to-expand goals that auto-expand when scored.
+ * - Compact click-to-expand goals, per-session Skip/Include toggles for goals & objectives,
+ *   multi-line resizable notes, and inline Edit Goal / Add Objectives via GoalDrawer.
  */
 
 export interface OpenRequest {
@@ -111,6 +115,12 @@ interface Draft {
   entries: Entry[];
   /** ids of logs that existed when the editor opened (for deleting removed students) */
   originalIds: string[];
+}
+
+interface RemovedStudent {
+  entry: Entry;
+  index: number;
+  name: string;
 }
 
 const WORKED = (attendance: string) => attendance === 'Present' || attendance === 'Makeup' || attendance === '';
@@ -435,7 +445,7 @@ function LogSessionEditor({
   onOpen: (r: OpenRequest) => void;
 }) {
   const { confirm } = useDialogs();
-  const { data, setData, add } = useStore();
+  const { data, setData, add, patch } = useStore();
   const [d, setD] = useState<Draft>(() => draftFor(data, req));
   const [initialJson] = useState(() => JSON.stringify(d));
   const [activeIdx, setActiveIdx] = useState(0);
@@ -443,8 +453,16 @@ function LogSessionEditor({
   const pageRef = useRef<HTMLDivElement>(null);
   const studentRef = useRef<HTMLSelectElement>(null);
   const confirming = useRef(false);
-  /** Goals manually expanded (in addition to goals that already have entered data). */
-  const [openGoals, setOpenGoals] = useState<Set<string>>(() => new Set());
+  /** Explicit open/close state per goal key (overrides default `filled` so any goal—including the 1st—can always be collapsed). */
+  const [goalOpenState, setGoalOpenState] = useState<Record<string, boolean>>({});
+  /** Goals turned off ("Not today") for this session only (keyed by `${studentId}-${goalId || gi}`). */
+  const [skippedGoals, setSkippedGoals] = useState<Set<string>>(() => new Set());
+  /** Objectives turned off for this session only (keyed by `${studentId}-${goalId || gi}-${objId}`). */
+  const [skippedObjectives, setSkippedObjectives] = useState<Set<string>>(() => new Set());
+  /** Undo stack for removed students so removal is always reversible with full data repopulation. */
+  const [removedStack, setRemovedStack] = useState<RemovedStudent[]>([]);
+  /** GoalDrawer for editing an existing goal (including adding objectives) or creating a new goal inside the session. */
+  const [goalDrawer, setGoalDrawer] = useState<{ goal: Goal; isNew: boolean } | null>(null);
   /** Full goal text disclosures. */
   const [expandedText, setExpandedText] = useState<Set<string>>(() => new Set());
   const [copied, setCopied] = useState('');
@@ -503,7 +521,7 @@ function LogSessionEditor({
       ),
     }));
 
-  const setObjectiveScore = (i: number, gi: number, objectiveId: string, patch: Partial<ObjectiveScore>) =>
+  const setObjectiveScore = (i: number, gi: number, objectiveId: string, patchObj: Partial<ObjectiveScore>) =>
     setD((x) => ({
       ...x,
       entries: x.entries.map((e, j) => {
@@ -515,15 +533,14 @@ function LogSessionEditor({
             const cur = g.objectives ?? [];
             const exists = cur.some((o) => o.objectiveId === objectiveId);
             const next = exists
-              ? cur.map((o) => (o.objectiveId === objectiveId ? { ...o, ...patch } : o))
-              : [...cur, { objectiveId, score: '', notes: '', ...patch }];
+              ? cur.map((o) => (o.objectiveId === objectiveId ? { ...o, ...patchObj } : o))
+              : [...cur, { objectiveId, score: '', notes: '', ...patchObj }];
             return { ...g, objectives: next };
           }),
         };
       }),
     }));
 
-  const [goalFor, setGoalFor] = useState('');
   const blankGoal = (studentId: string): Goal => {
     const used = new Set(
       data.goals
@@ -532,19 +549,31 @@ function LogSessionEditor({
     );
     return { ...newGoal(), studentId, start: d.date, goal: GOAL_NUMBERS.find((n) => !used.has(n)) ?? '' };
   };
-  const saveGoal = (g: Goal) => {
-    add('goals', g);
-    taskEnd('add_goal', 'done');
-    const withGoal = { ...data, goals: [...data.goals, g] };
+
+  /** Save a new or edited goal from GoalDrawer (including newly added objectives) and sync immediately. */
+  const saveGoalFromDrawer = (g: Goal) => {
+    const prev = data.goals.find((x) => x.id === g.id);
+    const next = { ...g, ...stampMastered(prev, g, todayISO()) };
+    let nextGoals: Goal[];
+    if (prev) {
+      patch('goals', g.id, next);
+      nextGoals = data.goals.map((x) => (x.id === g.id ? next : x));
+    } else {
+      add('goals', next);
+      taskEnd('add_goal', 'done');
+      nextGoals = [...data.goals, next];
+    }
+    const withGoal = { ...data, goals: nextGoals };
     setD((x) => ({
       ...x,
       entries: x.entries.map((e) =>
-        e.studentId === g.studentId ? { ...e, goals: syncGoals(withGoal, e.goals, e.studentId, x.date) } : e,
+        e.studentId === next.studentId ? { ...e, goals: syncGoals(withGoal, e.goals, e.studentId, x.date) } : e,
       ),
     }));
-    setOpenGoals((s) => new Set(s).add(`${g.studentId}-${g.id}`));
-    setGoalFor('');
+    setGoalOpenState((s) => ({ ...s, [`${next.studentId}-${next.id}`]: true }));
+    setGoalDrawer(null);
   };
+
   const setDate = (date: string) =>
     setD((x) => ({
       ...x,
@@ -582,7 +611,7 @@ function LogSessionEditor({
     setActiveIdx(0);
   };
 
-  /** Deliberate removal from the active student header, confirming first if they already have scores or notes. */
+  /** Deliberate, undoable removal from the active student header; confirms first if scores or notes exist. */
   const requestRemoveEntry = async (i: number) => {
     const entry = d.entries[i];
     if (!entry) return;
@@ -593,21 +622,55 @@ function LogSessionEditor({
       confirming.current = true;
       const ok = await confirm({
         title: `Remove ${name} from this session?`,
-        message: 'Their goal scores and notes for this session will be discarded.',
+        message: 'You can undo right away if you change your mind.',
         confirmLabel: 'Remove student',
         danger: true,
       });
       confirming.current = false;
       if (!ok) return;
     }
+    setRemovedStack((stack) => [...stack, { entry, index: i, name }]);
     setD((x) => ({ ...x, entries: x.entries.filter((_, j) => j !== i) }));
-    setGoalFor('');
     if (i < activeIdx) setActiveIdx((cur) => Math.max(0, cur - 1));
     else if (i === activeIdx) setActiveIdx((cur) => Math.max(0, Math.min(cur, d.entries.length - 2)));
   };
 
-  const cleanGoalScore = (g: GoalScore): GoalScore => {
-    const filledObjs = (g.objectives ?? []).filter(hasObjectiveData);
+  /** Restore the most recently removed student with all of their session data intact. */
+  const undoRemoveStudent = () => {
+    if (!removedStack.length) return;
+    const last = removedStack[removedStack.length - 1];
+    setRemovedStack((stack) => stack.slice(0, -1));
+    setD((x) => {
+      if (x.entries.some((e) => e.studentId === last.entry.studentId)) return x;
+      const pos = Math.min(last.index, x.entries.length);
+      const next = [...x.entries.slice(0, pos), last.entry, ...x.entries.slice(pos)];
+      return { ...x, entries: next };
+    });
+    setActiveIdx(Math.min(last.index, d.entries.length));
+  };
+
+  const toggleSkipGoal = (key: string) =>
+    setSkippedGoals((s) => {
+      const n = new Set(s);
+      if (n.has(key)) n.delete(key);
+      else n.add(key);
+      return n;
+    });
+
+  const toggleSkipObjective = (key: string) =>
+    setSkippedObjectives((s) => {
+      const n = new Set(s);
+      if (n.has(key)) n.delete(key);
+      else n.add(key);
+      return n;
+    });
+
+  const cleanGoalScore = (studentId: string, g: GoalScore, gi: number): GoalScore | null => {
+    const goalKey = `${studentId}-${g.goalId || gi}`;
+    if (skippedGoals.has(goalKey)) return null;
+    const filledObjs = (g.objectives ?? []).filter(
+      (o) => !skippedObjectives.has(`${goalKey}-${o.objectiveId}`) && hasObjectiveData(o),
+    );
     const out: GoalScore = {
       goalId: g.goalId,
       score: g.score,
@@ -617,7 +680,7 @@ function LogSessionEditor({
     };
     if (g.notes?.trim()) out.notes = g.notes.trim();
     if (filledObjs.length) out.objectives = filledObjs;
-    return out;
+    return hasData(out) ? out : null;
   };
 
   const buildLogs = (): SessionLog[] => {
@@ -631,7 +694,11 @@ function LogSessionEditor({
       attendance: e.attendance,
       setting: d.setting,
       minutes: d.minutes,
-      goals: WORKED(e.attendance) ? e.goals.filter(hasData).map(cleanGoalScore) : [],
+      goals: WORKED(e.attendance)
+        ? e.goals
+            .map((g, gi) => cleanGoalScore(e.studentId, g, gi))
+            .filter((g): g is GoalScore => g !== null)
+        : [],
       notes: e.notes,
       groupNotes: d.groupNotes,
       groupId,
@@ -690,14 +757,12 @@ function LogSessionEditor({
   // Keyboard shortcuts: Esc to back out, Ctrl/Cmd+Enter to save, Alt+1..9 and Alt+Up/Down to switch students.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (confirming.current || document.querySelector('dialog[open]')) return;
-      if ((e.target as Element | null)?.closest?.('.ls-goal-form')) return;
+      if (confirming.current || goalDrawer || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (goalFor) setGoalFor('');
-        else void requestClose();
+        void requestClose();
       }
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !goalFor) {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         save(false);
       }
@@ -705,17 +770,14 @@ function LogSessionEditor({
         if (e.key === 'ArrowUp' && safeIdx > 0) {
           e.preventDefault();
           setActiveIdx(safeIdx - 1);
-          setGoalFor('');
         } else if (e.key === 'ArrowDown' && safeIdx < d.entries.length - 1) {
           e.preventDefault();
           setActiveIdx(safeIdx + 1);
-          setGoalFor('');
         } else if (e.key >= '1' && e.key <= '9') {
           const targetIdx = Number(e.key) - 1;
           if (targetIdx < d.entries.length) {
             e.preventDefault();
             setActiveIdx(targetIdx);
-            setGoalFor('');
           }
         }
       }
@@ -729,13 +791,8 @@ function LogSessionEditor({
     (d.entries.length && score ? score : studentRef.current)?.focus();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const toggleOpenGoal = (k: string) =>
-    setOpenGoals((x) => {
-      const n = new Set(x);
-      if (n.has(k)) n.delete(k);
-      else n.add(k);
-      return n;
-    });
+  const toggleOpenGoal = (k: string, currentlyOpen: boolean) =>
+    setGoalOpenState((s) => ({ ...s, [k]: !currentlyOpen }));
 
   const toggleFullText = (k: string) =>
     setExpandedText((x) => {
@@ -784,17 +841,24 @@ function LogSessionEditor({
 
   const entrySummary = (e: Entry) => {
     if (e.attendance && !WORKED(e.attendance)) return e.attendance;
-    const scored = e.goals.filter(hasData).length;
-    if (scored > 0) return `${scored} of ${e.goals.length} ${e.goals.length === 1 ? 'goal' : 'goals'}`;
+    const activeCount = e.goals.filter((g, gi) => !skippedGoals.has(`${e.studentId}-${g.goalId || gi}`)).length;
+    const scored = e.goals.filter((g, gi) => !skippedGoals.has(`${e.studentId}-${g.goalId || gi}`) && hasData(g)).length;
+    if (scored > 0) return `${scored} of ${activeCount} ${activeCount === 1 ? 'goal' : 'goals'}`;
     if (e.notes.trim()) return 'Notes added';
     return e.attendance === 'Makeup' ? 'Makeup' : 'Not logged yet';
   };
-  const entryDone = (e: Entry) => Boolean(e.notes.trim() || e.goals.some(hasData) || (e.attendance && !WORKED(e.attendance)));
+  const entryDone = (e: Entry) =>
+    Boolean(
+      e.notes.trim() ||
+        e.goals.some((g, gi) => !skippedGoals.has(`${e.studentId}-${g.goalId || gi}`) && hasData(g)) ||
+        (e.attendance && !WORKED(e.attendance)),
+    );
 
   const quickStart = toSee.filter((t) => !inDraft.has(t.studentId)).slice(0, 6);
   const isOtherAtt = activeEntry
     ? Boolean(activeEntry.attendance && !QUICK_ATTENDANCE.some((q) => q.value === activeEntry.attendance))
     : false;
+  const lastRemoved = removedStack[removedStack.length - 1];
 
   return (
     <div ref={pageRef} className="page ls-page" data-area="log_panel">
@@ -848,6 +912,27 @@ function LogSessionEditor({
           </SaveGate>
         </div>
       </header>
+
+      {/* Undo banner for removed students */}
+      {lastRemoved && (
+        <div className="ls-undo-bar" role="status">
+          <span>
+            Removed <strong>{lastRemoved.name}</strong> from this session.
+          </span>
+          <button type="button" className="btn btn-small" onClick={undoRemoveStudent}>
+            <RotateCcw size={14} strokeWidth={2.2} aria-hidden /> Undo
+          </button>
+          <span className="spacer" />
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Dismiss undo notice"
+            onClick={() => setRemovedStack([])}
+          >
+            <X size={15} strokeWidth={2.2} aria-hidden />
+          </button>
+        </div>
+      )}
 
       {/* Flat session details strip with quick-tap Minutes presets */}
       <section className="ls-details-bar" aria-label="Session details">
@@ -937,10 +1022,7 @@ function LogSessionEditor({
                     aria-selected={isActive}
                     className={`ls-roster-item${isActive ? ' active' : ''}`}
                     title={d.entries.length > 1 && i < 9 ? `${name} (Alt+${i + 1})` : name}
-                    onClick={() => {
-                      setActiveIdx(i);
-                      setGoalFor('');
-                    }}
+                    onClick={() => setActiveIdx(i)}
                   >
                     <span className={`ls-roster-state${missed ? ' is-missed' : done ? ' is-done' : ''}`} aria-hidden>
                       {done && !missed ? <Check size={12} strokeWidth={3} /> : null}
@@ -1012,10 +1094,7 @@ function LogSessionEditor({
                         disabled={safeIdx === 0}
                         title="Previous student (Alt+Up)"
                         aria-label="Previous student"
-                        onClick={() => {
-                          setActiveIdx((i) => Math.max(0, i - 1));
-                          setGoalFor('');
-                        }}
+                        onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
                       >
                         <ChevronLeft size={17} aria-hidden />
                       </button>
@@ -1025,10 +1104,7 @@ function LogSessionEditor({
                         disabled={safeIdx >= d.entries.length - 1}
                         title="Next student (Alt+Down)"
                         aria-label="Next student"
-                        onClick={() => {
-                          setActiveIdx((i) => Math.min(d.entries.length - 1, i + 1));
-                          setGoalFor('');
-                        }}
+                        onClick={() => setActiveIdx((i) => Math.min(d.entries.length - 1, i + 1))}
                       >
                         <ChevronRight size={17} aria-hidden />
                       </button>
@@ -1108,8 +1184,10 @@ function LogSessionEditor({
                       {activeEntry.goals.map((g, gi) => {
                         const goal = goalById.get(g.goalId);
                         const goalKey = `${activeEntry.studentId}-${g.goalId || gi}`;
-                        const filled = hasData(g);
-                        const isOpen = filled || openGoals.has(goalKey);
+                        const skipped = skippedGoals.has(goalKey);
+                        const filled = !skipped && hasData(g);
+                        // Explicit open/close overrides default `filled`, so ANY goal (including the 1st) can always be collapsed.
+                        const isOpen = !skipped && (goalOpenState[goalKey] ?? filled);
                         const fullOpen = expandedText.has(goalKey);
                         const textId = `${uidBase}-goal-${safeIdx}-${gi}`;
                         const nick = goal ? goal.nickname || goal.goal : 'unassigned goal';
@@ -1132,22 +1210,23 @@ function LogSessionEditor({
                         return (
                           <div
                             key={`${g.goalId}-${gi}`}
-                            className={`ls-goal-item${filled ? ' ls-filled' : ''}${isOpen ? ' is-open' : ''}`}
+                            className={`ls-goal-item${filled ? ' ls-filled' : ''}${isOpen ? ' is-open' : ''}${skipped ? ' is-skipped' : ''}`}
                           >
-                            {/* Compact header row: Goal title + live + / - tally right on the row */}
+                            {/* Compact header row: Goal title + live + / - tally + Skip/Include toggle */}
                             <div className="ls-goal-row-top">
                               <button
                                 type="button"
                                 className="ls-goal-expand"
                                 aria-expanded={isOpen}
-                                onClick={() => toggleOpenGoal(goalKey)}
+                                disabled={skipped}
+                                onClick={() => toggleOpenGoal(goalKey, isOpen)}
                               >
                                 <ChevronRight size={15} strokeWidth={2.4} className="ls-goal-chevron" aria-hidden />
                                 {goal ? (
                                   <span className="ls-goal-label">
                                     <b>{goal.goal.replace('Goal ', '')}</b> · {nick}
-                                    {target !== null && <span className="ls-goal-target">target {target}%</span>}
-                                    {shownObjectives.length > 0 && (
+                                    {target !== null && !skipped && <span className="ls-goal-target">target {target}%</span>}
+                                    {shownObjectives.length > 0 && !skipped && (
                                       <span className="ls-goal-obj-count">
                                         {shownObjectives.length} {shownObjectives.length === 1 ? 'obj' : 'objs'}
                                       </span>
@@ -1158,19 +1237,46 @@ function LogSessionEditor({
                                 )}
                               </button>
 
-                              <TallyScore
-                                value={g.score}
-                                target={target}
-                                label={nick}
-                                describedBy={describedBy}
-                                onChange={(score) => {
-                                  setGoal(safeIdx, gi, { score });
-                                  if (score) setOpenGoals((s) => new Set(s).add(goalKey));
-                                }}
-                              />
+                              <div className="ls-goal-row-actions">
+                                {!skipped ? (
+                                  <>
+                                    <TallyScore
+                                      value={g.score}
+                                      target={target}
+                                      label={nick}
+                                      describedBy={describedBy}
+                                      onChange={(score) => {
+                                        setGoal(safeIdx, gi, { score });
+                                        if (score && goalOpenState[goalKey] === undefined) {
+                                          setGoalOpenState((s) => ({ ...s, [goalKey]: true }));
+                                        }
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="btn btn-quiet btn-small"
+                                      title="Turn this goal off for today's session"
+                                      onClick={() => toggleSkipGoal(goalKey)}
+                                    >
+                                      <EyeOff size={14} strokeWidth={2.2} aria-hidden /> Not today
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <span className="muted">Skipped today</span>
+                                    <button
+                                      type="button"
+                                      className="btn btn-quiet btn-small"
+                                      onClick={() => toggleSkipGoal(goalKey)}
+                                    >
+                                      Include
+                                    </button>
+                                  </>
+                                )}
+                              </div>
                             </div>
 
-                            {/* Expanded details: Level/Support/Rating, Goal notes, and Objectives */}
+                            {/* Expanded details: Edit goal, Level/Support/Rating, multi-line Goal notes, and Objectives */}
                             {isOpen && (
                               <div className="ls-goal-body">
                                 {!goal && (
@@ -1186,8 +1292,8 @@ function LogSessionEditor({
                                   />
                                 )}
 
-                                {goal?.fullGoal && (
-                                  <div className="ls-goal-full-wrap">
+                                <div className="ls-goal-toolbar">
+                                  {goal?.fullGoal ? (
                                     <button
                                       type="button"
                                       className="link-btn ls-goal-full-btn"
@@ -1197,12 +1303,24 @@ function LogSessionEditor({
                                     >
                                       {fullOpen ? 'Hide full goal text' : 'Show full goal text'}
                                     </button>
-                                    {fullOpen && (
-                                      <p id={textId} className="ls-goal-text">
-                                        {goal.fullGoal}
-                                      </p>
-                                    )}
-                                  </div>
+                                  ) : (
+                                    <span />
+                                  )}
+                                  {goal && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-quiet btn-small"
+                                      onClick={() => setGoalDrawer({ goal, isNew: false })}
+                                    >
+                                      <Pencil size={14} strokeWidth={2.2} aria-hidden /> Edit goal &amp; objectives
+                                    </button>
+                                  )}
+                                </div>
+
+                                {goal?.fullGoal && fullOpen && (
+                                  <p id={textId} className="ls-goal-text">
+                                    {goal.fullGoal}
+                                  </p>
                                 )}
 
                                 {goal?.notes?.trim() && (
@@ -1247,7 +1365,8 @@ function LogSessionEditor({
 
                                 <label className="ls-goal-note-field">
                                   <span>Goal notes</span>
-                                  <input
+                                  <textarea
+                                    rows={3}
                                     value={g.notes ?? ''}
                                     placeholder={`Session notes for ${nick}…`}
                                     onChange={(ev) => setGoal(safeIdx, gi, { notes: ev.target.value })}
@@ -1258,37 +1377,64 @@ function LogSessionEditor({
                                   <div className="ls-obj-list" aria-label={`Objectives for ${nick}`}>
                                     <div className="ls-obj-head">Objectives</div>
                                     {shownObjectives.map((obj, oi) => {
+                                      const objKey = `${goalKey}-${obj.id}`;
+                                      const objSkipped = skippedObjectives.has(objKey);
                                       const os = objScoreMap.get(obj.id) ?? { objectiveId: obj.id, score: '', notes: '' };
-                                      const objFilled = hasObjectiveData(os);
+                                      const objFilled = !objSkipped && hasObjectiveData(os);
                                       return (
-                                        <div key={obj.id} className={`ls-obj-row${objFilled ? ' is-filled' : ''}`}>
+                                        <div
+                                          key={obj.id}
+                                          className={`ls-obj-row${objFilled ? ' is-filled' : ''}${objSkipped ? ' is-skipped' : ''}`}
+                                        >
                                           <div className="ls-obj-label">
                                             <span className="ls-obj-text">
                                               <b>{oi + 1}.</b> {obj.text || 'Untitled objective'}
                                             </span>
-                                            {obj.notes.trim() && (
+                                            {!objSkipped && obj.notes.trim() && (
                                               <span className="ls-obj-standing">{obj.notes}</span>
                                             )}
                                           </div>
-                                          <TallyScore
-                                            compact
-                                            value={os.score}
-                                            label={`objective ${oi + 1}`}
-                                            placeholder="7/10"
-                                            className="ls-obj-score"
-                                            onChange={(score) =>
-                                              setObjectiveScore(safeIdx, gi, obj.id, { score })
-                                            }
-                                          />
-                                          <input
-                                            className="ls-obj-notes"
-                                            value={os.notes}
-                                            placeholder="Objective notes…"
-                                            aria-label={`Notes for objective ${oi + 1}`}
-                                            onChange={(ev) =>
-                                              setObjectiveScore(safeIdx, gi, obj.id, { notes: ev.target.value })
-                                            }
-                                          />
+                                          {!objSkipped ? (
+                                            <>
+                                              <TallyScore
+                                                compact
+                                                value={os.score}
+                                                label={`objective ${oi + 1}`}
+                                                placeholder="7/10"
+                                                className="ls-obj-score"
+                                                onChange={(score) =>
+                                                  setObjectiveScore(safeIdx, gi, obj.id, { score })
+                                                }
+                                              />
+                                              <textarea
+                                                rows={2}
+                                                className="ls-obj-notes"
+                                                value={os.notes}
+                                                placeholder="Objective notes…"
+                                                aria-label={`Notes for objective ${oi + 1}`}
+                                                onChange={(ev) =>
+                                                  setObjectiveScore(safeIdx, gi, obj.id, { notes: ev.target.value })
+                                                }
+                                              />
+                                              <button
+                                                type="button"
+                                                className="icon-btn"
+                                                title="Skip this objective today"
+                                                aria-label={`Skip objective ${oi + 1} today`}
+                                                onClick={() => toggleSkipObjective(objKey)}
+                                              >
+                                                <EyeOff size={14} strokeWidth={2.2} aria-hidden />
+                                              </button>
+                                            </>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              className="btn btn-quiet btn-small"
+                                              onClick={() => toggleSkipObjective(objKey)}
+                                            >
+                                              Include
+                                            </button>
+                                          )}
                                         </div>
                                       );
                                     })}
@@ -1301,30 +1447,16 @@ function LogSessionEditor({
                       })}
                     </div>
                   ) : (
-                    goalFor !== activeEntry.studentId && (
-                      <p className="muted">No active goals yet for {activeName}.</p>
-                    )
+                    <p className="muted">No active goals yet for {activeName}.</p>
                   )}
 
-                  {goalFor === activeEntry.studentId ? (
-                    <div className="ls-goal-form">
-                      <GoalForm
-                        goal={blankGoal(activeEntry.studentId)}
-                        isNew
-                        source="log_panel"
-                        onSave={saveGoal}
-                        onCancel={() => setGoalFor('')}
-                      />
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-quiet btn-small ls-add-goal"
-                      onClick={() => setGoalFor(activeEntry.studentId)}
-                    >
-                      <Plus size={16} strokeWidth={2.2} aria-hidden /> Add goal
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-small ls-add-goal"
+                    onClick={() => setGoalDrawer({ goal: blankGoal(activeEntry.studentId), isNew: true })}
+                  >
+                    <Plus size={16} strokeWidth={2.2} aria-hidden /> Add goal
+                  </button>
                 </div>
               ) : (
                 <p className="muted">Not seen ({activeEntry.attendance}) — no goals to score.</p>
@@ -1476,6 +1608,17 @@ function LogSessionEditor({
           </button>
         </SaveGate>
       </footer>
+
+      {goalDrawer && (
+        <GoalDrawer
+          data={data}
+          initial={goalDrawer.goal}
+          isNew={goalDrawer.isNew}
+          todayISO={todayISO()}
+          onSave={saveGoalFromDrawer}
+          onCancel={() => setGoalDrawer(null)}
+        />
+      )}
     </div>
   );
 }
