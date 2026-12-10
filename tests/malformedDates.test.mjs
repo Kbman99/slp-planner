@@ -8,14 +8,15 @@ const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-let loader, defaults, evals, agenda, snapshot, navMod, dialogMod, formMod;
+let loader, defaults, evals, agenda, caseloadAgenda, snapshot, navMod, dialogMod, formMod;
 
 before(async () => {
   loader = await createTestLoader({ react: true });
-  [defaults, evals, agenda, snapshot, navMod, dialogMod, formMod] = await Promise.all([
+  [defaults, evals, agenda, caseloadAgenda, snapshot, navMod, dialogMod, formMod] = await Promise.all([
     loader.loadLib('defaults'),
     loader.loadLib('evals'),
     loader.loadLib('initialEvalAgenda'),
+    loader.loadLib('caseloadEvalAgenda'),
     loader.loadLib('snapshot'),
     loader.load('/src/lib/nav.tsx'),
     loader.load('/src/components/Dialog.tsx'),
@@ -92,6 +93,60 @@ test('initialEvalAgenda.dueWords handles malformed/rollover dates safely and pre
     label: 'Due Fri 1/15',
     sub: '',
   });
+});
+
+test('caseloadEvalAgenda.dueWords uses injected today consistently, returns blank for malformed dates, and keeps valid wording', () => {
+  // Malformed due or today dates return blank text/sub/tone (never "Due ")
+  assert.deepEqual(caseloadAgenda.dueWords('', '2026-12-10'), { text: '', sub: '', tone: '' });
+  assert.deepEqual(caseloadAgenda.dueWords('2026-02-30', '2026-12-10'), { text: '', sub: '', tone: '' });
+  assert.deepEqual(caseloadAgenda.dueWords('2026-04-31', '2026-12-10'), { text: '', sub: '', tone: '' });
+  assert.deepEqual(caseloadAgenda.dueWords('not-a-date', '2026-12-10'), { text: '', sub: '', tone: '' });
+  assert.deepEqual(caseloadAgenda.dueWords('2026-12-19', '2026-02-30'), { text: '', sub: '', tone: '' });
+  assert.deepEqual(caseloadAgenda.dueWords('2026-12-19', ''), { text: '', sub: '', tone: '' });
+
+  // Valid wording preserved verbatim
+  assert.deepEqual(caseloadAgenda.dueWords('2026-11-14', '2026-12-10'), {
+    text: 'Overdue · 11/14',
+    sub: '',
+    tone: 'overdue',
+  });
+  assert.deepEqual(caseloadAgenda.dueWords('2026-12-10', '2026-12-10'), {
+    text: 'Due Thu 12/10',
+    sub: 'today',
+    tone: 'soon',
+  });
+  assert.deepEqual(caseloadAgenda.dueWords('2026-12-11', '2026-12-10'), {
+    text: 'Due Fri 12/11',
+    sub: 'in 1 day',
+    tone: 'soon',
+  });
+  assert.deepEqual(caseloadAgenda.dueWords('2026-12-19', '2026-12-10'), {
+    text: 'Due Sat 12/19',
+    sub: 'in 9 days',
+    tone: 'soon',
+  });
+  assert.deepEqual(caseloadAgenda.dueWords('2027-02-08', '2026-12-10'), {
+    text: 'Due Mon 2/8',
+    sub: '',
+    tone: '',
+  });
+
+  // Injected historical and far-future todayISO are independent of wall-clock today
+  assert.deepEqual(caseloadAgenda.dueWords('2023-03-10', '2023-03-01'), {
+    text: 'Due Fri 3/10',
+    sub: 'in 9 days',
+    tone: 'soon',
+  });
+  assert.deepEqual(caseloadAgenda.dueWords('2032-05-11', '2032-05-10'), {
+    text: 'Due Tue 5/11',
+    sub: 'in 1 day',
+    tone: 'soon',
+  });
+
+  // buildCaseloadEvalAgenda ignores malformed triennialDue on students
+  const data = baseData();
+  data.students = [{ ...defaults.newStudent(), id: 's-bad-tri', firstName: 'Pat', lastName: 'Ng', triennialDue: '2026-02-30' }];
+  assert.equal(caseloadAgenda.buildCaseloadEvalAgenda(data, '2026-02-01').needs.length, 0);
 });
 
 test('evals explicit override and dueTone ignore malformed rollover dates while preserving valid overrides and raw records', () => {

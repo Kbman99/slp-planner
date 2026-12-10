@@ -1,6 +1,6 @@
 // The Caseload Evals agenda: open re-evals grouped by how urgent their IEP due date is, students whose
 // triennial is coming up without a re-eval, and finished ones. Pure functions of AppData + today.
-import { addDaysISO, fmtDowMD, fmtMD, relDays } from './dates';
+import { addDaysISO, diffDays, fmtDowMD, fmtMD, parseISO } from './dates';
 import { caseloadEvalIepDue, caseloadEvalStage, dueTone } from './evals';
 import { reedBy } from './texasRules';
 import { activeStudents, personName } from './people';
@@ -65,7 +65,7 @@ export function buildCaseloadEvalAgenda(data: AppData, todayISO: string): ReEval
   const lead = addDaysISO(todayISO, RE_EVAL_LEAD_DAYS);
   for (const student of activeStudents(data)) {
     const due = student.triennialDue;
-    if (!due || due > lead) continue;
+    if (!parseISO(due) || !lead || due > lead) continue;
     // An open re-eval, or one started within the year before this triennial, already covers it.
     const cycleStart = addDaysISO(due, -365);
     const covered = data.caseloadEvals.some(
@@ -99,10 +99,14 @@ export function reEvalDraft(student: Student, settings: Settings): CaseloadEval 
  * "Overdue · 11/14", "Due Sat 12/19 · in 10 days", "Due Mon 2/8".
  */
 export function dueWords(date: string, todayISO: string, soonDays = RE_EVAL_SOON_DAYS): { text: string; sub: string; tone: 'overdue' | 'soon' | '' } {
+  const d = parseISO(date);
+  const t = parseISO(todayISO);
+  if (!d || !t) return { text: '', sub: '', tone: '' };
   const tone = dueTone(date, todayISO, soonDays);
-  if (!date) return { text: '', sub: '', tone };
-  if (tone === 'overdue') return { text: `Overdue · ${fmtMD(date)}`, sub: '', tone };
-  return { text: `Due ${fmtDowMD(date)}`, sub: tone === 'soon' ? relDays(date) : '', tone };
+  if (tone === 'overdue') return { text: `Overdue · ${fmtMD(d)}`, sub: '', tone };
+  const n = diffDays(t, d);
+  const sub = tone === 'soon' ? (n === 0 ? 'today' : n > 0 ? `in ${n} day${n === 1 ? '' : 's'}` : `${-n} day${n === -1 ? '' : 's'} ago`) : '';
+  return { text: `Due ${fmtDowMD(d)}`, sub, tone };
 }
 
 export { toneClass } from './evals';
