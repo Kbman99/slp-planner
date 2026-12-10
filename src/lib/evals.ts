@@ -329,13 +329,6 @@ export function iepMeetingStats(meetings: IepMeeting[], today: Date) {
 
 // ---------- progress reports ----------
 
-export const QUARTER_SEASON: Record<Quarter, 'fall' | 'winter' | 'spring' | 'summer'> = {
-  q1: 'fall',
-  q2: 'winter',
-  q3: 'spring',
-  q4: 'summer',
-};
-
 /** Student is expected to get a report for the quarter: active, enrolled and on caseload by the due date. */
 export function reportExpected(s: Student, due: string): boolean {
   return !s.dismissed && !reportNotExpected(s, due);
@@ -353,17 +346,6 @@ export interface QuarterSummary {
   sent: number;
   /** 0..1 written / expected (0 when nobody is expected) */
   pct: number;
-  /** image stage 0..5 */
-  stage: number;
-  image: string;
-}
-
-export function progressStage(pct: number): number {
-  if (pct <= 0) return 0;
-  if (pct <= 0.25) return 1;
-  if (pct <= 0.5) return 2;
-  if (pct <= 0.75) return 3;
-  return pct < 1 ? 4 : 5;
 }
 
 export function quarterSummary(data: AppData, q: Quarter): QuarterSummary {
@@ -379,8 +361,7 @@ export function quarterSummary(data: AppData, q: Quarter): QuarterSummary {
     if (mark?.sent) sent++;
   }
   const pct = expected ? written / expected : 0;
-  const stage = progressStage(pct);
-  return { due, expected, written, sent, pct, stage, image: `./img/${QUARTER_SEASON[q]}-${stage}.png` };
+  return { due, expected, written, sent, pct };
 }
 
 /** Month name for an ISO date ('' when unset). */
