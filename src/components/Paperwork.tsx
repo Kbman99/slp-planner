@@ -25,7 +25,7 @@ import {
 import { DISMISSAL_REASONS, QUARTERS, type CaseloadEval, type IepMeeting, type Quarter, type Student } from '../lib/types';
 import { Card } from './Page';
 import { MeetingFollowUp } from './MeetingFollowUp';
-import { MultiSelect, ProgressBar } from './cells';
+import { MultiSelect, ProgressBar, Select, TextArea, toOpts } from './cells';
 
 /**
  * One student's paperwork: IEP meetings, re-evaluations and progress-report checkboxes.
@@ -124,10 +124,10 @@ export function PaperworkCard({ student }: { student: Student }) {
                     <input type="date" value={m.date} onChange={(e) => set({ date: e.target.value })} />
                   </Field>
                   <Field label="Meeting type">
-                    <ListSelect value={m.meetingType} options={data.settings.lists.meetingType} onChange={(meetingType) => set({ meetingType })} />
+                    <Select className="" value={m.meetingType} options={toOpts(data.settings.lists.meetingType)} onCommit={(meetingType) => set({ meetingType })} />
                   </Field>
                   <Field label="Status">
-                    <ListSelect value={m.status} options={data.settings.lists.iepStatus} onChange={(status) => set({ status })} />
+                    <Select className="" value={m.status} options={toOpts(data.settings.lists.iepStatus)} onCommit={(status) => set({ status })} />
                   </Field>
                 </div>
                 <div className="pw-chips">
@@ -152,7 +152,9 @@ export function PaperworkCard({ student }: { student: Student }) {
                     )}
                   </MeetingFollowUp>
                 )}
-                <Notes value={m.notes} onChange={(notes) => set({ notes })} />
+                <Field label="Notes">
+                  <TextArea className="" rows={2} value={m.notes} onCommit={(notes) => set({ notes })} />
+                </Field>
                 <div className="pw-actions">
                   <button
                     type="button"
@@ -250,7 +252,9 @@ export function PaperworkCard({ student }: { student: Student }) {
                     Ready for the IEP meeting
                   </Chip>
                 </div>
-                <Notes value={ev.notes} onChange={(notes) => set({ notes })} />
+                <Field label="Notes">
+                  <TextArea className="" rows={2} value={ev.notes} onCommit={(notes) => set({ notes })} />
+                </Field>
                 <div className="pw-actions">
                   <button
                     type="button"
@@ -347,7 +351,7 @@ export function DismissDialog({ student, onClose }: { student: Student; onClose:
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
         <Field label="Reason">
-          <ListSelect value={reason} options={DISMISSAL_REASONS} onChange={setReason} />
+          <Select className="" value={reason} options={toOpts(DISMISSAL_REASONS)} onCommit={setReason} />
         </Field>
         <Field label="Notes">
           <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
@@ -387,36 +391,11 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function ListSelect({ value, options, onChange }: { value: string; options: readonly string[]; onChange: (v: string) => void }) {
-  return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="" />
-      {value && !options.includes(value) && <option value={value}>{value}</option>}
-      {options.map((o) => (
-        <option key={o} value={o}>
-          {o}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 function Chip({ on, ready, onClick, children }: { on: boolean; ready?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" className={`pw-chip${on ? ' on' : ''}${ready ? ' ready' : ''}`} aria-pressed={on} onClick={onClick}>
       {on && <Check size={14} strokeWidth={2.6} />}
       {children}
     </button>
-  );
-}
-
-/** Notes textarea that saves on blur (so typing doesn't write on every key). */
-function Notes({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [v, setV] = useState(value);
-  return (
-    <label className="field">
-      Notes
-      <textarea rows={2} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onChange(v)} />
-    </label>
   );
 }

@@ -9,7 +9,6 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type Ref,
 } from 'react';
 import {
   ArrowLeft,
@@ -531,50 +530,6 @@ export function LogSessionProvider({ children }: { children: ReactNode }) {
   );
 
   return <LogCtx.Provider value={value}>{children}</LogCtx.Provider>;
-}
-
-/** A native select with an accessible name (cells' Select has no label prop). Keeps values no longer offered visible. */
-function LabeledSelect({
-  value,
-  options,
-  onCommit,
-  id,
-  label,
-  placeholder = '',
-  className,
-  describedBy,
-  selectRef,
-}: {
-  value: string;
-  options: { value: string; label: string }[];
-  onCommit: (v: string) => void;
-  id?: string;
-  label?: string;
-  placeholder?: string;
-  className?: string;
-  describedBy?: string;
-  selectRef?: Ref<HTMLSelectElement>;
-}) {
-  const missing = value && !options.some((o) => o.value === value);
-  return (
-    <select
-      ref={selectRef}
-      id={id}
-      className={className}
-      value={value}
-      aria-label={label}
-      aria-describedby={describedBy}
-      onChange={(e) => onCommit(e.target.value)}
-    >
-      <option value="">{placeholder}</option>
-      {missing && <option value={value}>{value}</option>}
-      {options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
-  );
 }
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -1282,6 +1237,7 @@ export function LogSessionEditor({
           <label htmlFor={`${uidBase}-mins`}>Minutes{blankIds.has('minutes') && <BlankTag />}</label>
           <div className="ls-minutes-row">
             <NumberInput
+              id={`${uidBase}-mins`}
               className="ls-minutes-input"
               value={d.minutes}
               onCommit={(minutes) => setD((x) => ({ ...x, minutes }))}
@@ -1366,11 +1322,11 @@ export function LogSessionEditor({
               })}
             </div>
             <div className="ls-roster-add">
-              <LabeledSelect
+              <Select
                 id={`${uidBase}-student`}
-                selectRef={studentRef}
+                ref={studentRef}
                 className="ls-student-pick"
-                label="Add student to session"
+                ariaLabel="Add student to session"
                 value=""
                 options={addableOptions}
                 placeholder="+ Add student…"
@@ -1406,9 +1362,9 @@ export function LogSessionEditor({
                         {opt.label}
                       </button>
                     ))}
-                    <LabeledSelect
+                    <Select
                       className={`ls-att-more${isOtherAtt ? ' active' : ''}`}
-                      label={`Other attendance status for ${activeName}`}
+                      ariaLabel={`Other attendance status for ${activeName}`}
                       placeholder="Other…"
                       value={isOtherAtt ? activeEntry.attendance : ''}
                       options={toOpts(OTHER_ATTENDANCE)}
@@ -1612,8 +1568,9 @@ export function LogSessionEditor({
                             {isOpen && (
                               <div className="ls-goal-body">
                                 {!goal && (
-                                  <LabeledSelect
-                                    label={`Goal for ${activeName}`}
+                                  <Select
+                                    className=""
+                                    ariaLabel={`Goal for ${activeName}`}
                                     value=""
                                     placeholder="(no goal) — assign…"
                                     options={activeGoals(data, activeEntry.studentId, d.date).map((x) => ({
@@ -1758,8 +1715,9 @@ export function LogSessionEditor({
                                   <div className="ls-goal-inputs">
                                     <label className={`ls-mini-field${blankIds.has(`${goalKey}:level`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:level`}>
                                       <span>Level{blankIds.has(`${goalKey}:level`) && <BlankTag />}</span>
-                                      <LabeledSelect
-                                        label={`Level for ${nick}`}
+                                      <Select
+                                        className=""
+                                        ariaLabel={`Level for ${nick}`}
                                         describedBy={describedBy}
                                         placeholder="Level…"
                                         value={g.level}
@@ -1769,8 +1727,9 @@ export function LogSessionEditor({
                                     </label>
                                     <label className={`ls-mini-field${blankIds.has(`${goalKey}:support`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:support`}>
                                       <span>Support{blankIds.has(`${goalKey}:support`) && <BlankTag />}</span>
-                                      <LabeledSelect
-                                        label={`Support for ${nick}`}
+                                      <Select
+                                        className=""
+                                        ariaLabel={`Support for ${nick}`}
                                         describedBy={describedBy}
                                         placeholder="Support…"
                                         value={g.support}
@@ -1780,8 +1739,9 @@ export function LogSessionEditor({
                                     </label>
                                     <label className={`ls-mini-field${blankIds.has(`${goalKey}:rating`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:rating`}>
                                       <span>Rating{blankIds.has(`${goalKey}:rating`) && <BlankTag />}</span>
-                                      <LabeledSelect
-                                        label={`Rating for ${nick}`}
+                                      <Select
+                                        className=""
+                                        ariaLabel={`Rating for ${nick}`}
                                         describedBy={describedBy}
                                         placeholder="Rating…"
                                         value={g.rating}
@@ -1877,11 +1837,11 @@ export function LogSessionEditor({
             </div>
           )}
           <div className="ls-start-picker">
-            <LabeledSelect
+            <Select
               id={`${uidBase}-student`}
-              selectRef={studentRef}
+              ref={studentRef}
               className="ls-student-pick"
-              label="Pick a student"
+              ariaLabel="Pick a student"
               value=""
               options={addableOptions}
               placeholder="Pick a student…"
@@ -2086,8 +2046,9 @@ export function LogSessionEditor({
                               <div className="ls-goal-inputs">
                                 <label className={`ls-mini-field${g.level ? '' : ' is-blank'}`}>
                                   <span>Level{!g.level && <BlankTag />}</span>
-                                  <LabeledSelect
-                                    label={`Level for ${name} ${nick}`}
+                                  <Select
+                                    className=""
+                                    ariaLabel={`Level for ${name} ${nick}`}
                                     placeholder="Level…"
                                     value={g.level}
                                     options={toOpts(LEVEL_OPTIONS)}
@@ -2096,8 +2057,9 @@ export function LogSessionEditor({
                                 </label>
                                 <label className={`ls-mini-field${g.support ? '' : ' is-blank'}`}>
                                   <span>Support{!g.support && <BlankTag />}</span>
-                                  <LabeledSelect
-                                    label={`Support for ${name} ${nick}`}
+                                  <Select
+                                    className=""
+                                    ariaLabel={`Support for ${name} ${nick}`}
                                     placeholder="Support…"
                                     value={g.support}
                                     options={toOpts(SUPPORT_OPTIONS)}
@@ -2106,8 +2068,9 @@ export function LogSessionEditor({
                                 </label>
                                 <label className={`ls-mini-field${g.rating ? '' : ' is-blank'}`}>
                                   <span>Rating{!g.rating && <BlankTag />}</span>
-                                  <LabeledSelect
-                                    label={`Rating for ${name} ${nick}`}
+                                  <Select
+                                    className=""
+                                    ariaLabel={`Rating for ${name} ${nick}`}
                                     placeholder="Rating…"
                                     value={g.rating}
                                     options={toOpts(RATING_OPTIONS)}

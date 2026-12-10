@@ -3,7 +3,7 @@ import { Check, ChevronRight, ExternalLink, X } from 'lucide-react';
 import { Page, Stat } from '../components/Page';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { DataTable, type Column } from '../components/DataTable';
-import { DateInput } from '../components/cells';
+import { DateInput, TextInput } from '../components/cells';
 import { useStore } from '../lib/store';
 import { useNav } from '../lib/nav';
 import { daysUntil, fmtDate, fmtDowMD, today } from '../lib/dates';
@@ -27,34 +27,6 @@ interface Row {
 
 function isQuarter(v: string | undefined): v is Quarter {
   return !!v && (QUARTERS as readonly string[]).includes(v);
-}
-
-function NoteInput({
-  value,
-  studentName,
-  onCommit,
-}: {
-  value: string;
-  studentName: string;
-  onCommit: (v: string) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  const save = () => {
-    if (draft !== value) onCommit(draft);
-  };
-  return (
-    <input
-      type="text"
-      className="pr-note-input"
-      placeholder="Add note…"
-      aria-label={`Progress report note for ${studentName}`}
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={save}
-      onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget.blur(), save())}
-    />
-  );
 }
 
 export default function ProgressReports() {
@@ -489,9 +461,12 @@ export default function ProgressReports() {
                           <span>Sent</span>
                         </label>
 
-                        <NoteInput
+                        <TextInput
+                          className="pr-note-input"
+                          placeholder="Add note…"
+                          ariaLabel={`Progress report note for ${fullName(r.student)}`}
+                          revertOnEscape={false}
                           value={m.notes}
-                          studentName={fullName(r.student)}
                           onCommit={(notes) => updateMark(r.id, activeQ, { notes })}
                         />
                       </li>

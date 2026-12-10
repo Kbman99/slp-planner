@@ -1,5 +1,6 @@
 import { Check, Eraser, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { TextInput } from './cells';
 import { useDialogs } from './Dialog';
 import { uid } from '../lib/defaults';
 import { FREE_SLOT } from '../lib/schedule';
@@ -176,7 +177,7 @@ export function AvailabilityBrushes({ brush, onBrush, resetLabel }: {
               <CategoryName
                 value={catName(c)}
                 focus={fresh === c.id}
-                onCommit={(name) => name.trim() && name !== catName(c) && patch('availabilityCategories', c.id, { name: name.trim() })}
+                onCommit={(name) => name.trim() && patch('availabilityCategories', c.id, { name: name.trim() })}
               />
               <button type="button" className="icon-btn del" aria-label={`Delete ${catName(c)}`} title="Delete category" onClick={() => void removeCategory(c)}>
                 <Trash2 size={16} strokeWidth={2.2} aria-hidden />
@@ -195,28 +196,13 @@ export function AvailabilityBrushes({ brush, onBrush, resetLabel }: {
 }
 
 function CategoryName({ value, focus, onCommit }: { value: string; focus: boolean; onCommit: (v: string) => void }) {
-  const [v, setV] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => setV(value), [value]);
   useEffect(() => {
     if (!focus) return;
     ref.current?.focus();
     ref.current?.select();
   }, [focus]);
-  return (
-    <input
-      ref={ref}
-      className="av-cat-name"
-      aria-label="Category name"
-      value={v}
-      onChange={(e) => setV(e.target.value)}
-      onBlur={() => onCommit(v)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur();
-        if (e.key === 'Escape') setV(value);
-      }}
-    />
-  );
+  return <TextInput ref={ref} className="av-cat-name" ariaLabel="Category name" value={value} onCommit={onCommit} />;
 }
 
 function HuePopover({ value, onPick, onClose }: { value: string; onPick: (c: string) => void; onClose: () => void }) {

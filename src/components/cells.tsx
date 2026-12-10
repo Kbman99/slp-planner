@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { openLink } from '../lib/store';
 
@@ -11,6 +11,8 @@ export function TextInput({
   className,
   type = 'text',
   ariaLabel,
+  revertOnEscape = true,
+  ref,
 }: {
   value: string;
   onCommit: (v: string) => void;
@@ -18,11 +20,15 @@ export function TextInput({
   className?: string;
   type?: 'text' | 'email' | 'tel' | 'url';
   ariaLabel?: string;
+  /** Escape puts the saved value back. */
+  revertOnEscape?: boolean;
+  ref?: Ref<HTMLInputElement>;
 }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   return (
     <input
+      ref={ref}
       className={className ?? 'cell-input'}
       type={type}
       value={v}
@@ -32,7 +38,7 @@ export function TextInput({
       onBlur={() => v !== value && onCommit(v)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-        if (e.key === 'Escape') setV(value);
+        if (revertOnEscape && e.key === 'Escape') setV(value);
       }}
     />
   );
@@ -72,11 +78,14 @@ export function TextArea({
 export function NumberInput({
   value,
   onCommit,
+  id,
   className,
   ariaLabel,
 }: {
   value: number | null;
   onCommit: (v: number | null) => void;
+  /** For a `<label htmlFor>` that can't wrap the input. */
+  id?: string;
   className?: string;
   ariaLabel?: string;
 }) {
@@ -85,6 +94,7 @@ export function NumberInput({
   useEffect(() => setV(str), [str]);
   return (
     <input
+      id={id}
       className={className ?? 'cell-input cell-number'}
       inputMode="decimal"
       value={v}
@@ -144,24 +154,34 @@ export function Select({
   value,
   options,
   onCommit,
+  id,
   className,
   placeholder = '',
   ariaLabel,
+  describedBy,
+  ref,
 }: {
   value: string;
   options: Opt[];
   onCommit: (v: string) => void;
+  id?: string;
   className?: string;
   placeholder?: string;
   ariaLabel?: string;
+  /** Id of the element that describes this field. */
+  describedBy?: string;
+  ref?: Ref<HTMLSelectElement>;
 }) {
   // Keep values that are no longer in the list visible instead of silently blanking them.
   const missing = value && !options.some((o) => o.value === value);
   return (
     <select
+      ref={ref}
+      id={id}
       className={className ?? 'cell-input cell-select'}
       value={value}
       aria-label={ariaLabel}
+      aria-describedby={describedBy}
       onChange={(e) => onCommit(e.target.value)}
     >
       <option value="">{placeholder}</option>

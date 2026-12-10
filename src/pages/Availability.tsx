@@ -2,6 +2,7 @@ import { AlertTriangle, CalendarPlus, Plus, RotateCcw, Trash2, X } from 'lucide-
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { AvailabilityBrushes, catColor, catName, RESET_BRUSH } from '../components/AvailabilityBrushes';
 import { AvailabilityCalendar } from '../components/AvailabilityCalendar';
+import { TextInput } from '../components/cells';
 import { useDialogs } from '../components/Dialog';
 import { EmptyState } from '../components/Mascot';
 import { Page } from '../components/Page';
@@ -937,25 +938,18 @@ export default function Availability() {
 }
 
 function GradeName({ value, focus, onCommit }: { value: string; focus: boolean; onCommit: (v: string) => void }) {
-  const [v, setV] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => setV(value), [value]);
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
   return (
-    <input
+    <TextInput
       ref={ref}
       className="av-grade-name"
-      aria-label="Grade name"
+      ariaLabel="Grade name"
       placeholder="Grade, e.g. 3rd"
-      value={v}
-      onChange={(e) => setV(e.target.value)}
-      onBlur={() => v.trim() !== value && onCommit(v.trim())}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur();
-        if (e.key === 'Escape') setV(value);
-      }}
+      value={value}
+      onCommit={(v) => v.trim() !== value && onCommit(v.trim())}
     />
   );
 }
