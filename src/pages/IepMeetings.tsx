@@ -4,16 +4,98 @@ import { CalendarExportDialog } from '../components/CalendarExportDialog';
 import { Page, Stat } from '../components/Page';
 import { DataTable, type Column } from '../components/DataTable';
 import { IepMeetingForm } from '../components/IepMeetingForm';
-import { toOpts } from '../components/cells';
+import { Check, toOpts } from '../components/cells';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { newIepMeeting } from '../lib/defaults';
 import { MONTH_NAMES, addDaysISO, fmtDate, fmtDowMD, fmtMD, mondayOf, today, toISO } from '../lib/dates';
 import { personName, personOptions } from '../lib/people';
-import { IEP_CHECKLIST_ITEMS, iepMeetingDue, iepMeetingStats, monthOf, noticeBy, slpSendsIepNotice } from '../lib/evals';
+import { IEP_CHECKLIST_ITEMS, iepChecklistProgress, iepMeetingDue, iepMeetingStats, monthOf, noticeBy, slpSendsIepNotice } from '../lib/evals';
 import { checklistColumns, progressColumn, withCurrent } from '../lib/evalColumns';
 import { buildIepAgenda, openReedBy, reevalDueNote, type SchedulingNeed } from '../lib/iepAgenda';
 import type { AppData, IepChecklist, IepMeeting } from '../lib/types';
+
+export function iepMeetingColumns(
+  data: AppData,
+  onPatch: (id: string, patch: Partial<IepMeeting>) => void,
+  onEdit: (meeting: IepMeeting) => void,
+  todayISO?: string,
+): Column<IepMeeting>[] {
+  const lists = data.settings.lists;
+  const people = personOptions(data);
+  const name = (id: string) => personName(data, id);
+  return [
+    {
+      key: 'month',
+      header: 'Month',
+      kind: 'computed',
+      width: 90,
+      render: (r) => <b>{monthOf(r.date, MONTH_NAMES)}</b>,
+      sortValue: (r) => r.date,
+      searchText: (r) => monthOf(r.date, MONTH_NAMES),
+    },
+    { key: 'done', header: 'Done', kind: 'check', width: 54 },
+    { key: 'date', header: 'Meeting date', kind: 'date', width: 130 },
+    {
+      key: 'person',
+      header: 'Student',
+      kind: 'select',
+      width: 230,
+      options: (r) => withCurrent(people, r.person, name),
+      sortValue: (r) => name(r.person),
+      searchText: (r) => name(r.person),
+    },
+    { key: 'status', header: 'Status', kind: 'select', width: 140, options: toOpts(lists.iepStatus) },
+    {
+      key: 'iepDue',
+      header: 'IEP due date',
+      kind: 'computed',
+      width: 100,
+      render: (r) => fmtDate(iepMeetingDue(data, r, todayISO)),
+      sortValue: (r) => iepMeetingDue(data, r, todayISO),
+    },
+    { key: 'meetingType', header: 'Meeting type', kind: 'select', width: 120, options: toOpts(lists.meetingType) },
+    progressColumn<IepChecklist, IepMeeting>('Progress', (r) => iepChecklistProgress(data, r)),
+    ...checklistColumns<IepChecklist, IepMeeting>('IEP meeting checklist', IEP_CHECKLIST_ITEMS).map((col) =>
+      col.key === 'cl_sentNotice'
+        ? {
+            ...col,
+            kind: 'computed' as const,
+            cellClass: () => 'k-check',
+            render: (r: IepMeeting) => {
+              if (!slpSendsIepNotice(data, r.person)) {
+                const cm = data.students.find((s) => s.id === r.person)?.caseManager;
+                const label = cm ? `ARD notice handled by ${cm}` : 'ARD notice handled by case manager';
+                return (
+                  <span className="muted" title={label} aria-label={label}>
+                    —
+                  </span>
+                );
+              }
+              const who = name(r.person);
+              return (
+                <Check
+                  value={Boolean(r.checklist.sentNotice)}
+                  onCommit={(v) => onPatch(r.id, { checklist: { ...r.checklist, sentNotice: v } })}
+                  ariaLabel={who ? `Sent notice for ${who}` : 'Sent notice'}
+                />
+              );
+            },
+            sortValue: (r: IepMeeting) => (slpSendsIepNotice(data, r.person) ? (r.checklist.sentNotice ? 1 : 0) : -1),
+            searchText: () => '',
+          }
+        : col,
+    ),
+    { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
+    {
+      key: 'edit', header: '', kind: 'computed', width: 48,
+      render: (r) => (
+        <button type="button" className="icon-btn" aria-label={`Edit meeting for ${name(r.person) || 'unknown student'}`}
+          onClick={() => onEdit(r)}><Pencil size={16} aria-hidden /></button>
+      ),
+    },
+  ];
+}
 
 export default function IepMeetings() {
   const { data, patch, remove, setData } = useStore();
@@ -28,56 +110,14 @@ export default function IepMeetings() {
       editing: false,
     });
   };
-  const lists = data.settings.lists;
   const now = today();
+  const nowISO = toISO(now);
   const stats = iepMeetingStats(data.iepMeetings, now);
 
-  const columns = useMemo((): Column<IepMeeting>[] => {
-    const people = personOptions(data);
-    const name = (id: string) => personName(data, id);
-    return [
-      {
-        key: 'month',
-        header: 'Month',
-        kind: 'computed',
-        width: 90,
-        render: (r) => <b>{monthOf(r.date, MONTH_NAMES)}</b>,
-        sortValue: (r) => r.date,
-        searchText: (r) => monthOf(r.date, MONTH_NAMES),
-      },
-      { key: 'done', header: 'Done', kind: 'check', width: 54 },
-      { key: 'date', header: 'Meeting date', kind: 'date', width: 130 },
-      {
-        key: 'person',
-        header: 'Student',
-        kind: 'select',
-        width: 230,
-        options: (r) => withCurrent(people, r.person, name),
-        sortValue: (r) => name(r.person),
-        searchText: (r) => name(r.person),
-      },
-      { key: 'status', header: 'Status', kind: 'select', width: 140, options: toOpts(lists.iepStatus) },
-      {
-        key: 'iepDue',
-        header: 'IEP due date',
-        kind: 'computed',
-        width: 100,
-        render: (r) => fmtDate(iepMeetingDue(data, r)),
-        sortValue: (r) => iepMeetingDue(data, r),
-      },
-      { key: 'meetingType', header: 'Meeting type', kind: 'select', width: 120, options: toOpts(lists.meetingType) },
-      progressColumn<IepChecklist, IepMeeting>(),
-      ...checklistColumns<IepChecklist, IepMeeting>('IEP meeting checklist', IEP_CHECKLIST_ITEMS),
-      { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
-      {
-        key: 'edit', header: '', kind: 'computed', width: 48,
-        render: (r) => (
-          <button type="button" className="icon-btn" aria-label={`Edit meeting for ${name(r.person) || 'unknown student'}`}
-            onClick={() => setEditor({ meeting: r, editing: true })}><Pencil size={16} aria-hidden /></button>
-        ),
-      },
-    ];
-  }, [data, lists]);
+  const columns = useMemo(
+    () => iepMeetingColumns(data, (id, p) => patch('iepMeetings', id, p), edit, nowISO),
+    [data, patch, nowISO],
+  );
 
   return (
     <Page

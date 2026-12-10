@@ -1,4 +1,4 @@
-import { addDaysISO, fmtDate, mondayOf, parseISO, toISO } from './dates';
+import { addDaysISO, fmtDate, mondayOf, parseISO, toISO, validISO } from './dates';
 import { caseloadEvalIepDue, evalDone, iepCopyOwed, iepMeetingDue, initialArdDue, initialArdLegal, reevalTriennial, transferIepDue } from './evals';
 import { reedBy } from './texasRules';
 import type { AppData, IepMeeting } from './types';
@@ -42,20 +42,39 @@ export function buildIepAgenda(data: AppData, today: string) {
   const added = new Map(data.initialEvals.map((e) => [e.id, e.addedStudentId]));
   const keyOf = (person: string, type: string) =>
     `${added.get(person) || person}:${type}`;
+  const openTransfers = new Map<string, { due: string; verified: string }>();
+  for (const s of data.students) {
+    if (s.dismissed) continue;
+    const verified = validISO(s.transferVerified);
+    const due = transferIepDue(s, data.settings);
+    if (verified && parseISO(due)) openTransfers.set(s.id, { due, verified });
+  }
+  const transferMatched = new Set<string>();
 
-  const ordered = [...data.iepMeetings].sort((a, b) => a.date.localeCompare(b.date));
+  const ordered = [...data.iepMeetings].sort(
+    (a, b) => a.date.localeCompare(b.date) || Number(b.done) - Number(a.done),
+  );
   for (const m of ordered) {
+    const personId = added.get(m.person) || m.person;
     const key = keyOf(m.person, m.meetingType);
     const date = parseISO(m.date);
     if (date) latestDated.set(key, m.date);
     else if (!m.done && !undated.has(key)) undated.set(key, m);
+
+    const openTransfer = date ? openTransfers.get(personId) : undefined;
+    let transferDue = '';
+    if (openTransfer && m.date >= openTransfer.verified && !transferMatched.has(personId)) {
+      transferMatched.add(personId);
+      transferDue = openTransfer.due;
+    }
 
     if (m.done) {
       completed.push(m);
       const owed = iepCopyOwed(data, m);
       if (owed) copies.push({ meeting: m, due: owed.due });
     } else if (date) {
-      const due = iepMeetingDue(data, m, today);
+      const meetingDue = validISO(iepMeetingDue(data, m, today));
+      const due = transferDue && (!meetingDue || transferDue < meetingDue) ? transferDue : meetingDue;
       const past = m.date < today;
       const late = Boolean(due && m.date > due);
       if (past || late) attention.push({ meeting: m, due, past, late });
@@ -87,11 +106,12 @@ export function buildIepAgenda(data: AppData, today: string) {
     addNeed(s.id, 'Annual', s.annualDue, addDaysISO(s.annualDue, -365));
     addNeed(s.id, 'Triennial', s.triennialDue, addDaysISO(s.triennialDue, -365));
   }
-  for (const s of data.students) {
+  for (const [studentId, { due }] of openTransfers) {
     // The 20 days are short, so a transfer shows here from the day eligibility is verified.
-    const due = s.dismissed ? '' : transferIepDue(s, data.settings);
-    const planned = data.iepMeetings.some((m) => m.person === s.id && m.date >= (s.transferVerified ?? '') && m.date <= due);
-    if (due && !planned) scheduling.push({ person: s.id, meetingType: '', due, note: 'Transfer IEP · 20 school days from verified eligibility' });
+    if (transferMatched.has(studentId)) continue;
+    const draft = undated.get(keyOf(studentId, ''));
+    if (draft) countedDrafts.add(draft.id);
+    scheduling.push({ person: studentId, meetingType: '', due, draft, note: 'Transfer IEP · 20 school days from verified eligibility' });
   }
   for (const e of data.initialEvals) {
     // Not on this caseload: someone else holds that ARD.

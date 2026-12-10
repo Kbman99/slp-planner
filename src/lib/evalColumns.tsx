@@ -32,14 +32,17 @@ export function checklistColumns<C extends object, T extends WithChecklist<C>>(
 }
 
 /** Checklist progress: "6 of 9" beside a bar (accent while under way, green when complete). */
-export function progressColumn<C extends object, T extends WithChecklist<C>>(header = 'Progress'): Column<T> {
+export function progressColumn<C extends object, T extends WithChecklist<C>>(
+  header = 'Progress',
+  measure: (row: T) => { value: number; max: number } = (r) => checklistProgress(r.checklist),
+): Column<T> {
   return {
     key: 'progress',
     header,
     kind: 'computed',
     width: 160,
     render: (r) => {
-      const p = checklistProgress(r.checklist);
+      const p = measure(r);
       return (
         <span className="progress-cell">
           <span className="progress-count">
@@ -50,8 +53,8 @@ export function progressColumn<C extends object, T extends WithChecklist<C>>(hea
       );
     },
     sortValue: (r) => {
-      const p = checklistProgress(r.checklist);
-      return p.value / p.max;
+      const p = measure(r);
+      return p.max > 0 ? p.value / p.max : 0;
     },
   };
 }
