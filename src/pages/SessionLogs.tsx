@@ -22,9 +22,10 @@ import { useLogSession } from '../components/LogSession';
 import { Select, toOpts, type Opt } from '../components/cells';
 import { Confetti } from '../components/Confetti';
 import { EmptyState, Mascot } from '../components/Mascot';
+import { isBillableLog, matchesPersonFilter } from '../lib/billing';
 import { emptyGoalScore, newSessionLog } from '../lib/defaults';
 import { MONTH_NAMES, addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
-import { birthdaysOn, listName, listShortName, personName, scoreLabel, studentOptions } from '../lib/people';
+import { birthdaysOn, findPerson, listName, listShortName, personName, personOptions, scoreLabel, studentOptions } from '../lib/people';
 import { computeTracker, weekStreak, type TrackerResult } from '../lib/tracker';
 import { streakLine } from '../lib/pip';
 import { useStore } from '../lib/store';
@@ -46,11 +47,22 @@ import { plannedOpenRequest } from '../lib/sessionDraft';
 
 const SLOTS = ['A', 'B', 'C'] as const;
 
-/** Active students first, then dismissed ones. */
-function studentOpts(data: AppData): Opt[] {
-  const all = studentOptions(data, true);
+/** Active students first, then dismissed ones, then pending initial evals. */
+export function sessionPersonOptions(data: AppData): Opt[] {
+  const all = personOptions(data);
   const active = new Set(studentOptions(data, false).map((o) => o.value));
-  return [...all.filter((o) => active.has(o.value)), ...all.filter((o) => !active.has(o.value))];
+  return [
+    ...all.filter((o) => o.kind === 'student' && active.has(o.value)),
+    ...all.filter((o) => o.kind === 'student' && !active.has(o.value)),
+    ...all.filter((o) => o.kind === 'initialEval'),
+  ];
+}
+
+/** Resolved display name for a session log's person id (full or short), or '' for unknown/orphan ids. */
+export function sessionPersonLabel(data: AppData, id: string, short = false): string {
+  const p = findPerson(data, id);
+  if (!p) return '';
+  return short ? listShortName(data, p.rec) : listName(data, p.rec);
 }
 
 /** Write one field of the session's n-th goal entry, padding the list with blank entries if needed. */
@@ -63,8 +75,9 @@ function setSlot(row: SessionLog, slot: number, p: Partial<GoalScore>): Partial<
 
 /** The student's goals as picker options ("1 – /k/ initial words"), marking ones not active on the session date. */
 function goalOpts(data: AppData, log: SessionLog): Opt[] {
+  const personId = findPerson(data, log.studentId)?.rec.id ?? log.studentId;
   return data.goals
-    .filter((g) => g.studentId === log.studentId)
+    .filter((g) => g.studentId === personId)
     .sort((a, b) => a.goal.localeCompare(b.goal) || a.start.localeCompare(b.start))
     .map((g) => {
       const ended = (g.end && log.date && g.end < log.date) || g.status === 'Mastered' || g.status === 'Discontinued';
@@ -145,7 +158,8 @@ function columns(data: AppData, edit: (id: string) => void): Column<SessionLog>[
       kind: 'select',
       width: 200,
       sticky: true,
-      options: studentOpts(data),
+      get: (r) => findPerson(data, r.studentId)?.rec.id ?? r.studentId,
+      options: sessionPersonOptions(data),
       sortValue: name,
       searchText: name,
     },
@@ -215,7 +229,7 @@ function weekLabel(monday: Date): string {
 }
 
 /** Logs that count as a session the student received (sheet: billable attendance). */
-const counts = (l: SessionLog) => !!l.studentId && (l.attendance === 'Present' || l.attendance === 'Makeup' || l.setting === 'Evaluation');
+const counts = (l: SessionLog) => isBillableLog(l);
 
 /** Students seen and absent in a set of logs: the one unit the day tiles, month cells and day headings count in. */
 interface Tally {
@@ -338,7 +352,7 @@ export default function SessionLogs() {
   );
   const [navDate, setNavDate] = useState<string>(() => (!back && parseISO(nav.params.date) ? nav.params.date : ''));
   useFocusPlace(back);
-  const opts = studentOpts(data);
+  const opts = sessionPersonOptions(data);
 
   const now = today();
   const monday = mondayOf(now);
@@ -453,7 +467,7 @@ export default function SessionLogs() {
         <MonthView t={t} who={who} setWho={setWho} back={back} />
       ) : (
         <DataTable
-          rows={who ? data.sessionLogs.filter((l) => l.studentId === who) : data.sessionLogs}
+          rows={who ? data.sessionLogs.filter((l) => matchesPersonFilter(data, l.studentId, who)) : data.sessionLogs}
           columns={columns(data, (logId) => logSession({ logId }))}
           onPatch={patchLog}
           onAdd={() => add('sessionLogs', { ...newSessionLog(), studentId: who })}
@@ -855,8 +869,8 @@ function SideColumn({ t, who, setWho }: { t: TrackerResult; who: string; setWho:
   const recent = useMemo(() => {
     const from = rangeStart(range);
     const inRange = from ? data.sessionLogs.filter((l) => l.date >= from) : data.sessionLogs;
-    return toItems(inRange).filter((it) => !who || it.logs.some((l) => l.studentId === who));
-  }, [data.sessionLogs, range, who]);
+    return toItems(inRange).filter((it) => !who || it.logs.some((l) => matchesPersonFilter(data, l.studentId, who)));
+  }, [data, range, who]);
   const [recentLimit, setRecentLimit] = useState(RECENT_STEP);
   useEffect(() => setRecentLimit(RECENT_STEP), [range, who]);
   const recentDays = useMemo(() => {
@@ -906,7 +920,7 @@ function SideColumn({ t, who, setWho }: { t: TrackerResult; who: string; setWho:
           Recently logged
         </h2>
         <div className="tf-filters">
-          <Select className="filter" value={who} options={studentOpts(data)} onCommit={setWho} placeholder="All students" />
+          <Select className="filter" value={who} options={sessionPersonOptions(data)} onCommit={setWho} placeholder="All students" />
           <Select className="filter" value={range} options={RANGE_OPTS} onCommit={(v) => setRange((v || 'all') as Range)} />
         </div>
         {recentDays.length === 0 && (
@@ -995,7 +1009,6 @@ function MonthView({ t, who, setWho, back }: { t: TrackerResult; who: string; se
   );
   const fresh = useFreshKeys(items.map((it) => it.key), from, back?.keys);
   const days = useMemo(() => {
-    const short = new Map(data.students.map((s) => [s.id, listShortName(data, s)]));
     const out = new Map<string, MonthDay>();
     for (const it of items) {
       for (const l of it.logs) {
@@ -1004,7 +1017,7 @@ function MonthView({ t, who, setWho, back }: { t: TrackerResult; who: string; se
         const d = out.get(key) ?? { iso: key, seen: 0, absent: 0, names: [], weekend: [] };
         if (counts(l)) {
           d.seen++;
-          const name = short.get(l.studentId);
+          const name = sessionPersonLabel(data, l.studentId, true);
           if (name && !d.names.includes(name)) d.names.push(name);
         } else d.absent++;
         const wk = weekendTag(l.date);
@@ -1013,7 +1026,7 @@ function MonthView({ t, who, setWho, back }: { t: TrackerResult; who: string; se
       }
     }
     return out;
-  }, [items, data.students]);
+  }, [items, data]);
   const weekType = useMemo(() => new Map(t.weeks.map((w) => [w.monday, w.type])), [t.weeks]);
   const hasFrequencies = t.rows.some((r) => r.weekExpected > 0 || r.sessions);
 
@@ -1159,10 +1172,7 @@ function MonthView({ t, who, setWho, back }: { t: TrackerResult; who: string; se
 function useWho(item: SessionItem) {
   const { data } = useStore();
   const group = item.logs.length > 1;
-  const short = (id: string) => {
-    const s = data.students.find((x) => x.id === id);
-    return s ? (group ? listShortName(data, s) : listName(data, s)) : '(no student)';
-  };
+  const short = (id: string) => sessionPersonLabel(data, id, group) || '(no student)';
   return { group, short, names: item.logs.map((l) => short(l.studentId)).join(', ') };
 }
 
@@ -1309,7 +1319,7 @@ function DoneRow({ item, fresh, onOpen }: { item: SessionItem; fresh: boolean; o
             ) : (
               short(l.studentId)
             )}
-            {isBirthday(data.students.find((s) => s.id === l.studentId)?.dob ?? '', item.date) && <BirthdayCake />}
+            {isBirthday(findPerson(data, l.studentId)?.rec.dob ?? '', item.date) && <BirthdayCake />}
           </Fragment>
         ))}
       </span>

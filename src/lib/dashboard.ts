@@ -24,7 +24,7 @@ import {
   type EvalStage,
 } from './evals';
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
-import { monthRange, WHOLE_YEAR } from './billing';
+import { isBillableLog, monthRange, WHOLE_YEAR } from './billing';
 import { addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, parseISO, schoolYearStart, toISO } from './dates';
 import { activeStudents, canHaveSessions, hasServiceFrequency, listName, personName, weeklyMinutes } from './people';
 
@@ -303,13 +303,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   // NOT BILLED (the Billing Log's default view: whole school year, not billed yet)
   const [bs, be] = monthRange(WHOLE_YEAR, today);
   const notBilled = data.sessionLogs.filter(
-    (l) =>
-      !l.billed &&
-      !!l.studentId &&
-      !!l.date &&
-      l.date >= bs &&
-      l.date <= be &&
-      (l.attendance === 'Present' || l.attendance === 'Makeup' || l.setting === 'Evaluation'),
+    (l) => !l.billed && !!l.date && l.date >= bs && l.date <= be && isBillableLog(l),
   ).length;
 
   // BIRTHDAYS in the next seven days

@@ -6,10 +6,10 @@ import { useLogSession } from '../components/LogSession';
 import { EmptyState } from '../components/Mascot';
 import { Page, Stat } from '../components/Page';
 import { CopyButton, Select, type Opt } from '../components/cells';
-import { billingRows, monthOptions, WHOLE_YEAR, type BillingRow } from '../lib/billing';
+import { billingRows, matchesPersonFilter, monthOptions, WHOLE_YEAR, type BillingRow } from '../lib/billing';
 import { fmtDate, today } from '../lib/dates';
 import { useNav } from '../lib/nav';
-import { studentOptions } from '../lib/people';
+import { personOptions } from '../lib/people';
 import { useStore } from '../lib/store';
 
 const SHOW_OPTS: Opt[] = [
@@ -29,8 +29,8 @@ export default function Billing() {
   const [who, setWho] = useState('');
 
   const allForPeriod = billingRows(data, month, show === 'not', td);
-  const rows = who ? allForPeriod.filter((r) => r.log.studentId === who) : allForPeriod;
-  const studentOpts = useMemo(() => studentOptions(data), [data]);
+  const rows = who ? allForPeriod.filter((r) => matchesPersonFilter(data, r.log.studentId, who)) : allForPeriod;
+  const studentOpts = useMemo(() => personOptions(data), [data]);
 
   const minutes = rows.reduce((a, r) => a + (r.log.minutes ?? 0), 0);
   const notBilled = rows.filter((r) => !r.log.billed).length;
@@ -66,8 +66,8 @@ export default function Billing() {
         sortValue: (r) => r.student,
         searchText: (r) => r.student,
         render: (r) =>
-          r.log.studentId ? (
-            <button type="button" className="link-btn" onClick={() => go('caseload', { studentId: r.log.studentId })}>
+          r.nav ? (
+            <button type="button" className="link-btn" onClick={() => go(r.nav!.page, r.nav!.params)}>
               {r.student}
             </button>
           ) : (
