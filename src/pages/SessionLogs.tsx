@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -571,7 +571,7 @@ function WeekView({
   });
   useEffect(() => {
     place.week = { offset, day };
-  });
+  }, [offset, day]);
   const isThisWeek = offset === 0;
   const isPast = offset < 0;
   const navigated = useRef(false);
@@ -584,18 +584,19 @@ function WeekView({
       track('feature', 'week_nav');
     }
   };
+  const handleWeekShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // Arrows keep their meaning in fields, and while a panel or dialog is open.
+    if ((e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable="true"]')) return;
+    if (document.querySelector('dialog[open], .ls-panel[role="dialog"]')) return;
+    e.preventDefault();
+    goWeek(offset + (e.key === 'ArrowLeft' ? -1 : 1));
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      // Arrows keep their meaning in fields, and while a panel or dialog is open.
-      if ((e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable="true"]')) return;
-      if (document.querySelector('dialog[open], .ls-panel[role="dialog"]')) return;
-      e.preventDefault();
-      goWeek(offset + (e.key === 'ArrowLeft' ? -1 : 1));
-    };
+    const onKey = (e: KeyboardEvent) => handleWeekShortcut(e);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, []);
 
   /** The tracker as of the viewed week's Friday, so its to-see list is that week's. */
   const wt = useMemo(() => (isThisWeek ? t : computeTracker(data, parseISO(addDaysISO(monday, 4))!)), [isThisWeek, t, data, monday]);

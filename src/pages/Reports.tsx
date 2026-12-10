@@ -45,6 +45,7 @@ const SWITCH_LABEL: Record<ReportSwitch, string> = {
   scores: 'Every score',
   groupNotes: 'Group notes',
 };
+const NO_PICKED_PEOPLE: string[] = [];
 
 /** Print, save as PDF, or export to a spreadsheet: one preview that is exactly what comes out. */
 export default function Reports() {
@@ -52,12 +53,13 @@ export default function Reports() {
   const { params } = useNav();
   const { settings } = data;
   const now = today();
+  const todayKey = toISO(now);
 
   const [id, setId] = useState<ReportId>(() => reportDef(params.report).id);
   const def = reportDef(id);
   // Kept per kind of report: student reports share their picks, and a caseload-wide one starts with everyone.
   const [who, setWho] = useState<Record<string, string[]>>(() => ({ [def.who]: params.who ? [params.who] : [] }));
-  const picked = who[def.who] ?? [];
+  const picked = who[def.who] ?? NO_PICKED_PEOPLE;
   const [preset, setPreset] = useState<Preset>(() => (params.report?.endsWith('Contacts') ? 'year' : currentPeriod(settings, now)));
   const [custom, setCustom] = useState(() => periodRange(settings, 'year', now));
   const [initials, setInitials] = useState(false);
@@ -67,16 +69,19 @@ export default function Reports() {
   const [status, setStatus] = useState('');
   const [problem, setProblem] = useState<Problem | null>(null);
 
-  const range = preset === 'custom' ? custom : presetRange(settings, preset, now);
-  const options: ReportOptions = { ...on, who: picked, from: range.from, to: range.to, initials, contactType: def.contactType ? contactType : '', rows };
-  const key = JSON.stringify(options);
-  const report = useMemo(() => buildReport(data, id, JSON.parse(key) as ReportOptions, parseISO(toISO(now))!), [data, id, key, toISO(now)]);
-  const badRange = def.range && range.from > range.to;
+  const { from, to } = preset === 'custom' ? custom : presetRange(settings, preset, now);
+  const effectiveContactType = def.contactType ? contactType : '';
+  const options = useMemo<ReportOptions>(
+    () => ({ ...on, who: picked, from, to, initials, contactType: effectiveContactType, rows }),
+    [on, picked, from, to, initials, effectiveContactType, rows],
+  );
+  const report = useMemo(() => buildReport(data, id, options, parseISO(todayKey)!), [data, id, options, todayKey]);
+  const badRange = def.range && from > to;
   const ready = !report.empty && !badRange;
   // No student's name in the file name: it shows in folders, print queues and synced drives.
-  const fileName = `${report.title} ${toISO(now)}`;
+  const fileName = `${report.title} ${todayKey}`;
 
-  useEffect(() => setStatus(''), [id, key]);
+  useEffect(() => setStatus(''), [id, options]);
 
   const { print, preparing, preview } = usePrintPreview(fileName, id, ready && !def.sheetOnly);
   const save = async (kind: 'pdf' | 'csv') => {
@@ -153,7 +158,7 @@ export default function Reports() {
                     value={preset}
                     onChange={(e) => {
                       const next = e.target.value as Preset;
-                      if (next === 'custom') setCustom(range);
+                      if (next === 'custom') setCustom({ from, to });
                       setPreset(next);
                     }}
                   >
@@ -237,7 +242,7 @@ export default function Reports() {
               )}
             </div>
           ) : (
-            <Paper report={report} header={settings.reportHeader ?? ''} by={settings.userName} on={toISO(now)} />
+            <Paper report={report} header={settings.reportHeader ?? ''} by={settings.userName} on={todayKey} />
           )}
         </div>
       </div>

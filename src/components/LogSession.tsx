@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -628,28 +629,33 @@ export function LogSessionEditor({
   }, [safeIdx, activeIdx]);
 
   // Keep the draft in step with every change. Just opening a session, without changing it, leaves no draft.
-  const content = {
-    draft: d,
-    skippedGoals: [...skippedGoals],
-    skippedObjectives: [...skippedObjectives],
-    removed: removedStack,
-  };
-  const contentJson = JSON.stringify(content);
+  const { content, contentJson } = useMemo(() => {
+    const content = {
+      draft: d,
+      skippedGoals: [...skippedGoals],
+      skippedObjectives: [...skippedObjectives],
+      removed: removedStack,
+    };
+    return { content, contentJson: JSON.stringify(content) };
+  }, [d, skippedGoals, skippedObjectives, removedStack]);
   const writtenJson = useRef(contentJson);
+  const withoutDraft = useCallback(
+    (x: AppData): AppData => ({ ...x, sessionDrafts: x.sessionDrafts.filter((y) => y.id !== draftId) }),
+    [draftId],
+  );
   useEffect(() => {
     if (finished.current || contentJson === writtenJson.current) return;
     writtenJson.current = contentJson;
     const rec: SessionDraft = { id: draftId, activeIdx: safeIdx, ...content };
     setData((x) => {
       const exists = x.sessionDrafts.some((y) => y.id === draftId);
-      if (!d.entries.length) return exists ? withoutDraft(x) : x;
+      if (!content.draft.entries.length) return exists ? withoutDraft(x) : x;
       return {
         ...x,
         sessionDrafts: exists ? x.sessionDrafts.map((y) => (y.id === draftId ? rec : y)) : [...x.sessionDrafts, rec],
       };
     });
-  }); // compares contentJson itself
-  const withoutDraft = (x: AppData): AppData => ({ ...x, sessionDrafts: x.sessionDrafts.filter((y) => y.id !== draftId) });
+  }, [content, contentJson, draftId, safeIdx, setData, withoutDraft]);
   const hasDraft = data.sessionDrafts.some((x) => x.id === draftId);
 
   const stage = useRef<CancelStage>('empty');
@@ -995,47 +1001,48 @@ export function LogSessionEditor({
   };
 
   // Esc leaves (the draft stays); Ctrl+Enter finalizes, then saves; Alt (Option) +1..9 / arrows switch students.
+  const handleShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (confirming.current || goalDrawer) return;
+    const submit = e.key === 'Enter' && (e.ctrlKey || e.metaKey);
+    if (finalizeOpen) {
+      // The dialog itself handles Esc.
+      if (submit) {
+        e.preventDefault();
+        commitSave(false);
+      }
+      return;
+    }
+    if (document.querySelector('dialog[open]')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+    }
+    if (submit && canSave) {
+      e.preventDefault();
+      setFinalizeOpen(true);
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && d.entries.length > 1) {
+      if (e.key === 'ArrowUp' && safeIdx > 0) {
+        e.preventDefault();
+        setActiveIdx(safeIdx - 1);
+      } else if (e.key === 'ArrowDown' && safeIdx < d.entries.length - 1) {
+        e.preventDefault();
+        setActiveIdx(safeIdx + 1);
+      } else {
+        // By physical key: Option+1 on a Mac types "¡", not "1".
+        const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1];
+        if (digit && Number(digit) <= d.entries.length) {
+          e.preventDefault();
+          setActiveIdx(Number(digit) - 1);
+        }
+      }
+    }
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (confirming.current || goalDrawer) return;
-      const submit = e.key === 'Enter' && (e.ctrlKey || e.metaKey);
-      if (finalizeOpen) {
-        // The dialog itself handles Esc.
-        if (submit) {
-          e.preventDefault();
-          commitSave(false);
-        }
-        return;
-      }
-      if (document.querySelector('dialog[open]')) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-      if (submit && canSave) {
-        e.preventDefault();
-        setFinalizeOpen(true);
-      }
-      if (e.altKey && !e.ctrlKey && !e.metaKey && d.entries.length > 1) {
-        if (e.key === 'ArrowUp' && safeIdx > 0) {
-          e.preventDefault();
-          setActiveIdx(safeIdx - 1);
-        } else if (e.key === 'ArrowDown' && safeIdx < d.entries.length - 1) {
-          e.preventDefault();
-          setActiveIdx(safeIdx + 1);
-        } else {
-          // By physical key: Option+1 on a Mac types "¡", not "1".
-          const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1];
-          if (digit && Number(digit) <= d.entries.length) {
-            e.preventDefault();
-            setActiveIdx(Number(digit) - 1);
-          }
-        }
-      }
-    };
+    const onKey = (e: KeyboardEvent) => handleShortcut(e);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, []);
 
   useEffect(() => {
     const score = pageRef.current?.querySelector<HTMLInputElement>('.ls-score');

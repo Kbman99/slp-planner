@@ -331,21 +331,42 @@ export function DataTable<T extends { id: string }>({
   };
 
   // Columns up to the last `sticky` one freeze together; their left offsets are measured after layout.
+  // Measured once when the frozen header cells mount, then only when one of them changes size (window
+  // resize, fonts loading, new data or a filter widening a column, the table being shown after being
+  // hidden), rather than forcing a layout read on every render.
   const head = useRef<HTMLTableSectionElement>(null);
   const [lefts, setLefts] = useState<number[]>([]);
+  // Which frozen header cells exist (their keys, set widths and header row); a change remounts or moves them.
+  const stickyCells = stickyCount > 1
+    ? `${grouped ? 'g' : ''}|${columns
+        .slice(0, stickyCount)
+        .map((c) => `${c.key}:${c.width ?? ''}:${c.group ?? ''}`)
+        .join('|')}`
+    : '';
   useLayoutEffect(() => {
-    const ths = head.current?.querySelectorAll<HTMLElement>('th[data-col]');
-    if (!ths || !stickyCount) return setLefts((prev) => (prev.length ? [] : prev));
-    const widths: number[] = [];
-    ths.forEach((th) => (widths[Number(th.dataset.col)] = th.offsetWidth));
-    const next: number[] = [];
-    let x = 0;
-    for (let i = 0; i < stickyCount; i++) {
-      next.push(x);
-      x += widths[i] ?? 0;
+    const thead = head.current;
+    if (!thead || stickyCount <= 1) {
+      setLefts((prev) => (prev.length ? [] : prev));
+      return;
     }
-    setLefts((prev) => (prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next));
-  });
+    const cells: (HTMLElement | undefined)[] = [];
+    thead.querySelectorAll<HTMLElement>('th[data-col]').forEach((th) => {
+      const i = Number(th.dataset.col);
+      if (i < stickyCount - 1) cells[i] = th;
+    });
+    const measure = () => {
+      const next = [0];
+      for (let i = 0; i < stickyCount - 1; i++) next.push(next[i] + (cells[i]?.offsetWidth ?? 0));
+      setLefts((prev) => (prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    // Only the cells left of the last frozen one set an offset. Border box, to match offsetWidth: a padding
+    // change resizes the column without changing its content box.
+    const observer = new ResizeObserver(measure);
+    for (const th of cells) if (th) observer.observe(th, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [stickyCount, stickyCells]);
   const stickyStyle = (i: number) => (i < stickyCount ? { left: lefts[i] ?? 0 } : undefined);
   const stickyClass = (i: number) => (i >= stickyCount ? '' : i === stickyCount - 1 ? 'sticky sticky-edge' : 'sticky');
 
