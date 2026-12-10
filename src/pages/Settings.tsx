@@ -4,6 +4,7 @@ import { useDialogs } from '../components/Dialog';
 import { Card, Page } from '../components/Page';
 import { emptyData, normalizeData } from '../lib/defaults';
 import { todayISO } from '../lib/dates';
+import { downloadTextFile } from '../lib/download';
 import type { ImportValidation } from '../lib/importXlsx';
 import { useStore, type BackupStatus, type PendingUsage, type UpdateState } from '../lib/store';
 import { useAppLock } from '../components/AppLock';
@@ -67,12 +68,7 @@ export default function Settings() {
       }
       return;
     }
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(name, text, 'application/json');
     setMsg(`Backup downloaded as ${name}.`);
   };
 

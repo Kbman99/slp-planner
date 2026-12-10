@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from '../lib/store';
 import { buildCalendar } from '../lib/ics';
 import { today, todayISO } from '../lib/dates';
+import { downloadTextFile } from '../lib/download';
 import { logProblem, type Problem } from '../lib/problems';
 import { taskEnd, track, useTask } from '../lib/telemetry';
 import { ReportProblem } from './Problems';
@@ -27,15 +28,7 @@ export async function saveCalendarIcs({
     download(name, text);
     return 'saved';
   }
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/calendar' }));
-  try {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.click();
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  downloadTextFile(name, text, 'text/calendar');
   return 'saved';
 }
 
