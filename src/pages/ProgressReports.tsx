@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Check, ChevronRight, ExternalLink, X } from 'lucide-react';
 import { Page, Stat } from '../components/Page';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { DataTable, type Column } from '../components/DataTable';
 import { DateInput, TextInput } from '../components/cells';
-import { useStore } from '../lib/store';
+import { openLink, useStore } from '../lib/store';
 import { useNav } from '../lib/nav';
 import { daysUntil, fmtDate, fmtDowMD, today } from '../lib/dates';
 import { fullName, sortStudents } from '../lib/people';
@@ -27,6 +27,28 @@ interface Row {
 
 function isQuarter(v: string | undefined): v is Quarter {
   return !!v && (QUARTERS as readonly string[]).includes(v);
+}
+
+/** A student's data sheet. Links are often saved without https://, so every way of opening one goes through openLink. */
+export function DataSheetLink({ url, name }: { url: string; name: string }) {
+  const open = (e: ReactMouseEvent) => {
+    e.preventDefault();
+    openLink(url);
+  };
+  return (
+    <a
+      className="icon-btn pr-ext"
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      title="Open data link"
+      aria-label={`Open data link for ${name}`}
+      onClick={open}
+      onAuxClick={(e) => e.button === 1 && open(e)}
+    >
+      <ExternalLink size={15} strokeWidth={2.2} aria-hidden />
+    </a>
+  );
 }
 
 export default function ProgressReports() {
@@ -428,16 +450,7 @@ export default function ProgressReports() {
                             <ChevronRight size={15} strokeWidth={2.2} className="pr-chev" aria-hidden />
                           </button>
                           {r.student.dataLink && (
-                            <a
-                              className="icon-btn pr-ext"
-                              href={r.student.dataLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="Open data link"
-                              aria-label={`Open data link for ${fullName(r.student)}`}
-                            >
-                              <ExternalLink size={15} strokeWidth={2.2} aria-hidden />
-                            </a>
+                            <DataSheetLink url={r.student.dataLink} name={fullName(r.student)} />
                           )}
                         </div>
 
