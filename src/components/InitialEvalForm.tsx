@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, MessageSquarePlus, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { FormDrawer } from './FormDrawer';
+import { datedItemPatch, tickPatch } from './evalChecklistDates';
 import { useDialogs } from './Dialog';
 import { Select, toOpts } from './cells';
 import { addDaysISO, ageString, diffDays, fmtDowMD, parseISO, todayISO } from '../lib/dates';
@@ -41,14 +42,9 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
   const first = ev.firstName || 'this student';
 
   // One truth for consent: the date drives the "Consent" item and ticking the item stamps today.
-  const setConsentDate = (consentDate: string) => set({ consentDate, checklist: { ...ev.checklist, consent: Boolean(consentDate) } });
-  const setReportDate = (reportDate: string) => set({ reportDate, checklist: { ...ev.checklist, report: Boolean(reportDate) } });
-  const tick = (key: keyof InitialEval['checklist'], on: boolean) =>
-    key === 'consent'
-      ? setConsentDate(on ? ev.consentDate || todayISO() : '')
-      : key === 'report'
-      ? setReportDate(on ? ev.reportDate || todayISO() : '')
-      : set({ checklist: { ...ev.checklist, [key]: on } });
+  const setConsentDate = (consentDate: string) => set(datedItemPatch(ev, 'consent', consentDate));
+  const setReportDate = (reportDate: string) => set(datedItemPatch(ev, 'report', reportDate));
+  const tick = (key: keyof InitialEval['checklist'], on: boolean) => set(tickPatch(ev, key, on));
 
   const today = todayISO();
   const computedDue = addDaysISO(ev.consentDate, days);

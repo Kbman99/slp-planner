@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle, Check } from 'lucide-react';
 import { FormDrawer } from './FormDrawer';
+import { datedItemPatch, tickPatch } from './evalChecklistDates';
 import { useDialogs } from './Dialog';
 import { useNav } from '../lib/nav';
 import { addDaysISO, ageNow, ageString, fmtDate, fmtMD, todayISO } from '../lib/dates';
@@ -39,13 +40,9 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
   const name = personName(data, ev.studentId);
 
   // One truth for consent: the date drives the "Consent to eval" item.
-  const setConsentDate = (consentDate: string) => set({ consentDate, checklist: { ...ev.checklist, consent: !!consentDate } });
-  const setReportDate = (reportDate: string) => set({ reportDate, checklist: { ...ev.checklist, report: !!reportDate } });
-  const tick = (key: keyof CaseloadEvalChecklist, on: boolean) => {
-    if (key === 'consent') setConsentDate(on ? ev.consentDate || todayISO() : '');
-    else if (key === 'report') setReportDate(on ? ev.reportDate || todayISO() : '');
-    else set({ checklist: { ...ev.checklist, [key]: on } });
-  };
+  const setConsentDate = (consentDate: string) => set(datedItemPatch(ev, 'consent', consentDate));
+  const setReportDate = (reportDate: string) => set(datedItemPatch(ev, 'report', reportDate));
+  const tick = (key: keyof CaseloadEvalChecklist, on: boolean) => set(tickPatch(ev, key, on));
 
   const pickStudent = (studentId: string) => {
     const s = data.students.find((x) => x.id === studentId);
