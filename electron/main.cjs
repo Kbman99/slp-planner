@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { open } = require('./db.cjs');
 const { localDate } = require('./dates.cjs');
 const lockCrypto = require('./crypto.cjs');
+const { readLockRecord, finishLockMaintenance } = require('./lockState.cjs');
 const updates = require('./updates.cjs');
 const telemetry = require('./telemetry.cjs');
 // Before any handler is registered, so every one is covered.
@@ -17,9 +18,9 @@ const dataDir = () => app.getPath('userData');
 const backupDir = () => path.join(dataDir(), 'backups');
 
 // ----- App lock (password + encrypted data) -----
-// lock.json holds the salt and a check value; the key itself only lives in memory while unlocked.
-const LOCK_FILE = () => path.join(dataDir(), 'lock.json');
-let lockRecord = null; // parsed lock.json, or null when the lock is off
+// The database holds the salt and check value. Older databases may still read these from lock.json.
+const legacyLockFile = () => path.join(dataDir(), 'lock.json');
+let lockRecord = null;
 let lockCodec = null; // set while unlocked
 
 const lockEnabled = () => lockRecord !== null;
@@ -28,23 +29,27 @@ const assertUnlocked = () => {
   if (isLocked()) throw new Error('LOCKED');
 };
 
-function readLock() {
-  lockRecord = fs.existsSync(LOCK_FILE()) ? JSON.parse(fs.readFileSync(LOCK_FILE(), 'utf8')) : null;
-}
-
-/** Rewrite every record with the given codec (null = plain), then scrub old pages and plain backups. */
-function rewriteAll(all, codec) {
-  db.setCodec(codec);
-  db.replaceAll(all);
-  db.vacuum();
-  // Automatic .db snapshots from before would still hold the old (e.g. unencrypted) data.
-  if (fs.existsSync(backupDir())) {
-    for (const f of fs.readdirSync(backupDir())) if (/^slp-.*\.db$/.test(f)) fs.rmSync(path.join(backupDir(), f));
+function finishLockCleanup() {
+  try {
+    finishLockMaintenance(db, legacyLockFile(), backupDir());
+  } catch {
+    // The change is already committed. Leave pending cleanup marked for the next startup.
+    console.warn('App lock maintenance did not finish.');
   }
-  db.backupDaily(backupDir());
 }
 
-ipcMain.handle('lock:status', () => ({ enabled: lockEnabled(), unlocked: !isLocked() }));
+function changeLock(all, record, codec) {
+  db.rewriteLock(all, record, codec);
+  lockRecord = record;
+  lockCodec = codec;
+  finishLockCleanup();
+}
+
+ipcMain.handle('lock:status', () => ({
+  enabled: lockEnabled(),
+  unlocked: !isLocked(),
+  cleanupPending: db.lockState()?.cleanupPending ?? false,
+}));
 
 ipcMain.handle('lock:unlock', async (_e, password) => {
   if (!lockEnabled()) return true;
@@ -68,23 +73,15 @@ ipcMain.handle('lock:enable', (_e, password) => {
   if (lockEnabled()) throw new Error('The lock is already on.');
   const all = db.load() ?? {};
   const { record, codec } = lockCrypto.createLock(password);
-  rewriteAll(all, codec);
-  fs.writeFileSync(LOCK_FILE(), JSON.stringify(record), 'utf8');
-  lockRecord = record;
-  lockCodec = codec;
+  changeLock(all, record, codec);
 });
 
 ipcMain.handle('lock:change', (_e, oldPassword, newPassword) => {
   if (!lockEnabled()) throw new Error('The lock is off.');
   const current = lockCrypto.openLock(lockRecord, oldPassword);
   if (!current) return false;
-  db.setCodec(current);
-  const all = db.load() ?? {};
   const { record, codec } = lockCrypto.createLock(newPassword);
-  rewriteAll(all, codec);
-  fs.writeFileSync(LOCK_FILE(), JSON.stringify(record), 'utf8');
-  lockRecord = record;
-  lockCodec = codec;
+  changeLock(loadWithCodec(current), record, codec);
   return true;
 });
 
@@ -92,14 +89,18 @@ ipcMain.handle('lock:disable', (_e, password) => {
   if (!lockEnabled()) return true;
   const codec = lockCrypto.openLock(lockRecord, password);
   if (!codec) return false;
-  db.setCodec(codec);
-  const all = db.load() ?? {};
-  rewriteAll(all, null);
-  fs.rmSync(LOCK_FILE());
-  lockRecord = null;
-  lockCodec = null;
+  changeLock(loadWithCodec(codec), null, null);
   return true;
 });
+
+function loadWithCodec(codec) {
+  db.setCodec(codec);
+  try {
+    return db.load() ?? {};
+  } finally {
+    db.setCodec(lockCodec);
+  }
+}
 
 /** Backup files are encrypted with the lock password while the lock is on. */
 const sealIfLocked = (text) => (lockEnabled() && lockCodec ? lockCrypto.sealBackup(lockRecord, lockCodec, text) : text);
@@ -307,7 +308,8 @@ function createWindow() {
 
 app.whenReady().then(() => {
   db = open(path.join(dataDir(), 'slp-planner.db'));
-  readLock();
+  lockRecord = readLockRecord(db, legacyLockFile());
+  finishLockCleanup();
   Menu.setApplicationMenu(null);
   if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(path.join(__dirname, '..', 'build', 'icon-dev.png'));
   createWindow();

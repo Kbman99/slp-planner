@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useStore } from '../lib/store';
+import { useStore, type DesktopBridge } from '../lib/store';
 import { LockScreen } from './LockScreen';
 import { Splash } from './Splash';
 import { track } from '../lib/telemetry';
@@ -8,18 +8,19 @@ import { track } from '../lib/telemetry';
 
 interface AppLock {
   enabled: boolean;
+  cleanupPending: boolean;
   /** Save pending changes, lock, and return to the password screen. */
   lockNow(reason?: 'manual' | 'auto'): Promise<void>;
   /** Re-read whether the lock is on (after turning it on/off in Settings). */
   refresh(): Promise<void>;
 }
 
-const Ctx = createContext<AppLock>({ enabled: false, lockNow: async () => {}, refresh: async () => {} });
+const Ctx = createContext<AppLock>({ enabled: false, cleanupPending: false, lockNow: async () => {}, refresh: async () => {} });
 export const useAppLock = () => useContext(Ctx);
 
 /** Renders children only once the data is unlocked (or the lock is off / no desktop bridge). */
 export function LockGate({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<{ enabled: boolean; unlocked: boolean } | null>(
+  const [state, setState] = useState<Awaited<ReturnType<DesktopBridge['lock']['status']>> | null>(
     window.desktop ? null : { enabled: false, unlocked: true },
   );
   const refresh = useCallback(async () => {
@@ -30,11 +31,20 @@ export function LockGate({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   if (!state) return <Splash />;
-  if (!state.unlocked) return <LockScreen onUnlocked={() => setState({ enabled: true, unlocked: true })} />;
-  return <LockProvider enabled={state.enabled} refresh={refresh}>{children}</LockProvider>;
+  if (!state.unlocked) return <LockScreen onUnlocked={() => setState({ ...state, unlocked: true })} />;
+  return (
+    <LockProvider enabled={state.enabled} cleanupPending={state.cleanupPending ?? false} refresh={refresh}>
+      {children}
+    </LockProvider>
+  );
 }
 
-function LockProvider({ enabled, refresh, children }: { enabled: boolean; refresh: () => Promise<void>; children: ReactNode }) {
+function LockProvider({ enabled, cleanupPending, refresh, children }: {
+  enabled: boolean;
+  cleanupPending: boolean;
+  refresh: () => Promise<void>;
+  children: ReactNode;
+}) {
   const lockNow = useCallback(async (reason: 'manual' | 'auto' = 'manual') => {
     track('feature', 'lock', reason);
     // The data store registers its flush through flushHook (see AutoLock).
@@ -43,7 +53,7 @@ function LockProvider({ enabled, refresh, children }: { enabled: boolean; refres
     // Reloading drops every decrypted record from memory and shows the lock screen.
     window.location.reload();
   }, []);
-  const api = useMemo<AppLock>(() => ({ enabled, lockNow, refresh }), [enabled, lockNow, refresh]);
+  const api = useMemo<AppLock>(() => ({ enabled, cleanupPending, lockNow, refresh }), [enabled, cleanupPending, lockNow, refresh]);
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
 }
 

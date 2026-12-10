@@ -32,6 +32,7 @@ function open(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, data TEXT NOT NULL)');
+  db.exec('CREATE TABLE IF NOT EXISTS app_lock (id INTEGER PRIMARY KEY CHECK (id = 1), record TEXT NOT NULL, cleanup_pending INTEGER NOT NULL)');
   for (const c of COLLECTIONS) {
     db.exec(`CREATE TABLE IF NOT EXISTS "${c}" (id TEXT PRIMARY KEY, pos INTEGER NOT NULL, data TEXT NOT NULL)`);
   }
@@ -47,6 +48,7 @@ function open(file) {
     };
   }
   const kvGet = db.prepare('SELECT key, data FROM kv');
+  const kvDelete = db.prepare('DELETE FROM kv WHERE key = ?');
   const kvPut = db.prepare(
     'INSERT INTO kv (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data',
   );
@@ -57,7 +59,7 @@ function open(file) {
       fn();
       db.exec('COMMIT');
     } catch (e) {
-      db.exec('ROLLBACK');
+      if (db.isTransaction) db.exec('ROLLBACK');
       throw e;
     }
   }
@@ -80,6 +82,17 @@ function open(file) {
     }
     return codec.decrypt(text);
   };
+
+  function writeAll(all, encode) {
+    for (const c of COLLECTIONS) {
+      stmts[c].clear.run();
+      (all[c] ?? []).forEach((rec, i) => stmts[c].upsert.run(rec.id, i, encode(JSON.stringify(rec))));
+    }
+    for (const k of KV_KEYS) {
+      if (all[k] === undefined) kvDelete.run(k);
+      else kvPut.run(k, encode(JSON.stringify(all[k])));
+    }
+  }
 
   return {
     /** Set the encryption codec ({ encrypt, decrypt, isEncrypted }) or null for plain text. */
@@ -122,13 +135,27 @@ function open(file) {
 
     /** Replace everything (restore from a JSON backup / spreadsheet import). */
     replaceAll(all) {
+      tx(() => writeAll(all, enc));
+    },
+
+    /** Undefined means this database still uses the legacy lock.json, if one exists. */
+    lockState() {
+      const row = db.prepare('SELECT record, cleanup_pending FROM app_lock WHERE id = 1').get();
+      if (row) return { record: JSON.parse(row.record), cleanupPending: Boolean(row.cleanup_pending) };
+    },
+
+    /** Commit the verifier and all rewritten records together, using the new codec only after COMMIT. */
+    rewriteLock(all, record, nextCodec) {
       tx(() => {
-        for (const c of COLLECTIONS) {
-          stmts[c].clear.run();
-          (all[c] ?? []).forEach((rec, i) => stmts[c].upsert.run(rec.id, i, enc(JSON.stringify(rec))));
-        }
-        for (const k of KV_KEYS) if (all[k] !== undefined) kvPut.run(k, enc(JSON.stringify(all[k])));
+        writeAll(all, (text) => nextCodec ? nextCodec.encrypt(text) : text);
+        db.prepare(`INSERT INTO app_lock (id, record, cleanup_pending) VALUES (1, ?, 1)
+          ON CONFLICT(id) DO UPDATE SET record = excluded.record, cleanup_pending = 1`).run(JSON.stringify(record));
       });
+      codec = nextCodec;
+    },
+
+    finishLockCleanup() {
+      db.exec('UPDATE app_lock SET cleanup_pending = 0 WHERE id = 1');
     },
 
     /** First write of each day snapshots the database into backupDir (keeps the newest 30). */
@@ -146,7 +173,7 @@ function open(file) {
     vacuum() {
       db.exec('VACUUM');
       // Empty the write-ahead log too, or it would keep copies of the old pages.
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      if (db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy) throw new Error('App lock database cleanup is busy.');
     },
 
     close: () => db.close(),

@@ -507,7 +507,7 @@ const MIN_PASSWORD = 6;
 function LockCard() {
   const { data, setSettings, flushNow } = useStore();
   const { confirm, password, alert } = useDialogs();
-  const { enabled, lockNow, refresh } = useAppLock();
+  const { enabled, cleanupPending, lockNow, refresh } = useAppLock();
   const desktop = window.desktop!;
   const [pw1, setPw1] = useState('');
   const [pw2, setPw2] = useState('');
@@ -556,9 +556,15 @@ function LockCard() {
     try {
       await flushNow();
       if (await desktop.lock.change(cur, pw1)) {
+        await refresh();
         reset();
         setMsg('Password changed.');
+        setProblem(null);
       } else setMsg('The current password is not right.');
+    } catch (e) {
+      logProblem('App lock password not changed', e);
+      setMsg("The password couldn't be changed. Please try again.");
+      setProblem({ title: 'The app lock password could not be changed', error: e });
     } finally {
       setBusy(false);
     }
@@ -577,7 +583,12 @@ function LockCard() {
       if (await desktop.lock.disable(pw)) {
         await refresh();
         setMsg('The lock is off.');
+        setProblem(null);
       } else await alert({ title: 'Wrong password', message: 'The lock is still on.' });
+    } catch (e) {
+      logProblem('App lock not turned off', e);
+      setMsg("The lock couldn't be turned off. Please try again.");
+      setProblem({ title: 'The app lock could not be turned off', error: e });
     } finally {
       setBusy(false);
     }
@@ -600,6 +611,11 @@ function LockCard() {
 
   return (
     <Card title="App lock">
+      {cleanupPending && (
+        <p className="backup-warn" role="status">
+          Older local database copies may still be on this computer. The app will retry cleanup when it next opens.
+        </p>
+      )}
       {!enabled ? (
         <>
           <p className="muted">

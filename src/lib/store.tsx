@@ -37,7 +37,7 @@ export interface DesktopBridge {
   /** true when running from source (npm run app), not an installed build */
   isDev(): Promise<boolean>;
   lock: {
-    status(): Promise<{ enabled: boolean; unlocked: boolean }>;
+    status(): Promise<{ enabled: boolean; unlocked: boolean; cleanupPending?: boolean }>;
     unlock(password: string): Promise<boolean>;
     lock(): Promise<void>;
     enable(password: string): Promise<void>;
