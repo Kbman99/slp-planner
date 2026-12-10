@@ -54,15 +54,6 @@ export interface BillingNavTarget {
   params: { studentId: string } | { evalId: string };
 }
 
-/** Resolve a session log's person id to its Billing navigation target (caseload student or pending initial eval). */
-export function billingPersonNav(data: AppData, personId: string): BillingNavTarget | null {
-  const p = findPerson(data, personId);
-  if (!p) return null;
-  return p.kind === 'student'
-    ? { page: 'caseload', params: { studentId: p.rec.id } }
-    : { page: 'initialEvals', params: { evalId: p.rec.id } };
-}
-
 /** True when `recordPersonId` resolves to the selected person filter (handling promoted initial-eval ids). */
 export function matchesPersonFilter(data: AppData, recordPersonId: string, filterPersonId: string): boolean {
   if (!filterPersonId) return true;
@@ -128,10 +119,10 @@ const SETTING_WORDS: Record<string, string> = {
   'Push-In': 'push-in (classroom-based) ',
 };
 
-const NON_NEG_NUM = '(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
-const PLAIN_NUM_RE = new RegExp(`^${NON_NEG_NUM}$`);
+const NON_NEG_NUM = '(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
+const PLAIN_NUM_RE = new RegExp(`^\\+?${NON_NEG_NUM}$`);
 const FRAC_RE = new RegExp(`^(${NON_NEG_NUM})\\s*\\/\\s*(${NON_NEG_NUM})$`);
-const PCT_RE = new RegExp(`^(${NON_NEG_NUM})\\s*%$`);
+const PCT_RE = new RegExp(`^(\\+?${NON_NEG_NUM})\\s*%$`);
 
 /** Score text as written in notes: "80% accuracy", "75% accuracy (6 of 8 opportunities)", or the raw text. */
 export function scorePhrase(raw: string): string {
@@ -140,16 +131,22 @@ export function scorePhrase(raw: string): string {
   // Values the sheet stores as numbers (typed "0.8", "42"); negative values stay raw.
   if (PLAIN_NUM_RE.test(sc)) {
     const v = Number(sc);
-    return `${Math.round(v <= 1 ? v * 100 : v)}% accuracy`;
+    return Number.isFinite(v) ? `${Math.round(v <= 1 ? v * 100 : v)}% accuracy` : raw;
   }
   const frac = FRAC_RE.exec(sc);
   if (frac) {
     const a = Number(frac[1]);
     const b = Number(frac[2]);
-    return b > 0 ? `${Math.round((100 * a) / b)}% accuracy (${frac[1]} of ${frac[2]} opportunities)` : raw;
+    const percentage = (a / b) * 100;
+    return b > 0 && Number.isFinite(b) && Number.isFinite(percentage)
+      ? `${Math.round(percentage)}% accuracy (${frac[1]} of ${frac[2]} opportunities)`
+      : raw;
   }
   const pct = PCT_RE.exec(sc);
-  if (pct) return `${Math.round(Number(pct[1]))}% accuracy`;
+  if (pct) {
+    const value = Number(pct[1]);
+    if (Number.isFinite(value)) return `${Math.round(value)}% accuracy`;
+  }
   return raw;
 }
 

@@ -2,7 +2,6 @@
 import type { Column } from '../components/DataTable';
 import { ProgressBar, type Opt } from '../components/cells';
 import type { Caregiver } from './types';
-import { checklistProgress } from './evals';
 
 type WithChecklist<C> = { id: string; checklist: C; ready: boolean };
 
@@ -32,9 +31,9 @@ export function checklistColumns<C extends object, T extends WithChecklist<C>>(
 }
 
 /** Checklist progress: "6 of 9" beside a bar (accent while under way, green when complete). */
-export function progressColumn<C extends object, T extends WithChecklist<C>>(
+export function progressColumn<T extends { id: string }>(
+  measure: (row: T) => { value: number; max: number },
   header = 'Progress',
-  measure: (row: T) => { value: number; max: number } = (r) => checklistProgress(r.checklist),
 ): Column<T> {
   return {
     key: 'progress',

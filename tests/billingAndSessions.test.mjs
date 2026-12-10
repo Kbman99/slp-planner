@@ -258,6 +258,11 @@ test('F7: scorePhrase handles negative values, decimal fractions, and preserves 
   assert.equal(billing.scorePhrase('1'), '100% accuracy');
   assert.equal(billing.scorePhrase('80'), '80% accuracy');
   assert.equal(billing.scorePhrase('80%'), '80% accuracy');
+  assert.equal(billing.scorePhrase('+80%'), '80% accuracy');
+  assert.equal(billing.scorePhrase('80.'), '80% accuracy');
+  const tooLarge = '9'.repeat(400);
+  assert.equal(billing.scorePhrase(tooLarge), tooLarge);
+  assert.equal(billing.scorePhrase(`1/${tooLarge}`), `1/${tooLarge}`);
   assert.equal(billing.scorePhrase('6/8'), '75% accuracy (6 of 8 opportunities)');
   assert.equal(billing.scorePhrase(''), '');
 

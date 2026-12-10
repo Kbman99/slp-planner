@@ -55,7 +55,7 @@ export function iepMeetingColumns(
       sortValue: (r) => iepMeetingDue(data, r, todayISO),
     },
     { key: 'meetingType', header: 'Meeting type', kind: 'select', width: 120, options: toOpts(lists.meetingType) },
-    progressColumn<IepChecklist, IepMeeting>('Progress', (r) => iepChecklistProgress(data, r)),
+    progressColumn<IepMeeting>((r) => iepChecklistProgress(data, r)),
     ...checklistColumns<IepChecklist, IepMeeting>('IEP meeting checklist', IEP_CHECKLIST_ITEMS).map((col) =>
       col.key === 'cl_sentNotice'
         ? {

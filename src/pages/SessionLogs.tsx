@@ -1009,6 +1009,7 @@ function MonthView({ t, who, setWho, back }: { t: TrackerResult; who: string; se
   );
   const fresh = useFreshKeys(items.map((it) => it.key), from, back?.keys);
   const days = useMemo(() => {
+    const names = new Map<string, string>();
     const out = new Map<string, MonthDay>();
     for (const it of items) {
       for (const l of it.logs) {
@@ -1017,7 +1018,11 @@ function MonthView({ t, who, setWho, back }: { t: TrackerResult; who: string; se
         const d = out.get(key) ?? { iso: key, seen: 0, absent: 0, names: [], weekend: [] };
         if (counts(l)) {
           d.seen++;
-          const name = sessionPersonLabel(data, l.studentId, true);
+          let name = names.get(l.studentId);
+          if (name === undefined) {
+            name = sessionPersonLabel(data, l.studentId, true);
+            names.set(l.studentId, name);
+          }
           if (name && !d.names.includes(name)) d.names.push(name);
         } else d.absent++;
         const wk = weekendTag(l.date);

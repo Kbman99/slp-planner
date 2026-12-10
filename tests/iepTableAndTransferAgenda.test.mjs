@@ -8,15 +8,14 @@ const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-let loader, defaults, evals, iepAgenda, evalColumns, iepPage;
+let loader, defaults, evals, iepAgenda, iepPage;
 
 before(async () => {
   loader = await createTestLoader({ react: true });
-  [defaults, evals, iepAgenda, evalColumns, iepPage] = await Promise.all([
+  [defaults, evals, iepAgenda, iepPage] = await Promise.all([
     loader.loadLib('defaults'),
     loader.loadLib('evals'),
     loader.loadLib('iepAgenda'),
-    loader.load('/src/lib/evalColumns.tsx'),
     loader.load('/src/pages/IepMeetings.tsx'),
   ]);
 });
@@ -160,10 +159,6 @@ test('IEP table progress and sentNotice column follow SLP notice responsibility 
     assert.ok(col, `missing column ${key}`);
     assert.equal(col.kind, 'check');
   }
-
-  // progressColumn default behavior without custom measure still counts all checklist keys
-  const defaultProgress = evalColumns.progressColumn();
-  assert.match(renderToStaticMarkup(defaultProgress.render(mCaseManaged)), /<b>6<\/b> of 6/);
 });
 
 test('Transfer IEP scheduled late does not also show in Needs scheduling while staying flagged late', () => {
