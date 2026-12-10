@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { Plus, Printer } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page, Stat } from '../components/Page';
 import { ContactForm } from '../components/ContactForm';
+import { ContactFeed, ContactFeedItem, ContactViewToggle, type ContactLogView } from '../components/ContactLogParts';
 import { Select, toOpts } from '../components/cells';
-import { fmtDate, todayISO } from '../lib/dates';
+import { todayISO } from '../lib/dates';
 import { uid } from '../lib/defaults';
 import { useNav } from '../lib/nav';
 import { caregiverNames, personName, personOptions } from '../lib/people';
@@ -37,7 +38,7 @@ export default function CaregiverLog() {
   const [who, setWho] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [query, setQuery] = useState('');
-  const [view, setView] = useState<'table' | 'feed'>('table');
+  const [view, setView] = useState<ContactLogView>('table');
   const [logging, setLogging] = useState(false);
 
   const people = personOptions(data);
@@ -76,14 +77,7 @@ export default function CaregiverLog() {
       }
       actions={
         <>
-          <div className="seg" role="group" aria-label="Contact log view">
-            <button type="button" className={view === 'table' ? 'on' : ''} aria-pressed={view === 'table'} onClick={() => setView('table')}>
-              Rows
-            </button>
-            <button type="button" className={view === 'feed' ? 'on' : ''} aria-pressed={view === 'feed'} onClick={() => setView('feed')}>
-              Expanded
-            </button>
-          </div>
+          <ContactViewToggle view={view} onChange={setView} label="Contact log view" />
           <button
             type="button"
             className="btn"
@@ -131,68 +125,34 @@ export default function CaregiverLog() {
           emptyText="No caregiver contacts yet. Use Log contact after a call, email or note home."
         />
       ) : (
-        <div className="clog-feed-wrap">
-          <div className="clog-toolbar">
-            <label className="goal-search">
-              <Search size={15} strokeWidth={2.4} aria-hidden />
-              <input
-                type="search"
-                className="search"
-                placeholder="Search contacts and notes…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
+        <ContactFeed
+          query={query}
+          onQueryChange={setQuery}
+          filters={
+            <>
+              <Select value={who} options={people} onCommit={setWho} className="filter" placeholder="All students" />
+              <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" />
+            </>
+          }
+          empty={!rows.length}
+          emptyText="No caregiver contacts match your filters."
+        >
+          {rows.map((c) => {
+            const name = personName(data, c.person) || 'Unknown student';
+            return (
+              <ContactFeedItem
+                key={c.id}
+                date={c.date}
+                name={name}
+                onOpen={studentIds.has(c.person) ? () => nav.go('caseload', { studentId: c.person, tab: 'contacts' }, 'link') : undefined}
+                aside={caregiverNames(data, c.person)}
+                contactType={c.contactType}
+                notes={c.notes}
+                onDelete={() => remove('caregiverContacts', c.id, deletedLabel('caregiver contact', name))}
               />
-            </label>
-            <Select value={who} options={people} onCommit={setWho} className="filter" placeholder="All students" />
-            <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" />
-          </div>
-          {rows.length ? (
-            <ul className="clog-feed">
-              {rows.map((c) => {
-                const name = personName(data, c.person) || 'Unknown student';
-                const cg = caregiverNames(data, c.person);
-                const isStudent = studentIds.has(c.person);
-                return (
-                  <li key={c.id} className="card clog-item">
-                    <div className="clog-item-head">
-                      <span className="clog-date">{fmtDate(c.date) || 'No date'}</span>
-                      {isStudent ? (
-                        <button
-                          type="button"
-                          className="link-btn clog-who"
-                          onClick={() => nav.go('caseload', { studentId: c.person, tab: 'contacts' }, 'link')}
-                        >
-                          {name}
-                        </button>
-                      ) : (
-                        <strong className="clog-who">{name}</strong>
-                      )}
-                      {cg && <span className="muted">({cg})</span>}
-                      {c.contactType && <span className="snap-contact-type">{c.contactType}</span>}
-                      <span className="spacer" />
-                      <button
-                        type="button"
-                        className="icon-btn del"
-                        title="Delete contact"
-                        aria-label={`Delete contact for ${name}`}
-                        onClick={() => remove('caregiverContacts', c.id, deletedLabel('caregiver contact', name))}
-                      >
-                        <Trash2 size={15} strokeWidth={2.2} aria-hidden />
-                      </button>
-                    </div>
-                    {c.notes ? (
-                      <p className="clog-note">{c.notes}</p>
-                    ) : (
-                      <p className="muted clog-note">No notes recorded.</p>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="muted">No caregiver contacts match your filters.</p>
-          )}
-        </div>
+            );
+          })}
+        </ContactFeed>
       )}
     </Page>
   );

@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { Plus, Printer } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page, Stat } from '../components/Page';
 import { ContactForm } from '../components/ContactForm';
+import { ContactFeed, ContactFeedItem, ContactViewToggle, type ContactLogView } from '../components/ContactLogParts';
 import { Select, toOpts, type Opt } from '../components/cells';
-import { fmtDate, todayISO } from '../lib/dates';
+import { todayISO } from '../lib/dates';
 import { uid } from '../lib/defaults';
 import { useNav } from '../lib/nav';
 import { useStore } from '../lib/store';
@@ -26,7 +27,7 @@ export default function StaffLog() {
   const [who, setWho] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [query, setQuery] = useState('');
-  const [view, setView] = useState<'table' | 'feed'>('table');
+  const [view, setView] = useState<ContactLogView>('table');
   const [logging, setLogging] = useState(false);
 
   const staff = useMemo(
@@ -73,14 +74,7 @@ export default function StaffLog() {
       }
       actions={
         <>
-          <div className="seg" role="group" aria-label="Staff contact view">
-            <button type="button" className={view === 'table' ? 'on' : ''} aria-pressed={view === 'table'} onClick={() => setView('table')}>
-              Rows
-            </button>
-            <button type="button" className={view === 'feed' ? 'on' : ''} aria-pressed={view === 'feed'} onClick={() => setView('feed')}>
-              Expanded
-            </button>
-          </div>
+          <ContactViewToggle view={view} onChange={setView} label="Staff contact view" />
           <button type="button" className="btn" onClick={() => nav.go('staffInfo')}>
             Staff contact info
           </button>
@@ -130,57 +124,34 @@ export default function StaffLog() {
           emptyText="No staff contacts yet. Use Log contact after you talk with a teacher."
         />
       ) : (
-        <div className="clog-feed-wrap">
-          <div className="clog-toolbar">
-            <label className="goal-search">
-              <Search size={15} strokeWidth={2.4} aria-hidden />
-              <input
-                type="search"
-                className="search"
-                placeholder="Search contacts and notes…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
+        <ContactFeed
+          query={query}
+          onQueryChange={setQuery}
+          filters={
+            <>
+              <Select value={who} options={staff} onCommit={setWho} className="filter" placeholder="All staff" />
+              <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" />
+            </>
+          }
+          empty={!rows.length}
+          emptyText="No staff contacts match your filters."
+        >
+          {rows.map((c) => {
+            const st = staffById.get(c.staffId);
+            const name = st?.name || 'Unknown staff';
+            return (
+              <ContactFeedItem
+                key={c.id}
+                date={c.date}
+                name={name}
+                aside={st?.position}
+                contactType={c.contactType}
+                notes={c.notes}
+                onDelete={() => remove('staffContacts', c.id, 'Deleted staff contact')}
               />
-            </label>
-            <Select value={who} options={staff} onCommit={setWho} className="filter" placeholder="All staff" />
-            <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" />
-          </div>
-          {rows.length ? (
-            <ul className="clog-feed">
-              {rows.map((c) => {
-                const st = staffById.get(c.staffId);
-                const name = st?.name || 'Unknown staff';
-                return (
-                  <li key={c.id} className="card clog-item">
-                    <div className="clog-item-head">
-                      <span className="clog-date">{fmtDate(c.date) || 'No date'}</span>
-                      <strong className="clog-who">{name}</strong>
-                      {st?.position && <span className="muted">({st.position})</span>}
-                      {c.contactType && <span className="snap-contact-type">{c.contactType}</span>}
-                      <span className="spacer" />
-                      <button
-                        type="button"
-                        className="icon-btn del"
-                        title="Delete contact"
-                        aria-label={`Delete contact for ${name}`}
-                        onClick={() => remove('staffContacts', c.id, 'Deleted staff contact')}
-                      >
-                        <Trash2 size={15} strokeWidth={2.2} aria-hidden />
-                      </button>
-                    </div>
-                    {c.notes ? (
-                      <p className="clog-note">{c.notes}</p>
-                    ) : (
-                      <p className="muted clog-note">No notes recorded.</p>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="muted">No staff contacts match your filters.</p>
-          )}
-        </div>
+            );
+          })}
+        </ContactFeed>
       )}
     </Page>
   );
