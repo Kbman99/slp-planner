@@ -38,11 +38,11 @@ import { SaveGate } from './SaveGate';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { useDialogs } from './Dialog';
 import { emptyGoalScore, newGoal, newSessionLog, uid } from '../lib/defaults';
-import { fmtDate, fmtMD, todayISO, today } from '../lib/dates';
+import { fmtDate, fmtMD, mondayOf, parseISO, toISO, todayISO, today } from '../lib/dates';
 import { canHaveSessions, listName, listShortName, parseScore, scoreLabel, sortStudents } from '../lib/people';
 import { goalCriterion, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
-import { computeTracker } from '../lib/tracker';
+import { nextSession, stillToSee } from '../lib/sessionNext';
 import { plansOn } from '../lib/schedule';
 import { gapWords, inFinalize, sessionGaps, type SessionGap } from '../lib/sessionGaps';
 import {
@@ -470,6 +470,7 @@ function LabeledSelect({
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
+const ALT = IS_MAC ? 'Option' : 'Alt';
 
 /** Dedicated full-page Session Logger route (`page: 'logSession'`). */
 export function LogSessionPage() {
@@ -619,14 +620,10 @@ function LogSessionEditor({
     [data.plannedSessions, data.students, data.settings, d.date], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  // Students still to see this week (for quick-start picks and Save & next).
-  const toSee = useMemo(() => computeTracker(data, today()).toSee, [data.students, data.sessionLogs, data.settings]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nextId = useMemo(() => {
-    if (editing) return '';
-    const lastIdx = Math.max(-1, ...d.entries.map((e) => toSee.findIndex((t) => t.studentId === e.studentId)));
-    const candidates = [...toSee.slice(lastIdx + 1), ...toSee.slice(0, lastIdx + 1)];
-    return candidates.find((t) => !inDraft.has(t.studentId))?.studentId ?? '';
-  }, [toSee, d.entries, editing]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Students still to see in the session's week (for quick-start picks and Save & next).
+  const toSee = useMemo(() => stillToSee(data, d.date), [data.students, data.sessionLogs, data.settings, d.date]); // eslint-disable-line react-hooks/exhaustive-deps
+  const next = useMemo(() => (editing ? null : nextSession(toSee, d)), [toSee, d, editing]);
+  const otherWeek = toISO(mondayOf(parseISO(d.date) ?? today())) !== toISO(mondayOf(today()));
 
   const gaps = useMemo(
     () => sessionGaps(d, goalById, { seen: WORKED, skippedGoals, skippedObjectives }),
@@ -887,10 +884,10 @@ function LogSessionEditor({
     });
     window.dispatchEvent(new CustomEvent('slp:session-saved'));
     track('session_logged', d.originalIds.length ? 'edit' : 'new', d.entries.length > 1 ? 'group' : 'single', bucket(d.entries.length));
-    taskEnd('log_session', andNext && nextId ? 'save_next' : 'done');
+    taskEnd('log_session', andNext && next ? 'save_next' : 'done');
     void shouldAskEase().then((ask) => ask && askEase('log_session'));
     setFinalizeOpen(false);
-    if (andNext && nextId) onOpen({ studentIds: [nextId] });
+    if (andNext && next) onOpen({ studentIds: [next.studentId], date: next.date });
     else onClose();
   };
 
@@ -919,7 +916,7 @@ function LogSessionEditor({
     onClose();
   };
 
-  // Esc leaves (the draft stays); Ctrl+Enter finalizes, then saves; Alt+1..9 / Alt+arrows switch students.
+  // Esc leaves (the draft stays); Ctrl+Enter finalizes, then saves; Alt (Option) +1..9 / arrows switch students.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (confirming.current || goalDrawer) return;
@@ -948,11 +945,12 @@ function LogSessionEditor({
         } else if (e.key === 'ArrowDown' && safeIdx < d.entries.length - 1) {
           e.preventDefault();
           setActiveIdx(safeIdx + 1);
-        } else if (e.key >= '1' && e.key <= '9') {
-          const targetIdx = Number(e.key) - 1;
-          if (targetIdx < d.entries.length) {
+        } else {
+          // By physical key: Option+1 on a Mac types "¡", not "1".
+          const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1];
+          if (digit && Number(digit) <= d.entries.length) {
             e.preventDefault();
-            setActiveIdx(targetIdx);
+            setActiveIdx(Number(digit) - 1);
           }
         }
       }
@@ -965,6 +963,14 @@ function LogSessionEditor({
     const score = pageRef.current?.querySelector<HTMLInputElement>('.ls-score');
     (d.entries.length && score ? score : studentRef.current)?.focus();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Picking or switching student can remove the field in focus; carry on at the new student's first one.
+  const activeStudentId = d.entries[safeIdx]?.studentId;
+  useEffect(() => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const field = pageRef.current?.querySelector<HTMLElement>('.ls-score') ?? pageRef.current?.querySelector<HTMLElement>('.ls-notes');
+    (activeStudentId && field ? field : studentRef.current)?.focus();
+  }, [activeStudentId]);
 
   const toggleOpenGoal = (k: string, currentlyOpen: boolean) =>
     setGoalOpenState((s) => ({ ...s, [k]: !currentlyOpen }));
@@ -1208,7 +1214,7 @@ function LogSessionEditor({
                     role="tab"
                     aria-selected={isActive}
                     className={`ls-roster-item${isActive ? ' active' : ''}`}
-                    title={d.entries.length > 1 && i < 9 ? `${name} (Alt+${i + 1})` : name}
+                    title={d.entries.length > 1 && i < 9 ? `${name} (${ALT}+${i + 1})` : name}
                     onClick={() => setActiveIdx(i)}
                   >
                     <span className={`ls-roster-state${missed ? ' is-missed' : done ? ' is-done' : ''}`} aria-hidden>
@@ -1279,7 +1285,7 @@ function LogSessionEditor({
                         type="button"
                         className="icon-btn"
                         disabled={safeIdx === 0}
-                        title="Previous student (Alt+Up)"
+                        title={`Previous student (${ALT}+Up)`}
                         aria-label="Previous student"
                         onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
                       >
@@ -1289,7 +1295,7 @@ function LogSessionEditor({
                         type="button"
                         className="icon-btn"
                         disabled={safeIdx >= d.entries.length - 1}
-                        title="Next student (Alt+Down)"
+                        title={`Next student (${ALT}+Down)`}
                         aria-label="Next student"
                         onClick={() => setActiveIdx((i) => Math.min(d.entries.length - 1, i + 1))}
                       >
@@ -1773,7 +1779,7 @@ function LogSessionEditor({
 
           {quickStart.length > 0 && (
             <div className="ls-quick-picks">
-              <span className="muted">Still to see this week:</span>
+              <span className="muted">Still to see {otherWeek ? 'that' : 'this'} week:</span>
               <div className="ls-quick-chips">
                 {quickStart.map((t) => (
                   <button
@@ -1824,7 +1830,7 @@ function LogSessionEditor({
         ) : (
           <span className="muted ls-hint">
             Draft saves automatically · {IS_MAC ? 'Cmd' : 'Ctrl'}+Enter to finalize
-            {d.entries.length > 1 ? ' · Alt+1–9 switches students' : ''}
+            {d.entries.length > 1 ? ` · ${ALT}+1–9 switches students` : ''}
           </span>
         )}
         <span className="spacer" />
@@ -2001,9 +2007,9 @@ function LogSessionEditor({
                 Back to session
               </button>
               <span className="spacer" />
-              {!editing && nextId && (
+              {next && (
                 <button type="button" className="btn" onClick={() => commitSave(true)}>
-                  Save &amp; next: {shortName(nextId)}
+                  Save &amp; next: {shortName(next.studentId)}
                 </button>
               )}
               <button type="button" className="btn btn-primary" onClick={() => commitSave(false)}>
