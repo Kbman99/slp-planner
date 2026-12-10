@@ -1,5 +1,5 @@
 // SESSION TRACKER calculations (ports of the sheet's E/F/G/H/I/J/K/T columns and M2).
-import type { AppData, SessionLog } from './types';
+import type { AppData, Student } from './types';
 import { addDays, mondayOf, parseISO, toISO, weekdayMon0 } from './dates';
 import { activeStudents, canHaveSessions, listName } from './people';
 
@@ -60,15 +60,58 @@ export function trackerWeeks(data: AppData): TrackerWeek[] {
   return out;
 }
 
-/** Attendance values that are not "excused misses". */
-const NOT_EXCUSED: Record<string, true> = { Present: true, Makeup: true, 'SLP Absent': true, 'SLP Unavailable': true };
-const SLP_MISS: Record<string, true> = { 'SLP Absent': true, 'SLP Unavailable': true };
-
 /** Sessions a student is expected to get in one week of `type` (only Weekly and 3:1 Model plans set a weekly count). */
 function weekSessions(per: string, n: number, type: WeekType | ''): number {
   if (per === '3:1 Model') return type === 'Direct' ? n : 0;
   if (per === 'Weekly') return type === 'Direct' || type === 'Indirect' ? n : 0;
   return 0;
+}
+
+/**
+ * Pure bounded caches for calendar-date -> Monday ISO conversions.
+ * Safe across mutable AppData because these depend solely on the immutable date string.
+ */
+const MAX_DATE_CACHE = 4096;
+const mondayIsoCache = new Map<string, string>();
+const nextOrSameMondayCache = new Map<string, string>();
+
+function mondayIsoOf(iso: string): string {
+  if (!iso) return '';
+  let hit = mondayIsoCache.get(iso);
+  if (hit !== undefined) return hit;
+  const d = parseISO(iso);
+  hit = d ? toISO(mondayOf(d)) : '';
+  if (mondayIsoCache.size >= MAX_DATE_CACHE) mondayIsoCache.clear();
+  mondayIsoCache.set(iso, hit);
+  return hit;
+}
+
+function nextOrSameMondayIso(iso: string): string {
+  if (!iso) return '';
+  let hit = nextOrSameMondayCache.get(iso);
+  if (hit !== undefined) return hit;
+  const d = parseISO(iso);
+  if (!d) {
+    hit = '';
+  } else {
+    const wd = weekdayMon0(d);
+    hit = toISO(wd === 0 ? d : addDays(d, 7 - wd));
+  }
+  if (nextOrSameMondayCache.size >= MAX_DATE_CACHE) nextOrSameMondayCache.clear();
+  nextOrSameMondayCache.set(iso, hit);
+  return hit;
+}
+
+/** First index in sorted `weeks` whose `monday >= target`. */
+function lowerBoundWeek(weeks: TrackerWeek[], target: string): number {
+  let lo = 0;
+  let hi = weeks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (weeks[mid].monday < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 /**
@@ -78,36 +121,80 @@ function weekSessions(per: string, n: number, type: WeekType | ''): number {
  */
 export function weekStreak(data: AppData, today: Date): number {
   const cm = toISO(mondayOf(today));
-  const received = new Map<string, number>();
-  for (const l of data.sessionLogs) {
-    const d = l.studentId && (l.attendance === 'Present' || l.attendance === 'Makeup') ? parseISO(l.date) : null;
-    if (!d) continue;
-    const key = `${l.studentId}|${toISO(mondayOf(d))}`;
-    received.set(key, (received.get(key) ?? 0) + 1);
-  }
-  const firstMonday = data.settings.tracker.firstMonday;
-  const students = activeStudents(data)
-    .filter((s) => s.enrolled !== false)
-    .map((s) => ({ s, start: startMonday(s.enrolledDate || s.dateAdded, firstMonday) }));
-  /** True / false for a Direct week with someone expected; null when the week says nothing about the run. */
-  const complete = (monday: string): boolean | null => {
-    let anyone = false;
-    for (const { s, start } of students) {
-      const want = monday >= start ? weekSessions(s.perPeriod, s.sessionsPerPeriod ?? 0, 'Direct') : 0;
-      if (!want) continue;
-      anyone = true;
-      if ((received.get(`${s.id}|${monday}`) ?? 0) < want) return false;
+  const weeks = trackerWeeks(data);
+  const direct: string[] = [];
+  const directIdxByMonday = new Map<string, number>();
+  for (let i = 0; i < weeks.length; i++) {
+    const w = weeks[i];
+    if (w.monday > cm) break;
+    if (w.type === 'Direct') {
+      directIdxByMonday.set(w.monday, direct.length);
+      direct.push(w.monday);
     }
-    return anyone ? true : null;
-  };
+  }
+  const nDirect = direct.length;
+  if (nDirect === 0) return 0;
 
-  const direct = trackerWeeks(data).filter((w) => w.type === 'Direct' && w.monday <= cm);
+  const firstMonday = data.settings.tracker.firstMonday;
+  const students: { col: number; start: string; want: number }[] = [];
+  const colByStudentId = new Map<string, number>();
+  const rawStudents = data.students;
+  for (let i = 0; i < rawStudents.length; i++) {
+    const s = rawStudents[i];
+    if (s.dismissed || (!s.firstName && !s.lastName) || s.enrolled === false) continue;
+    const want = weekSessions(s.perPeriod, s.sessionsPerPeriod ?? 0, 'Direct');
+    if (!want) continue;
+    let col = colByStudentId.get(s.id);
+    if (col === undefined) {
+      col = colByStudentId.size;
+      colByStudentId.set(s.id, col);
+    }
+    students.push({ col, start: startMonday(s.enrolledDate || s.dateAdded, firstMonday), want });
+  }
+  const nCols = colByStudentId.size;
+  if (nCols === 0) return 0;
+
+  const minMonday = direct[0];
+  const lastDirectDate = parseISO(direct[nDirect - 1]);
+  const maxWeekEnd = lastDirectDate ? toISO(addDays(lastDirectDate, 6)) : direct[nDirect - 1];
+  const received = new Int32Array(nDirect * nCols);
+
+  const sessionLogs = data.sessionLogs;
+  for (let i = 0; i < sessionLogs.length; i++) {
+    const l = sessionLogs[i];
+    const a = l.attendance;
+    if (a !== 'Present' && a !== 'Makeup') continue;
+    const sid = l.studentId;
+    if (!sid) continue;
+    const col = colByStudentId.get(sid);
+    if (col === undefined) continue;
+    const date = l.date;
+    if (!date || date < minMonday || date > maxWeekEnd) continue;
+    const mon = mondayIsoOf(date);
+    if (!mon) continue;
+    const wIdx = directIdxByMonday.get(mon);
+    if (wIdx === undefined) continue;
+    received[wIdx * nCols + col]++;
+  }
+
   let streak = 0;
-  for (let i = direct.length - 1; i >= 0; i--) {
-    const ok = complete(direct[i].monday);
-    if (ok === null) continue;
+  for (let wIdx = nDirect - 1; wIdx >= 0; wIdx--) {
+    const monday = direct[wIdx];
+    const base = wIdx * nCols;
+    let anyone = false;
+    let ok = true;
+    for (let i = 0; i < students.length; i++) {
+      const st = students[i];
+      if (monday < st.start) continue;
+      anyone = true;
+      if (received[base + st.col] < st.want) {
+        ok = false;
+        break;
+      }
+    }
+    if (!anyone) continue;
     if (!ok) {
-      if (direct[i].monday === cm) continue; // this week is still in progress
+      if (monday === cm) continue; // this week is still in progress
       break;
     }
     streak++;
@@ -117,10 +204,8 @@ export function weekStreak(data: AppData, today: Date): number {
 
 /** The Monday a student's expectations start: the Monday on/after they enrolled (or were added), never before the first Monday. */
 function startMonday(dateAdded: string, firstMonday: string): string {
-  const added = parseISO(dateAdded);
-  if (!added) return firstMonday;
-  const wd = weekdayMon0(added);
-  const addMon = toISO(wd === 0 ? added : addDays(added, 7 - wd));
+  const addMon = nextOrSameMondayIso(dateAdded);
+  if (!addMon) return firstMonday;
   return addMon > firstMonday ? addMon : firstMonday;
 }
 
@@ -133,40 +218,97 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
   const todayStr = toISO(today);
   const weekEnd = toISO(addDays(cmDate, 6));
   const fr = Math.min(dow + 1, sessionDays) / sessionDays;
-  const ct: WeekType | '' = weeks.find((w) => w.monday === cm)?.type ?? '';
-
-  const directBefore = weeks.filter((w) => w.monday < cm && w.type === 'Direct').length;
-  const directWeeksSoFar = Math.round((directBefore + (ct === 'Direct' ? fr : 0)) * 10) / 10;
-  const all = weeks.filter((w) => w.type !== 'No School').length;
   const firstMonday = data.settings.tracker.firstMonday;
 
-  const logsByStudent = new Map<string, SessionLog[]>();
-  for (const l of data.sessionLogs) {
-    if (!l.studentId) continue;
-    const list = logsByStudent.get(l.studentId);
-    if (list) list.push(l);
-    else logsByStudent.set(l.studentId, [l]);
+  const wLen = weeks.length;
+  const prefixDirect = new Int32Array(wLen + 1);
+  const prefixNonNoSchool = new Int32Array(wLen + 1);
+  let ct: WeekType | '' = '';
+  let cmIdx = wLen;
+  for (let i = 0; i < wLen; i++) {
+    const w = weeks[i];
+    prefixDirect[i + 1] = prefixDirect[i] + (w.type === 'Direct' ? 1 : 0);
+    prefixNonNoSchool[i + 1] = prefixNonNoSchool[i] + (w.type !== 'No School' ? 1 : 0);
+    if (cmIdx === wLen && w.monday >= cm) {
+      cmIdx = i;
+      if (w.monday === cm) ct = w.type;
+    }
   }
+  const directBefore = prefixDirect[cmIdx];
+  const directWeeksSoFar = Math.round((directBefore + (ct === 'Direct' ? fr : 0)) * 10) / 10;
+  const all = prefixNonNoSchool[wLen];
 
-  const rows: TrackerRow[] = [];
-  const toSee: ToSee[] = [];
-  for (const s of activeStudents(data)) {
+  const active = activeStudents(data);
+  const eligible: Student[] = [];
+  const enrolledDates: string[] = [];
+  const idxById = new Map<string, number>();
+  for (let i = 0; i < active.length; i++) {
+    const s = active[i];
     // Students who haven't enrolled yet cannot have sessions and never accrue misses.
     if (!canHaveSessions(s, todayStr)) continue;
+    idxById.set(s.id, eligible.length);
+    eligible.push(s);
+    enrolledDates.push(s.enrolledDate ?? '');
+  }
+
+  const nEligible = eligible.length;
+  const doneArr = new Int32Array(nEligible);
+  const excusedArr = new Int32Array(nEligible);
+  const makeupsDoneArr = new Int32Array(nEligible);
+  const slpMissArr = new Int32Array(nEligible);
+  const loggedWeekArr = new Int32Array(nEligible);
+
+  const sessionLogs = data.sessionLogs;
+  for (let i = 0; i < sessionLogs.length; i++) {
+    const l = sessionLogs[i];
+    const sid = l.studentId;
+    if (!sid) continue;
+    const idx = idxById.get(sid);
+    if (idx === undefined) continue;
+    const a = l.attendance;
+    if (!a) continue;
+    const date = l.date;
+    // Expectations start at enrollment, so sessions from before it (an earlier stay) can't pay them off.
+    const enrolledDate = enrolledDates[idx];
+    if (enrolledDate && date && date < enrolledDate) continue;
+    if (a === 'Present') {
+      if (date) {
+        if (date <= todayStr) doneArr[idx]++;
+        if (date >= cm && date <= weekEnd) loggedWeekArr[idx]++;
+      }
+    } else if (a === 'Makeup') {
+      makeupsDoneArr[idx]++;
+      if (date) {
+        if (date <= todayStr) doneArr[idx]++;
+        if (date >= cm && date <= weekEnd) loggedWeekArr[idx]++;
+      }
+    } else if (a === 'SLP Absent' || a === 'SLP Unavailable') {
+      if (date && date >= cm) {
+        if (date <= todayStr) slpMissArr[idx]++;
+        if (date <= weekEnd) loggedWeekArr[idx]++;
+      }
+    } else if (date) {
+      if (date <= todayStr) excusedArr[idx]++;
+      if (date >= cm && date <= weekEnd) loggedWeekArr[idx]++;
+    }
+  }
+
+  const firstIdx = lowerBoundWeek(weeks, firstMonday);
+  const countSlpMiss = dow + 1 < sessionDays;
+  const rows: TrackerRow[] = new Array(nEligible);
+  const toSee: ToSee[] = [];
+
+  for (let i = 0; i < nEligible; i++) {
+    const s = eligible[i];
     const name = listName(data, s);
     const n = s.sessionsPerPeriod ?? 0;
     const per = s.perPeriod;
-    const logs = logsByStudent.get(s.id) ?? [];
 
     const st = startMonday(s.enrolledDate || s.dateAdded, firstMonday);
     const inc = cm >= st;
-    let dwBase = 0;
-    let twBase = 0;
-    for (const w of weeks) {
-      if (w.monday < st || w.monday >= cm) continue;
-      if (w.type === 'Direct') dwBase++;
-      if (w.type !== 'No School') twBase++;
-    }
+    const stIdx = st === firstMonday ? firstIdx : lowerBoundWeek(weeks, st);
+    const dwBase = stIdx < cmIdx ? prefixDirect[cmIdx] - prefixDirect[stIdx] : 0;
+    const twBase = stIdx < cmIdx ? prefixNonNoSchool[cmIdx] - prefixNonNoSchool[stIdx] : 0;
     const dw = dwBase + (inc && ct === 'Direct' ? fr : 0);
     const tw = twBase + (inc && ct !== '' && ct !== 'No School' ? fr : 0);
     const raw =
@@ -183,29 +325,16 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
               : 0;
     const expected = Math.floor(raw + 1e-9);
 
-    let done = 0;
-    let excused = 0;
-    let makeupsDone = 0;
-    let slpMissThisWeek = 0;
-    let loggedThisWeek = 0;
-    for (const l of logs) {
-      // Expectations start at enrollment, so sessions from before it (an earlier stay) can't pay them off.
-      if (s.enrolledDate && l.date && l.date < s.enrolledDate) continue;
-      const a = l.attendance;
-      if (a === 'Makeup') makeupsDone++;
-      if (l.date && l.date <= todayStr && a) {
-        if (a === 'Present' || a === 'Makeup') done++;
-        if (!NOT_EXCUSED[a]) excused++;
-        if (l.date >= cm && SLP_MISS[a]) slpMissThisWeek++;
-      }
-      if (a && l.date >= cm && l.date <= weekEnd) loggedThisWeek++;
-    }
+    const done = doneArr[i];
+    const excused = excusedArr[i];
+    const makeupsDone = makeupsDoneArr[i];
+    const loggedThisWeek = loggedWeekArr[i];
     const base = expected - done - excused;
-    const sMiss = dow + 1 < sessionDays ? slpMissThisWeek : 0;
+    const sMiss = countSlpMiss ? slpMissArr[i] : 0;
     const owed = Math.max(0, base, sMiss - Math.max(0, -base));
     // The week they enroll in isn't expected unless they started on its Monday, same as `expected` above.
     const exWeek = inc ? weekSessions(per, n, ct) : 0;
-    rows.push({
+    rows[i] = {
       studentId: s.id,
       name,
       sessions: s.sessionsPerPeriod,
@@ -218,7 +347,7 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
       owed,
       weekExpected: exWeek,
       weekLogged: loggedThisWeek,
-    });
+    };
     const left = exWeek - loggedThisWeek;
     if (left > 0 && ct !== 'No School') toSee.push({ studentId: s.id, name, left });
   }
