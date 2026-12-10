@@ -28,6 +28,7 @@ import { MONTH_NAMES, fmtDowMD, fmtMD, toISO, today } from '../lib/dates';
 import { computeDashboard, type ComingItem, type DashEntry } from '../lib/dashboard';
 import { birthdaysOn, fullName } from '../lib/people';
 import { birthdayLine, clearedLine, noteAttention, pipGreeting } from '../lib/pip';
+import './dashboardOnboarding.css';
 
 const fmtNum = (n: number) => (Number.isInteger(n) ? n.toLocaleString() : n.toFixed(1));
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
@@ -134,7 +135,7 @@ function Bar({ value, max }: { value: number; max: number }) {
 }
 
 export default function Dashboard() {
-  const { data } = useStore();
+  const { data, setSettings } = useStore();
   const [exporting, setExporting] = useState(false);
   const [showAllAttention, setShowAllAttention] = useState(false);
   const { go } = useNav();
@@ -152,6 +153,18 @@ export default function Dashboard() {
       : go('caseload');
   const guide = data.settings.gettingStarted;
   const guideVisible = !(guide?.hidden || (!guide && (data.students.length > 0 || data.sessionLogs.length > 0)));
+  const isFreshPlanner =
+    data.students.length === 0 &&
+    data.sessionLogs.length === 0 &&
+    data.iepMeetings.length === 0 &&
+    data.caseloadEvals.length === 0 &&
+    data.initialEvals.length === 0 &&
+    data.dismissals.length === 0;
+  const showGuide = () =>
+    setSettings((s) => ({
+      ...s,
+      gettingStarted: { calendarReviewed: !!s.gettingStarted?.calendarReviewed, hidden: false },
+    }));
   const visibleAttention = showAllAttention ? d.attention : d.attention.slice(0, ATTENTION_CAP);
   const hiddenAttention = d.attention.length - visibleAttention.length;
   const evalOverflow = d.evalsDue.slice(4);
@@ -188,42 +201,68 @@ export default function Dashboard() {
         </>
       }
       stats={
-        <>
-          <Stat value={d.caseloadSize} label={plural(d.caseloadSize, 'student')} onClick={() => go('caseload')} />
-          <Stat value={d.speechOnly} label="speech only" />
-          <Stat value={fmtNum(d.minutesWeek)} label="service minutes a week" />
-          <Stat value={fmtNum(d.minutesMonth)} label="a month" />
-        </>
+        isFreshPlanner ? undefined : (
+          <>
+            <Stat value={d.caseloadSize} label={plural(d.caseloadSize, 'student')} onClick={() => go('caseload')} />
+            <Stat value={d.speechOnly} label="speech only" />
+            <Stat value={fmtNum(d.minutesWeek)} label="service minutes a week" />
+            <Stat value={fmtNum(d.minutesMonth)} label="a month" />
+          </>
+        )
       }
       actions={
-        <>
-          <button type="button" className="btn" onClick={() => setExporting(true)}>
-            <CalendarDays size={17} strokeWidth={2.2} aria-hidden />
-            Export to calendar
-          </button>
-          {d.caseloadSize > 0 && d.scheduledCount === 0 ? (
-            <button
-              type="button"
-              className={guideVisible ? 'btn' : 'btn btn-primary'}
-              onClick={openFrequencySetup}
-            >
-              Set session frequency
+        isFreshPlanner ? (
+          guideVisible ? undefined : (
+            <>
+              <button type="button" className="btn" onClick={() => go('settings', { setup: 'import' })}>
+                Import spreadsheet
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => go('caseload', { setup: 'student' })}>
+                <Plus size={17} strokeWidth={2.5} aria-hidden />
+                Add first student
+              </button>
+            </>
+          )
+        ) : (
+          <>
+            <button type="button" className="btn" onClick={() => setExporting(true)}>
+              <CalendarDays size={17} strokeWidth={2.2} aria-hidden />
+              Export to calendar
             </button>
-          ) : d.caseloadSize > 0 ? (
-            <button
-              type="button"
-              className={guideVisible ? 'btn' : 'btn btn-primary'}
-              onClick={() => logSession({ studentIds: [] })}
-            >
-              <Plus size={17} strokeWidth={2.5} aria-hidden />
-              Log session
-            </button>
-          ) : null}
-        </>
+            {d.caseloadSize > 0 && d.scheduledCount === 0 ? (
+              !guideVisible && (
+                <button type="button" className="btn btn-primary" onClick={openFrequencySetup}>
+                  Set session frequency
+                </button>
+              )
+            ) : d.caseloadSize > 0 ? (
+              <button
+                type="button"
+                className={guideVisible ? 'btn' : 'btn btn-primary'}
+                onClick={() => logSession({ studentIds: [] })}
+              >
+                <Plus size={17} strokeWidth={2.5} aria-hidden />
+                Log session
+              </button>
+            ) : null}
+          </>
+        )
       }
     >
       <GettingStarted />
-      <div className="dash">
+      {isFreshPlanner ? (
+        !guideVisible && (
+          <section className="dash-fresh" data-area="fresh-empty">
+            <p className="dash-fresh-text">
+              Your weekly schedule, deadlines, and paperwork will appear here once you add your caseload.
+            </p>
+            <button type="button" className="btn btn-subtle" onClick={showGuide}>
+              Show setup guide
+            </button>
+          </section>
+        )
+      ) : (
+        <div className="dash">
         <div className="dash-main">
           {d.attention.length > 0 && (
             <section className={`dash-alert ${overdue ? 'is-danger' : 'is-warning'}`} data-area="attention" aria-labelledby="dash-alert-title">
@@ -485,6 +524,8 @@ export default function Dashboard() {
                       <>
                         <b>{d.notBilled}</b> {plural(d.notBilled, 'session')} not billed
                       </>
+                    ) : data.sessionLogs.length === 0 ? (
+                      'No sessions logged yet'
                     ) : (
                       'Every session is billed'
                     )}
@@ -582,6 +623,7 @@ export default function Dashboard() {
           </section>
         </aside>
       </div>
+      )}
 
       {exporting && <CalendarExportDialog onClose={() => setExporting(false)} />}
     </Page>

@@ -1,9 +1,10 @@
 import { CheckCircle2, Circle, CircleDot, Compass } from 'lucide-react';
 import { useNav } from '../lib/nav';
 import { todayISO } from '../lib/dates';
-import { activeStudents, canHaveSessions } from '../lib/people';
+import { activeStudents, canHaveSessions, listName } from '../lib/people';
 import { useStore } from '../lib/store';
 import { useLogSession } from './LogSession';
+import '../pages/dashboardOnboarding.css';
 
 export function GettingStarted() {
   const { data, setSettings } = useStore();
@@ -14,11 +15,11 @@ export function GettingStarted() {
 
   const students = activeStudents(data);
   const first = students[0];
-  const withFrequency = students.filter(
-    (s) =>
-      s.perPeriod === 'Consult only' ||
-      ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod)),
-  );
+  const hasFrequency = (s: (typeof students)[number]) =>
+    s.perPeriod === 'Consult only' ||
+    ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
+  const withFrequency = students.filter(hasFrequency);
+  const unscheduled = students.find((s) => !hasFrequency(s)) ?? first;
   const scheduled = withFrequency.length > 0;
   const canStart = withFrequency.find((s) => canHaveSessions(s, todayISO()));
   const activeIds = new Set(students.map((s) => s.id));
@@ -28,25 +29,28 @@ export function GettingStarted() {
       label: 'Add your first student',
       done: !!first,
       ready: true,
-      button: 'Open Caseload',
-      help: 'Choose Add student in Caseload, or import your existing SLP Planner spreadsheet.',
+      button: 'Add first student',
+      help: 'Add one student in Caseload, or import your existing SLP Planner spreadsheet.',
       run: () => go('caseload', { setup: 'student' }),
+    },
+    {
+      label: 'Set a session frequency',
+      done: scheduled,
+      ready: !!first,
+      button:
+        unscheduled && students.length === 1
+          ? `Set frequency for ${listName(data, unscheduled)}`
+          : 'Set session frequency',
+      help: 'Enter the session frequency from your student’s IEP under Services so weekly counts work.',
+      run: () => unscheduled && go('caseload', { studentId: unscheduled.id, edit: '1', setup: 'frequency' }),
     },
     {
       label: 'Review the school calendar',
       done: !!guide?.calendarReviewed,
       ready: true,
       button: 'Review school calendar',
-      help: 'Check your first Monday, last day, and session days per week so the tracker knows when to count sessions.',
+      help: 'Check your first Monday, last day, and session days per week so the tracker counts the right weeks.',
       run: () => go('tracker', { setup: 'calendar' }),
-    },
-    {
-      label: 'Set a session frequency',
-      done: scheduled,
-      ready: !!first,
-      button: 'Set session frequency',
-      help: 'Enter the session frequency from your student’s IEP. You’ll start in the Services section.',
-      run: () => first && go('caseload', { studentId: first.id, edit: '1', setup: 'frequency' }),
     },
     {
       label: 'Log your first session',
@@ -96,6 +100,7 @@ export function GettingStarted() {
         {steps.map((step, i) => {
           const Icon = step.done ? CheckCircle2 : i === next ? CircleDot : Circle;
           const clickable = !step.done && step.ready;
+          const state = step.done ? 'done' : i === next ? 'current' : step.ready ? 'ready' : 'locked';
           const inner = (
             <>
               <Icon size={18} strokeWidth={2.2} aria-hidden />
@@ -106,7 +111,7 @@ export function GettingStarted() {
             </>
           );
           return (
-            <li key={step.label} data-done={step.done} aria-current={i === next ? 'step' : undefined}>
+            <li key={step.label} data-done={step.done} data-state={state} aria-current={i === next ? 'step' : undefined}>
               {clickable ? (
                 <button type="button" className="setup-guide-step-btn" onClick={() => start(step.run)}>
                   {inner}

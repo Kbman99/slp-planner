@@ -1,0 +1,58 @@
+/* Scoped styles for GettingStarted step clarity and fresh-planner Dashboard state. */
+
+.setup-guide-steps [data-state='current'] .setup-guide-step-btn,
+.setup-guide-steps [data-state='current'] .setup-guide-step-label {
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  color: var(--accent-ink);
+}
+
+.setup-guide-steps [data-state='current'] .setup-guide-step-btn:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent-ink);
+}
+
+.setup-guide-steps [data-state='ready'] {
+  color: var(--muted);
+}
+
+.setup-guide-steps [data-state='locked'] {
+  color: var(--faint);
+  opacity: 0.78;
+}
+
+.setup-guide-steps [data-state='locked'] .setup-guide-step-label {
+  cursor: default;
+}
+
+.setup-guide-step-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Quiet placeholder when the user hides the setup guide on a brand-new empty planner. */
+.dash-fresh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--sunken);
+}
+
+.dash-fresh-text {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+@media (max-width: 680px) {
+  .setup-guide-steps {
+    grid-template-columns: 1fr;
+  }
+}
