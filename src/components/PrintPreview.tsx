@@ -1,7 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FileDown, Printer, X } from 'lucide-react';
 import { logProblem, type Problem } from '../lib/problems';
 import { track } from '../lib/telemetry';
+import { Modal } from './Page';
 import { ReportProblem } from './Problems';
 
 /**
@@ -12,31 +13,56 @@ import { ReportProblem } from './Problems';
 export function usePrintPreview(fileName: string, what: string, enabled = true): { print: () => void; preparing: boolean; preview: ReactNode } {
   const [url, setUrl] = useState('');
   const [preparing, setPreparing] = useState(false);
-  const busy = useRef(false);
+  /** The request being prepared; results of any other are dropped. */
+  const job = useRef<symbol | null>(null);
+  /** The preview's object URL for as long as it is valid. */
+  const held = useRef('');
+  /** What to focus again afterwards: the Print button is disabled, and so loses focus, while the pages are made. */
+  const opener = useRef<Element | null>(null);
+
+  // The pages hold student details: let go of them as soon as the preview closes.
+  const close = () => {
+    URL.revokeObjectURL(held.current);
+    held.current = '';
+    setUrl('');
+  };
 
   const print = () => {
-    if (!enabled || busy.current || url) return;
+    if (!enabled || job.current || held.current) return;
     const make = window.desktop?.previewPdf;
     if (!make) return openPrintWindow(fileName, what);
-    busy.current = true;
+    const mine = Symbol();
+    job.current = mine;
+    opener.current = document.activeElement;
     setPreparing(true);
     make()
       .then((bytes) => {
+        if (job.current !== mine) return;
         track('feature', 'print_preview', what);
-        setUrl(URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' })));
+        held.current = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+        setUrl(held.current);
       })
       .catch((e) => {
+        if (job.current !== mine) return;
         // Printing still works without the preview.
         logProblem('Print preview failed', e);
         openPrintWindow(fileName, what);
       })
       .finally(() => {
-        busy.current = false;
+        if (job.current !== mine) return;
+        job.current = null;
         setPreparing(false);
       });
   };
-  // The pages hold student details: let go of them as soon as the preview closes.
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  // Leaving the page, or switching it to another printout, drops a preview on its way as well as one already made.
+  useEffect(
+    () => () => {
+      job.current = null;
+      setPreparing(false);
+      close();
+    },
+    [fileName, what],
+  );
 
   const latest = useRef(print);
   latest.current = print;
@@ -50,7 +76,11 @@ export function usePrintPreview(fileName: string, what: string, enabled = true):
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  return { print, preparing, preview: url ? <PreviewDialog url={url} fileName={fileName} what={what} onClose={() => setUrl('')} /> : null };
+  return {
+    print,
+    preparing,
+    preview: url ? <PreviewDialog url={url} fileName={fileName} what={what} returnFocus={opener} onClose={close} /> : null,
+  };
 }
 
 /** The computer's own print window, where the printer and copies are picked. */
@@ -69,19 +99,23 @@ function openPrintWindow(fileName: string, what: string) {
  */
 const VIEWER_SETTLE_MS = 450;
 
-function PreviewDialog({ url, fileName, what, onClose }: { url: string; fileName: string; what: string; onClose: () => void }) {
-  const box = useRef<HTMLDialogElement>(null);
+function PreviewDialog({
+  url,
+  fileName,
+  what,
+  returnFocus,
+  onClose,
+}: {
+  url: string;
+  fileName: string;
+  what: string;
+  returnFocus: RefObject<Element | null>;
+  onClose: () => void;
+}) {
   const titleId = useId();
   const [status, setStatus] = useState('');
   const [problem, setProblem] = useState<Problem | null>(null);
   const [ready, setReady] = useState(false);
-
-  useLayoutEffect(() => {
-    const dialog = box.current!;
-    dialog.showModal();
-    dialog.querySelector<HTMLElement>('.btn-primary')?.focus();
-    return () => dialog.close();
-  }, []);
 
   const save = async () => {
     setStatus('');
@@ -99,17 +133,7 @@ function PreviewDialog({ url, fileName, what, onClose }: { url: string; fileName
   };
 
   return (
-    <dialog
-      ref={box}
-      className="dlg-overlay print-preview"
-      aria-labelledby={titleId}
-      data-area="print_preview"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-    >
+    <Modal className="print-preview" area="print_preview" labelledBy={titleId} returnFocus={returnFocus} onDismiss={onClose}>
       <div className="pv-box">
         <header className="pv-head">
           <h2 id={titleId}>Print preview</h2>
@@ -137,11 +161,11 @@ function PreviewDialog({ url, fileName, what, onClose }: { url: string; fileName
           <button type="button" className="btn" onClick={() => void save()}>
             <FileDown size={16} strokeWidth={2.2} aria-hidden /> Save PDF
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => openPrintWindow(fileName, what)}>
+          <button data-initial-focus type="button" className="btn btn-primary" onClick={() => openPrintWindow(fileName, what)}>
             <Printer size={16} strokeWidth={2.2} aria-hidden /> Print…
           </button>
         </footer>
       </div>
-    </dialog>
+    </Modal>
   );
 }

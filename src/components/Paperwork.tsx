@@ -23,7 +23,7 @@ import {
   reportNotExpected,
 } from '../lib/evals';
 import { DISMISSAL_REASONS, QUARTERS, type CaseloadEval, type IepMeeting, type Quarter, type Settings, type Student } from '../lib/types';
-import { Card } from './Page';
+import { Card, Modal } from './Page';
 import { MeetingFollowUp } from './MeetingFollowUp';
 import { MultiSelect, ProgressBar, Select, TextArea, toOpts } from './cells';
 import { datedItemPatch, tickPatch } from './evalChecklistDates';
@@ -278,24 +278,21 @@ export function DismissDialog({ student, onClose }: { student: Student; onClose:
   };
 
   return (
-    <div className="dlg-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Modal label="Dismiss student" onDismiss={onClose}>
       <form
         className="dlg"
         data-area="dismiss_dialog"
-        role="dialog"
-        aria-label="Dismiss student"
         onSubmit={(e) => {
           e.preventDefault();
           save();
         }}
-        onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
         <h2>
           Dismiss {student.firstName} {student.lastName}
         </h2>
         <p className="muted">They'll move off the active caseload and tracker, and this is logged on the Dismissals tab.</p>
         <Field label="Dismissal date">
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <input data-initial-focus type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
         <Field label="Reason">
           <Select className="" value={reason} options={toOpts(DISMISSAL_REASONS)} onCommit={setReason} />
@@ -315,7 +312,7 @@ export function DismissDialog({ student, onClose }: { student: Student; onClose:
           </SaveGate>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }
 

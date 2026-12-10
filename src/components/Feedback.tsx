@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNav, type PageId } from '../lib/nav';
 import { captureWithPiiBlur, collectPiiTerms, containsPii, piiPattern } from '../lib/piiBlur';
 import { describeError, removeKnownNames, type Problem } from '../lib/problems';
 import { useStore, type ReportPayload } from '../lib/store';
 import { recentActivity, taskEnd, telemetryPageId, track, useTask, type CancelStage } from '../lib/telemetry';
+import { Modal } from './Page';
 import { SaveGate } from './SaveGate';
 import type { AppData } from '../lib/types';
 
@@ -20,13 +21,18 @@ export const useReports = () => useContext(Ctx);
 export function ReportProvider({ children }: { children: ReactNode }) {
   const { data } = useStore();
   const [state, setState] = useState<{ kind: Kind; screenshot: string; about?: Problem } | null>(null);
+  const opening = useRef(false);
   const open = useCallback(
     async (kind: Kind, about?: Problem) => {
+      // A second click while the screenshot is taken would replace the report, or put the dialog in its picture.
+      if (opening.current) return;
+      opening.current = true;
       // Captured before the dialog is drawn, with student/family PII automatically blurred out of the image.
       const screenshot =
         kind === 'bug' && window.desktop
-          ? await captureWithPiiBlur(data, () => window.desktop!.report.screenshot()).catch(() => '')
+          ? await captureReport(data).catch(() => '')
           : '';
+      opening.current = false;
       setState({ kind, screenshot, about });
     },
     [data],
@@ -43,6 +49,17 @@ export function ReportProvider({ children }: { children: ReactNode }) {
       <ConsentPrompt />
     </Ctx.Provider>
   );
+}
+
+/** A print preview is a PDF, whose text can't be searched for names, so its pages are left out of the picture. */
+async function captureReport(data: AppData): Promise<string> {
+  const pages = document.querySelectorAll('.pv-pages');
+  for (const el of pages) el.setAttribute('data-pii-blur', '1');
+  try {
+    return await captureWithPiiBlur(data, () => window.desktop!.report.screenshot());
+  } finally {
+    for (const el of pages) el.removeAttribute('data-pii-blur');
+  }
 }
 
 /** Counts and consistency checks only: no names, notes or dates. */
@@ -142,6 +159,12 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [sentId, setSentId] = useState('');
+  const titleId = useId();
+  const primary = useRef<HTMLButtonElement>(null);
+  // Sending disables the button in use, which drops focus: put it on Close once sent, or back on Send to try again.
+  useEffect(() => {
+    if (!sending && document.activeElement === document.body) primary.current?.focus();
+  }, [sending]);
   const stage = useRef<CancelStage>('empty');
   stage.current = (!about && title.trim()) || message.trim() ? 'partial' : 'empty';
   useTask(bug ? 'bug_report' : 'feedback', nav.page, stage);
@@ -208,14 +231,14 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
 
   if (sentId)
     return (
-      <Overlay onClose={onClose}>
-        <h2>{bug ? 'Bug report sent' : 'Thanks for the feedback'}</h2>
+      <Overlay titleId={titleId} onClose={onClose}>
+        <h2 id={titleId}>{bug ? 'Bug report sent' : 'Thanks for the feedback'}</h2>
         <p>
           {bug ? 'Thank you — this helps a lot.' : 'Every note gets read.'} Reference: <b>{sentId}</b>
         </p>
         <div className="gf-actions">
           <span className="spacer" />
-          <button type="button" className="btn btn-primary" onClick={onClose}>
+          <button ref={primary} type="button" className="btn btn-primary" onClick={onClose}>
             Close
           </button>
         </div>
@@ -223,21 +246,21 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
     );
 
   return (
-    <Overlay onClose={onClose} wide>
-      <h2>{about ? 'Report this problem' : bug ? 'Report a bug' : 'Send feedback'}</h2>
+    <Overlay titleId={titleId} onClose={onClose} wide>
+      <h2 id={titleId}>{about ? 'Report this problem' : bug ? 'Report a bug' : 'Send feedback'}</h2>
       {about ? (
         <>
           <p className="report-about">{about.title}.</p>
           <label className="field">
             <span>What were you doing when it happened? (optional)</span>
-            <textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} autoFocus />
+            <textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} data-initial-focus />
           </label>
         </>
       ) : bug ? (
         <>
           <label className="field">
             <span>What went wrong? (short summary)</span>
-            <input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} autoFocus />
+            <input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} data-initial-focus />
           </label>
           <label className="field">
             <span>What happened</span>
@@ -276,7 +299,7 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
           </div>
           <label className="field">
             <span>Your feedback</span>
-            <textarea rows={5} value={message} onChange={(e) => setMessage(e.target.value)} autoFocus />
+            <textarea rows={5} value={message} onChange={(e) => setMessage(e.target.value)} data-initial-focus />
           </label>
         </>
       )}
@@ -327,7 +350,7 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
           Cancel
         </button>
         <SaveGate form={bug ? 'bug_report' : 'feedback'} missing={valid ? null : bug && !title.trim() ? 'title' : 'message'}>
-          <button type="button" className="btn btn-primary" disabled={!valid || sending} onClick={send}>
+          <button ref={primary} type="button" className="btn btn-primary" disabled={!valid || sending} onClick={send}>
             {sending ? 'Sending…' : about ? 'Send report' : bug ? 'Send bug report' : 'Send feedback'}
           </button>
         </SaveGate>
@@ -336,13 +359,13 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
   );
 }
 
-function Overlay({ children, onClose, wide }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
+function Overlay({ children, titleId, onClose, wide }: { children: ReactNode; titleId: string; onClose: () => void; wide?: boolean }) {
   return (
-    <div className="dlg-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`dlg${wide ? ' dlg-wide' : ''}`} data-area="report_dialog" role="dialog" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+    <Modal labelledBy={titleId} onDismiss={onClose}>
+      <div className={`dlg${wide ? ' dlg-wide' : ''}`} data-area="report_dialog">
         {children}
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -383,8 +406,8 @@ function ConsentPrompt() {
     setAsk(null);
   };
   return (
-    <div className="dlg-overlay">
-      <div className="dlg dlg-wide" role="dialog" aria-label="Share anonymous usage data?">
+    <Modal label="Share anonymous usage data?">
+      <div className="dlg dlg-wide">
         <h2>Help improve SLP Planner?</h2>
         {ask.changed && (
           <p className="consent-changed">
@@ -406,6 +429,6 @@ function ConsentPrompt() {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

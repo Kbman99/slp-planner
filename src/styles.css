@@ -3485,14 +3485,6 @@ td.tone-warning {
 /* ===== end Accent, stickers and save errors ===== */
 
 /* ===== Log session panel ===== */
-.ls-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  background: var(--scrim);
-  display: flex;
-  justify-content: flex-end;
-}
 .ls-panel {
   width: min(860px, 92vw);
   height: 100%;
@@ -4501,15 +4493,11 @@ td.tone-warning {
 .dlg-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
   background: var(--scrim);
   display: flex;
   align-items: center;
   justify-content: center;
   animation: dlg-fade 0.14s var(--ease-out);
-}
-.dlg-overlay.dlg-top {
-  z-index: 80;
 }
 dialog.dlg-overlay {
   width: auto;
@@ -4519,6 +4507,7 @@ dialog.dlg-overlay {
   margin: 0;
   padding: 0;
   border: 0;
+  outline: none;
   color: var(--text);
 }
 dialog.dlg-overlay::backdrop {
@@ -5154,6 +5143,10 @@ dialog.dlg-overlay::backdrop {
 [data-pii-blur='1'] {
   filter: blur(8px) !important;
   user-select: none;
+}
+/* A student's name heads the page in type large enough to read through the blur. */
+.pv-pages[data-pii-blur='1'] {
+  opacity: 0;
 }
 .dlg.dlg-wide {
   width: min(640px, 94vw);

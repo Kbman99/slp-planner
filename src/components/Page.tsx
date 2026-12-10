@@ -1,12 +1,12 @@
-import { useEffect, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
-/** Focus and select a page's search input on Ctrl+F / Cmd+F, unless a modal dialog or Log Session panel is open. */
+/** Focus and select a page's search input on Ctrl+F / Cmd+F, unless a modal dialog is open. */
 export function useFindShortcut(inputRef?: RefObject<HTMLInputElement | null>) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'f') return;
-      if (document.querySelector('dialog[open], .ls-panel[role="dialog"]')) return;
+      if (document.querySelector('dialog[open]')) return;
       const box = inputRef ? inputRef.current : document.querySelector<HTMLInputElement>('.page input.search');
       if (!box) return;
       e.preventDefault();
@@ -16,6 +16,78 @@ export function useFindShortcut(inputRef?: RefObject<HTMLInputElement | null>) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [inputRef]);
+}
+
+function showModal(dialog: HTMLDialogElement) {
+  dialog.showModal();
+  (dialog.querySelector<HTMLElement>('[data-initial-focus]') ?? dialog).focus();
+}
+
+/**
+ * The shell of a centered modal: a native dialog, so it sits above whatever is already open, keeps focus inside and
+ * makes the page behind it unreachable. Focus starts on `[data-initial-focus]`, or the dialog itself without one, and
+ * goes back to where it was on close. Leave out `onDismiss` when the question has to be answered: Esc does nothing then.
+ */
+export function Modal({
+  className,
+  area,
+  label,
+  labelledBy,
+  returnFocus,
+  onDismiss,
+  children,
+}: {
+  className?: string;
+  area?: string;
+  label?: string;
+  labelledBy?: string;
+  /** Where focus was when the dialog was asked for, if that can be lost before it opens. */
+  returnFocus?: RefObject<Element | null>;
+  onDismiss?: () => void;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = box.current!;
+    const opener = returnFocus?.current ?? document.activeElement;
+    showModal(dialog);
+    return () => {
+      dialog.close();
+      const at = document.activeElement;
+      if (opener instanceof HTMLElement && opener.isConnected && (!at || at === document.body || dialog.contains(at))) opener.focus();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={box}
+      tabIndex={-1}
+      className={`dlg-overlay${className ? ` ${className}` : ''}`}
+      data-area={area}
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      onMouseDown={(e) => e.target === e.currentTarget && onDismiss?.()}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+        // Handled here, so page shortcuts never see it once the dialog is gone.
+        e.preventDefault();
+        e.stopPropagation();
+        onDismiss?.();
+      }}
+      onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        onDismiss?.();
+      }}
+      onClose={(e) => {
+        // Chromium can close a dialog on a repeated Esc without asking first.
+        if (e.target !== e.currentTarget || e.currentTarget.open) return;
+        if (onDismiss) onDismiss();
+        else showModal(e.currentTarget);
+      }}
+    >
+      {children}
+    </dialog>
+  );
 }
 
 /** Standard page frame: optional art (Pip), title with an optional subtitle and summary line, actions on the right, then content. */

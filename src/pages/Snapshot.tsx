@@ -676,7 +676,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest('input, select, textarea, [contenteditable]') || document.querySelector('.ls-overlay, dialog[open]')) return;
+      if (t.closest('input, select, textarea, [contenteditable]') || document.querySelector('dialog[open]')) return;
       if (e.key === 'ArrowLeft' && prevId) go('caseload', { studentId: prevId, period, tab });
       if (e.key === 'ArrowRight' && nextId) go('caseload', { studentId: nextId, period, tab });
       if (e.key === 'Escape') go('caseload');
