@@ -19,7 +19,7 @@ import {
   type CalendarDay,
   type CalendarEvent,
 } from '../lib/calendarEvents';
-import { addDaysISO, fmtDowMD, fmtMD, MONTH_NAMES, parseISO, today, toISO } from '../lib/dates';
+import { addDaysISO, fmtDowMD, fmtMD, MONTH_NAMES, parseISO, todayISO } from '../lib/dates';
 import { useNav } from '../lib/nav';
 import { listShortName } from '../lib/people';
 import { fmtRange, WEEKDAY_LABEL } from '../lib/schedule';
@@ -61,8 +61,8 @@ export function AvailabilityCalendar({
   const nav = useNav();
   const [exportOpen, setExportOpen] = useState(false);
 
-  const now = useMemo(() => today(), []);
-  const nowISO = useMemo(() => toISO(now), [now]);
+  const nowISO = todayISO();
+  const now = useMemo(() => parseISO(nowISO)!, [nowISO]);
   const eventIndex = useMemo(() => createCalendarEventIndex(data, now), [data, now]);
   const week = useMemo(
     () => buildWeekSchedule(data, anchorDate || nowISO, now, eventIndex),
@@ -223,7 +223,7 @@ export function AvailabilityCalendar({
             type="button"
             className="btn btn-small"
             onClick={() => {
-              onAnchorChange(nowISO);
+              onAnchorChange(todayISO());
               track('feature', 'availability_calendar', 'today');
             }}
           >

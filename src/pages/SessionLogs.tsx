@@ -585,7 +585,7 @@ function WeekView({
   const togglePick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   /** Earlier days can be caught up from the checklist: Log goes to the picked day, and says so. Otherwise it's today. */
   const logDay = day < td ? day : undefined;
-  const logOn = logDay ? ` on ${DOW_SHORT[parseISO(logDay)!.getDay()]}` : '';
+  const logOn = logDay ? ` on ${DOW_SHORT[parseISO(logDay)!.getDay()]}` : day > td ? ' today' : '';
   // The ticks stay until a session is saved, so Back from the logger finds them.
   const logPicked = () => logSession({ studentIds: pickedNow, date: logDay });
 
@@ -703,7 +703,7 @@ function WeekView({
               {wt.toSee.length > 0 && (
                 <span className="tf-h2-note">
                   {wt.toSee.length} {wt.toSee.length === 1 ? 'student' : 'students'} · {sessionsLeft} {sessionsLeft === 1 ? 'session' : 'sessions'}{' '}
-                  {isThisWeek ? 'left' : isPast ? 'not logged' : 'planned'}
+                  {isThisWeek ? 'left' : isPast ? 'not logged' : 'expected'}
                 </span>
               )}
             </h2>
@@ -729,7 +729,7 @@ function WeekView({
                       <span className="tf-pick">
                         <span className="tf-name">{s.name}</span>
                         {bdayIds.has(s.studentId) && <BirthdayCake />}
-                        <span className="tf-left">{isPast ? `${s.left} of ${total} not logged` : `${total} planned`}</span>
+                        <span className="tf-left">{isPast ? `${s.left} of ${total} not logged` : `${total} expected`}</span>
                       </span>
                       {isPast && (
                         <button
