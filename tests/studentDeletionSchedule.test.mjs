@@ -301,8 +301,9 @@ test('dated scheduling ignores dangling IDs without mutating stored plans', () =
     },
   ];
 
-  // plansOn drops dangling-only & empty plans, trims ghost-1 & unenrolled s10 from mixed, preserves dismissed plan
-  const onDec7 = schedule.plansOn(d, '2026-12-07');
+  // plansOn drops dangling-only & empty plans, trims ghost-1 & unenrolled s10 from mixed,
+  // and keeps s2's plan before their 2026-12-09 dismissal date
+  const onDec7 = schedule.plansOn(d, '2026-12-07', '2026-12-10');
   assert.deepEqual(
     onDec7.map((p) => [p.id, p.studentIds]),
     [
@@ -310,13 +311,12 @@ test('dated scheduling ignores dangling IDs without mutating stored plans', () =
       ['p-dismissed', ['s2']],
     ],
   );
-  // Once s10 enrolls on 12/14, s10 joins p-mixed while ghost-1 stays excluded
-  const onDec14 = schedule.plansOn(d, '2026-12-14');
+  // Once s10 enrolls on 12/14, s10 joins p-mixed; ghost-1 stays excluded and s2 is suppressed after 12/9 dismissal
+  const onDec14 = schedule.plansOn(d, '2026-12-14', '2026-12-10');
   assert.deepEqual(
     onDec14.map((p) => [p.id, p.studentIds]),
     [
       ['p-mixed', ['s1', 's10']],
-      ['p-dismissed', ['s2']],
     ],
   );
 
@@ -352,10 +352,114 @@ test('dated scheduling ignores dangling IDs without mutating stored plans', () =
     date: '2026-12-07',
     everyWeeks: 0,
   };
-  const mixedConflicts = schedule.planConflicts(d, probeAtMixed, 'mon', '2026-12-07');
+  const mixedConflicts = schedule.planConflicts(d, probeAtMixed, 'mon', '2026-12-07', '2026-12-10');
   assert.equal(mixedConflicts.length, 1);
   assert.equal(mixedConflicts[0].clinician, true);
   const lines = schedule.conflictLines(d, mixedConflicts);
   assert.doesNotMatch(lines[0], /Unknown student/);
   assert.match(lines[0], /Clinician booked \(Maya L\.\): 9:30–10:00/);
+});
+
+test('dismissed student scheduling boundary: dated, undated, reactivated, and one-off preservation', () => {
+  const d = makeFixture();
+  d.settings.tracker.noSchoolDays = ['2026-12-11'];
+
+  // s1 is reactivated (dismissed: false) despite having a stale dismissal record (dis-s1 on 2026-12-09)
+  // s2 is dismissed with multiple records: older valid, invalid rollover, and most-recent valid (2026-12-09)
+  d.students[2] = { ...d.students[2], dismissed: true };
+  d.dismissals.push(
+    { id: 'dis-s2-old', studentId: 's2', date: '2026-11-01', reason: 'Other', notes: '' },
+    { id: 'dis-s2-bad', studentId: 's2', date: '2026-02-30', reason: 'Other', notes: '' },
+  );
+  // s10 is dismissed with NO valid dated dismissal record
+  d.students[1] = { ...d.students[1], dismissed: true };
+  d.dismissals.push({ id: 'dis-s10-blank', studentId: 's10', date: '', reason: 'Other', notes: '' });
+
+  d.plannedSessions = [
+    {
+      ...defaults.newPlannedSession(),
+      id: 'p-s2-recurring',
+      studentIds: ['s2'],
+      start: 9 * 60,
+      minutes: 30,
+      date: '2026-12-07',
+      everyWeeks: 1,
+      weekdays: ['mon', 'tue', 'wed', 'thu'],
+    },
+    {
+      ...defaults.newPlannedSession(),
+      id: 'p-group-mixed',
+      studentIds: ['s1', 's2', 's10'],
+      start: 10 * 60,
+      minutes: 30,
+      date: '2026-12-07',
+      everyWeeks: 1,
+      weekdays: ['mon', 'tue', 'wed', 'thu'],
+      setting: 'Group',
+    },
+    {
+      ...defaults.newPlannedSession(),
+      id: 'p-s1-closure-oneoff',
+      studentIds: ['s1'],
+      start: 11 * 60,
+      minutes: 30,
+      date: '2026-12-11', // closed school day
+      everyWeeks: 0,
+    },
+  ];
+
+  const asOf = '2026-12-10';
+  assert.equal(schedule.dismissalCutoff(d, d.students[0], asOf), ''); // s1 reactivated -> ignores dis-s1
+  assert.equal(schedule.dismissalCutoff(d, d.students[2], asOf), '2026-12-09'); // s2 -> latest valid date
+  assert.equal(schedule.dismissalCutoff(d, d.students[1], asOf), '2026-12-10'); // s10 -> undated fallback to asOf
+
+  // 2026-12-08 (before s2's 12/9 dismissal and before s10's 12/10 asOf): all three participate
+  assert.deepEqual(
+    schedule.plansOn(d, '2026-12-08', asOf).map((p) => [p.id, p.studentIds]),
+    [
+      ['p-s2-recurring', ['s2']],
+      ['p-group-mixed', ['s1', 's2', 's10']],
+    ],
+  );
+
+  // 2026-12-09 (on s2's dismissal date, before s10's 12/10 asOf): s2 suppressed, s10 still preserved
+  assert.deepEqual(
+    schedule.plansOn(d, '2026-12-09', asOf).map((p) => [p.id, p.studentIds]),
+    [
+      ['p-group-mixed', ['s1', 's10']],
+    ],
+  );
+
+  // 2026-12-10 (on asOf): both s2 and undated s10 suppressed; reactivated s1 stays active
+  assert.deepEqual(
+    schedule.plansOn(d, '2026-12-10', asOf).map((p) => [p.id, p.studentIds]),
+    [
+      ['p-group-mixed', ['s1']],
+    ],
+  );
+
+  // One-off on a closed school day is still preserved for reactivated s1
+  assert.deepEqual(
+    schedule.plansOn(d, '2026-12-11', asOf).map((p) => [p.id, p.studentIds]),
+    [
+      ['p-s1-closure-oneoff', ['s1']],
+    ],
+  );
+
+  // Orphaned p-s2-recurring at 9:00 does NOT reserve clinician time on/after 12/9
+  const probeAt9 = {
+    ...defaults.newPlannedSession(),
+    id: 'probe-9',
+    studentIds: ['s1'],
+    start: 9 * 60,
+    minutes: 30,
+    date: '2026-12-10',
+    everyWeeks: 0,
+  };
+  assert.deepEqual(schedule.planConflicts(d, probeAt9, 'thu', '2026-12-10', asOf), []);
+
+  // Stored plans and session logs remain untouched
+  assert.deepEqual(d.plannedSessions[0].studentIds, ['s2']);
+  assert.deepEqual(d.plannedSessions[1].studentIds, ['s1', 's2', 's10']);
+  assert.equal(d.sessionLogs.length, 2);
 });

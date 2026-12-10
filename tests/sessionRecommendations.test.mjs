@@ -247,6 +247,80 @@ test('suggestSessionStarts enforces enrollment and checks finite repeating occur
   assert.deepEqual(repRes.suggestions[0].checkedDates, ['2026-12-09', '2026-12-16', '2026-12-30', '2027-01-06']);
 });
 
+test('suggestSessionStarts and recurringPlanWarnings ignore dismissed students past their boundary', () => {
+  const d = makeFixture();
+  // Dismiss s3 (booked-a at 8:30 and booked-b at 9:15 on Mon 12/7) as of 2026-12-07,
+  // and also add an orphaned recurring plan for s3 at 8:30 every Monday.
+  d.students[2].dismissed = true;
+  d.dismissals.push({ id: 'dis-s3', studentId: 's3', date: '2026-12-07', reason: 'Dismissed from Speech', notes: '' });
+  d.plannedSessions.push({
+    ...defaults.newPlannedSession(),
+    id: 's3-orphan-weekly',
+    studentIds: ['s3'],
+    start: 8 * 60 + 30,
+    minutes: 30,
+    date: '2026-11-30',
+    everyWeeks: 1,
+    weekdays: ['mon'],
+  });
+
+  // Orphaned recurring session of dismissed s3 does NOT reserve 8:30 for active s1
+  const activeDraft = {
+    ...defaults.newPlannedSession(),
+    id: 'new-for-s1',
+    studentIds: ['s1'],
+    start: 8 * 60 + 30,
+    minutes: 30,
+    date: '2026-12-07',
+    everyWeeks: 1,
+    weekdays: ['mon'],
+  };
+  assert.deepEqual(schedule.recurringPlanWarnings(d, activeDraft, '2026-12-07', '2026-12-10'), []);
+  const freed = schedule.suggestSessionStarts(d, activeDraft, { asOf: '2026-12-10', limit: 2 });
+  assert.equal(freed.suggestions[0].date, '2026-12-07');
+  assert.equal(freed.suggestions[0].start, 8 * 60 + 30);
+
+  // Editing an old mixed group plan containing active s1 and dismissed s4 (which has NO painted availability!)
+  // excludes dismissed s4 instead of blocking on s4's missing availability.
+  d.students[3].dismissed = true; // s4 has no dismissal date -> suppressed from asOf (2026-12-10) forward
+  const oldGroupDraft = {
+    ...defaults.newPlannedSession(),
+    id: 'old-group',
+    studentIds: ['s1', 's4'],
+    start: 9 * 60,
+    minutes: 30,
+    date: '2026-12-10',
+    everyWeeks: 0,
+  };
+  const mixedRes = schedule.suggestSessionStarts(d, oldGroupDraft, { asOf: '2026-12-10', limit: 2 });
+  assert.equal(mixedRes.blockedReason, undefined);
+  assert.equal(mixedRes.missingAvailability.length, 0);
+  assert.equal(mixedRes.suggestions[0].date, '2026-12-10');
+  assert.equal(mixedRes.suggestions[0].start, 8 * 60 + 30);
+  assert.deepEqual(oldGroupDraft.studentIds, ['s1', 's4']); // draft not mutated
+
+  // Editing an old dismissed-only plan refuses to suggest times with a clear blockedReason
+  const dismissedOnly = schedule.suggestSessionStarts(
+    d,
+    { ...defaults.newPlannedSession(), id: 'old-solo', studentIds: ['s3'], start: 9 * 60, minutes: 30, date: '2026-12-07', everyWeeks: 0 },
+    { asOf: '2026-12-10' },
+  );
+  assert.equal(dismissedOnly.suggestions.length, 0);
+  assert.match(dismissedOnly.blockedReason ?? '', /dismissed/i);
+
+  // Future dismissal date inside the search window: s2 dismissed on 2026-12-09, searched from 2026-12-07 ->
+  // one-off suggestions stay strictly before 2026-12-09.
+  d.students[1].dismissed = true;
+  d.dismissals.push({ id: 'dis-s2-future', studentId: 's2', date: '2026-12-09', reason: 'Moved / Withdrew', notes: '' });
+  const futureCutoff = schedule.suggestSessionStarts(
+    d,
+    { ...defaults.newPlannedSession(), id: 's2-oneoff', studentIds: ['s2'], start: 8 * 60 + 30, minutes: 30, date: '2026-12-07', everyWeeks: 0 },
+    { asOf: '2026-12-07', limit: 10, maxPerDay: 2 },
+  );
+  assert.ok(futureCutoff.suggestions.length > 0);
+  assert.ok(futureCutoff.suggestions.every((s) => s.date < '2026-12-09'));
+});
+
 test('synthetic test data: every suggested start has zero conflicts on every checked date', () => {
   mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-10T12:00:00') });
   let data;
