@@ -1,7 +1,7 @@
 // Texas special-education deadlines (19 TAC §89.1011, §89.1050 and §89.1055). Pure functions.
 // Each district may aim for earlier dates; those targets live in Settings and are combined in evals.ts.
 import { addDaysISO, parseISO, toISO } from './dates';
-import { addSchoolDays, hasSchoolYear, lastDayFor, nextYearStart, schoolDaysBetween, summerEnds } from './schoolDays';
+import { addSchoolDays, isEstimatedSchoolDate, lastDayFor, schoolDaysBetween, summerEnds } from './schoolDays';
 import type { TrackerSettings } from './types';
 
 /** Rule changes adopted in 2026 that start with this date. */
@@ -49,16 +49,92 @@ export function evalReportDue(
     date,
     rule: extra ? `45 school days after consent, plus ${extra} absences` : '45 school days after consent',
     june30: false,
-    estimated: hasSchoolYear(t) && date > t.lastDay && nextYearStart(t).estimated,
+    estimated: isEstimatedSchoolDate(t, date),
   };
 }
 
-/** The initial ARD: `days` (30 by law) calendar days after the written report; summer moves it to the 15th school day. */
-export function initialArdLimit(t: TrackerSettings, reportDate: string, days = 30): string {
-  const date = addDaysISO(reportDate, Math.min(days, 30));
-  const start = date && summerEnds(t, date);
-  // Count from the day before the first day, so that day is number one.
-  return start ? addSchoolDays(t, addDaysISO(start, -1), 15) : date;
+export interface InitialArdRule {
+  date: string;
+  /** The statutory rule the date comes from, in words. */
+  rule: string;
+  /** True when the 15th-school-day-of-following-year rule applies (June 30 special case or 30th day in summer). */
+  afterSummer: boolean;
+  /** True when triggered by the 19 TAC §89.1011(e)(1) 35-44 school-day June 30 special case. */
+  june30: boolean;
+  /** True when summer ESY need overrides the 15th-school-day deferral (no fixed statutory deadline). */
+  summerEsy: boolean;
+  /** The date rests on a projected school year whose calendar hasn't been entered yet. */
+  estimated: boolean;
+}
+
+/**
+ * Statutory deadline for the initial ARD (19 TAC §89.1011(d) & (e)(1)):
+ * - In the 35-44 school-day June 30 special case, the 15th school day of the following school year,
+ *   even if the written report is completed early (TEA Evaluation FAQ).
+ * - Otherwise, 30 calendar days after the written report; if that 30th calendar day falls in summer
+ *   when school is not in session, the 15th school day of the following school year.
+ */
+export function initialArdRule(
+  t: TrackerSettings,
+  reportDate: string,
+  reportRule?: Pick<EvalReportRule, 'date' | 'june30'>,
+): InitialArdRule {
+  if (reportRule?.june30 && parseISO(reportRule.date)) {
+    const start = summerEnds(t, reportRule.date);
+    if (start) {
+      // Count from the day before the first day, so that day is number one.
+      const date = addSchoolDays(t, addDaysISO(start, -1), 15);
+      return {
+        date,
+        rule: '15th school day of the following school year (June 30 end-of-year rule, even if the report is written early)',
+        afterSummer: true,
+        june30: true,
+        summerEsy: false,
+        estimated: isEstimatedSchoolDate(t, date),
+      };
+    }
+  }
+  if (!parseISO(reportDate)) {
+    return { date: '', rule: '', afterSummer: false, june30: false, summerEsy: false, estimated: false };
+  }
+  const legal30 = addDaysISO(reportDate, 30);
+  const start = summerEnds(t, legal30);
+  if (start) {
+    const date = addSchoolDays(t, addDaysISO(start, -1), 15);
+    return {
+      date,
+      rule: '15th school day of the following school year (30th calendar day falls in summer)',
+      afterSummer: true,
+      june30: false,
+      summerEsy: false,
+      estimated: isEstimatedSchoolDate(t, date),
+    };
+  }
+  return {
+    date: legal30,
+    rule: '30 calendar days after the written report',
+    afterSummer: false,
+    june30: false,
+    summerEsy: false,
+    estimated: false,
+  };
+}
+
+/**
+ * The initial ARD deadline: statutory rule (30 calendar days, or 15th school day of the following year
+ * in the June 30 special case or when the 30th calendar day falls in summer), optionally capped by a
+ * shorter district target `days` (< 30) which never triggers the summer fallback.
+ */
+export function initialArdLimit(
+  t: TrackerSettings,
+  reportDate: string,
+  days = 30,
+  reportRule?: Pick<EvalReportRule, 'date' | 'june30'>,
+): string {
+  const legal = initialArdRule(t, reportDate, reportRule).date;
+  if (!legal || !(days > 0 && days < 30)) return legal;
+  const target = addDaysISO(reportDate, days);
+  return target && target < legal ? target : legal;
 }
 
 /** The parent's copy of an initial report: 5 school days before the initial ARD, or June 30 in the end-of-year case. */
@@ -82,10 +158,12 @@ export const iepCopyDue = (t: TrackerSettings, finalized: string) =>
 /** The annual review is due no later than 365 days after the last one. */
 export const nextAnnualDue = (review: string) => addDaysISO(review, 365);
 
-/** Same day three years later ('' when unset). */
+/** Same day three years later ('' when unset; Feb 29 clamps to Feb 28 in non-leap years). */
 export function threeYearsAfter(iso: string): string {
   const d = parseISO(iso);
   if (!d) return '';
+  const origMonth = d.getMonth();
   d.setFullYear(d.getFullYear() + 3);
+  if (d.getMonth() !== origMonth) d.setDate(0);
   return toISO(d);
 }

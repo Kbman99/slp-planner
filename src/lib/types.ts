@@ -161,6 +161,8 @@ export interface InitialEval {
   absences?: number | null;
   /** Private school, homeschool, or under 5 and not enrolled: absences don't extend the deadline. */
   notEnrolled?: boolean;
+  /** Eval indicates possible summer ESY need: overrides the 15th-school-day summer ARD deferral (19 TAC §89.1011). */
+  summerEsy?: boolean;
   checklist: InitialEvalChecklist;
   ready: boolean;
   qualifies: string;

@@ -247,10 +247,10 @@ export default function Customize() {
               <NumberInput value={s.caseloadEvalDays} onCommit={(v) => set('caseloadEvalDays', v ?? 0)} />
             </label>
             <label className="field">
-              <span>Days from the initial eval report to the initial ARD (30 at most)</span>
+              <span>District target: days from initial eval report to initial ARD (30 max; legal limit is 30 calendar days)</span>
               <NumberInput value={s.initialIepDays} onCommit={(v) => set('initialIepDays', v ?? 0)} />
             </label>
-            <p className="field-hint">Texas deadlines are worked out separately from your school calendar and shown beside these targets.</p>
+            <p className="field-hint">Texas statutory deadlines are calculated separately from your school calendar and shown beside these district targets. Always confirm district-specific breaks and exceptions (such as summer ESY) against your district calendar.</p>
           </div>
         </Card>
       </div>

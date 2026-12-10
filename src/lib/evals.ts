@@ -17,13 +17,14 @@ import { findPerson } from './people';
 import {
   evalReportDue,
   iepCopyDue,
-  initialArdLimit,
+  initialArdRule,
   nextAnnualDue,
   noticeDue,
   reportCopyDue,
   threeYearsAfter,
   transferIepLimit,
   type EvalReportRule,
+  type InitialArdRule,
 } from './texasRules';
 
 /** IEP MEETING CHECKLIST items in sheet order. */
@@ -131,15 +132,61 @@ export function initialEvalDue(ev: InitialEval, settings: Settings, today = toda
 }
 
 /** The eval is being held to the legal limit because the district target has passed. */
-export const pastInitialTarget = (ev: InitialEval, settings: Settings, today = todayISO()) =>
-  !ev.evalDue && !!ev.consentDate && initialEvalTarget(ev, settings) < today && initialEvalDue(ev, settings, today) >= today;
+export function pastInitialTarget(ev: InitialEval, settings: Settings, today = todayISO()): boolean {
+  if (ev.evalDue) return false;
+  const target = initialEvalTarget(ev, settings);
+  const limit = initialEvalLimit(ev, settings).date;
+  return Boolean(target && limit && target < limit && target < today && limit >= today);
+}
 
 /** The written report is finished (ticked) and dated. */
 export const reportFinished = (ev: InitialEval | CaseloadEval) => (ev.checklist.report && ev.reportDate) || '';
 
-/** Initial ARD due: 30 calendar days after the written report, or after its due date until it is finished. */
+/** Statutory legal deadline for an initial ARD (19 TAC §89.1011(d) & (e)(1)). */
+export function initialArdLegal(ev: InitialEval, settings: Settings, today = todayISO()): InitialArdRule {
+  const reportRule = initialEvalLimit(ev, settings);
+  const from = reportFinished(ev) || initialEvalDue(ev, settings, today);
+  const rule = initialArdRule(settings.tracker, from, reportRule);
+  if (rule.afterSummer && ev.summerEsy) {
+    return {
+      ...rule,
+      date: '',
+      estimated: false,
+      summerEsy: true,
+      rule: 'Summer ESY exception: meet as expeditiously as possible (15th-school-day summer deferral does not apply)',
+    };
+  }
+  return rule;
+}
+
+/**
+ * District target for an initial ARD when `settings.initialIepDays` is shorter than the 30-day statutory rule.
+ * Never triggers the summer 15th-school-day fallback; '' when no shorter district target is configured.
+ */
+export function initialArdTarget(ev: InitialEval, settings: Settings, today = todayISO()): string {
+  const days = settings.initialIepDays;
+  if (!(days > 0 && days < 30)) return '';
+  const from = reportFinished(ev) || initialEvalDue(ev, settings, today);
+  return from ? addDaysISO(from, days) : '';
+}
+
+/**
+ * Initial ARD due date: '' when the summer ESY exception overrides the summer deferral (schedule urgently; no fixed
+ * statutory deadline), else the shorter district target while ahead, then the statutory legal deadline.
+ */
 export function initialArdDue(ev: InitialEval, settings: Settings, today = todayISO()): string {
-  return initialArdLimit(settings.tracker, reportFinished(ev) || initialEvalDue(ev, settings, today), settings.initialIepDays);
+  const legal = initialArdLegal(ev, settings, today);
+  if (legal.summerEsy) return '';
+  const target = initialArdTarget(ev, settings, today);
+  return activeDue(target, legal.date, today);
+}
+
+/** True when the initial ARD is being held to the statutory legal deadline because a shorter district target passed. */
+export function pastInitialArdTarget(ev: InitialEval, settings: Settings, today = todayISO()): boolean {
+  const legal = initialArdLegal(ev, settings, today);
+  if (legal.summerEsy || !legal.date) return false;
+  const target = initialArdTarget(ev, settings, today);
+  return Boolean(target && target < legal.date && target < today && legal.date >= today);
 }
 
 /** When the parent's copy of an initial report is due; needs the ARD date except in the June 30 case. */
@@ -215,7 +262,7 @@ export const transferIepDue = (s: Student, settings: Settings) =>
  * student's triennial due; otherwise the student's annual due. Works for people added to the
  * caseload from an initial eval (the eval is still found through addedStudentId).
  */
-export function iepMeetingDue(data: AppData, m: IepMeeting): string {
+export function iepMeetingDue(data: AppData, m: IepMeeting, today = todayISO()): string {
   if (!m.person) return '';
   const p = findPerson(data, m.person);
   if (!p) return '';
@@ -224,7 +271,7 @@ export function iepMeetingDue(data: AppData, m: IepMeeting): string {
       p.kind === 'initialEval'
         ? p.rec
         : data.initialEvals.find((e) => e.id === m.person || e.addedStudentId === p.rec.id);
-    return ev ? initialArdDue(ev, data.settings) : '';
+    return ev ? initialArdDue(ev, data.settings, today) : '';
   }
   if (p.kind !== 'student') return '';
   return m.meetingType === 'Triennial' ? p.rec.triennialDue : p.rec.annualDue;

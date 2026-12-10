@@ -11,6 +11,7 @@ import {
   iepChecklistProgress,
   iepMeetingStats,
   initialArdDue,
+  initialArdLegal,
   initialEvalDue,
   initialReportCopyDue,
   iepCopyOwed,
@@ -178,6 +179,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
 
   // COMING UP · NEXT 2 WEEKS (plus anything overdue from the last six months)
   const raw: Omit<ComingItem, 'dateLabel' | 'tone'>[] = [];
+  const urgentManual: ComingItem[] = [];
   const inRange = (d: string) => !!d && d >= lo && d <= e;
   for (const m of data.iepMeetings) {
     const name = personName(data, m.person);
@@ -205,8 +207,18 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     if (inRange(ev.peerReviewBy))
       raw.push({ date: ev.peerReviewBy, text: `Send initial eval to peer review – ${name}`, page: 'initialEvals', params });
     const ard = !!reportFinished(ev);
-    const due = ard ? initialArdDue(ev, settings, t) : initialEvalDue(ev, settings, t);
-    if (inRange(due)) raw.push({ date: due, text: `${ard ? 'Initial ARD' : 'Initial eval'} due – ${name}`, page: 'initialEvals', params });
+    const ardLegal = ard ? initialArdLegal(ev, settings, t) : null;
+    if (ardLegal?.summerEsy) {
+      const scheduled = data.iepMeetings.some(
+        (m) => m.meetingType === 'Initial' && m.date && (m.person === ev.id || (!!ev.addedStudentId && m.person === ev.addedStudentId)),
+      );
+      if (!scheduled) {
+        urgentManual.push({ date: '', dateLabel: 'ASAP', text: `Initial ARD (summer ESY) – ${name}`, tone: 'past', page: 'iep' });
+      }
+    } else {
+      const due = ard ? initialArdDue(ev, settings, t) : initialEvalDue(ev, settings, t);
+      if (inRange(due)) raw.push({ date: due, text: `${ard ? 'Initial ARD' : 'Initial eval'} due – ${name}`, page: 'initialEvals', params });
+    }
     const copy = ev.reportSentDate ? '' : initialReportCopyDue(data, ev);
     if (inRange(copy)) raw.push({ date: copy, text: `Give parents the eval report – ${name}`, page: 'initialEvals', params });
   }
@@ -221,14 +233,14 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   }
   for (const need of buildCaseloadEvalAgenda(data, t).needs) {
     if (inRange(need.reedBy))
-      raw.push({ date: need.reedBy, text: `Finish REED – ${listName(data, need.student)}`, page: 'caseloadEvals' });
+      raw.push({ date: need.reedBy, text: `Recommended REED target – ${listName(data, need.student)}`, page: 'caseloadEvals' });
   }
   QUARTERS.forEach((q, i) => {
     const d = settings.progressDue[q];
     if (d && d >= t && d <= e) raw.push({ date: d, text: `Q${i + 1} progress reports due`, page: 'progressReports' });
   });
   raw.sort(byDate);
-  const attention: ComingItem[] = [];
+  const attention: ComingItem[] = [...urgentManual];
   const comingUp: ComingItem[] = [];
   for (const r of raw) {
     const tone = toneOf(r.date, t, soon);

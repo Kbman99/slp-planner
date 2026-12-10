@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createServer } from 'vite';
 
-let server, rules, days, evals, agenda, defaults;
+let server, rules, days, evals, agenda, iepAgenda, dashboard, dates, defaults;
 before(async () => {
   server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
   const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
-  [rules, days, evals, agenda, defaults] = [await load('texasRules'), await load('schoolDays'), await load('evals'), await load('caseloadEvalAgenda'), await load('defaults')];
+  [rules, days, evals, agenda, iepAgenda, dashboard, dates, defaults] = await Promise.all([
+    load('texasRules'), load('schoolDays'), load('evals'), load('caseloadEvalAgenda'),
+    load('iepAgenda'), load('dashboard'), load('dates'), load('defaults'),
+  ]);
 });
 after(() => server.close());
 
@@ -129,4 +132,110 @@ test('older files without the new calendar fields still load', () => {
   const old = defaults.emptyData();
   delete old.settings.tracker.noSchoolDays;
   assert.deepEqual(defaults.normalizeData(old).settings.tracker.noSchoolDays, []);
+});
+
+test('19 TAC 89.1011(e)(1) June 30 special case gets 15th school day of next year even if written early', () => {
+  const t = cal({ nextFirstDay: '2027-08-16' });
+  const reportRule = rules.evalReportDue(t, '2027-04-06');
+  assert.equal(reportRule.june30, true);
+  // Written early on 4/20: +30 calendar days would be 5/20 (before school ends), but June 30 rule still gets 15th school day.
+  const ard = rules.initialArdRule(t, '2027-04-20', reportRule);
+  assert.equal(ard.date, '2027-09-03');
+  assert.equal(ard.afterSummer, true);
+  assert.equal(ard.june30, true);
+  assert.equal(ard.estimated, false);
+  // Without nextFirstDay entered, the 15th school day is flagged as estimated.
+  assert.equal(rules.initialArdRule(cal(), '2027-04-20', reportRule).estimated, true);
+
+  const d = dataWith(t);
+  const ev = {
+    ...defaults.newInitialEval(),
+    firstName: 'Sam', lastName: 'Rivera',
+    consentDate: '2027-04-06',
+    reportDate: '2027-04-20',
+    checklist: { ...defaults.newInitialEval().checklist, consent: true, report: true },
+  };
+  assert.equal(evals.initialArdDue(ev, d.settings, '2027-04-25'), '2027-09-03');
+  // Even before the report is finished, a 40-day district eval target does not pull the ARD into May.
+  const unfinished = { ...defaults.newInitialEval(), consentDate: '2027-04-06' };
+  assert.equal(evals.initialArdDue(unfinished, d.settings, '2027-04-10'), '2027-09-03');
+});
+
+test('shorter district ARD target never triggers the summer 15th-school-day fallback', () => {
+  const t = cal({ nextFirstDay: '2027-08-16' });
+  const d = dataWith(t);
+  d.settings.initialIepDays = 20;
+  // Report written 7/25: legal 30th day is 8/24 (school in session), while 20-day target is 8/14 (in summer).
+  assert.equal(rules.initialArdLimit(t, '2027-07-25', 20), '2027-08-14');
+  const summerReport = {
+    ...defaults.newInitialEval(),
+    consentDate: '2027-05-03',
+    reportDate: '2027-07-25',
+    checklist: { ...defaults.newInitialEval().checklist, consent: true, report: true },
+  };
+  assert.equal(evals.initialArdLegal(summerReport, d.settings, '2027-07-26').date, '2027-08-24');
+  assert.equal(evals.initialArdLegal(summerReport, d.settings, '2027-07-26').afterSummer, false);
+  assert.equal(evals.initialArdDue(summerReport, d.settings, '2027-07-26'), '2027-08-14');
+  // Once the 20-day district target passes, fall back to the legal 30th day (8/24), never 9/03.
+  assert.equal(evals.initialArdDue(summerReport, d.settings, '2027-08-15'), '2027-08-24');
+  assert.equal(evals.pastInitialArdTarget(summerReport, d.settings, '2027-08-15'), true);
+
+  // Report written 5/05 (not June 30 case): legal 30th day 6/04 IS in summer -> 9/03; 20-day target 5/25 falls back to 9/03 after 5/25.
+  const mayReport = {
+    ...defaults.newInitialEval(),
+    consentDate: '2027-02-15',
+    reportDate: '2027-05-05',
+    checklist: { ...defaults.newInitialEval().checklist, consent: true, report: true },
+  };
+  assert.equal(evals.initialArdLegal(mayReport, d.settings, '2027-05-10').date, '2027-09-03');
+  assert.equal(evals.initialArdDue(mayReport, d.settings, '2027-05-10'), '2027-05-25');
+  assert.equal(evals.initialArdDue(mayReport, d.settings, '2027-05-26'), '2027-09-03');
+  assert.equal(evals.pastInitialArdTarget(mayReport, d.settings, '2027-05-26'), true);
+});
+
+test('summer ESY exception surfaces as urgent without inventing a deadline', () => {
+  const d = dataWith(cal({ nextFirstDay: '2027-08-16' }));
+  const ev = {
+    ...defaults.newInitialEval(),
+    id: 'ev-esy',
+    firstName: 'Jordan', lastName: 'Lee',
+    consentDate: '2027-04-06',
+    reportDate: '2027-05-15',
+    summerEsy: true,
+    checklist: { ...defaults.newInitialEval().checklist, consent: true, report: true },
+  };
+  d.initialEvals = [ev];
+  const legal = evals.initialArdLegal(ev, d.settings, '2027-05-16');
+  assert.equal(legal.afterSummer, true);
+  assert.equal(legal.summerEsy, true);
+  assert.equal(legal.date, '');
+  assert.equal(evals.initialArdDue(ev, d.settings, '2027-05-16'), '');
+
+  const sched = iepAgenda.buildIepAgenda(d, '2027-05-16').scheduling;
+  assert.equal(sched.length, 1);
+  assert.equal(sched[0].urgent, true);
+  assert.equal(sched[0].due, '');
+  assert.match(sched[0].note, /summer ESY/i);
+
+  const dash = dashboard.computeDashboard(d, new Date(2027, 4, 16));
+  assert.ok(dash.attention.some((item) => item.dateLabel === 'ASAP' && /summer ESY/i.test(item.text)));
+
+  // Once an Initial ARD is scheduled, the urgent unscheduled alert clears.
+  d.iepMeetings = [{ ...defaults.newIepMeeting(), person: ev.id, meetingType: 'Initial', date: '2027-05-24' }];
+  assert.equal(iepAgenda.buildIepAgenda(d, '2027-05-16').scheduling.length, 0);
+  assert.equal(dashboard.computeDashboard(d, new Date(2027, 4, 16)).attention.some((item) => item.dateLabel === 'ASAP'), false);
+});
+
+test('strict ISO date parsing rejects rollover dates and prevents school-day infinite loops', () => {
+  assert.equal(dates.parseISO('2026-02-30'), null);
+  assert.equal(dates.parseISO('2026-04-31'), null);
+  assert.equal(dates.parseISO('2027-02-29'), null);
+  assert.equal(dates.parseISO('2026-13-01'), null);
+  assert.ok(dates.parseISO('2024-02-29'));
+  assert.equal(rules.threeYearsAfter('2024-02-29'), '2027-02-28');
+  assert.equal(days.hasSchoolYear(cal({ firstMonday: '2026-02-30' })), false);
+  assert.equal(days.summerEnds(cal(), ''), '');
+  assert.equal(days.lastDayFor(cal(), '2026-02-30'), '');
+  assert.equal(days.isEstimatedSchoolDate(cal({ nextFirstDay: '2027-08-16' }), '2027-09-03'), false);
+  assert.equal(days.isEstimatedSchoolDate(cal({ nextFirstDay: '2027-08-16' }), '2028-09-03'), true);
 });

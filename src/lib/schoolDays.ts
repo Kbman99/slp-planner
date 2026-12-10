@@ -7,12 +7,21 @@ const YEAR = 364;
 
 /** First day of the next school year: the one entered, else this year's first Monday projected ahead. */
 export function nextYearStart(t: TrackerSettings): { date: string; estimated: boolean } {
-  if (t.nextFirstDay && t.nextFirstDay > t.lastDay) return { date: t.nextFirstDay, estimated: false };
+  if (parseISO(t.nextFirstDay) && t.nextFirstDay! > t.lastDay) return { date: t.nextFirstDay!, estimated: false };
   return { date: addDaysISO(t.firstMonday, YEAR), estimated: true };
 }
 
 /** The school year is entered and runs forward; otherwise every weekday counts. */
-export const hasSchoolYear = (t: TrackerSettings) => Boolean(t.firstMonday && t.lastDay && t.lastDay > t.firstMonday);
+export const hasSchoolYear = (t: TrackerSettings) =>
+  Boolean(parseISO(t.firstMonday) && parseISO(t.lastDay) && t.lastDay > t.firstMonday);
+
+/** True when `iso` falls in a projected future school year (either next year without `nextFirstDay`, or beyond next year). */
+export function isEstimatedSchoolDate(t: TrackerSettings, iso: string): boolean {
+  if (!hasSchoolYear(t) || !parseISO(iso)) return false;
+  if (iso > addDaysISO(t.lastDay, YEAR)) return true;
+  if (iso > t.lastDay) return nextYearStart(t).estimated;
+  return false;
+}
 
 /** The school year that `iso` falls in, or the next one when it falls in summer; other years are projected. */
 function yearAround(t: TrackerSettings, iso: string): { start: string; last: string } {
@@ -24,11 +33,12 @@ function yearAround(t: TrackerSettings, iso: string): { start: string; last: str
 }
 
 /** Last instructional day of the school year that `iso` falls in or leads up to ('' without a calendar). */
-export const lastDayFor = (t: TrackerSettings, iso: string) => (hasSchoolYear(t) ? yearAround(t, iso).last : '');
+export const lastDayFor = (t: TrackerSettings, iso: string) =>
+  hasSchoolYear(t) && parseISO(iso) ? yearAround(t, iso).last : '';
 
 /** For a date in summer, the first day of the school year after it; '' when school is in session. */
 export function summerEnds(t: TrackerSettings, iso: string): string {
-  if (!hasSchoolYear(t)) return '';
+  if (!hasSchoolYear(t) || !parseISO(iso)) return '';
   const { start } = yearAround(t, iso);
   return iso < start ? start : '';
 }

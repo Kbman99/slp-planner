@@ -4,8 +4,8 @@ import { FormDrawer } from './FormDrawer';
 import { useDialogs } from './Dialog';
 import { Select, toOpts } from './cells';
 import { addDaysISO, ageString, diffDays, fmtDowMD, parseISO, todayISO } from '../lib/dates';
-import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialEvalLimit, initialReportCopyDue, nextChecklistItem, reportFinished } from '../lib/evals';
-import { summerEnds } from '../lib/schoolDays';
+import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialArdLegal, initialArdTarget, initialEvalLimit, initialReportCopyDue, nextChecklistItem, reportFinished } from '../lib/evals';
+import { hasSchoolYear } from '../lib/schoolDays';
 import { useNav } from '../lib/nav';
 import { QUALIFIES_CHOICES, awaitingCaseload } from '../lib/initialEvalAgenda';
 import { fullName } from '../lib/people';
@@ -50,16 +50,17 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
       ? setReportDate(on ? ev.reportDate || todayISO() : '')
       : set({ checklist: { ...ev.checklist, [key]: on } });
 
+  const today = todayISO();
   const computedDue = addDaysISO(ev.consentDate, days);
   const due = ev.evalDue || computedDue;
   const drift = ev.evalDue && computedDue ? diffDays(parseISO(computedDue)!, parseISO(ev.evalDue)!) : 0;
   const limit = initialEvalLimit(ev, settings);
-  const ardDue = initialArdDue(ev, settings);
+  const ardLegal = initialArdLegal(ev, settings, today);
+  const ardTarget = initialArdTarget(ev, settings, today);
+  const ardDue = initialArdDue(ev, settings, today);
   const finished = reportFinished(ev);
-  const ardFrom = finished || due;
-  const ardAfterSummer = Boolean(ardFrom) && summerEnds(settings.tracker, addDaysISO(ardFrom, Math.min(settings.initialIepDays, 30))) !== '';
+  const hasCal = hasSchoolYear(settings.tracker);
   const copyDue = initialReportCopyDue(data, ev);
-  const today = todayISO();
   const next = nextChecklistItem(ev.checklist, INITIAL_EVAL_CHECKLIST_ITEMS);
   const added = ev.addedStudentId && data.students.some((s) => s.id === ev.addedStudentId) ? ev.addedStudentId : '';
   const age = ageString(ev.dob, ev.assessmentDate);
@@ -186,6 +187,9 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
                   {limit.estimated && (
                     <>Enter next year&rsquo;s first day in <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Session Tracker</button> to firm it up.</>
                   )}
+                  {!hasCal && (
+                    <>No school calendar is entered yet (counts weekdays only); enter your school year in <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Session Tracker</button> for exact school-day rules.</>
+                  )}
                 </span>
               </p>
               {due > limit.date && (
@@ -245,14 +249,37 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
             </label>
           </div>
           <p className="ie-computed-line">
-            Initial ARD due <strong>{ardDue ? fmtDowMD(ardDue) : '—'}</strong>
+            Initial ARD due{' '}
+            {ardLegal.summerEsy ? (
+              <strong className="tone-danger">ASAP (summer ESY)</strong>
+            ) : (
+              <strong>{ardDue ? `${fmtDowMD(ardDue)}${ardDue === ardLegal.date && ardLegal.estimated ? ' (estimated)' : ''}` : '—'}</strong>
+            )}
             <span className="field-hint">
-              {ardAfterSummer
-                ? 'The 30th day falls in summer, so it moves to the 15th school day of the new year, or sooner if the student may need summer services.'
-                : `${Math.min(settings.initialIepDays, 30)} calendar days after the report ${finished ? 'was finished' : 'is due'}.`}{' '}
-              It shows on IEP Meetings.
+              {ardLegal.summerEsy ? (
+                <>19 TAC §89.1011: when the evaluation indicates summer ESY need, the ARD must meet as expeditiously as possible (no fixed summer day-count; the 15th-school-day deferral does not apply). Schedule urgently on IEP Meetings.</>
+              ) : ardTarget && ardDue === ardTarget && ardLegal.date && ardTarget < ardLegal.date ? (
+                <>District target ({settings.initialIepDays} calendar days after the report {finished ? 'was finished' : 'is due'}). Legal deadline: {fmtDowMD(ardLegal.date)}{ardLegal.estimated ? ' (estimated)' : ''} — {ardLegal.rule}.</>
+              ) : ardLegal.date ? (
+                <>
+                  Legal deadline: {ardLegal.rule}
+                  {!finished && !ardLegal.june30 ? ' (projected from eval due until report is finished)' : ''}.{' '}
+                  {ardLegal.estimated && (
+                    <>Enter next year&rsquo;s first day in <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Session Tracker</button> to firm it up. </>
+                  )}
+                  It shows on IEP Meetings.
+                </>
+              ) : (
+                <>30 calendar days after the written report (15th school day of the following year if summer applies). It shows on IEP Meetings.</>
+              )}
             </span>
           </p>
+          {ardLegal.afterSummer && (
+            <label className="ie-ready">
+              <input type="checkbox" checked={Boolean(ev.summerEsy)} onChange={(e) => set({ summerEsy: e.target.checked })} />
+              Eval indicates summer ESY need (hold ARD urgently; summer deferral does not apply)
+            </label>
+          )}
         </section>
 
         <section className="ie-section" aria-labelledby="ie-checklist">

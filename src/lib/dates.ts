@@ -8,13 +8,16 @@ export function today(): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
-/** Parse 'YYYY-MM-DD' into a local Date at midnight; null for '' or invalid. */
+/** Parse 'YYYY-MM-DD' into a local Date at midnight; null for '' or invalid calendar dates (no rollover). */
 export function parseISO(s: string | null | undefined): Date | null {
   if (!s) return null;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
   if (!m) return null;
-  const d = new Date(+m[1], +m[2] - 1, +m[3]);
-  return Number.isNaN(d.getTime()) ? null : d;
+  const y = +m[1];
+  const mo = +m[2] - 1;
+  const day = +m[3];
+  const d = new Date(y, mo, day);
+  return d.getFullYear() === y && d.getMonth() === mo && d.getDate() === day ? d : null;
 }
 
 export function toISO(d: Date | null): string {

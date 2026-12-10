@@ -245,7 +245,7 @@ function ReEvalAgendaView({ data, agenda, iso, fresh, doneOpen, onDoneToggle, on
                     <span className={`ce-row-date ${toneClass(words.tone)}`}>{words.text}</span>
                     <span>
                       <strong>{listName(data, student)}</strong>
-                      <span className="iep-row-detail">Triennial IEP{student.meetingType && student.meetingType !== 'Triennial' ? ` · Meeting type: ${student.meetingType}` : ''}{reedBy && <span className={reedBy < iso ? 'tone-danger' : reedBy <= addDaysISO(iso, 14) ? 'tone-warning' : undefined}> · {reedBy < iso ? 'REED was due' : 'REED by'} {fmtMD(reedBy)}</span>}</span>
+                      <span className="iep-row-detail">Triennial IEP{student.meetingType && student.meetingType !== 'Triennial' ? ` · Meeting type: ${student.meetingType}` : ''}{reedBy && <span className={reedBy < iso ? 'tone-danger' : reedBy <= addDaysISO(iso, 14) ? 'tone-warning' : undefined}> · {reedBy < iso ? 'Recommended REED target passed' : 'Recommended REED target'} {fmtMD(reedBy)}</span>}</span>
                     </span>
                     <span className="iep-schedule-action">Start re-eval</span>
                     <ChevronRight className="iep-row-arrow" size={16} aria-hidden />

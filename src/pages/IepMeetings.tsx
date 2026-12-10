@@ -155,7 +155,7 @@ function IepAgenda({ data, now, onEdit, onSchedule }: {
     const noticeNote = notice ? (notice < iso ? `Notice was due ${fmtMD(notice)}` : `Send notice by ${fmtMD(notice)}`) : '';
     const detail = [m.meetingType, m.status, prep].filter(Boolean).join(' · ');
     const reed = m.done ? '' : openReedBy(data, m.person);
-    const reeval = m.done ? '' : [reevalDueNote(data, m.person), reed && `Finish REED by ${fmtMD(reed)}`].filter(Boolean).join(' · ');
+    const reeval = m.done ? '' : [reevalDueNote(data, m.person), reed && `Recommended REED target ${fmtMD(reed)}`].filter(Boolean).join(' · ');
     return (
       <li key={m.id}>
         <button type="button" className="iep-row" onClick={() => onEdit(m)}>
@@ -185,8 +185,8 @@ function IepAgenda({ data, now, onEdit, onSchedule }: {
             {scheduling.map((need) => (
               <li key={need.draft?.id ?? `${need.person}:${need.meetingType}:${need.due}`}>
                 <button type="button" className="iep-row" onClick={() => onSchedule(need)}>
-                  <span className={`iep-row-date${need.due && need.due < iso ? ' tone-danger' : ''}`}>
-                    {need.due ? `${need.due < iso ? 'Overdue' : 'Due'} ${fmtMD(need.due)}` : 'No date'}
+                  <span className={`iep-row-date${need.urgent || (need.due && need.due < iso) ? ' tone-danger' : ''}`}>
+                    {need.urgent ? 'ASAP' : need.due ? `${need.due < iso ? 'Overdue' : 'Due'} ${fmtMD(need.due)}` : 'No date'}
                   </span>
                   <span><strong>{name(need.person)}</strong><span className="iep-row-detail">{need.note || need.meetingType || 'IEP meeting'}</span></span>
                   <span className="iep-schedule-action">Schedule meeting</span>

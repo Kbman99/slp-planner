@@ -4,7 +4,7 @@ import { Select, toOpts } from './cells';
 import { MeetingFollowUp } from './MeetingFollowUp';
 import { fmtDate, fmtDowMD, toISO, today } from '../lib/dates';
 import { withCurrent } from '../lib/evalColumns';
-import { IEP_CHECKLIST_ITEMS, iepMeetingDue, initialReportCopyDue, nextIepDates, noticeBy, slpSendsIepNotice } from '../lib/evals';
+import { IEP_CHECKLIST_ITEMS, iepMeetingDue, initialArdLegal, initialReportCopyDue, nextIepDates, noticeBy, slpSendsIepNotice } from '../lib/evals';
 import { personName, personOptions } from '../lib/people';
 import { openReedBy, reevalDueNote } from '../lib/iepAgenda';
 import type { AppData, IepMeeting, Student } from '../lib/types';
@@ -21,7 +21,8 @@ export function IepMeetingForm({ data, initial, editing, onSave, onCancel }: {
   const [moveDates, setMoveDates] = useState(true);
   const set = (patch: Partial<IepMeeting>) => setMeeting((m) => ({ ...m, ...patch }));
   const people = withCurrent(personOptions(data), meeting.person, (id) => personName(data, id));
-  const due = iepMeetingDue(data, meeting);
+  const todayStr = toISO(today());
+  const due = iepMeetingDue(data, meeting, todayStr);
   const reeval = reevalDueNote(data, meeting.person);
   const lists = data.settings.lists;
   const sendsNotice = slpSendsIepNotice(data, meeting.person);
@@ -33,10 +34,10 @@ export function IepMeetingForm({ data, initial, editing, onSave, onCancel }: {
   const ev = meeting.meetingType === 'Initial' && !meeting.done
     ? data.initialEvals.find((e) => e.id === meeting.person || (!!e.addedStudentId && e.addedStudentId === meeting.person))
     : undefined;
+  const ardLegal = ev ? initialArdLegal(ev, data.settings, todayStr) : null;
   const copyBy = ev && !ev.reportSentDate
     ? initialReportCopyDue({ ...data, iepMeetings: [meeting] }, ev)
     : '';
-  const todayStr = toISO(today());
   const checklistItems = sendsNotice ? IEP_CHECKLIST_ITEMS : IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice');
   return (
     <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} onCancel={onCancel}
@@ -63,11 +64,16 @@ export function IepMeetingForm({ data, initial, editing, onSave, onCancel }: {
           Status
           <Select className="" value={meeting.status} options={toOpts(lists.iepStatus)} onCommit={(status) => set({ status })} />
         </label>
-        <p className="iep-form-note muted">
-          {due ? `IEP due ${fmtDate(due)}.` : 'No IEP due date on file.'} {!meeting.date && 'Leave the meeting date blank to save it as unscheduled.'}
+        <p className={`iep-form-note ${ardLegal?.summerEsy ? 'tone-danger' : 'muted'}`}>
+          {ardLegal?.summerEsy
+            ? 'Summer ESY exception: meet as expeditiously as possible (15th-school-day summer deferral does not apply).'
+            : due
+            ? `IEP due ${fmtDate(due)}${ardLegal?.estimated && due === ardLegal.date ? ' (estimated)' : ''}.`
+            : 'No IEP due date on file.'}{' '}
+          {!meeting.date && 'Leave the meeting date blank to save it as unscheduled.'}
         </p>
         {reeval && <p className="iep-form-note muted">{reeval}</p>}
-        {reed && <p className="iep-form-note muted">Finish the REED by {fmtDate(reed)}, 45 school days before the triennial.</p>}
+        {reed && <p className="iep-form-note muted">TEA recommendation: aim to finish the REED by {fmtDate(reed)}, 45 school days before the triennial (guidance, not a statutory deadline).</p>}
         {copyBy && (
           <p className={`iep-form-note ${copyBy < todayStr ? 'tone-danger' : 'tone-warning'}`}>
             {copyBy < todayStr ? 'Overdue: parents needed' : 'Give parents'} the eval report by {fmtDowMD(copyBy)}.

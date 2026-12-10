@@ -1,5 +1,5 @@
 import { addDaysISO, fmtDate, mondayOf, parseISO, toISO } from './dates';
-import { caseloadEvalIepDue, evalDone, iepCopyOwed, iepMeetingDue, initialArdDue, reevalTriennial, transferIepDue } from './evals';
+import { caseloadEvalIepDue, evalDone, iepCopyOwed, iepMeetingDue, initialArdDue, initialArdLegal, reevalTriennial, transferIepDue } from './evals';
 import { reedBy } from './texasRules';
 import type { AppData, IepMeeting } from './types';
 
@@ -24,7 +24,7 @@ export function openReedBy(data: AppData, person: string): string {
   return ev && !ev.reedDate && !ev.consentDate ? reedBy(data.settings.tracker, reevalTriennial(data, ev)) : '';
 }
 
-export type SchedulingNeed = { person: string; meetingType: string; due: string; draft?: IepMeeting; note?: string };
+export type SchedulingNeed = { person: string; meetingType: string; due: string; draft?: IepMeeting; note?: string; urgent?: boolean };
 type MeetingFlag = { meeting: IepMeeting; due: string; past: boolean; late: boolean };
 /** A finished IEP whose copy hasn't gone to the parent; `due` is '' when no day count applies yet. */
 export type CopyOwed = { meeting: IepMeeting; due: string };
@@ -55,7 +55,7 @@ export function buildIepAgenda(data: AppData, today: string) {
       const owed = iepCopyOwed(data, m);
       if (owed) copies.push({ meeting: m, due: owed.due });
     } else if (date) {
-      const due = iepMeetingDue(data, m);
+      const due = iepMeetingDue(data, m, today);
       const past = m.date < today;
       const late = Boolean(due && m.date > due);
       if (past || late) attention.push({ meeting: m, due, past, late });
@@ -96,14 +96,36 @@ export function buildIepAgenda(data: AppData, today: string) {
   for (const e of data.initialEvals) {
     // Not on this caseload: someone else holds that ARD.
     if (dismissed.has(e.addedStudentId) || e.qualifies === 'Yes - not mine') continue;
+    const person = e.addedStudentId || e.id;
+    const legal = initialArdLegal(e, data.settings, today);
+    if (legal.summerEsy) {
+      const key = keyOf(person, 'Initial');
+      const latest = latestDated.get(key);
+      if (!latest || (e.consentDate && latest <= e.consentDate)) {
+        const draft = undated.get(key);
+        if (draft) countedDrafts.add(draft.id);
+        scheduling.push({
+          person,
+          meetingType: 'Initial',
+          due: '',
+          draft,
+          urgent: true,
+          note: 'Initial ARD · Urgent (summer ESY — meet as expeditiously as possible)',
+        });
+      }
+      continue;
+    }
     const due = initialArdDue(e, data.settings, today);
-    addNeed(e.addedStudentId || e.id, 'Initial', due, e.consentDate);
+    addNeed(person, 'Initial', due, e.consentDate);
   }
   for (const m of ordered) {
     if (!m.done && !parseISO(m.date) && !countedDrafts.has(m.id)) {
-      scheduling.push({ person: m.person, meetingType: m.meetingType, due: iepMeetingDue(data, m), draft: m });
+      scheduling.push({ person: m.person, meetingType: m.meetingType, due: iepMeetingDue(data, m, today), draft: m });
     }
   }
-  scheduling.sort((a, b) => a.due && b.due ? a.due.localeCompare(b.due) : Number(Boolean(b.due)) - Number(Boolean(a.due)));
+  scheduling.sort((a, b) =>
+    Number(Boolean(b.urgent)) - Number(Boolean(a.urgent)) ||
+    (a.due && b.due ? a.due.localeCompare(b.due) : Number(Boolean(b.due)) - Number(Boolean(a.due))),
+  );
   return { scheduling, attention, upcoming, copies, completed: completed.reverse() };
 }
