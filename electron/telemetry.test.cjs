@@ -178,3 +178,79 @@ test('save_next sets task_done reach without double counting and keeps cancel/de
   assert.equal(dayCounts['reach:task_done:dismiss'], undefined);
   assert.equal(dayCounts['task:dismiss:delete'], 1);
 });
+
+test('session elapsed seconds stay monotonic and bounded across wall clock rollback, chunks, and app quit', async () => {
+  const t = load({ consent: true, consentVersion: 2, firstSeen: '2026-12-01', activeDays: [] });
+  t.track('page_view:dashboard:start');
+  mock.timers.tick(60_000);
+  t.track('task:log_session:open');
+
+  // Flush the first chunk, then roll the wall clock backward by 2 hours.
+  await runTimers(5 * 60 * 1000); // triggers sendSessions at 25s + 5m; elapsed advances to 360s on next event if forward
+  mock.timers.setTime(Date.now() - 2 * 60 * 60 * 1000);
+  t.track('task:log_session:save_next');
+  mock.timers.tick(15_000);
+  t.track('page_view:caseload:sidebar');
+
+  // Persist unsent steps across quit and verify all chunks of the session remain monotonic with YYYY-MM-DD day bucketing.
+  appEvents['before-quit'].forEach((f) => f());
+  const savedOnQuit = JSON.parse(fs.readFileSync(path.join(dir, 'session-pending.json'), 'utf8'));
+  const sentSessions = fetches.filter((f) => f.url.endsWith('/v1/session')).map((f) => f.body);
+  const allChunks = [...sentSessions, ...savedOnQuit];
+  assert.equal(allChunks.length, 2);
+  assert.equal(allChunks[0].session, allChunks[1].session);
+  assert.match(allChunks[0].day, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(allChunks[1].day, allChunks[0].day);
+  assert.equal(allChunks[0].seq, 0);
+  assert.equal(allChunks[1].seq, allChunks[0].events.length);
+
+  const times = allChunks.flatMap((c) => c.events.map(([, sec]) => sec));
+  assert.deepEqual(times, [0, 60, 60, 75]);
+  for (let i = 0; i < times.length; i++) {
+    assert.ok(Number.isInteger(times[i]) && times[i] >= 0 && times[i] <= 48 * 3600);
+    assert.equal(times[i] % 5, 0);
+    if (i > 0) assert.ok(times[i] >= times[i - 1]);
+  }
+});
+
+test('session elapsed seconds stay bounded at 48h and rotate to a new session past max duration', async () => {
+  const t = load({ consent: true, consentVersion: 2, firstSeen: '2026-12-01', activeDays: [] });
+  t.track('page_view:dashboard:start');
+  // Advance 48 hours in 25-minute increments (< 30m idle threshold) without tripping idle rotation.
+  const stepMs = 25 * 60 * 1000;
+  const steps = Math.floor((48 * 3600 * 1000) / stepMs);
+  for (let i = 0; i < steps; i++) {
+    mock.timers.tick(stepMs);
+    t.track('page_view:caseload:sidebar');
+  }
+  // Exact 48h boundary (172800s) stays in the same session; pushing past 48h starts a new session at t=0.
+  const remainingToMax = 48 * 3600 * 1000 - steps * stepMs;
+  mock.timers.tick(remainingToMax);
+  t.track('task:log_session:open');
+  mock.timers.tick(10_000);
+  t.track('task:log_session:done');
+  await runTimers(0);
+
+  const pending = await ipc('telemetry:pending');
+  const sent = fetches.filter((f) => f.url.endsWith('/v1/session')).map((f) => f.body);
+  const all = [...sent, ...pending.sessionSteps];
+  const bySession = new Map();
+  for (const chunk of all) {
+    const list = bySession.get(chunk.session) ?? [];
+    list.push(...chunk.events);
+    bySession.set(chunk.session, list);
+    assert.match(chunk.day, /^\d{4}-\d{2}-\d{2}$/);
+  }
+  assert.equal(bySession.size, 2);
+  const [firstEvents, secondEvents] = [...bySession.values()];
+  assert.equal(firstEvents[firstEvents.length - 1][1], 48 * 3600);
+  assert.deepEqual(secondEvents, [['task:log_session:done', 0]]);
+  for (const events of [firstEvents, secondEvents]) {
+    for (let i = 0; i < events.length; i++) {
+      const sec = events[i][1];
+      assert.ok(Number.isInteger(sec) && sec >= 0 && sec <= 48 * 3600);
+      assert.equal(sec % 5, 0);
+      if (i > 0) assert.ok(sec >= events[i - 1][1]);
+    }
+  }
+});

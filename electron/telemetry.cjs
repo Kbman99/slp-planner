@@ -115,24 +115,43 @@ const CHUNK_MAX = 300;
 /** Event kinds that describe what the user did; setup facts (env, state, perf) stay counts-only. */
 const SESSION_KINDS = new Set(['page_view', 'task', 'session_logged', 'feature', 'confirm', 'friction', 'error', 'report', 'empty', 'ease']);
 
-/** { id, day, start, last, seq (next step number), buffer: [[key, t]], bufferSeq } — memory only. */
+/** { id, day, last, elapsedMs, lastT, seq (next step number), buffer: [[key, t]], bufferSeq } — memory only. */
 let session = null;
 /** Chunks ready to send: { session, day, seq, events }. */
 let sessionQueue = [];
 
 function newSession(now) {
   queueSessionBuffer();
-  session = { id: crypto.randomBytes(16).toString('base64url'), day: localDay(), start: now, last: now, seq: 0, buffer: [], bufferSeq: 0 };
+  session = {
+    id: crypto.randomBytes(16).toString('base64url'),
+    day: localDay(),
+    last: now,
+    elapsedMs: 0,
+    lastT: 0,
+    seq: 0,
+    buffer: [],
+    bufferSeq: 0,
+  };
 }
 
 function sessionStep(key) {
   if (!SESSION_KINDS.has(key.split(':')[0])) return;
   const now = Date.now();
-  if (!session || now - session.last > SESSION_IDLE_MS || now - session.start > SESSION_MAX_SECONDS * 1000 || session.seq >= SESSION_MAX_STEPS) {
+  if (!session) {
     newSession(now);
+  } else {
+    const deltaMs = now - session.last;
+    const nextElapsedMs = deltaMs > 0 ? session.elapsedMs + deltaMs : session.elapsedMs;
+    if (deltaMs > SESSION_IDLE_MS || nextElapsedMs > SESSION_MAX_SECONDS * 1000 || session.seq >= SESSION_MAX_STEPS) {
+      newSession(now);
+    } else {
+      session.elapsedMs = nextElapsedMs;
+      session.last = now;
+    }
   }
-  session.last = now;
-  session.buffer.push([key, Math.round((now - session.start) / 5000) * 5]);
+  const t = Math.min(SESSION_MAX_SECONDS, Math.max(session.lastT, Math.round(session.elapsedMs / 5000) * 5));
+  session.lastT = t;
+  session.buffer.push([key, t]);
   session.seq++;
 }
 
