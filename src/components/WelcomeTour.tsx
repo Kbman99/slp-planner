@@ -225,6 +225,34 @@ function focusablesIn(el: HTMLElement): HTMLElement[] {
   );
 }
 
+/**
+ * Absorb the rest of a press whose pointerdown was already handled: its mouse events, pointerup and click.
+ * Lives on the document rather than in the popup, which is gone before the press ends. It stops after the click,
+ * when a press ends without one, or at the next press, and never touches keyboard or scripted clicks.
+ */
+export function absorbPress(down: Pick<PointerEvent, 'pointerId' | 'pointerType'>, doc: EventTarget = document) {
+  const events = ['mousedown', 'mouseup', 'pointerup', 'pointercancel', 'click', 'auxclick'];
+  const capture = { capture: true };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    clearTimeout(timer);
+    for (const type of events) doc.removeEventListener(type, absorb, capture);
+    doc.removeEventListener('pointerdown', stop, capture);
+  };
+  const absorb = (event: Event) => {
+    // Clicks carry the pointer that made them; keyboard and scripted ones have another id (-1).
+    const { pointerId } = event as PointerEvent;
+    if (pointerId !== undefined && pointerId !== down.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === 'click' || event.type === 'auxclick' || event.type === 'pointercancel') stop();
+    // A mouse click follows in the same turn; a tap's click can come a little later.
+    else if (event.type === 'pointerup') timer = setTimeout(stop, down.pointerType === 'mouse' ? 0 : 400);
+  };
+  for (const type of events) doc.addEventListener(type, absorb, capture);
+  doc.addEventListener('pointerdown', stop, capture);
+}
+
 function PipWelcomeStage() {
   const [replay, setReplay] = useState(0);
   return (
@@ -259,7 +287,6 @@ function TourPopup({
   const popup = useRef<HTMLElement>(null);
   const spot = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
-  const swallowClick = useRef(false);
   const [side, setSide] = useState<Side>('bottom');
 
   const target = () => document.querySelector<HTMLElement>(step.anchor);
@@ -395,7 +422,7 @@ function TourPopup({
     };
   }, [step]);
 
-  // Clicking the spotlighted control lets it work and exits the tour; clicking the dimmed scrim closes without firing hidden controls.
+  // Clicking the spotlighted control lets it work and exits the tour; clicking the dimmed scrim closes without firing the controls under it.
   useLayoutEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       const node = event.target instanceof Node ? event.target : null;
@@ -405,23 +432,13 @@ function TourPopup({
         close();
         return;
       }
-      swallowClick.current = true;
       event.preventDefault();
       event.stopPropagation();
+      absorbPress(event);
       dismiss(true);
     };
-    const onClick = (event: MouseEvent) => {
-      if (!swallowClick.current) return;
-      swallowClick.current = false;
-      event.preventDefault();
-      event.stopPropagation();
-    };
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('click', onClick, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('click', onClick, true);
-    };
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, [close, step]);
 
   const isLast = index === STEPS.length - 1;
