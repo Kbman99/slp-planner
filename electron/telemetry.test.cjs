@@ -33,7 +33,7 @@ function load(prefs) {
     net: {
       fetch: async (url, init) => {
         fetches.push({ url, body: JSON.parse(init.body) });
-        return { status: 204, ok: true };
+        return { status: 204, ok: true, json: async () => ({ id: 'rpt_synthetic' }) };
       },
     },
     BrowserWindow: { fromWebContents: () => null },
@@ -253,4 +253,54 @@ test('session elapsed seconds stay bounded at 48h and rotate to a new session pa
       if (i > 0) assert.ok(sec >= events[i - 1][1]);
     }
   }
+});
+
+test('report:send scrubs diagnostics.reportedError by shape while preserving labels and optional payloads', async () => {
+  load();
+  ipc('report:names', ['jordan', 'smith']);
+
+  const withError = {
+    kind: 'bug',
+    page: 'session_logs',
+    title: 'Save failed',
+    message: 'Could not save session',
+    diagnostics: {
+      page: 'session_logs',
+      saveError: 'yes',
+      reportedError: [
+        `TypeError: Cannot read properties of undefined (reading 'score') for Jordan Smith on 2026-11-04`,
+        `email tester@example.org phone 555-234-5678 note "private student note"`,
+        `    at saveSession (file:///C:/Users/pat/app/LogSession.tsx:42:10)`,
+      ].join('\n'),
+    },
+  };
+  const origError = withError.diagnostics.reportedError;
+  const res1 = await ipc('report:send', withError);
+  assert.deepEqual(res1, { id: 'rpt_synthetic' });
+  // Caller payload is not mutated.
+  assert.equal(withError.diagnostics.reportedError, origError);
+
+  const sent1 = fetches.find((f) => f.url.endsWith('/v1/report')).body;
+  assert.equal(sent1.title, 'Save failed');
+  assert.equal(sent1.message, 'Could not save session');
+  assert.equal(sent1.diagnostics.page, 'session_logs');
+  assert.equal(sent1.diagnostics.saveError, 'yes');
+  const scrubbed = sent1.diagnostics.reportedError;
+  assert.match(scrubbed, /TypeError: Cannot read properties of undefined \(reading 'score'\)/);
+  assert.match(scrubbed, /at saveSession \(LogSession\.tsx:42:10\)/);
+  assert.match(scrubbed, /\[date\]/);
+  assert.match(scrubbed, /\[email\]/);
+  assert.match(scrubbed, /\[phone\]/);
+  assert.match(scrubbed, /"\[text\]"/);
+  assert.match(scrubbed, /\[private\]/);
+  assert.doesNotMatch(scrubbed, /Jordan|Smith|tester@example\.org|555-234-5678|2026-11-04|private student note|Users\/pat/);
+
+  // Missing diagnostics (feedback) and diagnostics without reportedError are preserved as-is.
+  await ipc('report:send', { kind: 'feedback', message: 'Helpful layout', rating: 5 });
+  await ipc('report:send', { kind: 'bug', title: 'Blank panel', message: 'Panel stayed blank', diagnostics: { page: 'caseload', saveError: 'no' } });
+  const reports = fetches.filter((f) => f.url.endsWith('/v1/report')).map((f) => f.body);
+  assert.equal(reports.length, 3);
+  assert.equal('diagnostics' in reports[1], false);
+  assert.deepEqual(reports[2].diagnostics, { page: 'caseload', saveError: 'no' });
+  assert.equal('reportedError' in reports[2].diagnostics, false);
 });

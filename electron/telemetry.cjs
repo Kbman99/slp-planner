@@ -386,6 +386,13 @@ function diagnostics(win) {
   };
 }
 
+function scrubReport(report) {
+  if (!report || typeof report !== 'object') return report;
+  const diag = report.diagnostics;
+  if (!diag || typeof diag !== 'object' || Array.isArray(diag) || typeof diag.reportedError !== 'string') return report;
+  return { ...report, diagnostics: { ...diag, reportedError: clean(scrub(diag.reportedError)) } };
+}
+
 function start() {
   loadLogs();
   const saved = readJson(PREFS(), {});
@@ -450,7 +457,7 @@ function start() {
   ipcMain.handle('report:send', async (_e, report) => {
     let res;
     try {
-      res = await post('/v1/report', { v: 1, ...report, app: appInfo() });
+      res = await post('/v1/report', { v: 1, ...scrubReport(report), app: appInfo() });
     } catch {
       throw new Error("Couldn't reach the server. Check the internet connection and try again.");
     }
