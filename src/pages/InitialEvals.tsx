@@ -8,6 +8,7 @@ import { InitialEvalForm } from '../components/InitialEvalForm';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { Page, Stat } from '../components/Page';
 import { DateInput, toOpts } from '../components/cells';
+import { datedItemPatch, syncEvalChecklistColumns } from '../components/evalChecklistDates';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { useNav } from '../lib/nav';
@@ -29,7 +30,7 @@ import {
   type InitialEvalAgenda,
 } from '../lib/initialEvalAgenda';
 import { threeYearsAfter } from '../lib/texasRules';
-import type { InitialEval, Student } from '../lib/types';
+import type { InitialEval, Settings, Student } from '../lib/types';
 
 type Source = 'agenda' | 'table' | 'drawer' | 'link';
 
@@ -38,6 +39,139 @@ function progressText(ev: InitialEval) {
   const { done, total } = checklistCount(ev.checklist);
   const next = nextChecklistItem(ev.checklist, INITIAL_EVAL_CHECKLIST_ITEMS);
   return `${done} of ${total}${next ? ` · Next: ${next}` : ''}`;
+}
+
+/** Column definitions for the Initial Evals table view. */
+export function buildInitialEvalColumns({
+  settings,
+  iso,
+  studentIds,
+  onOpen,
+  onOpenStudent,
+  onAddToCaseload,
+  onPatch,
+}: {
+  settings: Settings;
+  iso: string;
+  studentIds: Set<string>;
+  onOpen: (ev: InitialEval) => void;
+  onOpenStudent: (studentId: string) => void;
+  onAddToCaseload: (ev: InitialEval) => void;
+  onPatch: (id: string, patch: Partial<InitialEval>) => void;
+}): Column<InitialEval>[] {
+  const lists = settings.lists;
+  const item = (r: InitialEval) => agendaItem(r, settings, iso);
+  const checks = syncEvalChecklistColumns<InitialEval['checklist'], InitialEval>(
+    checklistColumns<InitialEval['checklist'], InitialEval>('Evaluation checklist', INITIAL_EVAL_CHECKLIST_ITEMS, 'Ready for the ARD'),
+    iso,
+  );
+  return [
+    {
+      key: 'name',
+      header: 'Student',
+      kind: 'computed',
+      width: 190,
+      sticky: true,
+      render: (r) => (
+        <button type="button" className="link-btn ie-name" title={`Open ${fullName(r) || 'this eval'}`} onClick={() => onOpen(r)}>
+          {fullName(r) || 'No name yet'}
+        </button>
+      ),
+      sortValue: (r) => `${r.lastName} ${r.firstName}`.trim().toLowerCase(),
+      searchText: fullName,
+    },
+    {
+      key: 'evalDue',
+      header: 'Eval due',
+      kind: 'computed',
+      width: 230,
+      render: (r) => {
+        const { due, tone, pastTarget } = item(r);
+        if (!due) return <span className="ie-faint">Starts at consent</span>;
+        const words = dueWords(due, iso, tone);
+        return [words.label, words.sub, pastTarget && 'legal limit'].filter(Boolean).join(' · ');
+      },
+      cellClass: (r) => toneClass(item(r).tone) || undefined,
+      sortValue: (r) => item(r).due,
+      searchText: (r) => fmtDowMD(item(r).due),
+    },
+    {
+      key: 'progress',
+      header: 'Progress',
+      kind: 'computed',
+      width: 260,
+      render: (r) => <span className="ie-progress-cell">{progressText(r)}</span>,
+      sortValue: (r) => {
+        const { done, total } = checklistCount(r.checklist);
+        return done / total;
+      },
+    },
+    {
+      key: 'consentDate',
+      header: 'Consent',
+      kind: 'date',
+      width: 150,
+      set: (v: string, r) => datedItemPatch(r, 'consent', v),
+    },
+    {
+      key: 'peerReviewBy',
+      header: 'Peer review by',
+      kind: 'computed',
+      width: 200,
+      render: (r) => {
+        const stage = item(r).stage;
+        const tone = stage === 'consent' || stage === 'active' ? dueTone(r.peerReviewBy, iso) : '';
+        return (
+          <span className="ie-date-cell">
+            <DateInput value={r.peerReviewBy} ariaLabel={`Peer review by for ${fullName(r) || 'this eval'}`}
+              onCommit={(peerReviewBy) => onPatch(r.id, { peerReviewBy })} />
+            {tone && <span className={toneClass(tone)}>{tone === 'overdue' ? 'Overdue' : 'Soon'}</span>}
+          </span>
+        );
+      },
+      sortValue: (r) => r.peerReviewBy,
+      searchText: (r) => fmtDowMD(r.peerReviewBy),
+    },
+    {
+      key: 'qualifies',
+      header: 'Qualifies',
+      kind: 'select',
+      width: 170,
+      options: QUALIFIES_CHOICES.map(({ value, label }) => ({ value, label })),
+      searchText: (r) => qualifiesLabel(r.qualifies),
+    },
+    {
+      key: 'caseload',
+      header: 'Caseload',
+      kind: 'computed',
+      width: 170,
+      render: (r) =>
+        r.addedStudentId && studentIds.has(r.addedStudentId) ? (
+          <button type="button" className="link-btn ie-on-caseload" onClick={() => onOpenStudent(r.addedStudentId)}>
+            <Check size={16} strokeWidth={2.4} aria-hidden /> On caseload
+          </button>
+        ) : awaitingCaseload(r) ? (
+          <button type="button" className="btn btn-small" disabled={!fullName(r)} title={fullName(r) ? undefined : 'Enter a name first'}
+            onClick={() => onAddToCaseload(r)}>
+            <UserPlus size={16} strokeWidth={2.2} aria-hidden /> Add to caseload
+          </button>
+        ) : null,
+      sortValue: (r) => (r.addedStudentId ? 2 : awaitingCaseload(r) ? 1 : 0),
+    },
+    ...checks,
+    { key: 'reason', header: 'Reason', kind: 'select', width: 170, options: toOpts(lists.initialEvalReason) },
+    { key: 'dob', header: 'DOB', kind: 'date', width: 150 },
+    { key: 'teacher', header: 'Teacher', kind: 'text', width: 130 },
+    { key: 'grade', header: 'Grade', kind: 'select', width: 100, options: toOpts(lists.grade) },
+    { key: 'referrer', header: 'Referred by', kind: 'text', width: 130 },
+    { key: 'areasOfConcern', header: 'Areas of concern', kind: 'multi', width: 190, multiOptions: lists.areasOfConcern },
+    { key: 'referralDate', header: 'Referral date', kind: 'date', width: 150 },
+    { key: 'assessmentDate', header: 'Testing date', kind: 'date', width: 150 },
+    { key: 'age', header: 'Age at testing', kind: 'computed', width: 150, render: (r) => ageString(r.dob, r.assessmentDate) },
+    ...caregiverColumns<InitialEval>('caregiver1', 1),
+    ...caregiverColumns<InitialEval>('caregiver2', 2),
+    { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
+  ];
 }
 
 export default function InitialEvals() {
@@ -130,118 +264,19 @@ export default function InitialEvals() {
   const openStudent = (studentId: string, edit?: boolean) =>
     nav.go('caseload', edit ? { studentId, edit: '1' } : { studentId }, 'link');
 
-  const columns = useMemo((): Column<InitialEval>[] => {
-    const lists = settings.lists;
-    const studentIds = new Set(data.students.map((s) => s.id));
-    const item = (r: InitialEval) => agendaItem(r, settings, iso);
-    return [
-      {
-        key: 'name',
-        header: 'Student',
-        kind: 'computed',
-        width: 190,
-        sticky: true,
-        render: (r) => (
-          <button type="button" className="link-btn ie-name" title={`Open ${fullName(r) || 'this eval'}`} onClick={() => open(r, 'table')}>
-            {fullName(r) || 'No name yet'}
-          </button>
-        ),
-        sortValue: (r) => `${r.lastName} ${r.firstName}`.trim().toLowerCase(),
-        searchText: fullName,
-      },
-      {
-        key: 'evalDue',
-        header: 'Eval due',
-        kind: 'computed',
-        width: 230,
-        render: (r) => {
-          const { due, tone, pastTarget } = item(r);
-          if (!due) return <span className="ie-faint">Starts at consent</span>;
-          const words = dueWords(due, iso, tone);
-          return [words.label, words.sub, pastTarget && 'legal limit'].filter(Boolean).join(' · ');
-        },
-        cellClass: (r) => toneClass(item(r).tone) || undefined,
-        sortValue: (r) => item(r).due,
-        searchText: (r) => fmtDowMD(item(r).due),
-      },
-      {
-        key: 'progress',
-        header: 'Progress',
-        kind: 'computed',
-        width: 260,
-        render: (r) => <span className="ie-progress-cell">{progressText(r)}</span>,
-        sortValue: (r) => {
-          const { done, total } = checklistCount(r.checklist);
-          return done / total;
-        },
-      },
-      {
-        key: 'consentDate',
-        header: 'Consent',
-        kind: 'date',
-        width: 150,
-        set: (v: string, r) => ({ consentDate: v, checklist: { ...r.checklist, consent: Boolean(v) } }),
-      },
-      {
-        key: 'peerReviewBy',
-        header: 'Peer review by',
-        kind: 'computed',
-        width: 200,
-        render: (r) => {
-          const stage = item(r).stage;
-          const tone = stage === 'consent' || stage === 'active' ? dueTone(r.peerReviewBy, iso) : '';
-          return (
-            <span className="ie-date-cell">
-              <DateInput value={r.peerReviewBy} ariaLabel={`Peer review by for ${fullName(r) || 'this eval'}`}
-                onCommit={(peerReviewBy) => patch('initialEvals', r.id, { peerReviewBy })} />
-              {tone && <span className={toneClass(tone)}>{tone === 'overdue' ? 'Overdue' : 'Soon'}</span>}
-            </span>
-          );
-        },
-        sortValue: (r) => r.peerReviewBy,
-        searchText: (r) => fmtDowMD(r.peerReviewBy),
-      },
-      {
-        key: 'qualifies',
-        header: 'Qualifies',
-        kind: 'select',
-        width: 170,
-        options: QUALIFIES_CHOICES.map(({ value, label }) => ({ value, label })),
-        searchText: (r) => qualifiesLabel(r.qualifies),
-      },
-      {
-        key: 'caseload',
-        header: 'Caseload',
-        kind: 'computed',
-        width: 170,
-        render: (r) =>
-          r.addedStudentId && studentIds.has(r.addedStudentId) ? (
-            <button type="button" className="link-btn ie-on-caseload" onClick={() => openStudent(r.addedStudentId)}>
-              <Check size={16} strokeWidth={2.4} aria-hidden /> On caseload
-            </button>
-          ) : awaitingCaseload(r) ? (
-            <button type="button" className="btn btn-small" disabled={!fullName(r)} title={fullName(r) ? undefined : 'Enter a name first'}
-              onClick={() => addToCaseload(r, 'table')}>
-              <UserPlus size={16} strokeWidth={2.2} aria-hidden /> Add to caseload
-            </button>
-          ) : null,
-        sortValue: (r) => (r.addedStudentId ? 2 : awaitingCaseload(r) ? 1 : 0),
-      },
-      ...checklistColumns<InitialEval['checklist'], InitialEval>('Evaluation checklist', INITIAL_EVAL_CHECKLIST_ITEMS, 'Ready for the ARD'),
-      { key: 'reason', header: 'Reason', kind: 'select', width: 170, options: toOpts(lists.initialEvalReason) },
-      { key: 'dob', header: 'DOB', kind: 'date', width: 150 },
-      { key: 'teacher', header: 'Teacher', kind: 'text', width: 130 },
-      { key: 'grade', header: 'Grade', kind: 'select', width: 100, options: toOpts(lists.grade) },
-      { key: 'referrer', header: 'Referred by', kind: 'text', width: 130 },
-      { key: 'areasOfConcern', header: 'Areas of concern', kind: 'multi', width: 190, multiOptions: lists.areasOfConcern },
-      { key: 'referralDate', header: 'Referral date', kind: 'date', width: 150 },
-      { key: 'assessmentDate', header: 'Testing date', kind: 'date', width: 150 },
-      { key: 'age', header: 'Age at testing', kind: 'computed', width: 150, render: (r) => ageString(r.dob, r.assessmentDate) },
-      ...caregiverColumns<InitialEval>('caregiver1', 1),
-      ...caregiverColumns<InitialEval>('caregiver2', 2),
-      { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
-    ];
-  }, [data.students, settings, iso, patch]);
+  const columns = useMemo(
+    () =>
+      buildInitialEvalColumns({
+        settings,
+        iso,
+        studentIds: new Set(data.students.map((s) => s.id)),
+        onOpen: (ev) => open(ev, 'table'),
+        onOpenStudent: (id) => openStudent(id),
+        onAddToCaseload: (ev) => addToCaseload(ev, 'table'),
+        onPatch: (id, p) => patch('initialEvals', id, p),
+      }),
+    [data.students, settings, iso, patch],
+  );
 
   const momentStudent = moment && data.students.find((s) => s.id === moment.studentId);
   const momentFirst = momentStudent ? momentStudent.firstName || fullName(momentStudent) : '';

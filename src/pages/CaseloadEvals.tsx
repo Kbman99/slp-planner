@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Page, Stat } from '../components/Page';
 import { DataTable, type Column } from '../components/DataTable';
 import { CaseloadEvalForm } from '../components/CaseloadEvalForm';
+import { datedItemPatch, syncEvalChecklistColumns } from '../components/evalChecklistDates';
 import { useDialogs } from '../components/Dialog';
 import { EmptyState } from '../components/Mascot';
 import { useStore } from '../lib/store';
@@ -268,6 +269,92 @@ function ReEvalAgendaView({ data, agenda, iso, fresh, doneOpen, onDoneToggle, on
   );
 }
 
+/** Column definitions for the Caseload Evals table view. */
+export function buildCaseloadEvalColumns({
+  data,
+  iso,
+  onEdit,
+}: {
+  data: AppData;
+  iso: string;
+  onEdit: (ev: CaseloadEval) => void;
+}): Column<CaseloadEval>[] {
+  const lists = data.settings.lists;
+  const name = (r: CaseloadEval) => personName(data, r.studentId);
+  const isDone = (r: CaseloadEval) => caseloadEvalStage(r) === 'done';
+  const due = (r: CaseloadEval) => caseloadEvalIepDue(r, data, iso);
+  // Checklist columns follow the work; consent and report stay in step with their dates.
+  const checks = syncEvalChecklistColumns<CaseloadEvalChecklist, CaseloadEval>(
+    checklistColumns<CaseloadEvalChecklist, CaseloadEval>('Checklist', CASELOAD_EVAL_CHECKLIST_ITEMS, 'Ready for the IEP meeting'),
+    iso,
+  );
+  return [
+    {
+      key: 'studentId',
+      header: 'Student',
+      kind: 'computed',
+      width: 190,
+      sticky: true,
+      render: (r) => (
+        <button type="button" className="link-btn ce-name" title={name(r) || undefined} onClick={() => onEdit(r)}>
+          {name(r) || 'No student picked'}
+        </button>
+      ),
+      sortValue: (r) => name(r),
+      searchText: (r) => name(r),
+    },
+    {
+      key: 'iepDue',
+      header: 'IEP due',
+      kind: 'computed',
+      width: 170,
+      render: (r) => {
+        const d = due(r);
+        if (!d) return <span className="ce-faint">—</span>;
+        if (isDone(r)) return fmtMD(d);
+        const words = dueWords(d, iso);
+        return [words.text, words.sub].filter(Boolean).join(' · ');
+      },
+      // Open re-evals first by due date; done ones last.
+      sortValue: (r) => `${isDone(r) ? 1 : 0}|${due(r) || '9999-12-31'}`,
+      cellClass: (r) => (isDone(r) ? undefined : toneClass(dueWords(due(r), iso).tone) || undefined),
+    },
+    {
+      key: 'progress',
+      header: 'Progress',
+      kind: 'computed',
+      width: 220,
+      render: (r) => {
+        const { done, total } = checklistCount(r.checklist);
+        const next = nextChecklistItem(r.checklist, CASELOAD_EVAL_CHECKLIST_ITEMS);
+        return (
+          <span className="ce-progress">
+            <b className="ce-num">{done}</b> of {total}
+            {next ? <span className="muted"> · Next: {next}</span> : <span className="tone-success"> · Done</span>}
+          </span>
+        );
+      },
+      sortValue: (r) => {
+        const { done, total } = checklistCount(r.checklist);
+        return done / total;
+      },
+    },
+    {
+      key: 'consentDate',
+      header: 'Consent date',
+      kind: 'date',
+      width: 140,
+      set: ((v: string, r: CaseloadEval) => datedItemPatch(r, 'consent', v)) as Column<CaseloadEval>['set'],
+    },
+    { key: 'assessmentDate', header: 'Testing date', kind: 'date', width: 140 },
+    { key: 'peerReviewBy', header: 'Peer review by', kind: 'date', width: 140 },
+    ...checks,
+    { key: 'reasons', header: 'Reasons', kind: 'multi', width: 170, multiOptions: lists.caseloadEvalReason },
+    { key: 'areasOfConcern', header: 'Areas of concern', kind: 'multi', width: 170, multiOptions: lists.areasOfConcern },
+    { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
+  ];
+}
+
 function ReEvalTable({ data, iso, onEdit, onPatch, onDelete }: {
   data: AppData;
   iso: string;
@@ -275,87 +362,7 @@ function ReEvalTable({ data, iso, onEdit, onPatch, onDelete }: {
   onPatch: (id: string, p: Partial<CaseloadEval>) => void;
   onDelete: (ev: CaseloadEval) => void;
 }) {
-  const lists = data.settings.lists;
-  const columns = useMemo((): Column<CaseloadEval>[] => {
-    const name = (r: CaseloadEval) => personName(data, r.studentId);
-    const isDone = (r: CaseloadEval) => caseloadEvalStage(r) === 'done';
-    const due = (r: CaseloadEval) => caseloadEvalIepDue(r, data, iso);
-    // Checklist columns follow the work; consent stays in step with the consent date.
-    const checks = checklistColumns<CaseloadEvalChecklist, CaseloadEval>('Checklist', CASELOAD_EVAL_CHECKLIST_ITEMS, 'Ready for the IEP meeting').map(
-      (c): Column<CaseloadEval> => c.key !== 'cl_consent' ? c : {
-        ...c,
-        set: ((v: boolean, r: CaseloadEval) => ({
-          consentDate: v ? r.consentDate || iso : '',
-          checklist: { ...r.checklist, consent: v },
-        })) as Column<CaseloadEval>['set'],
-      },
-    );
-    return [
-      {
-        key: 'studentId',
-        header: 'Student',
-        kind: 'computed',
-        width: 190,
-        sticky: true,
-        render: (r) => (
-          <button type="button" className="link-btn ce-name" title={name(r) || undefined} onClick={() => onEdit(r)}>
-            {name(r) || 'No student picked'}
-          </button>
-        ),
-        sortValue: (r) => name(r),
-        searchText: (r) => name(r),
-      },
-      {
-        key: 'iepDue',
-        header: 'IEP due',
-        kind: 'computed',
-        width: 170,
-        render: (r) => {
-          const d = due(r);
-          if (!d) return <span className="ce-faint">—</span>;
-          if (isDone(r)) return fmtMD(d);
-          const words = dueWords(d, iso);
-          return [words.text, words.sub].filter(Boolean).join(' · ');
-        },
-        // Open re-evals first by due date; done ones last.
-        sortValue: (r) => `${isDone(r) ? 1 : 0}|${due(r) || '9999-12-31'}`,
-        cellClass: (r) => (isDone(r) ? undefined : toneClass(dueWords(due(r), iso).tone) || undefined),
-      },
-      {
-        key: 'progress',
-        header: 'Progress',
-        kind: 'computed',
-        width: 220,
-        render: (r) => {
-          const { done, total } = checklistCount(r.checklist);
-          const next = nextChecklistItem(r.checklist, CASELOAD_EVAL_CHECKLIST_ITEMS);
-          return (
-            <span className="ce-progress">
-              <b className="ce-num">{done}</b> of {total}
-              {next ? <span className="muted"> · Next: {next}</span> : <span className="tone-success"> · Done</span>}
-            </span>
-          );
-        },
-        sortValue: (r) => {
-          const { done, total } = checklistCount(r.checklist);
-          return done / total;
-        },
-      },
-      {
-        key: 'consentDate',
-        header: 'Consent date',
-        kind: 'date',
-        width: 140,
-        set: ((v: string, r: CaseloadEval) => ({ consentDate: v, checklist: { ...r.checklist, consent: !!v } })) as Column<CaseloadEval>['set'],
-      },
-      { key: 'assessmentDate', header: 'Testing date', kind: 'date', width: 140 },
-      { key: 'peerReviewBy', header: 'Peer review by', kind: 'date', width: 140 },
-      ...checks,
-      { key: 'reasons', header: 'Reasons', kind: 'multi', width: 170, multiOptions: lists.caseloadEvalReason },
-      { key: 'areasOfConcern', header: 'Areas of concern', kind: 'multi', width: 170, multiOptions: lists.areasOfConcern },
-      { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
-    ];
-  }, [data, lists, iso, onEdit]);
+  const columns = useMemo(() => buildCaseloadEvalColumns({ data, iso, onEdit }), [data, iso, onEdit]);
 
   return (
     <DataTable

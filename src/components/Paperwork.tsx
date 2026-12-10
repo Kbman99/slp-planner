@@ -22,10 +22,11 @@ import {
   iepMeetingDue,
   reportNotExpected,
 } from '../lib/evals';
-import { DISMISSAL_REASONS, QUARTERS, type CaseloadEval, type IepMeeting, type Quarter, type Student } from '../lib/types';
+import { DISMISSAL_REASONS, QUARTERS, type CaseloadEval, type IepMeeting, type Quarter, type Settings, type Student } from '../lib/types';
 import { Card } from './Page';
 import { MeetingFollowUp } from './MeetingFollowUp';
 import { MultiSelect, ProgressBar, Select, TextArea, toOpts } from './cells';
+import { datedItemPatch, tickPatch } from './evalChecklistDates';
 
 /**
  * One student's paperwork: IEP meetings, re-evaluations and progress-report checkboxes.
@@ -182,12 +183,6 @@ export function PaperworkCard({ student }: { student: Student }) {
         const stage = caseloadEvalStage(ev);
         const iepDue = caseloadEvalIepDue(ev, data);
         const set = (x: Partial<CaseloadEval>) => patch('caseloadEvals', ev.id, x);
-        // Consent has one truth: the date drives the "Consent" item (and ticking it fills today's date).
-        const toggleItem = (k: keyof CaseloadEval['checklist']) => {
-          const on = !ev.checklist[k];
-          if (k === 'consent') set({ checklist: { ...ev.checklist, consent: on }, consentDate: on ? ev.consentDate || todayISO() : '' });
-          else set({ checklist: { ...ev.checklist, [k]: on } });
-        };
         return (
           <div key={ev.id} className={`pw-item${stage === 'done' ? ' pw-done' : ''}`}>
             <div className="pw-line">
@@ -208,63 +203,15 @@ export function PaperworkCard({ student }: { student: Student }) {
               </button>
             </div>
             {open === ev.id && (
-              <div className="pw-detail">
-                <div className="pw-fields">
-                  <Field label="Consent received">
-                    <input
-                      type="date"
-                      value={ev.consentDate}
-                      onChange={(e) => set({ consentDate: e.target.value, checklist: { ...ev.checklist, consent: !!e.target.value } })}
-                    />
-                  </Field>
-                  <Field label="Send to peer review by">
-                    <input type="date" value={ev.peerReviewBy} onChange={(e) => set({ peerReviewBy: e.target.value })} />
-                  </Field>
-                  <Field label="Assessment given">
-                    <input type="date" value={ev.assessmentDate} onChange={(e) => set({ assessmentDate: e.target.value })} />
-                  </Field>
-                </div>
-                <div className="pw-fields">
-                  <div className="field">
-                    Reason(s)
-                    <div className="sf-multi">
-                      <MultiSelect value={ev.reasons} options={data.settings.lists.caseloadEvalReason} onCommit={(reasons) => set({ reasons })} />
-                    </div>
-                  </div>
-                  <div className="field">
-                    Areas of concern
-                    <div className="sf-multi">
-                      <MultiSelect
-                        value={ev.areasOfConcern}
-                        options={data.settings.lists.areasOfConcern}
-                        onCommit={(areasOfConcern) => set({ areasOfConcern })}
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="pw-chips">
-                  {CASELOAD_EVAL_CHECKLIST_ITEMS.map(([k, label]) => (
-                    <Chip key={k} on={ev.checklist[k]} onClick={() => toggleItem(k)}>
-                      {label}
-                    </Chip>
-                  ))}
-                  <Chip on={ev.ready} ready onClick={() => set({ ready: !ev.ready })}>
-                    Ready for the IEP meeting
-                  </Chip>
-                </div>
-                <Field label="Notes">
-                  <TextArea className="" rows={2} value={ev.notes} onCommit={(notes) => set({ notes })} />
-                </Field>
-                <div className="pw-actions">
-                  <button
-                    type="button"
-                    className="btn btn-small btn-danger"
-                    onClick={async () => (await confirm({ title: 'Delete this re-evaluation?', confirmLabel: 'Delete', danger: true })) && remove('caseloadEvals', ev.id, deletedLabel('re-evaluation', student.firstName))}
-                  >
-                    Delete re-eval
-                  </button>
-                </div>
-              </div>
+              <ReEvalPaperworkDetail
+                ev={ev}
+                lists={data.settings.lists}
+                onPatch={set}
+                onDelete={async () =>
+                  (await confirm({ title: 'Delete this re-evaluation?', confirmLabel: 'Delete', danger: true })) &&
+                  remove('caseloadEvals', ev.id, deletedLabel('re-evaluation', student.firstName))
+                }
+              />
             )}
           </div>
         );
@@ -380,6 +327,77 @@ export function reactivate(setData: Store['setData'], studentId: string) {
     dismissals: d.dismissals.filter((x) => x.studentId !== studentId),
   }));
   track('feature', 'reactivate');
+}
+
+/** Expanded re-evaluation controls inside the Snapshot Paperwork card. */
+export function ReEvalPaperworkDetail({
+  ev,
+  lists,
+  onPatch,
+  onDelete,
+}: {
+  ev: CaseloadEval;
+  lists: Settings['lists'];
+  onPatch: (patch: Partial<CaseloadEval>) => void;
+  onDelete: () => void;
+}) {
+  // Consent and report have one truth: dates drive ticks and ticking stamps today.
+  const toggleItem = (k: keyof CaseloadEval['checklist']) => onPatch(tickPatch(ev, k, !ev.checklist[k]));
+  return (
+    <div className="pw-detail">
+      <div className="pw-fields">
+        <Field label="Consent received">
+          <input
+            type="date"
+            value={ev.consentDate}
+            onChange={(e) => onPatch(datedItemPatch(ev, 'consent', e.target.value))}
+          />
+        </Field>
+        <Field label="Send to peer review by">
+          <input type="date" value={ev.peerReviewBy} onChange={(e) => onPatch({ peerReviewBy: e.target.value })} />
+        </Field>
+        <Field label="Assessment given">
+          <input type="date" value={ev.assessmentDate} onChange={(e) => onPatch({ assessmentDate: e.target.value })} />
+        </Field>
+      </div>
+      <div className="pw-fields">
+        <div className="field">
+          Reason(s)
+          <div className="sf-multi">
+            <MultiSelect value={ev.reasons} options={lists.caseloadEvalReason} onCommit={(reasons) => onPatch({ reasons })} />
+          </div>
+        </div>
+        <div className="field">
+          Areas of concern
+          <div className="sf-multi">
+            <MultiSelect
+              value={ev.areasOfConcern}
+              options={lists.areasOfConcern}
+              onCommit={(areasOfConcern) => onPatch({ areasOfConcern })}
+            />
+          </div>
+        </div>
+      </div>
+      <div className="pw-chips">
+        {CASELOAD_EVAL_CHECKLIST_ITEMS.map(([k, label]) => (
+          <Chip key={k} on={ev.checklist[k]} onClick={() => toggleItem(k)}>
+            {label}
+          </Chip>
+        ))}
+        <Chip on={ev.ready} ready onClick={() => onPatch({ ready: !ev.ready })}>
+          Ready for the IEP meeting
+        </Chip>
+      </div>
+      <Field label="Notes">
+        <TextArea className="" rows={2} value={ev.notes} onCommit={(notes) => onPatch({ notes })} />
+      </Field>
+      <div className="pw-actions">
+        <button type="button" className="btn btn-small btn-danger" onClick={onDelete}>
+          Delete re-eval
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
