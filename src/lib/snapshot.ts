@@ -1,9 +1,9 @@
 // STUDENT SNAPSHOT tab calculations (pure functions of AppData + today).
-import type { AppData, Goal, Quarter, SessionLog, Settings, Student } from './types';
-import { ATTENDANCE_OPTIONS, LEVEL_OPTIONS, QUARTERS } from './types';
+import type { AppData, CaregiverContact, Goal, Quarter, SessionLog, Settings, Student } from './types';
+import { ATTENDANCE_OPTIONS, LEVEL_OPTIONS, QUARTERS, RATING_OPTIONS, SUPPORT_OPTIONS } from './types';
 import { computeTracker, type TrackerRow } from './tracker';
-import { addDaysISO, diffDays, fmtDate, fmtShort, parseISO, schoolYearStart, toISO } from './dates';
-import { caregiverNames, fullName, hasDirectServiceFrequency, isConsultOnly, parseScore, pendingEnrollment } from './people';
+import { addDaysISO, diffDays, fmtDate, fmtShort, parseISO, schoolYearStart, toISO, validISO } from './dates';
+import { caregiverNames, createPersonIndex, fullName, hasDirectServiceFrequency, isConsultOnly, parseScore, pendingEnrollment } from './people';
 import { goalCriterion, goalTitle, isClosedGoal } from './goalProgress';
 import { nextStudentProgressAction, type StudentProgressAction } from './progressReports';
 
@@ -76,6 +76,14 @@ const avgOf = (v: number[]) => v.reduce((a, x) => a + x, 0) / v.length;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+const VALID_RATINGS = new Map<string, string>(RATING_OPTIONS.map((v) => [v.toLowerCase(), v]));
+const VALID_SUPPORTS = new Map<string, string>(SUPPORT_OPTIONS.map((v) => [v.toLowerCase(), v]));
+
+function supportedOption(raw: string | null | undefined, allowed: ReadonlyMap<string, string>): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return trimmed ? (allowed.get(trimmed.toLowerCase()) ?? '') : '';
+}
+
 function summarizeGoal(goal: Goal, logs: SessionLog[], range: { from: string; to: string }, first: string): GoalSummary {
   const from = goal.start && goal.start > range.from ? goal.start : range.from;
   const to = goal.end && goal.end < range.to ? goal.end : range.to;
@@ -127,8 +135,12 @@ function summarizeGoal(goal: Goal, logs: SessionLog[], range: { from: string; to
   let ratingDate = '';
   let supportDate = '';
   for (const e of entries) {
-    if (e.rating && e.date > ratingDate) [latestRating, ratingDate] = [e.rating, e.date];
-    if (e.support && e.date > supportDate) [latestSupport, supportDate] = [e.support, e.date];
+    const d = validISO(e.date);
+    if (!d) continue;
+    const rating = supportedOption(e.rating, VALID_RATINGS);
+    if (rating && d >= ratingDate) [latestRating, ratingDate] = [rating, d];
+    const support = supportedOption(e.support, VALID_SUPPORTS);
+    if (support && d >= supportDate) [latestSupport, supportDate] = [support, d];
   }
 
   const making =
@@ -204,11 +216,21 @@ function summarizeGoal(goal: Goal, logs: SessionLog[], range: { from: string; to
 
 /** Every goal of a student that was open in the range, summarized, in goal order. `first` is the name used in the text. */
 export function goalSummaries(data: AppData, studentId: string, first: string, range: { from: string; to: string }): GoalSummary[] {
-  const logs = data.sessionLogs.filter((l) => l.studentId === studentId).sort((a, b) => a.date.localeCompare(b.date));
+  const logs = data.sessionLogs
+    .filter((l) => l.studentId === studentId)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   return data.goals
     .filter((g) => g.studentId === studentId && (!g.start || g.start <= range.to) && (!g.end || g.end >= range.from))
     .sort((a, b) => a.goal.localeCompare(b.goal) || a.start.localeCompare(b.start))
     .map((g) => summarizeGoal(g, logs, range, first));
+}
+
+/** All caregiver contacts for a student (including contacts logged under a promoted initial eval), newest first. */
+export function studentCaregiverContacts(data: AppData, studentId: string): CaregiverContact[] {
+  const people = createPersonIndex(data);
+  return data.caregiverContacts
+    .filter((c) => people.studentId(c.person) === studentId)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 }
 
 /** "m/d/yyyy · in N days" / "m/d/yyyy · N days ago" / "—" (the sheet's IEP & DATES lines). */
@@ -454,10 +476,7 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
   const attendanceTotal = attendance.reduce((a, [, n]) => a + n, 0);
 
   // Caregiver contacts logged for this student (directly or under the initial eval it came from).
-  const ids = new Set([studentId, ...data.initialEvals.filter((e) => e.addedStudentId === studentId).map((e) => e.id)]);
-  const contacts = data.caregiverContacts
-    .filter((c) => ids.has(c.person) && parseISO(c.date) !== null)
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  const contacts = studentCaregiverContacts(data, studentId).filter((c) => parseISO(c.date) !== null);
   const lc = contacts[0];
   const lcDate = lc ? parseISO(lc.date) : null;
   const lastContact = lc && lcDate

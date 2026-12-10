@@ -26,7 +26,7 @@ import {
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import { isBillableLog, monthRange, WHOLE_YEAR } from './billing';
 import { addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, parseISO, schoolYearStart, toISO } from './dates';
-import { activeStudents, canHaveSessions, hasServiceFrequency, listName, personName, weeklyMinutes } from './people';
+import { activeStudents, canHaveSessions, createPersonIndex, hasServiceFrequency, listName, personName, weeklyMinutes } from './people';
 
 export { weeklyMinutes };
 
@@ -294,9 +294,14 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
       written: qs.written,
       sent: qs.sent,
     };
-    const contacted = new Set(
-      data.caregiverContacts.filter((c) => c.date >= cq.start && c.date <= t).map((c) => c.person),
-    );
+    const people = createPersonIndex(data);
+    const contacted = new Set<string>();
+    for (const c of data.caregiverContacts) {
+      if (c.date >= cq.start && c.date <= t) {
+        const sid = people.studentId(c.person);
+        if (sid) contacted.add(sid);
+      }
+    }
     for (const s of active) if (canHaveSessions(s, t) && !contacted.has(s.id)) noContact.push({ studentId: s.id, name: listName(data, s) });
   }
 

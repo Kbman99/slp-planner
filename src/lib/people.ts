@@ -150,14 +150,78 @@ export function studentOptions(data: AppData, includeDismissed = true): PersonOp
 
 export type Person = { kind: 'student'; rec: Student } | { kind: 'initialEval'; rec: InitialEval };
 
+/** Indexed person lookup for hot paths (Dashboard, Snapshot, Caregiver Log). */
+export interface PersonIndex {
+  /** Resolve a person id (student or initial eval). Promoted initial evals resolve to their caseload student. */
+  find(id: string): Person | null;
+  /** Canonical id for display/filtering: promoted initial evals map to their existing student id; others keep raw id. */
+  canonicalId(id: string): string;
+  /** Resolved caseload student id for `id`, or null when `id` is an evaluation-only eval or unmapped/blank. */
+  studentId(id: string): string | null;
+  /** True when two person ids resolve to the same person (accounting for promoted initial evals). */
+  samePerson(a: string, b: string): boolean;
+}
+
+/** Build an O(1) lookup index resolving students and promoted initial evals without mutating persisted IDs. */
+export function createPersonIndex(data: Pick<AppData, 'students' | 'initialEvals'>): PersonIndex {
+  const studentsById = new Map<string, Student>();
+  for (const s of data.students) studentsById.set(s.id, s);
+
+  const evalsById = new Map<string, InitialEval>();
+  for (const e of data.initialEvals) evalsById.set(e.id, e);
+
+  const find = (id: string): Person | null => {
+    if (!id) return null;
+    const s = studentsById.get(id);
+    if (s) return { kind: 'student', rec: s };
+    const e = evalsById.get(id);
+    if (!e) return null;
+    const added = e.addedStudentId ? studentsById.get(e.addedStudentId) : undefined;
+    return added ? { kind: 'student', rec: added } : { kind: 'initialEval', rec: e };
+  };
+
+  const canonicalId = (id: string): string => find(id)?.rec.id ?? id;
+
+  const studentId = (id: string): string | null => {
+    const p = find(id);
+    return p?.kind === 'student' ? p.rec.id : null;
+  };
+
+  const samePerson = (a: string, b: string): boolean => {
+    if (!a || !b) return false;
+    return canonicalId(a) === canonicalId(b);
+  };
+
+  return { find, canonicalId, studentId, samePerson };
+}
+
 /** Resolve a person id (student or initial eval). Initial evals already added resolve to their student. */
 export function findPerson(data: AppData, id: string): Person | null {
+  if (!id) return null;
   const s = data.students.find((x) => x.id === id);
   if (s) return { kind: 'student', rec: s };
   const e = data.initialEvals.find((x) => x.id === id);
   if (!e) return null;
   const added = e.addedStudentId && data.students.find((x) => x.id === e.addedStudentId);
   return added ? { kind: 'student', rec: added } : { kind: 'initialEval', rec: e };
+}
+
+/** Canonical id for a person reference: promoted initial evals resolve to their caseload student id; others keep raw id. */
+export function resolvePersonId(data: AppData, id: string): string {
+  return findPerson(data, id)?.rec.id ?? id;
+}
+
+/** Resolved caseload student id for a person reference, or null when unpromoted or unmapped. */
+export function resolveStudentId(data: AppData, id: string): string | null {
+  const p = findPerson(data, id);
+  return p?.kind === 'student' ? p.rec.id : null;
+}
+
+/** True when `recordPersonId` matches `filterPersonId` (accounting for promoted initial evals). */
+export function matchesPerson(data: AppData, recordPersonId: string, filterPersonId: string): boolean {
+  if (!filterPersonId) return true;
+  if (!recordPersonId) return false;
+  return resolvePersonId(data, recordPersonId) === resolvePersonId(data, filterPersonId);
 }
 
 /** A person's name as lists show it (see listName). */
