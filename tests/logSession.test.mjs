@@ -320,3 +320,13 @@ test('LogSessionEditor shows planned defaults in editable controls', () => {
   assert.match(html, /value="20"/);
   assert.doesNotMatch(html, /Bring board game and visual schedule/);
 });
+
+test('the logger keeps the page it was first opened from', () => {
+  const fallback = { page: 'sessionLogs', params: {} };
+  const entry = logMod.loggerEntry({ page: 'caseload', params: { studentId: 's1' }, go: () => {} }, fallback);
+  assert.deepEqual(entry, { page: 'caseload', params: { studentId: 's1' } });
+  // Save & next or resuming a draft from inside the logger is still the same visit.
+  assert.equal(logMod.loggerEntry({ page: 'logSession', params: {} }, entry), entry);
+  // Opening it again from somewhere else is a new one.
+  assert.equal(logMod.loggerEntry({ page: 'billing', params: {} }, entry).page, 'billing');
+});

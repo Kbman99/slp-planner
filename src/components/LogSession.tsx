@@ -97,8 +97,19 @@ function draftLabel(data: AppData, x: SessionDraft): string {
   return [names.join(', '), x.draft.date && fmtMD(x.draft.date)].filter(Boolean).join(' · ');
 }
 
+/** The page the logger was opened from: where closing returns to, and what its usage count is credited to. */
+export interface LoggerEntry {
+  page: PageId;
+  params: NavParams;
+}
+
+/** Opening another session from inside the logger (Save & next, resuming a draft) keeps the original entry page. */
+export const loggerEntry = (nav: LoggerEntry, current: LoggerEntry): LoggerEntry =>
+  nav.page === 'logSession' ? current : { page: nav.page, params: nav.params };
+
 interface LogSessionContextValue {
   req: OpenRequest;
+  entryPage: PageId;
   sessionKey: number;
   open: (req: OpenRequest) => void;
   close: () => void;
@@ -347,13 +358,11 @@ export function LogSessionProvider({ children }: { children: ReactNode }) {
   latest.current = data;
   const [req, setReq] = useState<OpenRequest>({});
   const [sessionKey, setSessionKey] = useState(0);
-  const returnToRef = useRef<{ page: PageId; params: NavParams }>({ page: 'sessionLogs', params: {} });
+  const [entry, setEntry] = useState<LoggerEntry>({ page: 'sessionLogs', params: {} });
 
   const open = useCallback(
     (r: OpenRequest) => {
-      if (nav.page !== 'logSession') {
-        returnToRef.current = { page: nav.page, params: nav.params };
-      }
+      setEntry((current) => loggerEntry(nav, current));
       // Never start a second copy of a session that's already under way.
       const match = r.draftId ? undefined : matchingDraft(latest.current, r);
       setReq(match ? { draftId: match.id } : r);
@@ -364,9 +373,8 @@ export function LogSessionProvider({ children }: { children: ReactNode }) {
   );
 
   const close = useCallback(() => {
-    const dest = returnToRef.current;
-    nav.go(dest.page === 'logSession' ? 'sessionLogs' : dest.page, dest.params, 'link');
-  }, [nav]);
+    nav.go(entry.page, entry.params, 'link');
+  }, [nav, entry]);
 
   // Ctrl+L (Cmd+L on Mac) opens the dedicated session logger page, unless already there or inside a dialog/input.
   useEffect(() => {
@@ -382,8 +390,8 @@ export function LogSessionProvider({ children }: { children: ReactNode }) {
   }, [nav.page, open]);
 
   const value = useMemo<LogSessionContextValue>(
-    () => ({ req, sessionKey, open, close }),
-    [req, sessionKey, open, close],
+    () => ({ req, entryPage: entry.page, sessionKey, open, close }),
+    [req, entry.page, sessionKey, open, close],
   );
 
   return <LogCtx.Provider value={value}>{children}</LogCtx.Provider>;
@@ -397,7 +405,9 @@ const ALT = IS_MAC ? 'Option' : 'Alt';
 export function LogSessionPage() {
   const ctx = useContext(LogCtx);
   if (!ctx) throw new Error('LogSessionPage outside LogSessionProvider');
-  return <LogSessionEditor key={ctx.sessionKey} req={ctx.req} onClose={ctx.close} onOpen={ctx.open} />;
+  return (
+    <LogSessionEditor key={ctx.sessionKey} req={ctx.req} entryPage={ctx.entryPage} onClose={ctx.close} onOpen={ctx.open} />
+  );
 }
 
 /** The word beside a highlighted field, so it never relies on color alone. */
@@ -430,10 +440,13 @@ function FinalizeDialog({ titleId, onClose, children }: { titleId: string; onClo
 
 export function LogSessionEditor({
   req,
+  entryPage,
   onClose,
   onOpen,
 }: {
   req: OpenRequest;
+  /** Page the logger was opened from, for the anonymous task_source count. */
+  entryPage: PageId;
   onClose: () => void;
   onOpen: (r: OpenRequest) => void;
 }) {
@@ -520,7 +533,7 @@ export function LogSessionEditor({
     : d.groupNotes.trim() || d.entries.some((e) => e.notes.trim() || e.goals.some(hasData))
       ? 'filled'
       : 'partial';
-  useTask('log_session', useNav().page, stage);
+  useTask('log_session', entryPage, stage);
   const missing = !d.entries.length ? 'student' : !d.date ? 'date' : null;
 
   const studentById = useMemo(() => new Map(data.students.map((s) => [s.id, s])), [data.students]);
