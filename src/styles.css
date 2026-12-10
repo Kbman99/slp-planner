@@ -5216,6 +5216,10 @@ dialog.dlg-overlay::backdrop {
 /* ===== end Lock, updates, import ===== */
 
 /* ===== Bug reports, feedback, privacy ===== */
+[data-pii-blur='1'] {
+  filter: blur(8px) !important;
+  user-select: none;
+}
 .dlg.dlg-wide {
   width: min(640px, 94vw);
 }

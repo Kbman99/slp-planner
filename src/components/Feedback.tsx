@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNav } from '../lib/nav';
+import { captureWithPiiBlur } from '../lib/piiBlur';
 import { useStore, type ReportPayload } from '../lib/store';
 import { recentActivity, taskEnd, track, useTask, type CancelStage } from '../lib/telemetry';
 import { SaveGate } from './SaveGate';
@@ -15,12 +16,19 @@ const Ctx = createContext<Reports>({ open: () => {} });
 export const useReports = () => useContext(Ctx);
 
 export function ReportProvider({ children }: { children: ReactNode }) {
+  const { data } = useStore();
   const [state, setState] = useState<{ kind: Kind; screenshot: string } | null>(null);
-  const open = useCallback(async (kind: Kind) => {
-    // Captured before the dialog is drawn, so the picture shows what the user was looking at.
-    const screenshot = kind === 'bug' && window.desktop ? await window.desktop.report.screenshot().catch(() => '') : '';
-    setState({ kind, screenshot });
-  }, []);
+  const open = useCallback(
+    async (kind: Kind) => {
+      // Captured before the dialog is drawn, with student/family PII automatically blurred out of the image.
+      const screenshot =
+        kind === 'bug' && window.desktop
+          ? await captureWithPiiBlur(data, () => window.desktop!.report.screenshot()).catch(() => '')
+          : '';
+      setState({ kind, screenshot });
+    },
+    [data],
+  );
   const api = useMemo(() => ({ open: (k: Kind) => void open(k) }), [open]);
   return (
     <Ctx.Provider value={api}>
@@ -239,16 +247,16 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
           {screenshot && (
             <label className="check">
               <input type="checkbox" checked={withShot} onChange={(e) => setWithShot(e.target.checked)} />
-              Include a screenshot of the app
+              Include a screenshot of the app (student &amp; family details blurred)
             </label>
           )}
           {withShot && (
             <>
               <p className="backup-warn">
-                The screenshot shows whatever was on screen, which may include student names. Only include it if
-                that's OK under your district's rules.
+                Student names, IDs, dates of birth, contacts, and notes are blurred automatically before capture.
+                Please review the preview below before sending to make sure nothing sensitive is still visible.
               </p>
-              <img className="report-shot" src={screenshot} alt="Screenshot that will be sent" />
+              <img className="report-shot" src={screenshot} alt="Blurred screenshot that will be sent" />
             </>
           )}
         </div>
