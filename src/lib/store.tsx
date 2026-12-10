@@ -3,6 +3,7 @@ import type { AppData, CollectionKey, Settings } from './types';
 import { emptyData, needsMigration, normalizeData } from './defaults';
 import { applyUndo } from './undo';
 import { logProblem } from './problems';
+import { createSaveQueue } from './saveQueue';
 import { track, trackError } from './telemetry';
 import { Splash } from '../components/Splash';
 
@@ -214,6 +215,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const timer = useRef<number | undefined>(undefined);
   const saved = useRef<AppData | null>(null);
   const latest = useRef<AppData | null>(null);
+  const [queueSave] = useState(createSaveQueue);
   const [undo, setUndo] = useState<Store['undo']>(null);
   const undoRec = useRef<{ before: AppData; after: AppData } | null>(null);
   const undoSeq = useRef(0);
@@ -254,25 +256,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const flush = useCallback((): Promise<void> => {
     window.clearTimeout(timer.current);
-    const next = latest.current;
-    const prev = saved.current;
-    if (!next || !prev || next === prev) return Promise.resolve();
-    saved.current = next;
-    const write = window.desktop
-      ? window.desktop.apply(diff(prev, next))
-      : Promise.resolve(localStorage.setItem(LS_KEY, JSON.stringify(next)));
-    return write.then(
-      () => setSaveError(null),
-      (e) => {
-        // Put the failed change back in the queue so Retry (or the next edit) writes it again.
-        if (saved.current === next) saved.current = prev;
+    const write = async () => {
+      const next = latest.current;
+      const prev = saved.current;
+      if (!next || !prev || next === prev) return;
+      try {
+        if (window.desktop) await window.desktop.apply(diff(prev, next));
+        else localStorage.setItem(LS_KEY, JSON.stringify(next));
+        saved.current = next;
+        setSaveError(null);
+      } catch (e) {
+        // Keep the last confirmed state so the next attempt includes every pending edit.
         logProblem('Save failed', e);
         setLastError(e);
         setSaveError(SAVE_FAILED_MESSAGE);
         trackError('save_failed');
-      },
-    );
-  }, []);
+      }
+    };
+    return window.desktop ? queueSave(write) : write();
+  }, [queueSave]);
 
   useEffect(() => {
     window.addEventListener('beforeunload', flush);
@@ -311,18 +313,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setData((d) => applyUndo(d, rec.before, rec.after, COLLECTIONS));
   }, [setData, dismissUndo]);
 
-  const replaceAll = useCallback(async (all: AppData) => {
+  const replaceAll = useCallback((all: AppData): Promise<void> => {
     window.clearTimeout(timer.current);
-    if (window.desktop) await window.desktop.replaceAll(all);
-    else localStorage.setItem(LS_KEY, JSON.stringify(all));
-    saved.current = all;
-    latest.current = all;
-    setDataState(all);
-    // A restored copy is on disk, so an earlier save or load problem no longer applies.
-    setSaveError(null);
-    setLoadFailed(false);
-    dismissUndo();
-  }, [dismissUndo]);
+    const replace = async () => {
+      if (window.desktop) await window.desktop.replaceAll(all);
+      else localStorage.setItem(LS_KEY, JSON.stringify(all));
+      saved.current = all;
+      latest.current = all;
+      setDataState(all);
+      // A restored copy is on disk, so an earlier save or load problem no longer applies.
+      setSaveError(null);
+      setLoadFailed(false);
+      dismissUndo();
+    };
+    return window.desktop ? queueSave(replace) : replace();
+  }, [dismissUndo, queueSave]);
 
   const store = useMemo<Store | null>(() => {
     if (!data) return null;
