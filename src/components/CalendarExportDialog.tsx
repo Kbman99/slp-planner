@@ -1,75 +1,202 @@
-import { useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from '../lib/store';
 import { buildCalendar } from '../lib/ics';
 import { today, todayISO } from '../lib/dates';
+import { logProblem, type Problem } from '../lib/problems';
 import { taskEnd, track, useTask } from '../lib/telemetry';
+import { ReportProblem } from './Problems';
+
+export type CalendarExportOutcome = 'saved' | 'canceled';
+
+/** Persist an .ics string via Electron's Save dialog when available, or a browser download otherwise. */
+export async function saveCalendarIcs({
+  name,
+  text,
+  desktop,
+  download,
+}: {
+  name: string;
+  text: string;
+  desktop?: Pick<NonNullable<Window['desktop']>, 'saveFile'>;
+  download?: (name: string, text: string) => void;
+}): Promise<CalendarExportOutcome> {
+  if (desktop) {
+    return (await desktop.saveFile(name, text)) ? 'saved' : 'canceled';
+  }
+  if (download) {
+    download(name, text);
+    return 'saved';
+  }
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/calendar' }));
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  return 'saved';
+}
+
+type Feedback = { kind: 'status' | 'error'; text: string };
 
 /** Export IEP meetings and due dates as an .ics file for Google Calendar / Outlook / Apple Calendar. */
 export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
   const { data } = useStore();
   const [initialsOnly, setInitialsOnly] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const box = useRef<HTMLDialogElement>(null);
+  const exportRef = useRef<HTMLButtonElement>(null);
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  const titleId = useId();
   useTask('calendar_export');
 
-  const exportIcs = async () => {
-    const name = `slp-planner-calendar-${todayISO()}.ics`;
-    const text = buildCalendar(data, today(), { initialsOnly });
-    const finish = () => {
-      taskEnd('calendar_export', 'done');
-      if (!initialsOnly) track('feature', 'calendar_full_names');
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
     };
-    if (window.desktop) {
-      if (await window.desktop.saveFile(name, text)) {
-        finish();
-        onClose();
+  }, []);
+
+  useLayoutEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = box.current!;
+    dialog.showModal();
+    exportRef.current?.focus();
+    return () => {
+      if (dialog.open) dialog.close();
+      if (
+        opener?.isConnected &&
+        (!document.activeElement || document.activeElement === document.body || dialog.contains(document.activeElement))
+      ) {
+        opener.focus();
       }
-      return;
+    };
+  }, []);
+
+  // Keep focus inside the modal while controls are disabled during save, and restore to Export after cancel/error.
+  useEffect(() => {
+    if (saving) {
+      box.current?.focus();
+    } else if (feedback) {
+      exportRef.current?.focus();
     }
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/calendar' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(url);
-    finish();
+  }, [saving, feedback]);
+
+  const close = () => {
+    if (inFlight.current) return;
     onClose();
   };
 
+  const exportIcs = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setFeedback(null);
+    setProblem(null);
+    try {
+      const name = `slp-planner-calendar-${todayISO()}.ics`;
+      const text = buildCalendar(data, today(), { initialsOnly });
+      const outcome = await saveCalendarIcs({ name, text, desktop: window.desktop });
+      if (outcome === 'saved') {
+        taskEnd('calendar_export', 'done');
+        if (!initialsOnly) track('feature', 'calendar_full_names');
+        if (mounted.current) onClose();
+        return;
+      }
+      if (mounted.current) {
+        setFeedback({ kind: 'status', text: 'Export canceled. No file was saved.' });
+      }
+    } catch (e) {
+      logProblem('Calendar export not saved', e);
+      if (mounted.current) {
+        setProblem({ title: 'The calendar file could not be saved', error: e });
+        setFeedback({
+          kind: 'error',
+          text: 'That calendar file couldn’t be saved. If it is open in another program, close it and try again.',
+        });
+      }
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setSaving(false);
+    }
+  };
+
   return (
-    <div className="dlg-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <dialog
+      ref={box}
+      tabIndex={-1}
+      className="dlg-overlay"
+      aria-labelledby={titleId}
+      aria-busy={saving}
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }}
+    >
       <form
         className="dlg"
         data-area="calendar_dialog"
-        role="dialog"
-        aria-label="Export calendar"
         onSubmit={(e) => {
           e.preventDefault();
           void exportIcs();
         }}
-        onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
-        <h2>Export calendar</h2>
+        <h2 id={titleId}>Export calendar</h2>
         <p className="muted">
           Upcoming IEP meetings, annual/triennial due dates, eval deadlines and progress report dates, each with a
           reminder the day before.
         </p>
         <label>
-          <input type="checkbox" checked={initialsOnly} onChange={(e) => setInitialsOnly(e.target.checked)} /> Use
-          initials and leave out meeting notes
+          <input
+            type="checkbox"
+            checked={initialsOnly}
+            disabled={saving}
+            onChange={(e) => {
+              setInitialsOnly(e.target.checked);
+              setFeedback(null);
+              setProblem(null);
+            }}
+          />{' '}
+          Use initials and leave out meeting notes
         </label>
         <p className="muted">
           To import: Google Calendar → Settings → Import &amp; export → Import. Outlook: double-click the file. Apple
           Calendar: File → Import. Re-importing updates existing events where the calendar supports it.
         </p>
+        {saving && (
+          <p className="rp-status" role="status">
+            Saving calendar…
+          </p>
+        )}
+        {!saving && feedback && (
+          <p className={feedback.kind === 'error' ? 'lock-error' : 'rp-status'} role={feedback.kind === 'error' ? 'alert' : 'status'}>
+            {feedback.text}
+          </p>
+        )}
         <div className="gf-actions">
+          {problem && <ReportProblem problem={problem} />}
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={saving} onClick={close}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary">
-            Export
+          <button ref={exportRef} type="submit" className="btn btn-primary" disabled={saving}>
+            {saving ? 'Exporting…' : feedback?.kind === 'error' ? 'Try again' : 'Export'}
           </button>
         </div>
       </form>
-    </div>
+    </dialog>
   );
 }
