@@ -161,7 +161,7 @@ a {
   background: var(--bg);
 }
 .sidebar {
-  width: 236px;
+  width: clamp(192px, 18vw, 236px);
   flex-shrink: 0;
   background: var(--wash);
   overflow-y: auto;
@@ -222,11 +222,13 @@ a {
 }
 .main {
   flex: 1;
+  min-width: 0;
   overflow: auto;
   background: var(--bg);
+  container-type: inline-size;
 }
 .banner {
-  padding: 10px 40px;
+  padding: 10px clamp(16px, 3vw, 40px);
 }
 .banner.error {
   background: var(--danger-soft);
@@ -236,7 +238,7 @@ a {
 
 /* ---------- page ---------- */
 .page {
-  padding: 28px 40px 48px;
+  padding: clamp(16px, 2.5vw, 28px) clamp(16px, 3vw, 40px) 48px;
 }
 .page-head {
   display: flex;
@@ -282,6 +284,7 @@ a {
 .page-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -6566,8 +6569,8 @@ select:not([multiple]) option {
   align-items: center;
   gap: 6px;
   padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 12.5px;
+  border-radius: var(--radius-s);
+  font-size: 13px;
   line-height: 1.3;
   background: var(--sunken);
   color: var(--text);
@@ -6576,9 +6579,8 @@ select:not([multiple]) option {
 }
 .ro-date-chip .ro-date-tag {
   font-weight: 800;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
-  letter-spacing: 0.02em;
 }
 .ro-date-chip.is-overdue {
   background: var(--danger-soft);
@@ -6613,7 +6615,7 @@ select:not([multiple]) option {
   border-radius: 999px;
   background: var(--warning-soft);
   color: var(--warning-ink);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 750;
   white-space: nowrap;
 }
@@ -6669,11 +6671,12 @@ select:not([multiple]) option {
   align-items: center;
 }
 
-/* Dedicated full-page Session Logger */
+/* Dedicated full-page Session Logger (Quiet Checklist: flat hairlines, no stacked/nested cards, fluid resize) */
 .ls-page {
   display: grid;
-  gap: 16px;
-  max-width: 1040px;
+  gap: 18px;
+  width: 100%;
+  max-width: 1200px;
 }
 .ls-page-head {
   display: flex;
@@ -6687,6 +6690,7 @@ select:not([multiple]) option {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .ls-head-left h1 {
   display: inline-flex;
@@ -6700,136 +6704,154 @@ select:not([multiple]) option {
   gap: 8px;
   flex-wrap: wrap;
 }
-.ls-meta-card {
-  padding: 16px 18px;
-}
-.ls-meta-grid {
+.ls-details-bar {
   display: grid;
-  grid-template-columns: 160px 160px 110px minmax(220px, 1fr);
-  gap: 12px 14px;
-  align-items: end;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px 16px;
+  max-width: 620px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
-.ls-group-card {
+.ls-group-band {
   padding: 14px 18px;
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
-  background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
+  border-radius: var(--radius-l);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 32%, var(--surface));
 }
-.ls-group-card .ls-group-notes {
+.ls-group-band .ls-group-notes {
   margin: 0;
 }
-.ls-group-card .ls-group-notes > span {
+.ls-group-band .ls-group-notes > span {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
 }
 
-/* Student Bank (group session switcher — zero scrolling to find kids) */
-.ls-bank {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--surface);
+/* Split workspace: Student Bank (pure selection, zero X) + Active Student pane */
+.ls-split {
+  display: grid;
+  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
 }
-.ls-bank-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.ls-bank-pill {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
+.ls-roster {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-l);
   border: 1px solid var(--line);
   background: var(--sunken);
-  transition: border-color 0.14s var(--ease-out), background 0.14s var(--ease-out);
+  position: sticky;
+  top: 16px;
 }
-.ls-bank-pill:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-}
-.ls-bank-pill.active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-.ls-bank-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 12px;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.ls-bank-pill.active .ls-bank-btn {
-  color: var(--accent-ink);
-}
-.ls-bank-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--line);
-  flex: none;
-}
-.ls-bank-dot.filled {
-  background: var(--success);
-}
-.ls-bank-att {
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 800;
-  background: var(--warning-soft);
-  color: var(--warning-ink);
-}
-.ls-bank-x {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-right: 4px;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-}
-.ls-bank-x:hover {
-  background: var(--hover);
-  color: var(--danger);
-}
-.ls-bank-nav {
+.ls-roster-head {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 4px;
 }
-.ls-bank-pos {
+.ls-roster-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--muted);
+}
+.ls-roster-count {
   font-size: 13px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
+.ls-roster-list {
+  display: grid;
+  gap: 4px;
+}
+.ls-roster-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s var(--ease-out), border-color 0.14s var(--ease-out);
+}
+.ls-roster-item:hover {
+  background: var(--hover);
+}
+.ls-roster-item.active {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.ls-roster-state {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface);
+  color: #ffffff;
+  flex: none;
+}
+.ls-roster-state.is-done {
+  border-color: var(--success);
+  background: var(--success);
+}
+.ls-roster-state.is-missed {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+}
+.ls-roster-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.ls-roster-name {
+  font-size: 14.5px;
+  font-weight: 750;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ls-roster-item.active .ls-roster-name {
+  color: var(--accent-ink);
+}
+.ls-roster-sub {
+  font-size: 13px;
+  color: var(--muted);
+}
+.ls-roster-add {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.ls-roster-add .ls-student-pick {
+  width: 100%;
+  font-size: 13.5px;
+}
 
-/* Single-student workspace inside Session Logger */
-.ls-workspace {
+/* Active student pane */
+.ls-active-pane {
   display: grid;
   gap: 18px;
+  min-width: 0;
   padding: 20px 22px;
+  border-radius: var(--radius-l);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  container-type: inline-size;
 }
 .ls-ws-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 12px 16px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
@@ -6837,10 +6859,21 @@ select:not([multiple]) option {
   display: flex;
   align-items: baseline;
   gap: 10px;
+  min-width: 0;
 }
 .ls-ws-title h2 {
   margin: 0;
   font-size: 20px;
+}
+.ls-ws-pos {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ls-ws-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 .ls-ws-att {
   display: inline-flex;
@@ -6849,25 +6882,43 @@ select:not([multiple]) option {
   font-size: 13.5px;
   font-weight: 700;
 }
+.ls-ws-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+.ls-remove-student {
+  color: var(--muted);
+}
+.ls-remove-student:hover {
+  color: var(--danger-ink);
+  background: var(--danger-soft);
+}
 .ls-goals-section {
   display: grid;
   gap: 12px;
 }
-.ls-goals-stack {
+.ls-goals-list {
   display: grid;
-  gap: 12px;
+  gap: 0;
 }
-.ls-goal-card {
+.ls-goal-item {
   display: grid;
   gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--sunken);
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
 }
-.ls-goal-card.ls-filled {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface));
+.ls-goal-item:first-child {
+  padding-top: 2px;
+}
+.ls-goal-item.ls-filled {
+  padding: 14px;
+  margin: 6px -14px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 22%, var(--surface));
 }
 .ls-goal-title-wrap {
   display: grid;
@@ -6879,67 +6930,69 @@ select:not([multiple]) option {
 }
 .ls-goal-inputs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 10px;
 }
 .ls-mini-field {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 750;
   color: var(--muted);
 }
 .ls-mini-field input,
 .ls-mini-field select {
   width: 100%;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 .ls-goal-note-field {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 750;
   color: var(--muted);
 }
 .ls-goal-note-field input {
   width: 100%;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 .ls-obj-list {
   display: grid;
   gap: 8px;
   margin-top: 2px;
-  padding-top: 10px;
+  padding: 10px 0 0 12px;
   border-top: 1px dashed var(--line);
 }
 .ls-obj-head {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   color: var(--muted);
 }
 .ls-obj-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1.4fr) 130px minmax(180px, 1.2fr);
+  grid-template-columns: minmax(160px, 1.4fr) 128px minmax(160px, 1.2fr);
   gap: 8px;
   align-items: center;
   padding: 8px 10px;
   border-radius: var(--radius-s);
-  background: var(--surface);
+  background: var(--sunken);
   border: 1px solid var(--line);
 }
 .ls-obj-row.is-filled {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--surface);
 }
 .ls-obj-label {
   display: grid;
   gap: 2px;
+  min-width: 0;
 }
 .ls-obj-text {
   font-size: 13.5px;
   line-height: 1.35;
 }
 .ls-obj-standing {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .ls-obj-score,
@@ -6947,17 +7000,109 @@ select:not([multiple]) option {
   width: 100%;
   font-size: 13px;
 }
-.ls-empty {
-  padding: 28px 20px;
-  text-align: center;
+.ls-preview-details {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.ls-preview-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13.5px;
+  font-weight: 750;
+  color: var(--muted);
+}
+.ls-preview-details > summary::-webkit-details-marker {
+  display: none;
+}
+.ls-preview-details[open] > summary > svg:first-child {
+  transform: rotate(180deg);
+}
+.ls-preview-body {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+/* Empty state when starting a new session with no student picked yet */
+.ls-start-empty {
+  display: grid;
+  gap: 12px;
+  padding: 28px 24px;
+  border-radius: var(--radius-l);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.ls-start-empty h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.ls-start-empty p {
+  margin: 0;
+}
+.ls-start-picker {
+  max-width: 360px;
+}
+.ls-start-picker .ls-student-pick {
+  width: 100%;
+}
+.ls-quick-picks {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.ls-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .ls-page-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding-top: 8px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
+}
+
+@container (max-width: 780px) {
+  .ls-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .ls-roster {
+    position: static;
+  }
+  .ls-roster-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .ls-roster-item {
+    width: auto;
+    flex: 0 1 auto;
+    padding: 7px 12px;
+    border-color: var(--line);
+    background: var(--surface);
+  }
+  .ls-roster-sub {
+    display: none;
+  }
+  .ls-active-pane {
+    padding: 16px;
+  }
+}
+@container (max-width: 580px) {
+  .ls-obj-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Tabbed Student Overview */
@@ -7158,13 +7303,14 @@ select:not([multiple]) option {
 .snap-session-notes {
   display: grid;
   gap: 3px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: var(--radius-s);
   background: var(--surface);
-  border-left: 3px solid var(--line);
+  border: 1px solid var(--line);
 }
 .snap-session-notes.is-group {
-  border-left-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface));
 }
 .snap-session-notes-label {
   font-size: 11.5px;
@@ -7266,15 +7412,13 @@ select:not([multiple]) option {
   word-break: break-word;
 }
 
-@media (max-width: 860px) {
-  .ls-meta-grid {
-    grid-template-columns: 1fr 1fr;
+@container (max-width: 720px) {
+  .snap-overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .ls-goal-inputs {
-    grid-template-columns: 1fr 1fr;
-  }
-  .ls-obj-row {
-    grid-template-columns: 1fr;
+  .snap-cards,
+  .snap-profile-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 /* ===== end v1.5 Client Feedback ===== */
