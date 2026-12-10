@@ -71,6 +71,7 @@ interface Props<T extends { id: string }> {
   rowLabel?: (row: T) => string;
   /** What one row is, for the delete confirm: "Delete Ana's re-eval?". */
   rowNoun?: string;
+  deleteMessage?: string;
 }
 
 /** Plain-text column name for labels ('' when the header isn't text). */
@@ -94,6 +95,7 @@ export function DataTable<T extends { id: string }>({
   toolbar,
   rowLabel,
   rowNoun = 'row',
+  deleteMessage,
 }: Props<T>) {
   const { confirm } = useDialogs();
   const [sort, setSort] = useState(defaultSort ?? null);
@@ -295,6 +297,7 @@ export function DataTable<T extends { id: string }>({
                       onClick={async () =>
                         (await confirm({
                           title: rowLabel?.(row) ? `Delete ${rowLabel(row)}'s ${rowNoun}?` : `Delete this ${rowNoun}?`,
+                          message: deleteMessage,
                           confirmLabel: 'Delete',
                           danger: true,
                         })) && onDelete(row)

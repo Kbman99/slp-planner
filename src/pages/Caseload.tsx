@@ -9,7 +9,7 @@ import { newStudent } from '../lib/defaults';
 import { daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, relDays, today, todayISO } from '../lib/dates';
 import { transferIepDue } from '../lib/evals';
 import { useNav } from '../lib/nav';
-import { canHaveSessions, fullName, pendingEnrollment, sortStudents } from '../lib/people';
+import { canHaveSessions, deleteStudentData, fullName, pendingEnrollment, sortStudents } from '../lib/people';
 import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow } from '../lib/tracker';
 import { HOW_ADDED_OPTIONS, type AppData, type Caregiver, type Student } from '../lib/types';
@@ -104,7 +104,7 @@ export default function Caseload() {
 }
 
 function CaseloadTable() {
-  const { data, add, patch, remove } = useStore();
+  const { data, add, patch, setData } = useStore();
   const nav = useNav();
   const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === 'sheet' ? 'sheet' : 'roster'));
   const setView = (v: View) => {
@@ -177,7 +177,9 @@ function CaseloadTable() {
           onPatch={(id, p) => patch('students', id, p)}
           onAdd={addStudent}
           addLabel="Add student"
-          onDelete={(r) => remove('students', r.id, `Deleted ${fullName(r) || 'student'}`)}
+          rowNoun="student"
+          deleteMessage="This removes the student's sessions, goals, paperwork, contacts, availability, and drafts. Use Dismiss from the student page to keep their history."
+          onDelete={(r) => setData((d) => deleteStudentData(d, r.id), `Deleted ${fullName(r) || 'student'} and their records`)}
           rowClass={(r) => (r.dismissed ? 'row-grey' : undefined)}
           emptyText="No students yet. Use Add student to start your caseload."
         />
