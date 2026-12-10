@@ -18,7 +18,7 @@ import { useNav, type NavParams } from '../lib/nav';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
 import { IconChip, Page, Stat } from '../components/Page';
-import { plannedOpenRequest, useLogSession } from '../components/LogSession';
+import { useLogSession } from '../components/LogSession';
 import { Select, toOpts, type Opt } from '../components/cells';
 import { Confetti } from '../components/Confetti';
 import { EmptyState, Mascot } from '../components/Mascot';
@@ -42,6 +42,7 @@ import {
   type SessionLog,
 } from '../lib/types';
 import { conflictLines, fmtRange, planConflicts, plansOn, weekdayOf } from '../lib/schedule';
+import { plannedOpenRequest } from '../lib/sessionDraft';
 
 const SLOTS = ['A', 'B', 'C'] as const;
 

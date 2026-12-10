@@ -37,13 +37,25 @@ import { askEase } from './EaseToast';
 import { SaveGate } from './SaveGate';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { useDialogs } from './Dialog';
-import { emptyGoalScore, newGoal, newSessionLog, uid } from '../lib/defaults';
+import { newGoal, newSessionLog, uid } from '../lib/defaults';
 import { fmtDate, fmtMD, mondayOf, parseISO, toISO, todayISO, today } from '../lib/dates';
 import { canHaveSessions, listName, listShortName, parseScore, scoreLabel, sortStudents } from '../lib/people';
 import { goalCriterion, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
 import { nextSession, stillToSee } from '../lib/sessionNext';
 import { canParticipateInPlans, plansOn } from '../lib/schedule';
+import {
+  activeGoals,
+  draftFor,
+  hasData,
+  hasObjectiveData,
+  liveDrafts,
+  matchingDraft,
+  newEntry,
+  plannedSessionDefaults,
+  syncGoals,
+  type OpenRequest,
+} from '../lib/sessionDraft';
 import { gapWords, inFinalize, sessionGaps, type SessionGap } from '../lib/sessionGaps';
 import {
   ATTENDANCE_OPTIONS,
@@ -74,59 +86,7 @@ import { GoalDrawer } from './GoalDrawer';
  *   clean end-of-session Finalize modal.
  */
 
-export interface OpenRequest {
-  /** Students to start a new session with. */
-  studentIds?: string[];
-  /** Attendance for those students (default Present), e.g. 'Makeup'. */
-  attendance?: string;
-  /** Edit an existing session (and the rest of its group). */
-  logId?: string;
-  /** Date for a new session (ISO); default today. */
-  date?: string;
-  /** Default setting for a new session (e.g. from a planned row). */
-  setting?: string;
-  /** Default minutes for a new session (e.g. from a planned row). */
-  minutes?: number | null;
-  /** Pick up this unfinished session. */
-  draftId?: string;
-}
-
-/** Default setting and minutes derived from a planned session (plan notes are intentionally excluded). */
-export function plannedSessionDefaults(
-  plan: Pick<PlannedSession, 'setting' | 'minutes'>,
-  studentCount: number,
-  fallbackMinutes: number | null,
-): { setting: string; minutes: number | null } {
-  const savedSetting = typeof plan.setting === 'string' ? plan.setting.trim() : '';
-  const setting = savedSetting || (studentCount > 1 ? 'Group' : 'Individual');
-  const minutes =
-    typeof plan.minutes === 'number' && Number.isFinite(plan.minutes) && plan.minutes > 0
-      ? plan.minutes
-      : fallbackMinutes;
-  return { setting, minutes };
-}
-
-/** Build an OpenRequest for starting a session from a specific dated planned row (honoring its effective participant list). */
-export function plannedOpenRequest(
-  plan: Pick<PlannedSession, 'studentIds' | 'setting' | 'minutes'>,
-  date: string,
-): OpenRequest {
-  const { setting, minutes } = plannedSessionDefaults(plan, plan.studentIds.length, null);
-  return {
-    studentIds: [...plan.studentIds],
-    date,
-    setting,
-    ...(minutes !== null ? { minutes } : {}),
-  };
-}
-
 type RemovedStudent = SessionDraft['removed'][number];
-
-/** Unfinished sessions that still have a student in the planner. */
-function liveDrafts(data: AppData): SessionDraft[] {
-  const ids = new Set(data.students.map((s) => s.id));
-  return data.sessionDrafts.filter((x) => x.draft.entries.some((e) => ids.has(e.studentId)));
-}
 
 /** "Ana R., Leo M. · 12/10" */
 function draftLabel(data: AppData, x: SessionDraft): string {
@@ -135,21 +95,6 @@ function draftLabel(data: AppData, x: SessionDraft): string {
     .filter((s) => s !== undefined)
     .map((s) => listShortName(data, s));
   return [names.join(', '), x.draft.date && fmtMD(x.draft.date)].filter(Boolean).join(' · ');
-}
-
-/** The unfinished session a request would otherwise duplicate: same saved log, or same students on the same day. */
-export function matchingDraft(data: AppData, r: OpenRequest): SessionDraft | undefined {
-  const drafts = liveDrafts(data);
-  if (r.logId) return drafts.find((x) => x.draft.originalIds.includes(r.logId!));
-  if (!r.studentIds?.length) return undefined;
-  const key = [...r.studentIds].sort().join();
-  return drafts.find(
-    (x) =>
-      !x.draft.originalIds.length &&
-      x.draft.date === (r.date ?? todayISO()) &&
-      (!r.attendance || x.draft.entries.every((e) => e.attendance === r.attendance)) &&
-      x.draft.entries.map((e) => e.studentId).sort().join() === key,
-  );
 }
 
 interface LogSessionContextValue {
@@ -188,18 +133,6 @@ const QUICK_ATTENDANCE = [
 const OTHER_ATTENDANCE = ATTENDANCE_OPTIONS.filter(
   (a) => !QUICK_ATTENDANCE.some((q) => q.value === a),
 );
-
-const hasObjectiveData = (o: ObjectiveScore) => Boolean(o.score.trim() || o.notes.trim());
-
-const hasData = (g: GoalScore) =>
-  Boolean(
-    g.score.trim() ||
-      g.level ||
-      g.rating ||
-      g.support ||
-      g.notes?.trim() ||
-      g.objectives?.some(hasObjectiveData),
-  );
 
 function cleanGoalScoreFor(
   studentId: string,
@@ -262,83 +195,6 @@ export function findLastSession(
     }
   }
   return null;
-}
-
-const goalOrder = (a: Goal, b: Goal) => a.goal.localeCompare(b.goal) || a.start.localeCompare(b.start);
-
-/** Goals offered for a student on a date: not mastered/discontinued and active that day. */
-function activeGoals(data: AppData, studentId: string, date: string): Goal[] {
-  return data.goals
-    .filter(
-      (g) =>
-        g.studentId === studentId &&
-        g.status !== 'Mastered' &&
-        g.status !== 'Discontinued' &&
-        g.start <= date &&
-        (g.end === '' || g.end >= date),
-    )
-    .sort(goalOrder);
-}
-
-/** Keep entered goal rows, add a blank row for every active goal not listed, drop blank rows for goals no longer active. */
-function syncGoals(data: AppData, goals: GoalScore[], studentId: string, date: string): GoalScore[] {
-  const active = activeGoals(data, studentId, date);
-  const activeIds = new Set(active.map((g) => g.id));
-  const kept = goals.filter((g) => hasData(g) || activeIds.has(g.goalId));
-  const have = new Set(kept.map((g) => g.goalId));
-  return [...kept, ...active.filter((g) => !have.has(g.id)).map((g) => emptyGoalScore(g.id))];
-}
-
-function newEntry(data: AppData, studentId: string, date: string, attendance = 'Present'): Entry {
-  return { logId: null, billed: false, studentId, attendance, goals: syncGoals(data, [], studentId, date), notes: '' };
-}
-
-export function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | undefined): Draft {
-  if (saved) {
-    const d = saved.draft;
-    return {
-      ...d,
-      originalIds: d.originalIds.filter((id) => data.sessionLogs.some((l) => l.id === id)),
-      // Goals, objectives or the student may have changed since the draft was left.
-      entries: d.entries
-        .filter((e) => data.students.some((s) => s.id === e.studentId))
-        .map((e) => ({ ...e, goals: syncGoals(data, e.goals, e.studentId, d.date) })),
-    };
-  }
-  const existing = req.logId ? data.sessionLogs.find((l) => l.id === req.logId) : undefined;
-  if (existing) {
-    const logs = existing.groupId ? data.sessionLogs.filter((l) => l.groupId === existing.groupId) : [existing];
-    return {
-      groupId: existing.groupId,
-      date: existing.date,
-      setting: existing.setting,
-      minutes: existing.minutes,
-      groupNotes: logs[0].groupNotes,
-      originalIds: logs.map((l) => l.id),
-      entries: logs.map((l) => ({
-        logId: l.id,
-        billed: l.billed,
-        studentId: l.studentId,
-        attendance: l.attendance,
-        goals: syncGoals(data, l.goals, l.studentId, l.date),
-        notes: l.notes,
-      })),
-    };
-  }
-  const date = req.date ?? todayISO();
-  const ids = req.studentIds ?? [];
-  const first = data.students.find((s) => s.id === ids[0]);
-  const plannedMinutes =
-    typeof req.minutes === 'number' && Number.isFinite(req.minutes) && req.minutes > 0 ? req.minutes : null;
-  return {
-    groupId: '',
-    date,
-    setting: req.setting !== undefined ? req.setting : ids.length > 1 ? 'Group' : '',
-    minutes: plannedMinutes ?? first?.serviceMinutes ?? null,
-    groupNotes: '',
-    originalIds: [],
-    entries: ids.map((id) => newEntry(data, id, date, req.attendance)),
-  };
 }
 
 /** Format minutes after midnight (e.g. 615 -> "10:15 AM"). */
