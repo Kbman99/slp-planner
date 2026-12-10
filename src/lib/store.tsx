@@ -201,8 +201,6 @@ export function useStore(): Store {
   return s;
 }
 
-export const useData = () => useStore().data;
-
 export const SAVE_FAILED_MESSAGE =
   "Couldn't save your last change. Everything before it is safe. Check that the data folder is reachable, then try again.";
 export const LOAD_FAILED_MESSAGE =
