@@ -38,7 +38,7 @@ function fixture() {
       person: 's1',
       status: 'Tentative',
       meetingType: 'Annual',
-      notes: 'Room 104',
+      notes: 'Room 104 for Maya Lopez',
     },
     {
       ...defaults.newIepMeeting(),
@@ -98,12 +98,32 @@ test('ICS export preserves initials privacy, all-day DATE values, tentative stat
   assert.match(priv, /SUMMARY:ARD \(Annual\) – M\.L\./);
   assert.match(priv, /STATUS:TENTATIVE/);
   assert.doesNotMatch(priv, /Maya Lopez/);
+  assert.doesNotMatch(priv, /Room 104/);
   assert.doesNotMatch(priv, /UID:triennial-s1@slp-planner/);
   assert.doesNotMatch(priv, /UID:iep-m2@slp-planner/); // completed meeting omitted
   assert.doesNotMatch(priv, /UID:celassess-ce1@slp-planner/); // in-app assessment stays out of ICS
 
   const full = ics.buildCalendar(d, day(2026, 12, 10), { initialsOnly: false });
   assert.match(full, /SUMMARY:ARD \(Annual\) – Maya Lopez/);
+  assert.match(full, /Room 104 for Maya Lopez/);
+});
+
+test('manually dated one-off sessions stay visible during a school closure', () => {
+  const d = fixture();
+  d.plannedSessions.push({
+    ...defaults.newPlannedSession(),
+    id: 'break-makeup',
+    studentIds: ['s1'],
+    date: '2026-12-22',
+    start: 10 * 60,
+    minutes: 30,
+    everyWeeks: 0,
+  });
+  const now = day(2026, 12, 10);
+  const week = calendarEvents.buildWeekSchedule(d, '2026-12-22', now);
+  assert.equal(week.isNoSchoolWeek, true);
+  assert.deepEqual(week.schoolDays[1].sessions.map((item) => item.plan.id), ['break-makeup']);
+  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-21', now), '2026-12-22');
 });
 
 test('buildWeekSchedule combines recurring sessions, untimed ARDs/milestones, enrollment, closures, and weekend deadlines', () => {

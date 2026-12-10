@@ -90,7 +90,7 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     if (p?.kind === 'student' && p.rec.dismissed) continue;
     const tentative = m.status === 'Tentative';
     const due = iepMeetingDue(data, m);
-    const desc = [m.status && `Status: ${m.status}`, due && `IEP due: ${due}`, m.notes].filter(Boolean).join('\n');
+    const desc = [m.status && `Status: ${m.status}`, due && `IEP due: ${due}`, !initialsOnly && m.notes].filter(Boolean).join('\n');
     push({
       uid: `iep-${m.id}`,
       date: m.date,
@@ -308,16 +308,15 @@ export function buildWeekSchedule(data: AppData, anchorISO: string, todayDate: D
     const meetings = dayEvents.filter((e) => e.kind === 'meeting' || e.kind === 'appointment');
     const milestones = dayEvents.filter((e) => e.kind === 'milestone');
 
-    // Only show planned sessions on actual open school days (respects summer break as well as no-school weeks/days).
-    const sessions: CalendarSessionItem[] =
-      wd && schoolOpen
-        ? plansOn(data, iso).map((plan) => {
-            const sourcePlan = sourceById.get(plan.id) ?? plan;
-            const omittedCount = Math.max(0, sourcePlan.studentIds.length - plan.studentIds.length);
-            const conflicts = conflictLines(data, planConflicts(data, plan, wd, iso));
-            return { plan, sourcePlan, omittedCount, conflicts };
-          })
-        : [];
+    // One-off plans are deliberately dated, including on days marked closed.
+    const sessions: CalendarSessionItem[] = plansOn(data, iso)
+      .filter((plan) => schoolOpen || plan.everyWeeks === 0)
+      .map((plan) => {
+        const sourcePlan = sourceById.get(plan.id) ?? plan;
+        const omittedCount = Math.max(0, sourcePlan.studentIds.length - plan.studentIds.length);
+        const conflicts = wd ? conflictLines(data, planConflicts(data, plan, wd, iso)) : [];
+        return { plan, sourcePlan, omittedCount, conflicts };
+      });
 
     sessionCount += sessions.length;
     meetingCount += meetings.length;
@@ -346,7 +345,7 @@ export function buildWeekSchedule(data: AppData, anchorISO: string, todayDate: D
     isNoSchoolWeek: tracker.noSchoolWeeks.includes(weekStart),
     days,
     schoolDays: days.slice(0, 5),
-    weekendWithEvents: days.slice(5).filter((d) => d.meetings.length > 0 || d.milestones.length > 0),
+    weekendWithEvents: days.slice(5).filter((d) => d.sessions.length > 0 || d.meetings.length > 0 || d.milestones.length > 0),
     counts: {
       sessions: sessionCount,
       meetings: meetingCount,
@@ -381,7 +380,7 @@ export function findNextScheduledDate(data: AppData, afterISO: string, todayDate
     const endCap = best && best < limit ? best : limit;
     const dates = occurrences(data, p, from, endCap);
     for (const iso of dates) {
-      if (!isSchoolDay(tracker, iso)) continue;
+      if (p.everyWeeks !== 0 && !isSchoolDay(tracker, iso)) continue;
       if (!plansOn(data, iso).some((x) => x.id === p.id)) continue;
       if (!best || iso < best) best = iso;
       break;

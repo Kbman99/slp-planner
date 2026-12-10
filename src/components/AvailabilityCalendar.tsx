@@ -33,9 +33,9 @@ function fmtWeekRange(startISO: string, endISO: string): string {
 }
 
 function untimedLabel(ev: CalendarEvent): string {
-  if (ev.kind === 'meeting') return 'All-day · ARD';
-  if (ev.kind === 'appointment') return 'All-day · Eval';
-  return 'All-day · Due';
+  if (ev.kind === 'meeting') return 'ARD · Time unset';
+  if (ev.kind === 'appointment') return 'Eval · Time unset';
+  return 'Due date';
 }
 
 export function AvailabilityCalendar({
@@ -60,6 +60,7 @@ export function AvailabilityCalendar({
   const week = useMemo(() => buildWeekSchedule(data, anchorDate || nowISO, now), [data, anchorDate, now, nowISO]);
 
   const totalItems = week.counts.sessions + week.counts.meetings + week.counts.milestones;
+  const nextOpenDay = week.schoolDays.find((d) => d.isSchoolDay && d.weekday && d.iso >= nowISO);
   const nextDate = useMemo(
     () => (totalItems === 0 ? findNextScheduledDate(data, week.sundayEnd, now) : ''),
     [data, week.sundayEnd, now, totalItems],
@@ -98,11 +99,10 @@ export function AvailabilityCalendar({
           </span>
           <span className="avcal-main">
             <span className="avcal-title">{ev.summary}</span>
-            {(ev.statusLabel || overdue || ev.description) && (
+            {(ev.statusLabel || overdue) && (
               <span className="avcal-meta">
                 {overdue && <span className="avcal-overdue-pill">Overdue</span>}
                 {ev.statusLabel && <span className="avcal-status-pill">{ev.statusLabel}</span>}
-                {ev.kind === 'meeting' && <span>Untimed calendar date</span>}
               </span>
             )}
           </span>
@@ -143,7 +143,7 @@ export function AvailabilityCalendar({
           )}
 
           {untimed.length > 0 && (
-            <ul className="avcal-list" aria-label={`All-day events for ${fmtDowMD(d.iso)}`}>
+            <ul className="avcal-list" aria-label={`Untimed events for ${fmtDowMD(d.iso)}`}>
               {untimed.map(renderEventRow)}
             </ul>
           )}
@@ -288,11 +288,11 @@ export function AvailabilityCalendar({
             ? 'Recurring sessions are paused for this break, and no ARDs or deadlines fall in this week.'
             : 'No planned sessions, scheduled ARDs, or dated milestones fall in this week.'}
           <div className="avcal-empty-actions">
-            {!week.isNoSchoolWeek && (
+            {nextOpenDay?.weekday && (
               <button
                 type="button"
                 className="btn btn-primary btn-small"
-                onClick={() => onOpenPlan(week.weekStart, 'mon')}
+                onClick={() => onOpenPlan(nextOpenDay.iso, nextOpenDay.weekday!)}
               >
                 <CalendarPlus size={15} strokeWidth={2.2} aria-hidden /> Plan session
               </button>

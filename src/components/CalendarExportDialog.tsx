@@ -54,7 +54,7 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
         </p>
         <label>
           <input type="checkbox" checked={initialsOnly} onChange={(e) => setInitialsOnly(e.target.checked)} /> Use
-          initials instead of full names
+          initials and leave out meeting notes
         </label>
         <p className="muted">
           To import: Google Calendar → Settings → Import &amp; export → Import. Outlook: double-click the file. Apple
