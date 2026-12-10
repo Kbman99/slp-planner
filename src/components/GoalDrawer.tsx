@@ -1,12 +1,14 @@
 import { useRef, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
 import { useDialogs } from './Dialog';
 import { FormDrawer } from './FormDrawer';
 import { LineChart } from './charts';
+import { uid } from '../lib/defaults';
 import { fmtDate, fmtMD } from '../lib/dates';
 import { goalProgress } from '../lib/goalProgress';
 import { personName, studentOptions } from '../lib/people';
 import { useTask, type CancelStage } from '../lib/telemetry';
-import { GOAL_NUMBERS, GOAL_STATUSES, type AppData, type Goal } from '../lib/types';
+import { GOAL_NUMBERS, GOAL_STATUSES, type AppData, type Goal, type GoalObjective } from '../lib/types';
 
 /** Add or edit one goal in the right-side drawer; editing also shows the goal's scores so far. */
 export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, onCancel }: {
@@ -19,9 +21,17 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
   onCancel: () => void;
 }) {
   const { confirm } = useDialogs();
-  const [d, setD] = useState(initial);
+  const [d, setD] = useState<Goal>(() => ({ ...initial, notes: initial.notes ?? '', objectives: initial.objectives ?? [] }));
   const set = (p: Partial<Goal>) => setD((x) => ({ ...x, ...p }));
-  const dirty = JSON.stringify(d) !== JSON.stringify(initial);
+  const objectives = d.objectives ?? [];
+  const updateObjective = (id: string, patchObj: Partial<GoalObjective>) =>
+    set({ objectives: objectives.map((o) => (o.id === id ? { ...o, ...patchObj } : o)) });
+  const addObjective = () =>
+    set({ objectives: [...objectives, { id: uid(), text: '', notes: '', status: 'Active' }] });
+  const removeObjective = (id: string) =>
+    set({ objectives: objectives.filter((o) => o.id !== id) });
+  const dirty =
+    JSON.stringify(d) !== JSON.stringify({ ...initial, notes: initial.notes ?? '', objectives: initial.objectives ?? [] });
   const valid = Boolean(d.studentId && d.goal && (d.nickname.trim() || d.fullGoal.trim()));
   const requestCancel = async () => {
     if (dirty) {
@@ -83,9 +93,73 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
         </label>
         <label className="field">
           Full goal
-          <textarea rows={4} value={d.fullGoal} onChange={(e) => set({ fullGoal: e.target.value })} />
+          <textarea rows={3} value={d.fullGoal} onChange={(e) => set({ fullGoal: e.target.value })} />
           <span className="field-hint">Include the target, like “with 80% accuracy”, so progress can be tracked against it.</span>
         </label>
+        <label className="field">
+          Goal notes
+          <textarea
+            rows={2}
+            placeholder="General notes for this goal (separate from objective notes)…"
+            value={d.notes ?? ''}
+            onChange={(e) => set({ notes: e.target.value })}
+          />
+        </label>
+        <section className="goal-objectives" aria-label="Objectives">
+          <div className="goal-obj-head">
+            <h3>Objectives ({objectives.length})</h3>
+            <button type="button" className="btn btn-small" onClick={addObjective}>
+              <Plus size={14} strokeWidth={2.4} aria-hidden /> Add objective
+            </button>
+          </div>
+          {objectives.length === 0 ? (
+            <p className="field-hint">
+              Break this goal into smaller targets (e.g., “/s/ in initial position”, “/s/ in medial position”), each with its own notes.
+            </p>
+          ) : (
+            <ul className="goal-obj-list">
+              {objectives.map((obj, idx) => (
+                <li key={obj.id} className="goal-obj-item">
+                  <div className="goal-obj-top">
+                    <span className="goal-obj-num">Obj {idx + 1}</span>
+                    <select
+                      aria-label={`Objective ${idx + 1} status`}
+                      value={obj.status || 'Active'}
+                      onChange={(e) => updateObjective(obj.id, { status: e.target.value })}
+                    >
+                      {GOAL_STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Remove objective ${idx + 1}`}
+                      title="Remove objective"
+                      onClick={() => removeObjective(obj.id)}
+                    >
+                      <Trash2 size={15} strokeWidth={2.2} aria-hidden />
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Objective target (e.g. /s/ in initial words)"
+                    value={obj.text}
+                    onChange={(e) => updateObjective(obj.id, { text: e.target.value })}
+                  />
+                  <textarea
+                    rows={2}
+                    placeholder="Notes for this objective…"
+                    value={obj.notes}
+                    onChange={(e) => updateObjective(obj.id, { notes: e.target.value })}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
         <label className="field">
           Wording for session notes
           <input value={d.sessionWording} placeholder="e.g. producing /k/ and /g/ in the initial position of words" onChange={(e) => set({ sessionWording: e.target.value })} />

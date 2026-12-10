@@ -8,6 +8,7 @@ import {
   caseloadEvalStage,
   checklistProgress,
   evalDone,
+  iepChecklistProgress,
   iepMeetingStats,
   initialEvalDue,
   initialEvalStage,
@@ -219,7 +220,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     .filter((m) => !m.done && m.date >= t)
     .sort(byDate)
     .map((m) => {
-      const prep = checklistProgress(m.checklist);
+      const prep = iepChecklistProgress(data, m);
       const tone = toneOf(m.date, t, soon);
       const kind = [m.meetingType, m.status].filter(Boolean).join(', ');
       return {
@@ -335,7 +336,8 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   const isScheduled = (s: Student) =>
     s.perPeriod === 'Consult only' ||
     ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
-  const unscheduledStudents = active
+  const enrolledActive = active.filter((s) => s.enrolled !== false);
+  const unscheduledStudents = enrolledActive
     .filter((s) => !isScheduled(s))
     .map((s) => ({ studentId: s.id, name: fullName(s) }));
 
@@ -352,11 +354,11 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
       .sort((a, b) => b.owed - a.owed)
       .map((r) => ({ studentId: r.studentId, name: r.name, owed: r.owed })),
     caseloadSize: active.length,
-    scheduledCount: active.length - unscheduledStudents.length,
+    scheduledCount: enrolledActive.length - unscheduledStudents.length,
     unscheduledStudents,
     speechOnly: active.filter((s) => s.speechOnly).length,
-    minutesWeek: notDismissed.reduce((a, s) => a + weeklyMinutes(s), 0),
-    minutesMonth: notDismissed.reduce((a, s) => a + monthlyMinutes(s), 0),
+    minutesWeek: notDismissed.filter((s) => s.enrolled !== false).reduce((a, s) => a + weeklyMinutes(s), 0),
+    minutesMonth: notDismissed.filter((s) => s.enrolled !== false).reduce((a, s) => a + monthlyMinutes(s), 0),
     byGrade,
     triennials: data.students.filter((s) => s.meetingType.includes('Triennial')).length,
     speechDismissals: data.dismissals.filter((d) => d.reason === 'Dismissed from Speech').length,

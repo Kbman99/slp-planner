@@ -32,9 +32,18 @@ export interface Student {
   secondaryEligibility: string;
   speechOnly: boolean;
   caseManager: string;
+  /** Optional Staff.id link when caseManager is not the SLP (non-speech-only students). */
+  caseManagerStaffId?: string;
   services: string;
   goalAreas: string[];
   dismissed: boolean;
+  /**
+   * False when a student qualifies for speech but cannot start therapy sessions until enrolled.
+   * Omitted / true means enrolled and receiving sessions. IEP/eval tracking still applies either way.
+   */
+  enrolled?: boolean;
+  /** Optional date the student enrolled / became eligible to begin sessions. */
+  enrolledDate?: ISODate;
   caregiver1: Caregiver;
   caregiver2: Caregiver;
   notes: string;
@@ -189,6 +198,16 @@ export interface StaffContact {
 export const GOAL_NUMBERS = ['Goal 1', 'Goal 2', 'Goal 3', 'Goal 4', 'Goal 5'] as const;
 export const GOAL_STATUSES = ['Active', 'Mastered', 'Discontinued'] as const;
 
+/** One measurable sub-objective under a Goal (e.g., "/s/ initial" under a main /s/ goal). */
+export interface GoalObjective {
+  id: string;
+  text: string;
+  /** Separate notes specific to this objective (independent of the parent goal's notes). */
+  notes: string;
+  /** '' behaves like Active; also Mastered | Discontinued. */
+  status: string;
+}
+
 export interface Goal {
   id: string;
   studentId: string;
@@ -198,6 +217,10 @@ export interface Goal {
   start: ISODate;
   end: ISODate;
   fullGoal: string;
+  /** Separate notes on the goal itself (independent of each objective's notes). */
+  notes?: string;
+  /** Sub-objectives breaking the main goal into smaller pieces. */
+  objectives?: GoalObjective[];
   /** '' behaves like Active */
   status: string;
   /** Day the status last became Mastered; '' or missing when not mastered (or mastered before this was recorded). */
@@ -230,6 +253,13 @@ export const LEVEL_OPTIONS = [
 export const RATING_OPTIONS = ['Emerging', 'Progressing', 'Nearly Mastered'] as const;
 export const SUPPORT_OPTIONS = ['Independent', 'Minimal', 'Moderate', 'Maximal'] as const;
 
+/** One objective's score and note recorded inside a session log. */
+export interface ObjectiveScore {
+  objectiveId: string;
+  score: string;
+  notes: string;
+}
+
 /** One goal worked on in a session. */
 export interface GoalScore {
   /** Goal.id; '' = data recorded without picking a goal (old sheet rows). */
@@ -239,6 +269,10 @@ export interface GoalScore {
   level: string;
   rating: string;
   support: string;
+  /** Optional session note specific to this goal. */
+  notes?: string;
+  /** Optional per-objective scores and notes recorded in this session. */
+  objectives?: ObjectiveScore[];
 }
 
 /** SESSION LOGS tab. */

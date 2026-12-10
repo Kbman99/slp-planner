@@ -377,7 +377,14 @@ function GoalBoard({ data, keep, query, progress, fresh, onEdit, onAdd, onMaster
                   <li key={g.id} className="goal-row">
                     {/* The title button covers the whole row (::after), so the row opens the goal while Mark mastered stays its own button. */}
                     <button type="button" className="goal-row-open" onClick={() => onEdit(g)}>
-                      <span className="goal-row-title">{goalTitle(g)}</span>
+                      <span className="goal-row-title">
+                        {goalTitle(g)}
+                        {g.objectives && g.objectives.length > 0 && (
+                          <span className="snap-obj-pill">
+                            {g.objectives.length} {g.objectives.length === 1 ? 'objective' : 'objectives'}
+                          </span>
+                        )}
+                      </span>
                       {g.sessionWording && <span className="goal-row-detail">{g.sessionWording}</span>}
                     </button>
                     <GoalSpark values={p.points.map((x) => x.value)} target={p.target} height={30} />

@@ -114,8 +114,9 @@ export function scorePhrase(raw: string): string {
 }
 
 function goalSentence(data: AppData, fnm: string, gs: GoalScore): string {
-  const { goalId, score, level, rating, support } = gs;
-  if (!goalId && !score && !level && !rating && !support) return '';
+  const { goalId, score, level, rating, support, notes, objectives } = gs;
+  const filledObjs = (objectives ?? []).filter((o) => o.score.trim() || o.notes.trim());
+  if (!goalId && !score && !level && !rating && !support && !notes?.trim() && !filledObjs.length) return '';
   const goal = goalId ? data.goals.find((g) => g.id === goalId) : undefined;
   const target = goal?.sessionWording || goal?.nickname || goal?.goal || 'IEP goal targets';
   const pc = scorePhrase(score);
@@ -124,14 +125,25 @@ function goalSentence(data: AppData, fnm: string, gs: GoalScore): string {
     : support === 'Independent'
       ? ' independently'
       : `${pc ? ' given ' : ' with '}${support.toLowerCase()} support`;
-  return (
+  const main =
     `${fnm} worked on ${target}` +
     (level ? ` at the ${level.toLowerCase()} level` : '') +
     (pc ? `, achieving ${pc}` : '') +
     sp +
     (rating ? `; this skill is ${rating.toLowerCase()}` : '') +
-    '.'
-  );
+    '.';
+  const extras: string[] = [main];
+  if (notes?.trim()) extras.push(`Goal notes: ${notes.trim()}`);
+  if (filledObjs.length) {
+    const objMap = new Map((goal?.objectives ?? []).map((o) => [o.id, o.text]));
+    const pieces = filledObjs.map((o) => {
+      const label = objMap.get(o.objectiveId) || 'Objective';
+      const detail = [scorePhrase(o.score), o.notes.trim()].filter(Boolean).join(' — ');
+      return `${label}: ${detail}`;
+    });
+    extras.push(`Objectives: ${pieces.join('; ')}.`);
+  }
+  return extras.join(' ');
 }
 
 export function progressNote(data: AppData, log: SessionLog, studentName: string): string {

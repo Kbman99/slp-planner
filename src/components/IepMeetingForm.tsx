@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { FormDrawer } from './FormDrawer';
 import { Select, toOpts } from './cells';
-import { fmtDate } from '../lib/dates';
+import { fmtDate, fmtMD, subtractWeekdaysISO, toISO, today } from '../lib/dates';
 import { withCurrent } from '../lib/evalColumns';
-import { IEP_CHECKLIST_ITEMS, iepMeetingDue } from '../lib/evals';
+import { IEP_CHECKLIST_ITEMS, iepMeetingDue, slpSendsIepNotice } from '../lib/evals';
 import { personName, personOptions } from '../lib/people';
 import { reevalDueNote } from '../lib/iepAgenda';
 import type { AppData, IepMeeting } from '../lib/types';
@@ -21,6 +21,11 @@ export function IepMeetingForm({ data, initial, editing, onSave, onCancel }: {
   const due = iepMeetingDue(data, meeting);
   const reeval = reevalDueNote(data, meeting.person);
   const lists = data.settings.lists;
+  const sendsNotice = slpSendsIepNotice(data, meeting.person);
+  const student = data.students.find((s) => s.id === meeting.person);
+  const noticeBy = sendsNotice && meeting.date ? subtractWeekdaysISO(meeting.date, 5) : '';
+  const todayStr = toISO(today());
+  const checklistItems = sendsNotice ? IEP_CHECKLIST_ITEMS : IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice');
   return (
     <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} onCancel={onCancel}
       onSubmit={() => onSave(meeting)} submit={{ label: 'Save meeting', disabled: !meeting.person }}>
@@ -52,7 +57,17 @@ export function IepMeetingForm({ data, initial, editing, onSave, onCancel }: {
         {reeval && <p className="iep-form-note muted">{reeval}</p>}
         <fieldset className="iep-prep">
           <legend>Meeting prep</legend>
-          {IEP_CHECKLIST_ITEMS.map(([key, label]) => (
+          {!sendsNotice && (
+            <p className="iep-form-note muted">
+              ARD notice is handled by the case manager{student?.caseManager ? ` (${student.caseManager})` : ''}.
+            </p>
+          )}
+          {sendsNotice && noticeBy && !meeting.checklist.sentNotice && (
+            <p className={`iep-form-note ${noticeBy < todayStr ? 'tone-danger' : 'tone-warning'}`}>
+              Texas 5-school-day rule: send ARD notice by {fmtMD(noticeBy)}.
+            </p>
+          )}
+          {checklistItems.map(([key, label]) => (
             <label key={key}>
               <input type="checkbox" checked={meeting.checklist[key]} onChange={(e) => set({ checklist: { ...meeting.checklist, [key]: e.target.checked } })} />
               {label}

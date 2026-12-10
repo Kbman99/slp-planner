@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Printer, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Printer, RotateCcw, Search } from 'lucide-react';
 import { BirthdayCake } from '../components/BirthdayCake';
 import { Card, Page, Stat } from '../components/Page';
 import { useDialogs } from '../components/Dialog';
-import { CopyButton, Select } from '../components/cells';
+import { CopyButton, Select, toOpts } from '../components/cells';
 import { LineChart } from '../components/charts';
 import { useLogSession } from '../components/LogSession';
 import { StudentForm } from '../components/StudentForm';
@@ -19,7 +19,7 @@ import { ageNow, daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, today, todayIS
 import { stampMastered } from '../lib/goalProgress';
 import { sortStudents, studentOptions } from '../lib/people';
 import { newGoal, uid } from '../lib/defaults';
-import { GOAL_NUMBERS, type AppData, type Goal, type Student } from '../lib/types';
+import { ATTENDANCE_OPTIONS, GOAL_NUMBERS, type AppData, type Goal, type SessionLog, type Student } from '../lib/types';
 import {
   SNAP_PERIODS,
   computeSnapshot,
@@ -31,6 +31,9 @@ import {
 } from '../lib/snapshot';
 
 const ICON = { size: 16, strokeWidth: 2.2 } as const;
+
+type StudentTab = 'overview' | 'sessions' | 'goals' | 'contacts' | 'paperwork';
+const STUDENT_TABS: readonly StudentTab[] = ['overview', 'sessions', 'goals', 'contacts', 'paperwork'];
 
 function Info({ rows }: { rows: [string, ReactNode][] }) {
   return (
@@ -68,12 +71,14 @@ const caregiverLine = (c: { name: string; phone: string; email: string }) => {
   return ln || c.email ? [ln, c.email].filter(Boolean).join('\n') : '—';
 };
 
-/** Compact, scannable goal progress row with on-demand full details. */
+/** Compact, scannable goal progress row with objectives, notes, and on-demand full details. */
 function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) {
   const grey = s.goal.status === 'Mastered' || s.goal.status === 'Discontinued';
   const progressTone =
     s.making === 'Yes' ? 'tone-success' : s.making === 'No' || s.making.startsWith('Review') ? 'tone-warning' : 'muted';
   const metTone = s.met.startsWith('Mastered') ? 'tone-success' : 'muted';
+  const objectives = s.goal.objectives ?? [];
+
   return (
     <li className={`snap-goal-item${grey ? ' is-closed' : ''}`}>
       <div className="snap-goal-top">
@@ -81,6 +86,11 @@ function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) 
           <div className="snap-goal-head">
             <span className="snap-goal-num">{s.goal.goal}</span>
             <span className="snap-goal-nick">{s.goal.nickname || 'Untitled goal'}</span>
+            {objectives.length > 0 && (
+              <span className="snap-obj-pill">
+                {objectives.length} {objectives.length === 1 ? 'objective' : 'objectives'}
+              </span>
+            )}
             {grey && (
               <span className="snap-goal-status muted">
                 {s.goal.status === 'Mastered' && <MasteredSticker decorative />}
@@ -99,6 +109,7 @@ function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) 
               </>
             )}
           </div>
+          {s.goal.notes?.trim() && <p className="snap-goal-note">{s.goal.notes}</p>}
         </div>
 
         <div className="snap-goal-metrics">
@@ -133,6 +144,26 @@ function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) 
           </button>
         </div>
       </div>
+
+      {objectives.length > 0 && (
+        <ul className="snap-obj-list" aria-label={`Objectives for ${s.goal.goal}`}>
+          {objectives.map((obj, oi) => (
+            <li key={obj.id} className={`snap-obj-item${obj.status === 'Mastered' || obj.status === 'Discontinued' ? ' is-closed' : ''}`}>
+              <div className="snap-obj-head">
+                <span className="snap-obj-text">
+                  <b>{oi + 1}.</b> {obj.text || 'Untitled objective'}
+                </span>
+                {obj.status !== 'Active' && (
+                  <span className={obj.status === 'Mastered' ? 'tone-success snap-obj-status' : 'muted snap-obj-status'}>
+                    {obj.status}
+                  </span>
+                )}
+              </div>
+              {obj.notes.trim() && <p className="snap-obj-note">{obj.notes}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
 
       <details className="snap-goal-more">
         <summary>
@@ -224,6 +255,89 @@ function GoalTableRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) {
   );
 }
 
+/** One full session entry in the student's Sessions tab (unwrapped notes, goals, objectives, group notes). */
+function SessionEntryCard({
+  log,
+  goalsById,
+  onEdit,
+}: {
+  log: SessionLog;
+  goalsById: Map<string, Goal>;
+  onEdit: () => void;
+}) {
+  const attTone =
+    log.attendance === 'Present' || log.attendance === 'Makeup'
+      ? 'is-seen'
+      : log.attendance
+        ? 'is-missed'
+        : '';
+
+  return (
+    <article className="snap-session-card">
+      <header className="snap-session-head">
+        <span className="snap-session-date">{fmtDate(log.date) || 'No date'}</span>
+        {log.attendance && <span className={`snap-session-att ${attTone}`}>{log.attendance}</span>}
+        <span className="muted snap-session-meta">
+          {[log.setting, log.minutes !== null ? `${log.minutes} min` : ''].filter(Boolean).join(' · ')}
+        </span>
+        {log.groupId && <span className="snap-session-group-tag">Group</span>}
+        <span className="spacer" />
+        <button type="button" className="btn btn-quiet btn-small no-print" onClick={onEdit}>
+          <Pencil size={14} strokeWidth={2.2} aria-hidden /> Edit
+        </button>
+      </header>
+
+      {log.goals.length > 0 && (
+        <ul className="snap-session-goals">
+          {log.goals.map((gs, i) => {
+            const goal = goalsById.get(gs.goalId);
+            const label = goal ? `${goal.goal} · ${goal.nickname || goal.goal}` : 'IEP goal';
+            const details = [gs.score, gs.level, gs.support, gs.rating].filter(Boolean).join(' · ');
+            const objMap = new Map((goal?.objectives ?? []).map((o) => [o.id, o.text]));
+            return (
+              <li key={`${gs.goalId}-${i}`} className="snap-session-goal">
+                <div className="snap-session-goal-line">
+                  <strong>{label}</strong>
+                  {details && <span>{details}</span>}
+                </div>
+                {gs.notes?.trim() && <p className="snap-session-goal-note">{gs.notes}</p>}
+                {gs.objectives && gs.objectives.length > 0 && (
+                  <ul className="snap-session-objs">
+                    {gs.objectives.map((o) => (
+                      <li key={o.objectiveId}>
+                        <span className="snap-session-obj-name">{objMap.get(o.objectiveId) || 'Objective'}:</span>{' '}
+                        {[o.score, o.notes].filter(Boolean).join(' — ')}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {log.groupNotes.trim() && (
+        <div className="snap-session-notes is-group">
+          <span className="snap-session-notes-label">Group notes</span>
+          <p>{log.groupNotes}</p>
+        </div>
+      )}
+
+      {log.notes.trim() && (
+        <div className="snap-session-notes">
+          <span className="snap-session-notes-label">Session notes</span>
+          <p>{log.notes}</p>
+        </div>
+      )}
+
+      {!log.goals.length && !log.groupNotes.trim() && !log.notes.trim() && (
+        <p className="muted snap-session-empty">No goal scores or notes recorded.</p>
+      )}
+    </article>
+  );
+}
+
 /** Caseload order for prev/next: active students by last name, then dismissed ones. */
 function browseOrder(data: AppData): string[] {
   const named = data.students.filter((s) => s.firstName || s.lastName);
@@ -235,15 +349,17 @@ function browseOrder(data: AppData): string[] {
 /** The key facts under the student's name: grade, teacher, service. */
 function facts(s: Student): string {
   const service =
-    s.serviceMinutes !== null || s.perPeriod
-      ? `${s.serviceMinutes ?? '?'} min${s.perPeriod ? ` ${s.perPeriod.toLowerCase()}` : ''}`
-      : '';
+    s.enrolled === false
+      ? 'Pending enrollment'
+      : s.serviceMinutes !== null || s.perPeriod
+        ? `${s.serviceMinutes ?? '?'} min${s.perPeriod ? ` ${s.perPeriod.toLowerCase()}` : ''}`
+        : '';
   return [s.grade && `Grade ${s.grade}`, s.teacher, service, s.dismissed ? 'Dismissed' : ''].filter(Boolean).join('  ·  ');
 }
 
 /**
- * One student's page, shown inside the Caseload page (nav params: studentId, period).
- * Back returns to the caseload table; the arrows and arrow keys step through students, keeping the report period.
+ * One student's page, shown inside the Caseload page (nav params: studentId, period, tab).
+ * Back returns to the caseload table; the arrows and arrow keys step through students, keeping the report period & tab.
  */
 export function StudentSnapshot({ studentId }: { studentId: string }) {
   const { data } = useStore();
@@ -253,11 +369,18 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const { confirm } = useDialogs();
   const [editing, setEditing] = useState(params.edit === '1');
   const [focusFreq, setFocusFreq] = useState(params.setup === 'frequency');
-  /** goal being edited in GoalDrawer, or null */
   const [goalDrawer, setGoalDrawer] = useState<{ goal: Goal; isNew: boolean } | null>(null);
   const [goalsView, setGoalsView] = useState<'progress' | 'table'>('progress');
   const [contactOpen, setContactOpen] = useState(false);
   const [dismissOpen, setDismissOpen] = useState(false);
+  const [sessionQuery, setSessionQuery] = useState('');
+  const [sessionAtt, setSessionAtt] = useState('');
+
+  const initialTab: StudentTab = (STUDENT_TABS as readonly string[]).includes(params.tab)
+    ? (params.tab as StudentTab)
+    : 'overview';
+  const [tab, setTab] = useState<StudentTab>(initialTab);
+
   const period = (SNAP_PERIODS as readonly string[]).includes(params.period)
     ? (params.period as SnapPeriod)
     : currentPeriod(data.settings, today());
@@ -265,23 +388,68 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const now = today();
   const snap = useMemo(() => computeSnapshot(data, studentId, period, now), [data, studentId, period]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const goalsById = useMemo(() => new Map(data.goals.map((g) => [g.id, g])), [data.goals]);
+
+  /** Entire chronological session log for this student, newest first. */
+  const allSessions = useMemo(
+    () =>
+      data.sessionLogs
+        .filter((l) => l.studentId === studentId)
+        .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)),
+    [data.sessionLogs, studentId],
+  );
+
+  /** Filtered sessions for the Sessions tab. */
+  const filteredSessions = useMemo(() => {
+    const q = sessionQuery.trim().toLowerCase();
+    return allSessions.filter((l) => {
+      if (sessionAtt && l.attendance !== sessionAtt) return false;
+      if (!q) return true;
+      const goalText = l.goals
+        .map((gs) => {
+          const g = goalsById.get(gs.goalId);
+          return [
+            g?.goal,
+            g?.nickname,
+            gs.score,
+            gs.notes,
+            ...(gs.objectives ?? []).map((o) => `${o.score} ${o.notes}`),
+          ]
+            .filter(Boolean)
+            .join(' ');
+        })
+        .join(' ');
+      const hay = `${l.date} ${l.attendance} ${l.setting} ${l.notes} ${l.groupNotes} ${goalText}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [allSessions, sessionAtt, sessionQuery, goalsById]);
+
+  /** All caregiver contacts for this student, newest first (full unwrapped text). */
+  const allContacts = useMemo(
+    () =>
+      data.caregiverContacts
+        .filter((c) => c.person === studentId)
+        .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)),
+    [data.caregiverContacts, studentId],
+  );
+
   const order = useMemo(() => browseOrder(data), [data]);
   const idx = order.indexOf(studentId);
   const prevId = idx > 0 ? order[idx - 1] : '';
   const nextId = idx >= 0 && idx < order.length - 1 ? order[idx + 1] : '';
-  const show = (id: string) => id && go('caseload', { studentId: id, period });
+  const show = (id: string) => id && go('caseload', { studentId: id, period, tab });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest('input, select, textarea, [contenteditable]') || document.querySelector('.ls-overlay, dialog[open]')) return;
-      if (e.key === 'ArrowLeft' && prevId) go('caseload', { studentId: prevId, period });
-      if (e.key === 'ArrowRight' && nextId) go('caseload', { studentId: nextId, period });
+      if (e.key === 'ArrowLeft' && prevId) go('caseload', { studentId: prevId, period, tab });
+      if (e.key === 'ArrowRight' && nextId) go('caseload', { studentId: nextId, period, tab });
       if (e.key === 'Escape') go('caseload');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [prevId, nextId, period, go]);
+  }, [prevId, nextId, period, tab, go]);
 
   const nameOf = (id: string) => {
     const s = data.students.find((x) => x.id === id);
@@ -329,10 +497,9 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
           className="filter"
           value={period}
           options={SNAP_PERIODS.map((p) => ({ value: p, label: periodLabel(p) }))}
-          onCommit={(v) => go('caseload', { studentId, period: v || 'year' })}
+          onCommit={(v) => go('caseload', { studentId, period: v || 'year', tab })}
         />
       </label>
-      {snap && <CopyButton text={snap.exportText} label="Copy report" className="btn btn-small" />}
     </div>
   );
 
@@ -350,6 +517,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const s = snap.student;
   const tr = snap.tracker;
   const isNew = params.new === '1';
+  const isPendingEnrollment = s.enrolled === false;
 
   const openEdit = (frequency = false) => {
     setFocusFreq(frequency);
@@ -362,12 +530,11 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     setFocusFreq(false);
     if (isNew) taskEnd('add_student', 'done');
     if (params.setup === 'student' || params.setup === 'frequency') go('dashboard');
-    else if (isNew || params.edit) go('caseload', { studentId, period });
+    else if (isNew || params.edit) go('caseload', { studentId, period, tab });
   };
   const cancelInfo = () => {
     setEditing(false);
     setFocusFreq(false);
-    // A student created by "Add student" and never saved is discarded.
     if (isNew) {
       taskEnd('add_student', 'cancel');
       remove('students', studentId);
@@ -445,6 +612,10 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     .filter(Boolean)
     .join(' · ');
 
+  const caseManagerDisplay = s.speechOnly
+    ? `${s.caseManager || data.settings.userName || 'You'} (Speech only)`
+    : s.caseManager || '—';
+
   return (
     <Page
       title={
@@ -462,7 +633,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
           <span className="stat snap-range">
             Report period: {snap.label} ({fmtDate(snap.from)} – {fmtDate(snap.to)})
           </span>
-          {tr && !s.dismissed && (
+          {tr && !s.dismissed && !isPendingEnrollment && (
             <Stat value={tr.owed} label={tr.owed === 1 ? 'makeup owed (all year)' : 'makeups owed (all year)'} tone={tr.owed > 0 ? 'warning' : undefined} />
           )}
         </>
@@ -496,7 +667,13 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
           <button type="button" className="btn no-print" onClick={() => openEdit(false)}>
             <Pencil {...ICON} /> Edit info
           </button>
-          <button type="button" className="btn btn-primary no-print" onClick={() => logSession({ studentIds: [studentId] })}>
+          <button
+            type="button"
+            className="btn btn-primary no-print"
+            disabled={isPendingEnrollment}
+            title={isPendingEnrollment ? 'Mark student as enrolled in Edit info before logging sessions' : undefined}
+            onClick={() => logSession({ studentIds: [studentId] })}
+          >
             <Plus {...ICON} /> Log session
           </button>
         </>
@@ -504,161 +681,386 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     >
       {bar}
 
-      <section className="snap-overview" aria-label="Student key dates and details">
-        <dl className="snap-overview-grid">
-          <div>
-            <dt>Annual IEP</dt>
-            <dd><Due iso={s.annualDue} /></dd>
-          </div>
-          <div>
-            <dt>Triennial</dt>
-            <dd><Due iso={s.triennialDue} /></dd>
-          </div>
-          <div>
-            <dt>Next progress report</dt>
-            <dd>{snap.nextProgressDue || <span className="muted">—</span>}</dd>
-          </div>
-          <div>
-            <dt>Services</dt>
-            <dd>
-              {hasSchedule ? (
-                serviceSummary
-              ) : (
-                <>
-                  <span className="muted">Not set</span>{' '}
-                  <button type="button" className="link-btn no-print" onClick={() => openEdit(true)}>
-                    Set frequency
-                  </button>
-                </>
-              )}
-            </dd>
-          </div>
-        </dl>
+      {/* Student overview tabs */}
+      <nav className="snap-tabs no-print" role="tablist" aria-label="Student sections">
+        {(
+          [
+            ['overview', 'Overview', null],
+            ['sessions', 'Sessions', allSessions.length],
+            ['goals', 'Goals', snap.goals.length],
+            ['contacts', 'Contacts', allContacts.length],
+            ['paperwork', 'Paperwork', null],
+          ] as [StudentTab, string, number | null][]
+        ).map(([id, label, count]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className={`snap-tab${tab === id ? ' active' : ''}`}
+            onClick={() => setTab(id)}
+          >
+            {label}
+            {count !== null && <span className="snap-tab-count">{count}</span>}
+          </button>
+        ))}
+      </nav>
 
-        <details className="snap-profile-details">
-          <summary>
-            <ChevronDown size={16} strokeWidth={2.2} aria-hidden />
-            <span>Full profile</span>
-            <span className="muted snap-profile-hint">
-              {[
-                s.caregiver1.name && `Caregiver: ${s.caregiver1.name}`,
-                s.homeLanguage && `${s.homeLanguage}${s.interpreter ? ' (interpreter)' : ''}`,
-                s.primaryEligibility,
-              ]
-                .filter(Boolean)
-                .join(' · ') || 'Student, IEP dates, services & family'}
-            </span>
-          </summary>
-          <div className="snap-profile-grid">
-            <Section title="Student">
+      {/* OVERVIEW TAB */}
+      {tab === 'overview' && (
+        <>
+          <section className="snap-overview" aria-label="Student key dates and details">
+            <dl className="snap-overview-grid">
+              <div>
+                <dt>Annual IEP</dt>
+                <dd><Due iso={s.annualDue} /></dd>
+              </div>
+              <div>
+                <dt>Triennial</dt>
+                <dd><Due iso={s.triennialDue} /></dd>
+              </div>
+              <div>
+                <dt>Case manager</dt>
+                <dd>{caseManagerDisplay}</dd>
+              </div>
+              <div>
+                <dt>Services</dt>
+                <dd>
+                  {isPendingEnrollment ? (
+                    <span className="ro-pending">Pending enrollment</span>
+                  ) : hasSchedule ? (
+                    serviceSummary
+                  ) : (
+                    <>
+                      <span className="muted">Not set</span>{' '}
+                      <button type="button" className="link-btn no-print" onClick={() => openEdit(true)}>
+                        Set frequency
+                      </button>
+                    </>
+                  )}
+                </dd>
+              </div>
+            </dl>
+
+            <details className="snap-profile-details">
+              <summary>
+                <ChevronDown size={16} strokeWidth={2.2} aria-hidden />
+                <span>Full profile</span>
+                <span className="muted snap-profile-hint">
+                  {[
+                    s.caregiver1.name && `Caregiver: ${s.caregiver1.name}`,
+                    s.homeLanguage && `${s.homeLanguage}${s.interpreter ? ' (interpreter)' : ''}`,
+                    s.primaryEligibility,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Student, IEP dates, services & family'}
+                </span>
+              </summary>
+              <div className="snap-profile-grid">
+                <Section title="Student">
+                  <Info
+                    rows={[
+                      ['Grade', s.grade],
+                      ['Teacher', s.teacher],
+                      ['ID number', s.idNumber],
+                      ['Birthday', fmtDate(s.dob)],
+                      ['Age', ageNow(s.dob)],
+                      ['Status', s.dismissed ? 'Dismissed' : isPendingEnrollment ? 'Pending enrollment' : 'Active'],
+                      ['Enrolled', isPendingEnrollment ? 'Not enrolled yet' : s.enrolledDate ? fmtDate(s.enrolledDate) : 'Yes'],
+                      ['Notes', s.notes || '—'],
+                    ]}
+                  />
+                </Section>
+                <Section title="IEP & dates">
+                  <Info
+                    rows={[
+                      ['Meeting type', s.meetingType],
+                      ['Annual IEP', <Due iso={s.annualDue} />],
+                      ['Triennial', <Due iso={s.triennialDue} />],
+                      ['Date added', s.dateAdded ? `${fmtDate(s.dateAdded)}${s.howAdded ? ` (${s.howAdded})` : ''}` : 'Start of year'],
+                      ['Next progress report', snap.nextProgressDue],
+                    ]}
+                  />
+                </Section>
+                <Section title="Services">
+                  <Info
+                    rows={[
+                      ['Minutes', s.serviceMinutes !== null || s.perPeriod ? `${s.serviceMinutes ?? ''} min  ·  ${s.perPeriod}` : ''],
+                      ['Sessions', s.sessionsPerPeriod !== null ? `${s.sessionsPerPeriod} per period` : ''],
+                      [
+                        'Eligibility',
+                        s.primaryEligibility || s.secondaryEligibility
+                          ? s.primaryEligibility + (s.secondaryEligibility ? ` / ${s.secondaryEligibility}` : '')
+                          : '—',
+                      ],
+                      ['Goal areas', s.goalAreas.join(', ')],
+                      ['Services', [s.services, s.speechOnly ? 'Speech only' : ''].filter(Boolean).join('  ·  ')],
+                      ['Case manager', caseManagerDisplay],
+                    ]}
+                  />
+                </Section>
+                <Section title="Family & language">
+                  <Info
+                    rows={[
+                      ['Language', (s.homeLanguage || '—') + (s.interpreter ? '  ·  Interpreter needed' : '')],
+                      ['Caregiver 1', caregiverLine(s.caregiver1)],
+                      ['Caregiver 2', caregiverLine(s.caregiver2)],
+                      ['Last contact', snap.lastContact],
+                      [`Contacts (${snap.label})`, `${snap.contactsInRange} logged`],
+                    ]}
+                  />
+                </Section>
+              </div>
+            </details>
+          </section>
+
+          <div className="cards snap-cards">
+            <Card
+              title="Sessions"
+              actions={
+                allSessions.length > 0 && (
+                  <button type="button" className="btn btn-quiet btn-small no-print" onClick={() => setTab('sessions')}>
+                    View all {allSessions.length}
+                  </button>
+                )
+              }
+            >
               <Info
                 rows={[
-                  ['Grade', s.grade],
-                  ['Teacher', s.teacher],
-                  ['ID number', s.idNumber],
-                  ['Birthday', fmtDate(s.dob)],
-                  ['Age', ageNow(s.dob)],
-                  ['Status', s.dismissed ? 'Dismissed' : 'Active'],
-                  ['Notes', s.notes || '—'],
-                ]}
-              />
-            </Section>
-            <Section title="IEP & dates">
-              <Info
-                rows={[
-                  ['Meeting type', s.meetingType],
-                  ['Annual IEP', <Due iso={s.annualDue} />],
-                  ['Triennial', <Due iso={s.triennialDue} />],
-                  ['Date added', s.dateAdded ? `${fmtDate(s.dateAdded)}${s.howAdded ? ` (${s.howAdded})` : ''}` : 'Start of year'],
-                  ['Next progress report', snap.nextProgressDue],
-                ]}
-              />
-            </Section>
-            <Section title="Services">
-              <Info
-                rows={[
-                  ['Minutes', s.serviceMinutes !== null || s.perPeriod ? `${s.serviceMinutes ?? ''} min  ·  ${s.perPeriod}` : ''],
-                  ['Sessions', s.sessionsPerPeriod !== null ? `${s.sessionsPerPeriod} per period` : ''],
                   [
-                    'Eligibility',
-                    s.primaryEligibility || s.secondaryEligibility
-                      ? s.primaryEligibility + (s.secondaryEligibility ? ` / ${s.secondaryEligibility}` : '')
-                      : '—',
+                    snap.label,
+                    isPendingEnrollment
+                      ? 'Pending enrollment — sessions paused'
+                      : snap.attendanceTotal
+                        ? [`${snap.attendanceTotal} logged`, ...snap.attendance.map(([a, n]) => `${a} ${n}`)].join('  ·  ')
+                        : `No sessions logged in ${snap.label}`,
                   ],
-                  ['Goal areas', s.goalAreas.join(', ')],
-                  ['Services', [s.services, s.speechOnly ? 'Speech only' : ''].filter(Boolean).join('  ·  ')],
-                  ['Case manager', s.caseManager],
+                  [
+                    'Year to date',
+                    isPendingEnrollment
+                      ? 'Not counted until enrolled'
+                      : tr
+                        ? `Expected so far: ${tr.expected}  ·  Done: ${tr.done}  ·  ${
+                            tr.pctDone === null ? '—' : `${Math.round(tr.pctDone * 100)}%`
+                          } done`
+                        : 'Not on Session Tracker',
+                  ],
+                  [
+                    'Makeups (all year)',
+                    isPendingEnrollment
+                      ? '—'
+                      : tr
+                        ? `Excused misses: ${tr.excused}  ·  Makeups done: ${tr.makeupsDone}  ·  Still owed: ${tr.owed}`
+                        : '—',
+                  ],
                 ]}
               />
-            </Section>
-            <Section title="Family & language">
-              <Info
-                rows={[
-                  ['Language', (s.homeLanguage || '—') + (s.interpreter ? '  ·  Interpreter needed' : '')],
-                  ['Caregiver 1', caregiverLine(s.caregiver1)],
-                  ['Caregiver 2', caregiverLine(s.caregiver2)],
-                  ['Last contact', snap.lastContact],
-                  [`Contacts (${snap.label})`, `${snap.contactsInRange} logged`],
-                ]}
-              />
-            </Section>
-          </div>
-        </details>
-      </section>
+              <h3 className="snap-subhead">Recent sessions</h3>
+              {snap.recentSessions.length ? (
+                <ul className="snap-rows">
+                  {snap.recentSessions.map((l) => (
+                    <li key={l.id}>
+                      <button type="button" className="snap-row" title="Open in the session logger" onClick={() => logSession({ logId: l.id })}>
+                        <span className="snap-row-date">{fmtMD(l.date)}</span>
+                        <span className="snap-row-att">{l.attendance || '—'}</span>
+                        <span className="snap-row-main">
+                          {l.goals
+                            .filter((g) => g.score)
+                            .map((g) => {
+                              const goal = goalsById.get(g.goalId);
+                              return `${goal ? goal.nickname || goal.goal : 'goal'} ${g.score}`;
+                            })
+                            .join(' · ')}
+                          {l.groupNotes && <span className="muted snap-row-note">Group: {l.groupNotes}</span>}
+                          {l.notes && <span className="muted snap-row-note">{l.notes}</span>}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">No sessions logged</p>
+              )}
+            </Card>
 
-      <div className="cards snap-cards">
-        <Card title="Sessions">
-          <Info
-            rows={[
-              [
-                snap.label,
-                snap.attendanceTotal
-                  ? [`${snap.attendanceTotal} logged`, ...snap.attendance.map(([a, n]) => `${a} ${n}`)].join('  ·  ')
-                  : `No sessions logged in ${snap.label}`,
-              ],
-              [
-                'Year to date',
-                tr
-                  ? `Expected so far: ${tr.expected}  ·  Done: ${tr.done}  ·  ${
-                      tr.pctDone === null ? '—' : `${Math.round(tr.pctDone * 100)}%`
-                    } done`
-                  : 'Not on Session Tracker',
-              ],
-              [
-                'Makeups (all year)',
-                tr ? `Excused misses: ${tr.excused}  ·  Makeups done: ${tr.makeupsDone}  ·  Still owed: ${tr.owed}` : '—',
-              ],
-            ]}
-          />
-          <h3 className="snap-subhead">Recent sessions</h3>
-          {snap.recentSessions.length ? (
-            <ul className="snap-rows">
-              {snap.recentSessions.map((l) => (
-                <li key={l.id}>
-                  <button type="button" className="snap-row" title="Open in the session form" onClick={() => logSession({ logId: l.id })}>
-                    <span className="snap-row-date">{fmtMD(l.date)}</span>
-                    <span className="snap-row-att">{l.attendance || '—'}</span>
-                    <span className="snap-row-main">
-                      {l.goals
-                        .filter((g) => g.score)
-                        .map((g) => {
-                          const goal = data.goals.find((x) => x.id === g.goalId);
-                          return `${goal ? goal.nickname || goal.goal : 'goal'} ${g.score}`;
-                        })
-                        .join(' · ')}
-                      {l.groupNotes && <span className="muted snap-row-note">Group: {l.groupNotes}</span>}
-                      {l.notes && <span className="muted snap-row-note">{l.notes}</span>}
-                    </span>
+            <Card
+              title="Caregiver contacts"
+              actions={
+                <div className="snap-goals-actions no-print">
+                  {allContacts.length > 0 && (
+                    <button type="button" className="btn btn-quiet btn-small" onClick={() => setTab('contacts')}>
+                      View all {allContacts.length}
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-small" onClick={() => setContactOpen(true)}>
+                    <Plus {...ICON} /> Log contact
                   </button>
-                </li>
+                </div>
+              }
+            >
+              {contactOpen && (
+                <ContactForm
+                  title="Log caregiver contact"
+                  onCancel={() => setContactOpen(false)}
+                  onSave={(c) => {
+                    add('caregiverContacts', { id: uid(), person: studentId, ...c });
+                    setContactOpen(false);
+                  }}
+                />
+              )}
+              {allContacts.length ? (
+                <ul className="snap-contact-list">
+                  {allContacts.slice(0, 4).map((c) => (
+                    <li key={c.id} className="snap-contact-item">
+                      <div className="snap-contact-meta">
+                        <strong>{fmtDate(c.date) || 'No date'}</strong>
+                        {c.contactType && <span className="snap-contact-type">{c.contactType}</span>}
+                      </div>
+                      {c.notes && <p className="snap-contact-note">{c.notes}</p>}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">None logged yet</p>
+              )}
+            </Card>
+          </div>
+        </>
+      )}
+
+      {/* SESSIONS TAB: entire log of sessions and notes on one page */}
+      {tab === 'sessions' && (
+        <Card
+          title={`All sessions (${allSessions.length})`}
+          actions={
+            <div className="snap-sessions-tools no-print">
+              <label className="goal-search">
+                <Search size={15} strokeWidth={2.4} aria-hidden />
+                <input
+                  type="search"
+                  className="search"
+                  placeholder="Search notes or goals…"
+                  value={sessionQuery}
+                  onChange={(e) => setSessionQuery(e.target.value)}
+                />
+              </label>
+              <Select
+                className="filter"
+                value={sessionAtt}
+                options={toOpts(ATTENDANCE_OPTIONS)}
+                placeholder="All attendance"
+                onCommit={setSessionAtt}
+              />
+            </div>
+          }
+        >
+          {filteredSessions.length ? (
+            <div className="snap-all-sessions">
+              {filteredSessions.map((l) => (
+                <SessionEntryCard
+                  key={l.id}
+                  log={l}
+                  goalsById={goalsById}
+                  onEdit={() => logSession({ logId: l.id })}
+                />
               ))}
-            </ul>
+            </div>
           ) : (
-            <p className="muted">No sessions logged</p>
+            <p className="muted snap-empty">
+              {allSessions.length
+                ? 'No sessions match this filter.'
+                : isPendingEnrollment
+                  ? 'Sessions will appear here once this student is enrolled.'
+                  : 'No sessions logged for this student yet.'}
+            </p>
           )}
         </Card>
+      )}
+
+      {/* GOALS TAB */}
+      {tab === 'goals' && (
         <Card
-          title="Caregiver contacts"
+          title={`Goals · ${snap.label}`}
+          actions={
+            <div className="snap-goals-actions no-print">
+              {snap.goals.length > 0 && (
+                <div className="seg" role="group" aria-label="Goals view">
+                  <button type="button" aria-pressed={goalsView === 'progress'} className={goalsView === 'progress' ? 'on' : ''} onClick={() => setGoalsView('progress')}>
+                    Progress
+                  </button>
+                  <button type="button" aria-pressed={goalsView === 'table'} className={goalsView === 'table' ? 'on' : ''} onClick={() => setGoalsView('table')}>
+                    Table
+                  </button>
+                </div>
+              )}
+              <button type="button" className="btn btn-small" onClick={() => setGoalDrawer({ goal: blankGoal(), isNew: true })}>
+                <Plus {...ICON} /> Add goal
+              </button>
+            </div>
+          }
+          className="snap-goals"
+        >
+          {snap.goals.length ? (
+            goalsView === 'progress' ? (
+              <ul className="snap-goal-list">
+                {snap.goals.map((g) => (
+                  <GoalProgressRow key={g.goal.id} s={g} onEdit={() => setGoalDrawer({ goal: g.goal, isNew: false })} />
+                ))}
+              </ul>
+            ) : (
+              <div className="table-scroll">
+                <table className="grid snap-table">
+                  <thead>
+                    <tr>
+                      {[
+                        '',
+                        'Goal',
+                        'Nickname',
+                        'Start',
+                        'From',
+                        'To',
+                        'Sessions',
+                        'Avg %',
+                        '# scores',
+                        'Trend',
+                        'By level',
+                        'Latest rating',
+                        'Latest support',
+                        'Full goal',
+                        'Making progress?',
+                        'Goal met?',
+                        'Comment (draft)',
+                      ].map((h, i) => (
+                        <th key={i} className={i === 0 ? 'no-print' : undefined}>
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {snap.goals.map((g) => (
+                      <GoalTableRow key={g.goal.id} s={g} onEdit={() => setGoalDrawer({ goal: g.goal, isNew: false })} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : (
+            <p className="muted snap-empty">No goals active in {snap.label} yet.</p>
+          )}
+          <p className="muted snap-goals-foot no-print">
+            Showing goals active in {snap.label}.{' '}
+            <button type="button" className="link-btn" onClick={() => go('goals')}>
+              All goals for every student
+            </button>
+          </p>
+        </Card>
+      )}
+
+      {/* CONTACTS TAB: full, unwrapped contact log */}
+      {tab === 'contacts' && (
+        <Card
+          title={`Caregiver contacts (${allContacts.length})`}
           actions={
             <button type="button" className="btn btn-small no-print" onClick={() => setContactOpen(true)}>
               <Plus {...ICON} /> Log contact
@@ -675,104 +1077,30 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
               }}
             />
           )}
-          {snap.recentContacts.length ? (
-            <ul className="snap-rows snap-text-rows">
-              {snap.recentContacts.map((c, i) => (
-                <li key={i}>{c}</li>
+          {allContacts.length ? (
+            <ul className="snap-contact-list is-full">
+              {allContacts.map((c) => (
+                <li key={c.id} className="snap-contact-item">
+                  <div className="snap-contact-meta">
+                    <strong>{fmtDate(c.date) || 'No date'}</strong>
+                    {c.contactType && <span className="snap-contact-type">{c.contactType}</span>}
+                  </div>
+                  {c.notes ? (
+                    <p className="snap-contact-note">{c.notes}</p>
+                  ) : (
+                    <p className="muted snap-contact-note">No notes recorded.</p>
+                  )}
+                </li>
               ))}
             </ul>
           ) : (
-            <p className="muted">None logged yet</p>
+            <p className="muted snap-empty">No caregiver contacts logged for this student yet.</p>
           )}
         </Card>
-      </div>
+      )}
 
-      <Card
-        title={`Goals · ${snap.label}`}
-        actions={
-          <div className="snap-goals-actions no-print">
-            {snap.goals.length > 0 && (
-              <div className="seg" role="group" aria-label="Goals view">
-                <button type="button" aria-pressed={goalsView === 'progress'} className={goalsView === 'progress' ? 'on' : ''} onClick={() => setGoalsView('progress')}>
-                  Progress
-                </button>
-                <button type="button" aria-pressed={goalsView === 'table'} className={goalsView === 'table' ? 'on' : ''} onClick={() => setGoalsView('table')}>
-                  Table
-                </button>
-              </div>
-            )}
-            <button type="button" className="btn btn-small" onClick={() => setGoalDrawer({ goal: blankGoal(), isNew: true })}>
-              <Plus {...ICON} /> Add goal
-            </button>
-          </div>
-        }
-        className="snap-goals"
-      >
-        {snap.goals.length ? (
-          goalsView === 'progress' ? (
-            <ul className="snap-goal-list">
-              {snap.goals.map((g) => (
-                <GoalProgressRow key={g.goal.id} s={g} onEdit={() => setGoalDrawer({ goal: g.goal, isNew: false })} />
-              ))}
-            </ul>
-          ) : (
-            <div className="table-scroll">
-              <table className="grid snap-table">
-                <thead>
-                  <tr>
-                    {[
-                      '',
-                      'Goal',
-                      'Nickname',
-                      'Start',
-                      'From',
-                      'To',
-                      'Sessions',
-                      'Avg %',
-                      '# scores',
-                      'Trend',
-                      'By level',
-                      'Latest rating',
-                      'Latest support',
-                      'Full goal',
-                      'Making progress?',
-                      'Goal met?',
-                      'Comment (draft)',
-                    ].map((h, i) => (
-                      <th key={i} className={i === 0 ? 'no-print' : undefined}>
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {snap.goals.map((g) => (
-                    <GoalTableRow key={g.goal.id} s={g} onEdit={() => setGoalDrawer({ goal: g.goal, isNew: false })} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        ) : (
-          <p className="muted snap-empty">No goals active in {snap.label} yet.</p>
-        )}
-        <p className="muted snap-goals-foot no-print">
-          Showing goals active in {snap.label}.{' '}
-          <button type="button" className="link-btn" onClick={() => go('goals')}>
-            All goals for every student
-          </button>
-        </p>
-      </Card>
-
-      <PaperworkCard student={s} />
-
-      <Card
-        title={`Progress report · ${snap.label}`}
-        actions={<CopyButton text={snap.exportText} label="Copy report" />}
-        className="snap-export-card"
-      >
-        <pre className="snap-export">{snap.exportText}</pre>
-      </Card>
+      {/* PAPERWORK TAB */}
+      {tab === 'paperwork' && <PaperworkCard student={s} />}
 
       {editing && (
         <StudentForm

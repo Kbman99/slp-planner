@@ -34,6 +34,7 @@ export const PAGE_META: Record<PageId, { label: string; icon: LucideIcon }> = {
   initialEvals: { label: 'Initial Evals', icon: ClipboardPlus },
   progressReports: { label: 'Progress Reports', icon: TrendingUp },
   sessionLogs: { label: 'Sessions', icon: NotebookPen },
+  logSession: { label: 'Log Session', icon: NotebookPen },
   tracker: { label: 'Session Tracker', icon: ListChecks },
   billing: { label: 'Billing Log', icon: Receipt },
   caregiverLog: { label: 'Caregiver Contact Log', icon: Phone },

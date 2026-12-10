@@ -15,6 +15,7 @@ export type PageId =
   | 'goals'
   | 'tracker'
   | 'sessionLogs'
+  | 'logSession'
   | 'billing'
   | 'ageCalc'
   | 'customize'

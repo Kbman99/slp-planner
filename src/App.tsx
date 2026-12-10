@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ComponentType } from 'react';
 import { DataProvider, useStore } from './lib/store';
-import { LogSessionProvider } from './components/LogSession';
+import { LogSessionPage, LogSessionProvider } from './components/LogSession';
 import { WelcomeTour } from './components/WelcomeTour';
 import { DialogProvider } from './components/Dialog';
 import { AutoBackup } from './components/AutoBackup';
@@ -46,6 +46,7 @@ const PAGES: Record<PageId, ComponentType> = {
   initialEvals: InitialEvals,
   progressReports: ProgressReports,
   sessionLogs: SessionLogs,
+  logSession: LogSessionPage,
   tracker: SessionTracker,
   billing: Billing,
   caregiverLog: CaregiverLog,

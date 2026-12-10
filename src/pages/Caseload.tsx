@@ -185,26 +185,36 @@ function CaseloadTable() {
   );
 }
 
-/** Soonest of the annual / triennial due dates, with its label. */
-function nextDue(s: Student): { label: string; date: string } | null {
-  const due = [
+/** Stacked Annual & Triennial due dates with progressive urgency (red overdue, amber ≤30d, soft ≤60d). */
+function DueDatesCell({ s }: { s: Student }) {
+  const items = [
     { label: 'Annual', date: s.annualDue },
     { label: 'Triennial', date: s.triennialDue },
   ].filter((d) => d.date);
-  if (!due.length) return null;
-  // Same date for both (common for triennial years): call it the triennial.
-  return due.sort((a, b) => a.date.localeCompare(b.date) || (a.label === 'Triennial' ? -1 : 1))[0];
-}
-
-function DueCell({ s }: { s: Student }) {
-  const d = nextDue(s);
-  if (!d) return <span className="muted">—</span>;
-  const n = daysUntil(d.date) ?? 0;
-  const cls = n < 0 ? 'ro-due tone-danger' : n <= 30 ? 'ro-due tone-warning' : 'ro-due';
+  if (!items.length) return <span className="muted">—</span>;
   return (
-    <span className={cls} title={n < 0 ? `${-n} days ago` : `in ${n} days`}>
-      {d.label} {fmtMD(d.date)}
-    </span>
+    <div className="ro-dates">
+      {items.map((d) => {
+        const n = daysUntil(d.date);
+        const cls =
+          n === null
+            ? 'ro-date-chip'
+            : n < 0
+              ? 'ro-date-chip is-overdue'
+              : n <= 30
+                ? 'ro-date-chip is-soon'
+                : n <= 60
+                  ? 'ro-date-chip is-upcoming'
+                  : 'ro-date-chip';
+        const tip = n === null ? undefined : n < 0 ? `${-n} days overdue` : n === 0 ? 'Due today' : `In ${n} days`;
+        return (
+          <span key={d.label} className={cls} title={tip}>
+            <span className="ro-date-kind">{d.label}</span>
+            <span className="ro-date-val">{fmtMD(d.date)}</span>
+          </span>
+        );
+      })}
+    </div>
   );
 }
 
@@ -296,10 +306,20 @@ function Roster({ onAdd }: { onAdd: () => void }) {
         </td>
         <td>{s.grade || '—'}</td>
         <td>{s.teacher || '—'}</td>
-        <td>{hasFreq ? service(s) : <span className="muted">No frequency</span>}</td>
-        <td>{s.dismissed ? <span className="muted">Dismissed</span> : <DueCell s={s} />}</td>
-        <td>{s.dismissed ? '' : <WeekCell r={t} />}</td>
-        <td className={t && t.owed > 0 ? 'ro-owed tone-warning' : undefined}>{s.dismissed ? '' : t ? t.owed : '—'}</td>
+        <td>
+          {s.enrolled === false ? (
+            <span className="ro-pending">Pending enrollment</span>
+          ) : hasFreq ? (
+            service(s)
+          ) : (
+            <span className="muted">No frequency</span>
+          )}
+        </td>
+        <td>{s.dismissed ? <span className="muted">Dismissed</span> : <DueDatesCell s={s} />}</td>
+        <td>{s.dismissed || s.enrolled === false ? <span className="muted">—</span> : <WeekCell r={t} />}</td>
+        <td className={t && t.owed > 0 ? 'ro-owed tone-warning' : undefined}>
+          {s.dismissed || s.enrolled === false ? '—' : t ? t.owed : '—'}
+        </td>
         <td className="ro-go">
           <ChevronRight size={18} strokeWidth={2.2} aria-hidden />
         </td>
@@ -354,7 +374,7 @@ function Roster({ onAdd }: { onAdd: () => void }) {
             <th>Grade</th>
             <th>Teacher</th>
             <th>Service</th>
-            <th>Next due</th>
+            <th>Annual / Triennial</th>
             <th title="Sessions logged / expected this week">This week</th>
             <th title="Makeup sessions still owed">Owed</th>
             <th />

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { uid } from '../lib/defaults';
 import { useStore } from '../lib/store';
 import { HOW_ADDED_OPTIONS, type Caregiver, type Student } from '../lib/types';
 import { useDialogs } from './Dialog';
@@ -22,9 +23,10 @@ export function StudentForm({
   /** Shown as "Delete student" when given. */
   onDelete?: () => void;
 }) {
-  const { data } = useStore();
+  const { data, add } = useStore();
   const { confirm } = useDialogs();
   const l = data.settings.lists;
+  const selfName = data.settings.userName.trim() || 'Me';
   const [d, setD] = useState<Student>(student);
   const set = (p: Partial<Student>) => setD((x) => ({ ...x, ...p }));
   const setCg = (which: 'caregiver1' | 'caregiver2', p: Partial<Caregiver>) =>
@@ -32,6 +34,33 @@ export function StudentForm({
 
   const named = Boolean(d.firstName.trim() || d.lastName.trim());
   const dirty = JSON.stringify(d) !== JSON.stringify(student);
+
+  const handleSave = () => {
+    if (!named) return;
+    let next = { ...d };
+    if (next.speechOnly) {
+      next.caseManager = selfName;
+      next.caseManagerStaffId = '';
+    } else {
+      const cmName = next.caseManager.trim();
+      if (cmName) {
+        const match = data.staff.find((st) => st.name.trim().toLowerCase() === cmName.toLowerCase());
+        if (match) {
+          next.caseManager = match.name;
+          next.caseManagerStaffId = match.id;
+        } else {
+          // Auto-add new case manager to Staff Contact Info.
+          const newId = uid();
+          add('staff', { id: newId, name: cmName, position: 'Case manager', room: '', ext: '', email: '' });
+          next.caseManager = cmName;
+          next.caseManagerStaffId = newId;
+        }
+      } else {
+        next.caseManagerStaffId = '';
+      }
+    }
+    onSave(next);
+  };
 
   const requestCancel = async () => {
     if (dirty) {
@@ -115,7 +144,7 @@ export function StudentForm({
     <FormDrawer
       title={isNew ? 'Add student' : 'Edit student'}
       onCancel={() => void requestCancel()}
-      onSubmit={() => named && onSave(d)}
+      onSubmit={handleSave}
       submit={{ label: isNew ? 'Add student' : 'Save changes', disabled: !named }}
       footerStart={
         onDelete && (
@@ -155,17 +184,74 @@ export function StudentForm({
             {num('Sessions per period', 'sessionsPerPeriod')}
             {select('Primary eligibility', 'primaryEligibility', l.eligibility)}
             {select('Secondary eligibility', 'secondaryEligibility', l.eligibility)}
-            {text('Case manager', 'caseManager')}
+            {d.speechOnly ? (
+              <Field label="Case manager">
+                <input type="text" value={`${selfName} (Speech only)`} readOnly disabled />
+              </Field>
+            ) : (
+              <Field label="Case manager (staff)">
+                <input
+                  type="text"
+                  list="sf-staff-case-managers"
+                  placeholder="Pick or type a name…"
+                  value={d.caseManager}
+                  onChange={(e) => set({ caseManager: e.target.value })}
+                />
+                <datalist id="sf-staff-case-managers">
+                  {data.staff
+                    .filter((st) => st.name.trim())
+                    .map((st) => (
+                      <option key={st.id} value={st.name} />
+                    ))}
+                </datalist>
+              </Field>
+            )}
             {text('Services', 'services')}
             {text('Data link', 'dataLink', 'url')}
           </div>
+          {!d.speechOnly && (
+            <p className="field-hint">
+              Non-speech-only students have another staff member as case manager (new names are added to Staff automatically). They handle sending ARD notices.
+            </p>
+          )}
           <div className="field sf-field">
             Goal areas
             <div className="sf-multi">
               <MultiSelect value={d.goalAreas} options={l.goalAreas} onCommit={(goalAreas) => set({ goalAreas })} />
             </div>
           </div>
-          {check('Speech only', 'speechOnly')}
+          <label className="sf-check">
+            <input
+              type="checkbox"
+              checked={d.speechOnly}
+              onChange={(e) => {
+                const speechOnly = e.target.checked;
+                set({
+                  speechOnly,
+                  caseManager: speechOnly ? selfName : d.caseManager === selfName ? '' : d.caseManager,
+                });
+              }}
+            />
+            Speech only (you are the case manager)
+          </label>
+          <div className="sf-enroll-box">
+            <label className="sf-check">
+              <input
+                type="checkbox"
+                checked={d.enrolled !== false}
+                onChange={(e) => set({ enrolled: e.target.checked })}
+              />
+              Enrolled &amp; receiving sessions
+            </label>
+            <div className="sf-grid">
+              {text('Enrollment date (optional)', 'enrolledDate', 'date')}
+            </div>
+            {d.enrolled === false && (
+              <p className="field-hint">
+                While not enrolled, sessions won’t be expected or counted as missed—IEP meetings and evaluations are still tracked.
+              </p>
+            )}
+          </div>
         </section>
 
         <section className="sf-drawer-section">

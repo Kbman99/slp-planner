@@ -6550,3 +6550,731 @@ select:not([multiple]) option {
   }
 }
 /* ===== end Goals progress ===== */
+
+/* ===== v1.5 Client Feedback: Caseload Due Dates, Enrollment, Objectives, Full-Page Session Logger, Tabbed Snapshot & Contact Logs ===== */
+
+/* Caseload stacked Annual + Triennial due dates */
+.ro-dates {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  font-variant-numeric: tabular-nums;
+}
+.ro-date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.3;
+  background: var(--sunken);
+  color: var(--text);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.ro-date-chip .ro-date-tag {
+  font-weight: 800;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.ro-date-chip.is-overdue {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger-ink);
+  font-weight: 700;
+}
+.ro-date-chip.is-overdue .ro-date-tag {
+  color: var(--danger-ink);
+}
+.ro-date-chip.is-soon {
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  color: var(--warning-ink);
+  font-weight: 700;
+}
+.ro-date-chip.is-soon .ro-date-tag {
+  color: var(--warning-ink);
+}
+.ro-date-chip.is-upcoming {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent-ink);
+}
+.ro-date-chip.is-upcoming .ro-date-tag {
+  color: var(--accent-ink);
+}
+.ro-pending {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+/* StudentForm enrollment box */
+.sf-enroll-box {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  margin-bottom: 12px;
+}
+
+/* GoalDrawer objectives editor */
+.goal-objectives {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.goal-objectives-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.goal-objectives-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+}
+.goal-obj-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.goal-obj-item {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+}
+.goal-obj-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px auto;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Dedicated full-page Session Logger */
+.ls-page {
+  display: grid;
+  gap: 16px;
+  max-width: 1040px;
+}
+.ls-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+.ls-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ls-head-left h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.ls-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ls-meta-card {
+  padding: 16px 18px;
+}
+.ls-meta-grid {
+  display: grid;
+  grid-template-columns: 160px 160px 110px minmax(220px, 1fr);
+  gap: 12px 14px;
+  align-items: end;
+}
+.ls-group-card {
+  padding: 14px 18px;
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
+}
+.ls-group-card .ls-group-notes {
+  margin: 0;
+}
+.ls-group-card .ls-group-notes > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+/* Student Bank (group session switcher — zero scrolling to find kids) */
+.ls-bank {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.ls-bank-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ls-bank-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  transition: border-color 0.14s var(--ease-out), background 0.14s var(--ease-out);
+}
+.ls-bank-pill:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.ls-bank-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ls-bank-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ls-bank-pill.active .ls-bank-btn {
+  color: var(--accent-ink);
+}
+.ls-bank-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line);
+  flex: none;
+}
+.ls-bank-dot.filled {
+  background: var(--success);
+}
+.ls-bank-att {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+.ls-bank-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ls-bank-x:hover {
+  background: var(--hover);
+  color: var(--danger);
+}
+.ls-bank-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ls-bank-pos {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Single-student workspace inside Session Logger */
+.ls-workspace {
+  display: grid;
+  gap: 18px;
+  padding: 20px 22px;
+}
+.ls-ws-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.ls-ws-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.ls-ws-title h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.ls-ws-att {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.ls-goals-section {
+  display: grid;
+  gap: 12px;
+}
+.ls-goals-stack {
+  display: grid;
+  gap: 12px;
+}
+.ls-goal-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+}
+.ls-goal-card.ls-filled {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface));
+}
+.ls-goal-title-wrap {
+  display: grid;
+  gap: 4px;
+}
+.ls-goal-standing-note {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.ls-goal-inputs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.ls-mini-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--muted);
+}
+.ls-mini-field input,
+.ls-mini-field select {
+  width: 100%;
+  font-size: 13.5px;
+}
+.ls-goal-note-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--muted);
+}
+.ls-goal-note-field input {
+  width: 100%;
+  font-size: 13.5px;
+}
+.ls-obj-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.ls-obj-head {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+}
+.ls-obj-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) 130px minmax(180px, 1.2fr);
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.ls-obj-row.is-filled {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.ls-obj-label {
+  display: grid;
+  gap: 2px;
+}
+.ls-obj-text {
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+.ls-obj-standing {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ls-obj-score,
+.ls-obj-notes {
+  width: 100%;
+  font-size: 13px;
+}
+.ls-empty {
+  padding: 28px 20px;
+  text-align: center;
+}
+.ls-page-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* Tabbed Student Overview */
+.snap-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+}
+.snap-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 750;
+  cursor: pointer;
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
+  transition: color 0.14s var(--ease-out), border-color 0.14s var(--ease-out), background 0.14s var(--ease-out);
+}
+.snap-tab:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.snap-tab.active {
+  color: var(--accent-ink);
+  border-bottom-color: var(--accent);
+}
+.snap-tab-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.snap-tab.active .snap-tab-count {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* Goals objectives & notes on Snapshot & Goals pages */
+.snap-obj-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11.5px;
+  font-weight: 800;
+  vertical-align: middle;
+}
+.snap-goal-note {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.snap-obj-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 10px 0 0 14px;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  gap: 6px;
+}
+.snap-obj-item {
+  display: grid;
+  gap: 2px;
+  font-size: 13.5px;
+}
+.snap-obj-item.is-closed {
+  opacity: 0.72;
+}
+.snap-obj-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.snap-obj-status {
+  font-size: 12px;
+  font-weight: 750;
+}
+.snap-obj-note {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+/* Student Sessions Tab (entire log on one page) */
+.snap-sessions-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.snap-all-sessions {
+  display: grid;
+  gap: 12px;
+}
+.snap-session-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+}
+.snap-session-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.snap-session-date {
+  font-weight: 800;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.snap-session-att {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.snap-session-att.is-seen {
+  background: var(--success-soft);
+  color: var(--success-ink);
+  border-color: transparent;
+}
+.snap-session-att.is-missed {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  border-color: transparent;
+}
+.snap-session-group-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.snap-session-goals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.snap-session-goal {
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+}
+.snap-session-goal-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 13.5px;
+}
+.snap-session-goal-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.snap-session-objs {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 6px 0 0 12px;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+}
+.snap-session-obj-name {
+  font-weight: 750;
+}
+.snap-session-notes {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  border-left: 3px solid var(--line);
+}
+.snap-session-notes.is-group {
+  border-left-color: var(--accent);
+}
+.snap-session-notes-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--muted);
+}
+.snap-session-notes p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.snap-session-empty {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+/* Unwrapped Caregiver Contacts on Student Overview & Contacts Tab */
+.snap-contact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.snap-contact-item {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+}
+.snap-contact-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+}
+.snap-contact-type {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+.snap-contact-note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Caregiver & Staff Contact Logs expanded view */
+.clog-feed-wrap {
+  display: grid;
+  gap: 14px;
+}
+.clog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.clog-feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.clog-item {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+}
+.clog-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.clog-date {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.clog-who {
+  font-weight: 800;
+  font-size: 15px;
+}
+.clog-note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 860px) {
+  .ls-meta-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ls-goal-inputs {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ls-obj-row {
+    grid-template-columns: 1fr;
+  }
+}
+/* ===== end v1.5 Client Feedback ===== */

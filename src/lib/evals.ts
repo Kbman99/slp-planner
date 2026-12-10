@@ -151,6 +151,24 @@ export function checklistProgress(checklist: object): { value: number; max: numb
   return { value: done, max: total };
 }
 
+/**
+ * True when the SLP is responsible for sending the ARD/IEP meeting notice:
+ * Speech-only students (SLP is case manager) and initial evals.
+ * For non-speech-only caseload students, their case manager sends notice.
+ */
+export function slpSendsIepNotice(data: AppData, personId: string): boolean {
+  const student = data.students.find((s) => s.id === personId);
+  if (!student) return true;
+  return student.speechOnly;
+}
+
+/** IEP checklist progress respecting case-manager responsibility (omits `sentNotice` when another staff member is case manager). */
+export function iepChecklistProgress(data: AppData, m: IepMeeting): { value: number; max: number } {
+  if (slpSendsIepNotice(data, m.person)) return checklistProgress(m.checklist);
+  const { sentNotice: _ignored, ...rest } = m.checklist;
+  return checklistProgress(rest);
+}
+
 export function iepMeetingStats(meetings: IepMeeting[], today: Date) {
   const monthStart = toISO(new Date(today.getFullYear(), today.getMonth(), 1));
   const monthEnd = toISO(new Date(today.getFullYear(), today.getMonth() + 1, 0));

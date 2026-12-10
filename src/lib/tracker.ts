@@ -86,7 +86,9 @@ export function weekStreak(data: AppData, today: Date): number {
     received.set(key, (received.get(key) ?? 0) + 1);
   }
   const firstMonday = data.settings.tracker.firstMonday;
-  const students = activeStudents(data).map((s) => ({ s, start: startMonday(s.dateAdded, firstMonday) }));
+  const students = activeStudents(data)
+    .filter((s) => s.enrolled !== false)
+    .map((s) => ({ s, start: startMonday(s.enrolledDate || s.dateAdded, firstMonday) }));
   /** True / false for a Direct week with someone expected; null when the week says nothing about the run. */
   const complete = (monday: string): boolean | null => {
     let anyone = false;
@@ -149,12 +151,14 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
   const rows: TrackerRow[] = [];
   const toSee: ToSee[] = [];
   for (const s of activeStudents(data)) {
+    // Students qualified for speech but not yet enrolled cannot have sessions yet and never accrue misses.
+    if (s.enrolled === false) continue;
     const name = fullName(s);
     const n = s.sessionsPerPeriod ?? 0;
     const per = s.perPeriod;
     const logs = logsByStudent.get(s.id) ?? [];
 
-    const st = startMonday(s.dateAdded, firstMonday);
+    const st = startMonday(s.enrolledDate || s.dateAdded, firstMonday);
     const inc = cm >= st;
     let dwBase = 0;
     let twBase = 0;

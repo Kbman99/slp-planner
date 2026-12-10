@@ -8,9 +8,9 @@ import { toOpts } from '../components/cells';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { newIepMeeting } from '../lib/defaults';
-import { MONTH_NAMES, addDaysISO, fmtDate, fmtDowMD, fmtMD, mondayOf, today, toISO } from '../lib/dates';
+import { MONTH_NAMES, addDaysISO, fmtDate, fmtDowMD, fmtMD, mondayOf, subtractWeekdaysISO, today, toISO } from '../lib/dates';
 import { personName, personOptions } from '../lib/people';
-import { IEP_CHECKLIST_ITEMS, iepMeetingDue, iepMeetingStats, monthOf } from '../lib/evals';
+import { IEP_CHECKLIST_ITEMS, iepMeetingDue, iepMeetingStats, monthOf, slpSendsIepNotice } from '../lib/evals';
 import { checklistColumns, progressColumn, withCurrent } from '../lib/evalColumns';
 import { buildIepAgenda, reevalDueNote, type SchedulingNeed } from '../lib/iepAgenda';
 import type { AppData, IepChecklist, IepMeeting } from '../lib/types';
@@ -141,11 +141,15 @@ function IepAgenda({ data, now, onEdit, onSchedule }: {
   const { scheduling, attention, upcoming, completed } = buildIepAgenda(data, iso);
   const name = (person: string) => personName(data, person) || 'No student picked';
   const row = (m: IepMeeting, note?: string, tone?: string) => {
-    const missing = IEP_CHECKLIST_ITEMS.filter(([key]) => !m.checklist[key]);
-    const total = IEP_CHECKLIST_ITEMS.length;
+    const sendsNotice = slpSendsIepNotice(data, m.person);
+    const items = sendsNotice ? IEP_CHECKLIST_ITEMS : IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice');
+    const missing = items.filter(([key]) => !m.checklist[key]);
+    const total = items.length;
     const prep = m.done ? '' : m.ready || !missing.length ? 'Ready' :
       `${total - missing.length} of ${total} done · Still open: ${missing[0][1]}`;
-    const detail = [m.meetingType, m.status, prep].filter(Boolean).join(' · ');
+    const noticeBy = !m.done && sendsNotice && m.date && !m.checklist.sentNotice ? subtractWeekdaysISO(m.date, 5) : '';
+    const noticeNote = noticeBy ? `Send notice by ${fmtMD(noticeBy)}` : '';
+    const detail = [m.meetingType, m.status, prep, noticeNote].filter(Boolean).join(' · ');
     const reeval = m.done ? '' : reevalDueNote(data, m.person);
     return (
       <li key={m.id}>
