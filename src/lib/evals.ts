@@ -103,9 +103,11 @@ export function initialEvalStage(ev: InitialEval): EvalStage {
 export const evalDone = (ev: CaseloadEval | InitialEval) =>
   ('qualifies' in ev ? initialEvalStage(ev) : caseloadEvalStage(ev)) === 'done';
 
+const validISO = (date: string | null | undefined): string => (date && parseISO(date) ? date : '');
+
 /** How urgent a deadline is: overdue (before today), soon (within `soonDays`), or ''. */
 export function dueTone(date: string, todayISO: string, soonDays = 14): 'overdue' | 'soon' | '' {
-  if (!date) return '';
+  if (!parseISO(date) || !parseISO(todayISO)) return '';
   if (date < todayISO) return 'overdue';
   return date <= addDaysISO(todayISO, soonDays) ? 'soon' : '';
 }
@@ -128,19 +130,19 @@ export const initialEvalTarget = (ev: InitialEval, settings: Settings) => addDay
 
 /** Initial eval due date: the typed override, else the district target, then the legal limit once that has passed. */
 export function initialEvalDue(ev: InitialEval, settings: Settings, today = todayISO()): string {
-  return ev.evalDue || activeDue(initialEvalTarget(ev, settings), initialEvalLimit(ev, settings).date, today);
+  return validISO(ev.evalDue) || activeDue(initialEvalTarget(ev, settings), initialEvalLimit(ev, settings).date, today);
 }
 
 /** The eval is being held to the legal limit because the district target has passed. */
 export function pastInitialTarget(ev: InitialEval, settings: Settings, today = todayISO()): boolean {
-  if (ev.evalDue) return false;
+  if (validISO(ev.evalDue)) return false;
   const target = initialEvalTarget(ev, settings);
   const limit = initialEvalLimit(ev, settings).date;
   return Boolean(target && limit && target < limit && target < today && limit >= today);
 }
 
 /** The written report is finished (ticked) and dated. */
-export const reportFinished = (ev: InitialEval | CaseloadEval) => (ev.checklist.report && ev.reportDate) || '';
+export const reportFinished = (ev: InitialEval | CaseloadEval) => (ev.checklist.report && validISO(ev.reportDate)) || '';
 
 /** Statutory deadline for an initial ARD (19 TAC §89.1011(e)(1) and (g)). */
 export function initialArdLegal(ev: InitialEval, settings: Settings, today = todayISO()): InitialArdRule {

@@ -458,11 +458,12 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
   // Caregiver contacts logged for this student (directly or under the initial eval it came from).
   const ids = new Set([studentId, ...data.initialEvals.filter((e) => e.addedStudentId === studentId).map((e) => e.id)]);
   const contacts = data.caregiverContacts
-    .filter((c) => ids.has(c.person) && c.date)
+    .filter((c) => ids.has(c.person) && parseISO(c.date) !== null)
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   const lc = contacts[0];
-  const lastContact = lc
-    ? `${fmtDate(lc.date)}  ·  ${diffDays(parseISO(lc.date)!, today)} days ago${lc.contactType ? `  ·  ${lc.contactType}` : ''}`
+  const lcDate = lc ? parseISO(lc.date) : null;
+  const lastContact = lc && lcDate
+    ? `${fmtDate(lcDate)}  ·  ${diffDays(lcDate, today)} days ago${lc.contactType ? `  ·  ${lc.contactType}` : ''}`
     : 'No contacts logged yet';
   const recentContacts = contacts.slice(0, 3).map((c) => {
     const cg = caregiverNames(data, c.person);
@@ -523,7 +524,7 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
     attendanceTotal,
     tracker,
     lastContact,
-    contactsInRange: data.caregiverContacts.filter((c) => ids.has(c.person) && c.date >= from && c.date <= to).length,
+    contactsInRange: contacts.filter((c) => c.date >= from && c.date <= to).length,
     recentContacts,
     nextProgressDue,
     progressAction,

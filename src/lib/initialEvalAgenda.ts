@@ -21,9 +21,10 @@ export type DueTone = 'overdue' | 'soon' | '';
 
 /** How a due date reads: "Overdue · Sun 11/29" + "10 days late", "Due Sat 12/19" + "in 10 days", or plain. */
 export function dueWords(date: string, todayISO: string, tone: DueTone): { label: string; sub: string } {
-  if (!date) return { label: '', sub: '' };
-  const d = parseISO(date)!;
-  const days = diffDays(parseISO(todayISO)!, d);
+  const d = parseISO(date);
+  const t = parseISO(todayISO);
+  if (!d || !t) return { label: '', sub: '' };
+  const days = diffDays(t, d);
   if (tone === 'overdue') return { label: `Overdue · ${fmtDowMD(d)}`, sub: -days === 1 ? '1 day late' : `${-days} days late` };
   if (tone === 'soon') return { label: `Due ${fmtDowMD(d)}`, sub: days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days` };
   return { label: `Due ${fmtDowMD(d)}`, sub: '' };

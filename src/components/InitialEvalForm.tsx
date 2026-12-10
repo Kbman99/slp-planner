@@ -52,8 +52,10 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
 
   const today = todayISO();
   const computedDue = addDaysISO(ev.consentDate, days);
-  const due = ev.evalDue || computedDue;
-  const drift = ev.evalDue && computedDue ? diffDays(parseISO(computedDue)!, parseISO(ev.evalDue)!) : 0;
+  const overrideDueDate = parseISO(ev.evalDue);
+  const computedDueDate = parseISO(computedDue);
+  const due = (overrideDueDate ? ev.evalDue : '') || computedDue;
+  const drift = overrideDueDate && computedDueDate ? diffDays(computedDueDate, overrideDueDate) : 0;
   const limit = initialEvalLimit(ev, settings);
   const ardLegal = initialArdLegal(ev, settings, today);
   const ardTarget = initialArdTarget(ev, settings, today);
@@ -66,7 +68,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
   const age = ageString(ev.dob, ev.assessmentDate);
   const complete = Boolean(ev.firstName.trim() && ev.lastName.trim());
   const count = checklistCount(ev.checklist);
-  const testingBeforeConsent = ev.assessmentDate && ev.consentDate && ev.assessmentDate < ev.consentDate;
+  const testingBeforeConsent = Boolean(parseISO(ev.assessmentDate) && parseISO(ev.consentDate) && ev.assessmentDate < ev.consentDate);
 
   const leaveFor = async (page: 'customize' | 'tracker') => {
     const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
