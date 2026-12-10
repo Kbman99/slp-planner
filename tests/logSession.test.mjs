@@ -284,6 +284,12 @@ test('LogSessionPage renders active learner Last time strip, draft undo state, a
   assert.match(draftHtml, /Board game articulation/);
   assert.match(draftHtml, /Generated note preview/);
 
+  // The percent and Undo hold their space before anything is scored; otherwise + and - move out from under rapid taps.
+  const count = (cls) => draftHtml.split(`class="${cls}"`).length - 1;
+  assert.ok(count('ls-tally') > 0);
+  assert.equal(count('ls-tally-result'), count('ls-tally'));
+  assert.equal(count('ls-tally-undo-slot'), count('ls-tally'));
+
   // Verify Save & next keeps the session date
   const toSee = sessionNext.stillToSee(data, '2026-12-10');
   const nxt = sessionNext.nextSession(toSee, data.sessionDrafts[0].draft);

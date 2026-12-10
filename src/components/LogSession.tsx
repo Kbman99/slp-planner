@@ -371,6 +371,7 @@ function parseFraction(raw: string): [number, number] | null {
 /**
  * Dual-mode score control: live + / - trial tally buttons alongside a direct text input.
  * Tapping + records a correct trial (a+1 / b+1); tapping - records a miss (a / b+1).
+ * The percent and Undo always hold their space, so + and - stay under the pointer between taps.
  */
 function TallyScore({
   value,
@@ -397,6 +398,7 @@ function TallyScore({
   onChange: (next: string) => void;
 }) {
   const [history, setHistory] = useState<string[]>([]);
+  const hitRef = useRef<HTMLButtonElement>(null);
   const pct = parseScore(value);
   const atTarget = pct !== null && target != null && pct >= target;
 
@@ -412,6 +414,8 @@ function TallyScore({
     const prev = history[history.length - 1];
     setHistory((h) => h.slice(0, -1));
     onChange(prev);
+    // Undo hides once there is nothing left to undo; keep keyboard focus in this tally.
+    if (history.length === 1) hitRef.current?.focus();
   };
 
   return (
@@ -421,22 +425,25 @@ function TallyScore({
       onClick={(e) => e.stopPropagation()}
     >
       <button
+        ref={hitRef}
         type="button"
         className="ls-tally-btn is-hit"
-        title={`Add correct trial for ${label}`}
+        title="Correct trial: adds 1 correct and 1 to the total"
         aria-label={`Correct trial for ${label}`}
         onClick={() => tap(true)}
       >
-        <Plus size={14} strokeWidth={2.6} aria-hidden />
+        <Plus size={20} strokeWidth={3} aria-hidden />
+        {!compact && <span>Correct</span>}
       </button>
       <button
         type="button"
         className="ls-tally-btn is-miss"
-        title={`Add missed trial for ${label}`}
+        title="Missed trial: adds 1 to the total only"
         aria-label={`Missed trial for ${label}`}
         onClick={() => tap(false)}
       >
-        <Minus size={14} strokeWidth={2.6} aria-hidden />
+        <Minus size={20} strokeWidth={3} aria-hidden />
+        {!compact && <span>Missed</span>}
       </button>
       <input
         className={className ?? 'ls-score'}
@@ -449,26 +456,30 @@ function TallyScore({
           onChange(ev.target.value);
         }}
       />
-      {pct !== null && (
-        <span
-          className={`ls-tally-pct${atTarget ? ' is-target' : ''}`}
-          title={atTarget ? `Reached ${target}% target` : undefined}
-        >
-          {atTarget && <Check size={12} strokeWidth={2.8} aria-hidden />}
-          {Math.round(pct)}%
-        </span>
-      )}
-      {history.length > 0 && (
-        <button
-          type="button"
-          className="icon-btn ls-tally-undo"
-          title="Undo last tap"
-          aria-label="Undo last tally tap"
-          onClick={undo}
-        >
-          <RotateCcw size={13} strokeWidth={2.4} aria-hidden />
-        </button>
-      )}
+      <span className="ls-tally-result">
+        {pct !== null && (
+          <span
+            className={`ls-tally-pct${atTarget ? ' is-target' : ''}`}
+            title={atTarget ? `Reached ${target}% target` : undefined}
+          >
+            {atTarget && <Check size={12} strokeWidth={2.8} aria-hidden />}
+            {Math.round(pct)}%
+          </span>
+        )}
+      </span>
+      <span className="ls-tally-undo-slot">
+        {history.length > 0 && (
+          <button
+            type="button"
+            className="icon-btn ls-tally-undo"
+            title="Undo last tap"
+            aria-label={`Undo last tap for ${label}`}
+            onClick={undo}
+          >
+            <RotateCcw size={16} strokeWidth={2.4} aria-hidden />
+          </button>
+        )}
+      </span>
     </div>
   );
 }
@@ -1705,7 +1716,7 @@ export function LogSessionEditor({
                                               />
                                               <button
                                                 type="button"
-                                                className="icon-btn"
+                                                className="icon-btn ls-obj-skip"
                                                 title="Skip this objective today"
                                                 aria-label={`Skip objective ${oi + 1} today`}
                                                 onClick={() => toggleSkipObjective(objKey)}

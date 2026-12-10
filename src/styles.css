@@ -6854,6 +6854,10 @@ select:not([multiple]) option {
   width: 100%;
   max-width: 1800px;
 }
+/* Opening a goal can bring in the scrollbar; its space is kept so the score buttons stay put. */
+.main:has(.ls-page) {
+  scrollbar-gutter: stable;
+}
 .ls-page-head {
   display: flex;
   flex-wrap: wrap;
@@ -7238,7 +7242,7 @@ select:not([multiple]) option {
   text-align: left;
   cursor: pointer;
   min-width: 0;
-  flex: 1 1 200px;
+  flex: 1 1 170px;
 }
 .ls-goal-expand:hover {
   background: var(--hover);
@@ -7293,34 +7297,58 @@ select:not([multiple]) option {
   flex-wrap: wrap;
 }
 .ls-tally-btn {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 10px 0 7px;
   border-radius: var(--radius-s);
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  color: var(--text);
+  border: 1.5px solid;
+  font-size: 13.5px;
+  font-weight: 800;
   cursor: pointer;
   flex: none;
+  user-select: none;
+  touch-action: manipulation;
   transition: background 0.12s var(--ease-out), border-color 0.12s var(--ease-out), color 0.12s var(--ease-out);
 }
+.ls-tally-btn + .ls-tally-btn {
+  margin-left: 3px;
+}
 .ls-tally.is-compact .ls-tally-btn {
-  width: 26px;
-  height: 26px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+/* Correct is filled, missed is outlined, so the two read apart by more than their icon. */
+.ls-tally-btn.is-hit {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 88%, var(--mix-ink));
+  color: var(--accent-ink);
 }
 .ls-tally-btn.is-hit:hover {
-  background: var(--success-soft);
-  border-color: var(--success);
-  color: var(--success-ink);
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface));
+  border-color: var(--accent-ink);
+}
+.ls-tally-btn.is-hit:active {
+  background: color-mix(in srgb, var(--accent) 38%, var(--surface));
+}
+.ls-tally-btn.is-miss {
+  background: var(--surface);
+  border-color: var(--muted);
+  color: var(--text);
 }
 .ls-tally-btn.is-miss:hover {
-  background: var(--warning-soft);
-  border-color: var(--warning);
-  color: var(--warning-ink);
+  background: color-mix(in srgb, var(--text) 7%, var(--surface));
+  border-color: var(--text);
+}
+.ls-tally-btn.is-miss:active {
+  background: color-mix(in srgb, var(--text) 15%, var(--surface));
 }
 .ls-tally .ls-score {
-  width: 96px;
+  width: 90px;
+  padding-inline: 6px;
   text-align: center;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -7346,10 +7374,24 @@ select:not([multiple]) option {
   background: var(--success-soft);
   color: var(--success-ink);
 }
+/* Held open while empty: a percent or Undo appearing must never move the tally buttons. */
+.ls-tally-result {
+  display: inline-flex;
+  flex: none;
+  width: 60px;
+}
+.ls-tally.is-compact .ls-tally-result {
+  width: 50px;
+}
+.ls-tally-undo-slot {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
 .ls-tally-undo {
-  width: 24px;
-  height: 24px;
-  color: var(--muted);
+  width: 100%;
+  height: 100%;
+  padding: 0;
 }
 .ls-quick-label {
   display: inline-flex;
@@ -7537,14 +7579,18 @@ select:not([multiple]) option {
   border-bottom: 1px solid var(--line);
 }
 .ls-goal-item:first-child {
-  padding-top: 2px;
+  padding-top: 8px;
 }
+/* Margin, border and padding add up to the plain row's, so the first tap doesn't shift the row. */
 .ls-goal-item.ls-filled {
-  padding: 14px;
-  margin: 6px -14px;
+  padding: 10px 13px 14px;
+  margin: 3px -14px 6px;
   border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
   background: color-mix(in srgb, var(--accent-soft) 22%, var(--surface));
+}
+.ls-goal-item.ls-filled:first-child {
+  margin-top: -3px;
 }
 .ls-goal-title-wrap {
   display: grid;
@@ -7814,8 +7860,29 @@ select:not([multiple]) option {
   }
 }
 @container (max-width: 580px) {
+  /* Keeps Not today on the tally's line at the smallest window. */
+  .ls-tally {
+    gap: 4px;
+  }
+  .ls-tally-undo-slot {
+    width: 28px;
+  }
+  .ls-goal-row-actions {
+    gap: 2px;
+  }
+  .ls-goal-row-actions > .btn {
+    gap: 5px;
+    padding-inline: 6px;
+  }
   .ls-obj-row {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ls-obj-row > :is(.ls-tally, .ls-obj-notes) {
+    grid-column: 1 / -1;
+  }
+  /* Beside the objective's name, not alone on a line under its notes. */
+  .ls-obj-skip {
+    grid-area: 1 / 2;
   }
 }
 
