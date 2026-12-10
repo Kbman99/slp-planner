@@ -187,7 +187,15 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
           </p>
         )}
         <div className="gf-actions">
-          {problem && <ReportProblem problem={problem} />}
+          {problem && (
+            <ReportProblem
+              problem={problem}
+              beforeOpen={() => {
+                box.current?.close();
+                close();
+              }}
+            />
+          )}
           <span className="spacer" />
           <button type="button" className="btn" disabled={saving} onClick={close}>
             Cancel

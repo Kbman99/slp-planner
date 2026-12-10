@@ -7,11 +7,18 @@ import { useReports } from './Feedback';
 import { EmptyState } from './Mascot';
 
 /** "Report this" beside an error message: opens a short bug report with the error already in it. */
-export function ReportProblem({ problem, small = true }: { problem: Problem; small?: boolean }) {
+export function ReportProblem({ problem, small = true, beforeOpen }: { problem: Problem; small?: boolean; beforeOpen?: () => void }) {
   const reports = useReports();
   if (!window.desktop) return null;
   return (
-    <button type="button" className={`btn${small ? ' btn-small' : ''}`} onClick={() => reports.open('bug', problem)}>
+    <button
+      type="button"
+      className={`btn${small ? ' btn-small' : ''}`}
+      onClick={() => {
+        beforeOpen?.();
+        reports.open('bug', problem);
+      }}
+    >
       Report this
     </button>
   );
