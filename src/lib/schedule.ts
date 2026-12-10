@@ -37,6 +37,16 @@ export function fmtClock(min: number): string {
   return `${h > 12 ? h - 12 : h}:${String(min % 60).padStart(2, '0')}`;
 }
 
+/** Minutes after midnight as "HH:MM" for a time input. */
+export const toTimeInput = (min: number) =>
+  `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+
+/** "HH:MM" from a time input as minutes after midnight; null when cleared or invalid. */
+export function fromTimeInput(v: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})/.exec(v);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
 /** "10:15–10:45" */
 export const fmtRange = (start: number, minutes: number) => `${fmtClock(start)}–${fmtClock(start + minutes)}`;
 

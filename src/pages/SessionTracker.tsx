@@ -7,7 +7,7 @@ import { useNav } from '../lib/nav';
 import { addDays, fmtDate, fmtDowMD, fmtMD, mondayOf, parseISO, toISO, today } from '../lib/dates';
 import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow, type TrackerWeek, type WeekType } from '../lib/tracker';
-import { SCHEDULE_SLOTS, SCHEDULE_START, SLOT_MIN } from '../lib/schedule';
+import { fromTimeInput, SCHEDULE_SLOTS, SCHEDULE_START, SLOT_MIN, toTimeInput } from '../lib/schedule';
 import type { TrackerSettings } from '../lib/types';
 
 export type TrackerFilter = 'all' | 'owed' | 'behind';
@@ -91,21 +91,13 @@ export function pickDaysOff(
   return picked;
 }
 
-/** Minutes after midnight as "HH:MM" for a time input. */
-const toClock = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
-/** "HH:MM" from a time input as minutes after midnight; null when cleared. */
-function fromClock(v: string): number | null {
-  const m = /^(\d{1,2}):(\d{2})/.exec(v);
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
-}
-
 /** A 15-minute time input that saves on blur or Enter, so typing an hour digit by digit isn't clamped midway. */
 function TimeField({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit: (min: number) => void }) {
-  const [draft, setDraft] = useState(toClock(value));
-  useEffect(() => setDraft(toClock(value)), [value]);
+  const [draft, setDraft] = useState(toTimeInput(value));
+  useEffect(() => setDraft(toTimeInput(value)), [value]);
   const commit = () => {
-    const v = fromClock(draft);
-    if (v === null || v === value) setDraft(toClock(value));
+    const v = fromTimeInput(draft);
+    if (v === null || v === value) setDraft(toTimeInput(value));
     else onCommit(v);
   };
   return (
@@ -114,8 +106,8 @@ function TimeField({ label, value, min, max, onCommit }: { label: string; value:
       <input
         type="time"
         step={900}
-        min={toClock(min)}
-        max={toClock(max)}
+        min={toTimeInput(min)}
+        max={toTimeInput(max)}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}

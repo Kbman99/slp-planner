@@ -1,6 +1,6 @@
 // BILLING LOG rows + Frontline progress-note generation.
 import type { AppData, GoalScore, SessionLog } from './types';
-import { addDays, toISO } from './dates';
+import { addDays, MONTH_NAMES, toISO } from './dates';
 import { findPerson, fullName } from './people';
 
 // ---------- Month filter ----------
@@ -18,8 +18,6 @@ function billingYearStart(today: Date): Date {
   return new Date(today.getMonth() >= 6 ? today.getFullYear() : today.getFullYear() - 1, 7, 1);
 }
 
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 /** Aug … Jun of the current school year (value 'YYYY-MM'); WHOLE_YEAR is the extra "Whole school year" choice. */
 export function monthOptions(today: Date): MonthOption[] {
   const bs = billingYearStart(today);
@@ -28,7 +26,7 @@ export function monthOptions(today: Date): MonthOption[] {
     const d = new Date(bs.getFullYear(), bs.getMonth() + i, 1);
     out.push({
       value: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
-      label: `${MON[d.getMonth()]} ${d.getFullYear()}`,
+      label: `${MONTH_NAMES[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`,
     });
   }
   return out;

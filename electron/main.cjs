@@ -3,6 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 const { open } = require('./db.cjs');
+const { localDate } = require('./dates.cjs');
 const lockCrypto = require('./crypto.cjs');
 const updates = require('./updates.cjs');
 const telemetry = require('./telemetry.cjs');
@@ -194,10 +195,6 @@ ipcMain.handle('data:folder', () => shell.openPath(dataDir()));
 // ----- Backups to a user-chosen folder (e.g. a Google Drive / OneDrive synced folder) -----
 const FOLDER_BACKUP_PREFIX = 'slp-planner-backup-';
 const FOLDER_BACKUP_KEEP = 30;
-const localDate = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
 const folderBackups = (folder) =>
   fs
     .readdirSync(folder)

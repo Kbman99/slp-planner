@@ -13,6 +13,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const { scrub } = require('./scrub.cjs');
+const { localDate: localDay } = require('./dates.cjs');
 
 const API = process.env.SLP_API_URL || 'https://slpplanner.kbdot.dev';
 const KEY = /^[a-z0-9_]{1,40}(:[a-z0-9_.-]{1,40}){0,3}$/;
@@ -54,8 +55,6 @@ let sent = {};
 let dirty = false;
 const savePrefs = () => writeJson(PREFS(), prefs);
 
-const localDay = (d = new Date()) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const platform = () => ({ win32: 'win', darwin: 'mac' })[process.platform] ?? 'linux';
 const appInfo = () => ({ version: app.getVersion(), platform: platform() });
 

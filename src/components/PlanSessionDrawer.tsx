@@ -7,10 +7,12 @@ import {
   conflictLines,
   DEFAULT_SCHOOL_DAY,
   fmtRange,
+  fromTimeInput,
   planConflicts,
   planDays,
   recurringPlanWarnings,
   suggestSessionStarts,
+  toTimeInput,
   WEEKDAY_LABEL,
   weekdayOf,
 } from '../lib/schedule';
@@ -25,12 +27,6 @@ const REPEATS = [
   { value: 3, label: 'Every 3 weeks' },
   { value: 4, label: 'Every 4 weeks' },
 ];
-
-const toTime = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
-const fromTime = (v: string) => {
-  const m = /^(\d{1,2}):(\d{2})/.exec(v);
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
-};
 
 /**
  * Plan a session ahead (one date, or every N weeks on chosen weekdays).
@@ -120,12 +116,12 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
             <input
               type="time"
               step={300}
-              min={toTime(day.start)}
-              max={toTime(day.end)}
+              min={toTimeInput(day.start)}
+              max={toTimeInput(day.end)}
               data-initial-focus={d.studentIds.length ? '' : undefined}
-              value={toTime(d.start)}
+              value={toTimeInput(d.start)}
               onChange={(e) => {
-                const m = fromTime(e.target.value);
+                const m = fromTimeInput(e.target.value);
                 if (m !== null) set({ start: m });
               }}
             />

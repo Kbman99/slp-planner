@@ -5,6 +5,7 @@
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
+const { localDate } = require('./dates.cjs');
 
 const COLLECTIONS = [
   'students',
@@ -133,8 +134,7 @@ function open(file) {
     /** First write of each day snapshots the database into backupDir (keeps the newest 30). */
     backupDaily(backupDir) {
       fs.mkdirSync(backupDir, { recursive: true });
-      const now = new Date();
-      const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const stamp = localDate();
       const target = path.join(backupDir, `slp-${stamp}.db`);
       if (fs.existsSync(target)) return;
       db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
