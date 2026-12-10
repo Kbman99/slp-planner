@@ -60,21 +60,21 @@ test('brushValue resolves RESET_BRUSH, FREE_SLOT on bottom vs override layers, a
   assert.equal(brushValue('cat-custom-ot', 'student', 'fri'), 'cat-custom-ot');
 });
 
-test('hasPaint detects slots, weekday overrides, FREE_SLOT, and consolidates with schedule.hasPaint', () => {
-  assert.equal(paint.hasPaint, schedule.hasPaint);
-  assert.equal(paint.hasPaint(undefined), false);
-  assert.equal(paint.hasPaint(gradeRow('g1', '3rd')), false);
+test('hasPaint detects slots, weekday overrides, and explicitly free slots', () => {
+  const { hasPaint } = schedule;
+  assert.equal(hasPaint(undefined), false);
+  assert.equal(hasPaint(gradeRow('g1', '3rd')), false);
 
   const blankDay = gradeRow('g2', '3rd', { days: { mon: schedule.blankSlots() } });
-  assert.equal(paint.hasPaint(blankDay), false);
+  assert.equal(hasPaint(blankDay), false);
 
   const slots = schedule.blankSlots();
   slots[4] = schedule.FREE_SLOT;
-  assert.equal(paint.hasPaint(studentRow('sr1', 's1', { slots })), true);
+  assert.equal(hasPaint(studentRow('sr1', 's1', { slots })), true);
 
   const wed = schedule.blankSlots();
   wed[10] = 'cat-custom';
-  assert.equal(paint.hasPaint(gradeRow('g3', '3rd', { days: { wed } })), true);
+  assert.equal(hasPaint(gradeRow('g3', '3rd', { days: { wed } })), true);
 });
 
 test('applyPaint preserves readonly/ref semantics on no-ops and immutable updates', () => {
@@ -202,13 +202,13 @@ test('erase removes empty weekday keys and empty student rows, while keeping gra
   data = paint.applyPaint(data, { kind: 'grade', rowId: 'g1' }, 2, 3, '', 'all');
   assert.equal(data.availability.length, 2);
   assert.equal(data.availability[0].id, 'g1');
-  assert.equal(paint.hasPaint(data.availability[0]), false);
+  assert.equal(schedule.hasPaint(data.availability[0]), false);
 
   // Erase an orphan student row (studentId === '') -> kept in availability (not auto-removed).
   data = paint.applyPaint(data, { kind: 'student', rowId: 'orphan-1', studentId: '' }, 5, 5, '', 'all');
   assert.equal(data.availability.length, 2);
   assert.equal(data.availability[1].id, 'orphan-1');
-  assert.equal(paint.hasPaint(data.availability[1]), false);
+  assert.equal(schedule.hasPaint(data.availability[1]), false);
 });
 
 test('range boundaries: first slot, last slot, single slot, interior bounds, and short layer normalization', () => {

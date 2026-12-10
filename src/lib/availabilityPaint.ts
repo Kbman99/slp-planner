@@ -3,8 +3,6 @@
 import { blankSlots, FREE_SLOT, hasPaint } from './schedule';
 import type { AppData, AvailabilityRow, Weekday } from './types';
 
-export { hasPaint };
-
 /** The reset brush id: clear the active layer and follow the layer below. */
 export const RESET_BRUSH = 'reset';
 

@@ -10,7 +10,6 @@ import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
 import {
   applyPaint,
   brushValue,
-  hasPaint,
   RESET_BRUSH,
   type AvailabilityDay as Day,
   type PaintTarget as Target,
@@ -30,6 +29,7 @@ import {
   gradeDay,
   gradeRowFor,
   hasAvailabilityInfo,
+  hasPaint,
   minOf,
   planConflicts,
   planDays,

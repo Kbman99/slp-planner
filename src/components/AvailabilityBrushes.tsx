@@ -10,8 +10,6 @@ import { track } from '../lib/telemetry';
 import type { AvailabilityCategory } from '../lib/types';
 
 /** The paint brush: a category id, FREE_SLOT, or RESET (follow the layer below). */
-export { RESET_BRUSH };
-
 /** Theme-safe category hues: no greens, ambers or reds (those mean done, owed, danger) and away from the violet accent. */
 export const CATEGORY_HUES: { color: string; name: string }[] = [
   { color: '#7a879e', name: 'Slate' },
