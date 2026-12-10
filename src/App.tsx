@@ -11,54 +11,46 @@ import { EaseToast } from './components/EaseToast';
 import { SaveErrorBanner } from './components/SaveErrorBanner';
 import { effectivePalette, washPartner } from './lib/defaults';
 import { NavCtx, type Nav, type NavParams, type NavVia, type PageId } from './lib/nav';
+import { deferredPage, loadWhenIdle, type DeferredPage } from './lib/deferredPage';
 import Dashboard from './pages/Dashboard';
-import Caseload from './pages/Caseload';
-import Availability from './pages/Availability';
-import IepMeetings from './pages/IepMeetings';
-import CaseloadEvals from './pages/CaseloadEvals';
-import InitialEvals from './pages/InitialEvals';
-import Dismissals from './pages/Dismissals';
-import ProgressReports from './pages/ProgressReports';
-import CaregiverLog from './pages/CaregiverLog';
-import StaffInfo from './pages/StaffInfo';
-import StaffLog from './pages/StaffLog';
-import Goals from './pages/Goals';
-import SessionTracker from './pages/SessionTracker';
-import SessionLogs from './pages/SessionLogs';
-import Billing from './pages/Billing';
-import Reports from './pages/Reports';
-import AgeCalc from './pages/AgeCalc';
-import Settings from './pages/Settings';
-import Customize from './pages/Customize';
 import { ReportProvider } from './components/Feedback';
 import { ErrorBoundary, PageProblem, ProblemToast } from './components/Problems';
 import { PageTabs, Sidebar } from './components/Sidebar';
 import { PipDressProvider } from './components/Mascot';
 import { bucket, pageTimeBucket, setTelemetryPage, startUsageSignals, track, trackEnvironment, trackStartup } from './lib/telemetry';
 
-/** Every page's component; the sidebar layout lives in lib/navModel.ts. */
-const PAGES: Record<PageId, ComponentType> = {
-  dashboard: Dashboard,
-  caseload: Caseload,
-  goals: Goals,
-  availability: Availability,
-  dismissals: Dismissals,
-  iep: IepMeetings,
-  caseloadEvals: CaseloadEvals,
-  initialEvals: InitialEvals,
-  progressReports: ProgressReports,
-  sessionLogs: SessionLogs,
-  logSession: LogSessionPage,
-  tracker: SessionTracker,
-  billing: Billing,
-  caregiverLog: CaregiverLog,
-  staffInfo: StaffInfo,
-  staffLog: StaffLog,
-  reports: Reports,
-  ageCalc: AgeCalc,
-  customize: Customize,
-  settings: Settings,
+/**
+ * Pages kept out of the startup file. Dashboard and Log Session stay in it so the first screen and logging are ready
+ * immediately. The sidebar layout lives in lib/navModel.ts.
+ */
+const DEFERRED: Record<Exclude<PageId, 'dashboard' | 'logSession'>, DeferredPage> = {
+  sessionLogs: deferredPage(() => import('./pages/SessionLogs')),
+  caseload: deferredPage(() => import('./pages/Caseload')),
+  availability: deferredPage(() => import('./pages/Availability')),
+  tracker: deferredPage(() => import('./pages/SessionTracker')),
+  goals: deferredPage(() => import('./pages/Goals')),
+  billing: deferredPage(() => import('./pages/Billing')),
+  iep: deferredPage(() => import('./pages/IepMeetings')),
+  caseloadEvals: deferredPage(() => import('./pages/CaseloadEvals')),
+  initialEvals: deferredPage(() => import('./pages/InitialEvals')),
+  progressReports: deferredPage(() => import('./pages/ProgressReports')),
+  reports: deferredPage(() => import('./pages/Reports')),
+  caregiverLog: deferredPage(() => import('./pages/CaregiverLog')),
+  staffLog: deferredPage(() => import('./pages/StaffLog')),
+  staffInfo: deferredPage(() => import('./pages/StaffInfo')),
+  dismissals: deferredPage(() => import('./pages/Dismissals')),
+  ageCalc: deferredPage(() => import('./pages/AgeCalc')),
+  settings: deferredPage(() => import('./pages/Settings')),
+  customize: deferredPage(() => import('./pages/Customize')),
 };
+
+const PRELOAD_PAGES = [DEFERRED.sessionLogs, DEFERRED.caseload, DEFERRED.availability, DEFERRED.tracker];
+
+const deferred = (page: PageId): DeferredPage | null =>
+  page === 'dashboard' || page === 'logSession' ? null : DEFERRED[page];
+
+const pageComponent = (page: PageId): ComponentType =>
+  page === 'dashboard' ? Dashboard : page === 'logSession' ? LogSessionPage : DEFERRED[page].Page;
 
 /** Resolve the theme setting, following the OS for 'system'. */
 function useDarkTheme(theme: 'light' | 'dark' | 'system'): boolean {
@@ -97,14 +89,24 @@ function Shell() {
     firstViewTracked = true;
     enterPage('dashboard', 'start');
   }
+  // Counts navigations, so one still waiting on its page gives way to a newer one.
+  const latestGo = useRef(0);
   const nav = useMemo<Nav>(
     () => ({
       page: state.page,
       params: state.params,
       go: (page, params = {}, via = 'link') => {
-        enterPage(page, via);
-        setState({ page, params });
-        document.querySelector('.main')?.scrollTo(0, 0);
+        const turn = ++latestGo.current;
+        const show = () => {
+          if (turn !== latestGo.current) return;
+          enterPage(page, via);
+          setState({ page, params });
+          document.querySelector('.main')?.scrollTo(0, 0);
+        };
+        // A tour step points at something on its page, so it waits for the page rather than open pointing at nothing.
+        const target = deferred(page);
+        if (params.tour && target && !target.isReady()) target.load().then(show, show);
+        else show();
       },
     }),
     [state],
@@ -115,6 +117,8 @@ function Shell() {
     localStorage.setItem('slp-dark', dark ? '1' : '0');
     document.documentElement.classList.toggle('dark', dark);
   }, [dark]);
+
+  useEffect(() => loadWhenIdle(PRELOAD_PAGES), []);
 
   // Once per launch: how the app is set up and the screen it runs on (no data).
   useEffect(() => {
@@ -141,7 +145,7 @@ function Shell() {
     '--blue': p.blue,
     '--orange': p.orange,
   } as CSSProperties;
-  const Current = PAGES[state.page];
+  const Current = pageComponent(state.page);
 
   return (
     <NavCtx.Provider value={nav}>

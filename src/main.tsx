@@ -1,8 +1,14 @@
+/// <reference types="vite/client" />
+
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { AppProblem, ErrorBoundary } from './components/Problems';
 import './styles.css';
+
+// Pages loaded later would bring their stylesheets in after styles.css and start winning over it. Taking them all now
+// keeps styles.css last (Vite lifts these above the imports here), without a list to keep up to date.
+import.meta.glob(['./components/*.css', './pages/*.css'], { eager: true });
 
 // Making a PDF or printing puts the page in its paper colors and back. With fades paused it isn't seen on screen.
 const root = document.documentElement;
