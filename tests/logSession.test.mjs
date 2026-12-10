@@ -330,3 +330,29 @@ test('the logger keeps the page it was first opened from', () => {
   // Opening it again from somewhere else is a new one.
   assert.equal(logMod.loggerEntry({ page: 'billing', params: {} }, entry).page, 'billing');
 });
+
+test('editing an initial evaluation session shows the referral name in the logger', () => {
+  const data = defaults.emptyData();
+  data.initialEvals = [{ ...defaults.newInitialEval(), id: 'eval-1', firstName: 'Zora', lastName: 'Quill' }];
+  data.sessionLogs = [{
+    ...defaults.newSessionLog(),
+    id: 'eval-log',
+    studentId: 'eval-1',
+    date: '2026-12-10',
+    setting: 'Evaluation',
+  }];
+  globalThis.__TEST_LOG_SESSION_STORE__.data = data;
+  const html = renderToStaticMarkup(
+    React.createElement(
+      dialogMod.DialogProvider,
+      null,
+      React.createElement(
+        navMod.NavCtx.Provider,
+        { value: { page: 'logSession', params: {}, go: () => {} } },
+        React.createElement(logMod.LogSessionEditor, { req: { logId: 'eval-log' }, onClose: () => {}, onOpen: () => {} }),
+      ),
+    ),
+  );
+  assert.match(html, /Zora Quill/);
+  assert.doesNotMatch(html, /\(unknown student\)/);
+});

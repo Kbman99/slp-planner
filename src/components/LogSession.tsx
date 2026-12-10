@@ -39,7 +39,7 @@ import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { useDialogs } from './Dialog';
 import { newGoal, newSessionLog, uid } from '../lib/defaults';
 import { fmtDate, fmtMD, mondayOf, parseISO, toISO, todayISO, today } from '../lib/dates';
-import { canHaveSessions, listName, listShortName, parseScore, scoreLabel, sortStudents } from '../lib/people';
+import { canHaveSessions, findPerson, listName, listShortName, parseScore, scoreLabel, sortStudents } from '../lib/people';
 import { goalCriterion, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
 import { nextSession, stillToSee } from '../lib/sessionNext';
@@ -91,7 +91,7 @@ type RemovedStudent = SessionDraft['removed'][number];
 /** "Ana R., Leo M. · 12/10" */
 function draftLabel(data: AppData, x: SessionDraft): string {
   const names = x.draft.entries
-    .map((e) => data.students.find((s) => s.id === e.studentId))
+    .map((e) => findPerson(data, e.studentId)?.rec)
     .filter((s) => s !== undefined)
     .map((s) => listShortName(data, s));
   return [names.join(', '), x.draft.date && fmtMD(x.draft.date)].filter(Boolean).join(' · ');
@@ -538,7 +538,7 @@ export function LogSessionEditor({
 
   const studentById = useMemo(() => new Map(data.students.map((s) => [s.id, s])), [data.students]);
   const studentName = (id: string) => {
-    const s = studentById.get(id);
+    const s = studentById.get(id) ?? findPerson(data, id)?.rec;
     return s ? listName(data, s) : '';
   };
   const goalById = useMemo(() => new Map(data.goals.map((g) => [g.id, g])), [data.goals]);
