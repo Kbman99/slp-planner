@@ -4537,25 +4537,11 @@ td.tone-warning {
   font-weight: 600;
   color: var(--muted);
 }
-.tf-plan .tf-log,
-.tf-plan-done {
+.tf-plan .tf-log {
   margin-left: auto;
 }
 .tf-plan:hover .tf-log {
   color: var(--accent-ink);
-}
-.tf-plan-done {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--success-ink);
-}
-.tf-plan.done .tf-plan-time,
-.tf-plan.done .tf-plan-who,
-.tf-plan.done .tf-plan-meta {
-  color: var(--muted);
 }
 .tf-plan-warn {
   flex-basis: 100%;

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -14,7 +14,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react';
-import { useNav } from '../lib/nav';
+import { useNav, type NavParams } from '../lib/nav';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
 import { IconChip, Page, Stat } from '../components/Page';
@@ -249,13 +249,85 @@ const GROUP_FIELDS = ['date', 'setting', 'minutes'] as const;
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 
+/** A session's identity in the lists: its group, or the single log. */
+const sessionKey = (l: SessionLog) => l.groupId || l.id;
+
+/**
+ * Where the user was on this page. Logging happens on a page of its own, so without this every save or Back would
+ * drop them on this week's Today, and the sessions they just logged would never get their check.
+ */
+interface Place {
+  /** Coming back from the logger passes the very same params object; any other way in makes a new one and starts fresh. */
+  params: NavParams | null;
+  /** The date it was recorded on: past midnight, start fresh. */
+  on: string;
+  view: View;
+  who: string;
+  picked: string[];
+  /** Every session that existed, so the ones logged since can be told apart. */
+  keys: Set<string>;
+  toSee: number;
+  week: { offset: number; day: string };
+  month: { month: Date; day: string };
+  /** The button last used, as its section and place in it: once a student is logged, that place is the next student's. */
+  focus: { area: string; index: number } | null;
+}
+const place: Place = {
+  params: null,
+  on: '',
+  view: 'week',
+  who: '',
+  picked: [],
+  keys: new Set(),
+  toSee: 0,
+  week: { offset: 0, day: '' },
+  month: { month: new Date(0), day: '' },
+  focus: null,
+};
+/** The place to pick up from, and the school day of the session logged meanwhile ('' when none was). */
+type Back = Place & { landed: string };
+
+const areaButtons = (area: Element) => [...area.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+
+/** Remembers the last button used on the page and, when coming back from the logger, returns the focus to that spot. */
+function useFocusPlace(back: Back | null) {
+  useEffect(() => {
+    if (back?.focus) {
+      const area = document.querySelector(`.page [data-area="${back.focus.area}"]`);
+      const buttons = area ? areaButtons(area) : [];
+      const target: HTMLElement | null = buttons[Math.min(back.focus.index, buttons.length - 1)] ?? area?.querySelector('h2') ?? null;
+      if (target) {
+        if (target.tagName === 'H2') target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        const { top, bottom } = target.getBoundingClientRect();
+        if (top < 0 || bottom > window.innerHeight) target.scrollIntoView({ behavior: 'instant', block: 'center' });
+      }
+    }
+    const onFocus = (e: FocusEvent) => {
+      const button = e.target instanceof Element ? e.target.closest<HTMLButtonElement>('.page button') : null;
+      const area = button?.closest<HTMLElement>('section[data-area], header[data-area]');
+      place.focus = button && area ? { area: area.dataset.area!, index: areaButtons(area).indexOf(button) } : null;
+    };
+    document.addEventListener('focusin', onFocus);
+    return () => document.removeEventListener('focusin', onFocus);
+  }, []); // once, on arrival
+}
+
 export default function SessionLogs() {
   const { data, add, patch, remove, setData } = useStore();
   const logSession = useLogSession();
   const nav = useNav();
-  const [view, setView] = useState<View>('week');
-  const [who, setWho] = useState(nav.params.studentId ?? '');
-  const [picked, setPicked] = useState<string[]>(() => (nav.params.studentId ? [nav.params.studentId] : []));
+  const [back, setBack] = useState<Back | null>(() => {
+    if (place.params !== nav.params || place.on !== todayISO()) return null;
+    const logged = data.sessionLogs.filter((l) => !place.keys.has(sessionKey(l)));
+    return { ...place, landed: logged.length ? schoolDay(logged[logged.length - 1].date) : '' };
+  });
+  const [view, setView] = useState<View>(back?.view ?? 'week');
+  const [who, setWho] = useState(back?.who ?? nav.params.studentId ?? '');
+  const [picked, setPicked] = useState<string[]>(() =>
+    back ? (back.landed ? [] : back.picked) : nav.params.studentId ? [nav.params.studentId] : [],
+  );
+  useFocusPlace(back);
   const opts = studentOpts(data);
 
   const now = today();
@@ -287,19 +359,27 @@ export default function SessionLogs() {
 
   // The week's milestone: the last student still to see gets logged while the page is open. Plays once.
   const toSeeCount = t.toSee.length;
-  const prevToSee = useRef(toSeeCount);
+  const prevToSee = useRef(back?.toSee ?? toSeeCount);
   const [milestone, setMilestone] = useState<'none' | 'playing' | 'done'>('none');
   useEffect(() => {
     const finished = prevToSee.current > 0 && toSeeCount === 0 && weekExpected > 0 && (t.weekType === 'Direct' || t.weekType === 'Indirect');
     prevToSee.current = toSeeCount;
     if (finished && milestone === 'none') setMilestone('playing');
   }, [toSeeCount]);
+  const keys = useMemo(() => new Set(data.sessionLogs.map(sessionKey)), [data.sessionLogs]);
+  useEffect(() => {
+    Object.assign(place, { params: nav.params, on: todayISO(), view, who, picked, keys, toSee: toSeeCount } satisfies Partial<Place>);
+  });
   const viewButton = (v: View, label: string) => (
     <button
       type="button"
       aria-pressed={view === v}
       className={view === v ? 'on' : ''}
-      onClick={() => (setView(v), track('feature', 'view', 'sessions', v))}
+      onClick={() => {
+        setBack(null);
+        setView(v);
+        track('feature', 'view', 'sessions', v);
+      }}
     >
       {label}
     </button>
@@ -355,9 +435,10 @@ export default function SessionLogs() {
           weekExpected={weekExpected}
           pickedNow={pickedNow}
           setPicked={setPicked}
+          back={back}
         />
       ) : view === 'month' ? (
-        <MonthView t={t} who={who} setWho={setWho} />
+        <MonthView t={t} who={who} setWho={setWho} back={back} />
       ) : (
         <DataTable
           rows={who ? data.sessionLogs.filter((l) => l.studentId === who) : data.sessionLogs}
@@ -387,7 +468,7 @@ interface SessionItem {
 function toItems(logs: SessionLog[]): SessionItem[] {
   const byKey = new Map<string, SessionItem>();
   for (const l of logs) {
-    const key = l.groupId || l.id;
+    const key = sessionKey(l);
     const it = byKey.get(key) ?? { key, date: l.date, logs: [] };
     it.logs.push(l);
     byKey.set(key, it);
@@ -404,26 +485,30 @@ function rangeStart(range: Range): string {
 }
 
 /**
- * Session keys that appeared since the page opened, so a just-logged session gets its check moment.
- * Changing `scope` (the range the keys come from) starts over, so paging to another month is not "fresh".
+ * Session keys that appeared since the page opened, or since `before` when coming back from the logger, so a
+ * just-logged session gets its check moment. Changing `scope` (the range the keys come from) starts over, so paging
+ * to another week or month is not "fresh".
  */
-function useFreshKeys(keys: string[], scope = ''): Set<string> {
-  const seen = useRef<{ scope: string; keys: Set<string> } | null>(null);
-  const [fresh, setFresh] = useState<Set<string>>(new Set());
+function useFreshKeys(keys: string[], scope: string, before?: Set<string>): Set<string> {
+  const seen = useRef({ scope, keys: new Set(keys) });
+  const [fresh, setFresh] = useState<Set<string>>(() => new Set(before && keys.filter((k) => !before.has(k))));
   const sig = keys.join('|');
   useEffect(() => {
-    if (!seen.current || seen.current.scope !== scope) {
-      if (seen.current) setFresh(new Set());
+    if (seen.current.scope !== scope) {
       seen.current = { scope, keys: new Set(keys) };
+      setFresh(new Set());
       return;
     }
-    const added = keys.filter((k) => !seen.current!.keys.has(k));
+    const added = keys.filter((k) => !seen.current.keys.has(k));
     if (!added.length) return;
-    added.forEach((k) => seen.current!.keys.add(k));
+    added.forEach((k) => seen.current.keys.add(k));
     setFresh(new Set(added));
+  }, [sig, scope]);
+  useEffect(() => {
+    if (!fresh.size) return;
     const timer = window.setTimeout(() => setFresh(new Set()), 1600);
     return () => window.clearTimeout(timer);
-  }, [sig, scope]);
+  }, [fresh]);
   return fresh;
 }
 
@@ -436,6 +521,7 @@ function WeekView({
   weekExpected,
   pickedNow,
   setPicked,
+  back,
 }: {
   t: TrackerResult;
   who: string;
@@ -448,6 +534,7 @@ function WeekView({
   /** Ticked students still to see. */
   pickedNow: string[];
   setPicked: (fn: (p: string[]) => string[]) => void;
+  back: Back | null;
 }) {
   const { data } = useStore();
   const logSession = useLogSession();
@@ -455,9 +542,16 @@ function WeekView({
   const td = todayISO();
   const thisMonday = toISO(mondayOf(today()));
   /** Weeks before (negative) or after (positive) this one; the arrows and Left / Right keys step through them. */
-  const [offset, setOffset] = useState(0);
-  const [day, setDay] = useState(td);
+  const [offset, setOffset] = useState(back?.week.offset ?? 0);
   const monday = addDaysISO(thisMonday, offset * 7);
+  const [day, setDay] = useState(() => {
+    if (!back) return td;
+    const { landed, week } = back;
+    return landed >= monday && landed <= addDaysISO(monday, 4) ? landed : week.day || td;
+  });
+  useEffect(() => {
+    place.week = { offset, day };
+  });
   const isThisWeek = offset === 0;
   const isPast = offset < 0;
   const navigated = useRef(false);
@@ -489,10 +583,11 @@ function WeekView({
 
   const weekCount = new Map(wt.rows.map((r) => [r.studentId, r.weekExpected]));
   const togglePick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
-  const logPicked = () => {
-    logSession({ studentIds: pickedNow });
-    setPicked(() => []);
-  };
+  /** Earlier days can be caught up from the checklist: Log goes to the picked day, and says so. Otherwise it's today. */
+  const logDay = day < td ? day : undefined;
+  const logOn = logDay ? ` on ${DOW_SHORT[parseISO(logDay)!.getDay()]}` : '';
+  // The ticks stay until a session is saved, so Back from the logger finds them.
+  const logPicked = () => logSession({ studentIds: pickedNow, date: logDay });
 
   const week = useMemo(() => Array.from({ length: 5 }, (_, i) => addDaysISO(monday, i)), [monday]);
   /** The week's sessions, Saturday and Sunday included (they show under Friday). */
@@ -502,7 +597,7 @@ function WeekView({
   );
   const dayItems = weekItems.filter((it) => schoolDay(it.date) === day);
   const bdayIds = useMemo(() => new Set(birthdaysOn(data, day).map((s) => s.id)), [data, day]);
-  const fresh = useFreshKeys(weekItems.map((it) => it.key));
+  const fresh = useFreshKeys(weekItems.map((it) => it.key), monday, back?.keys);
   const freshStudents = new Set(weekItems.filter((it) => fresh.has(it.key)).flatMap((it) => it.logs.map((l) => l.studentId)));
 
   const dayTitle = day === td ? 'Today' : DOW_LONG[parseISO(day)!.getDay()];
@@ -541,6 +636,8 @@ function WeekView({
           const n = tally(tileItems.flatMap((it) => it.logs));
           const any = n.seen + n.absent > 0;
           const wknd = ['Sat', 'Sun'].filter((tag) => tileItems.some((it) => weekendTag(it.date) === tag));
+          // Sessions planned for today or later already say none are logged yet.
+          const quiet = iso > td ? 'Coming up' : 'None logged';
           const planned = weekdayOf(iso) ? plansOn(data, iso).filter((p) => !planLogged(data, p, iso)).length : 0;
           return (
             <li key={iso}>
@@ -559,9 +656,9 @@ function WeekView({
                   )}
                 </span>
                 <span className="tf-day-meta">
-                  {iso === td ? 'Today · ' : ''}
-                  {any ? tallyText(n) : iso > td ? 'Coming up' : 'None logged'}
-                  {planned > 0 && ` · ${planned} planned`}
+                  {[iso === td ? 'Today' : '', any ? tallyText(n) : planned && iso >= td ? '' : quiet, planned ? `${planned} planned` : '']
+                    .filter(Boolean)
+                    .join(' · ')}
                 </span>
                 <span className="tf-day-mark" aria-hidden>
                   {weekDone && n.seen > 0 && <Check size={14} strokeWidth={3.2} />}
@@ -580,24 +677,23 @@ function WeekView({
               {dayTitle}
               <span className="tf-h2-note">{fmtDowMD(day)}</span>
             </h2>
-            <PlannedList iso={day} hasFrequencies={hasSchedule} />
-            {dayItems.length ? (
-              <ul className="tf-done-list">
-                {dayItems.map((it) => (
-                  <li key={it.key}>
-                    <DoneRow item={it} fresh={fresh.has(it.key)} onOpen={() => logSession({ logId: it.logs[0].id })} />
-                  </li>
-                ))}
-              </ul>
-            ) : day === td && weekItems.length === 0 && wt.toSee.length > 0 ? (
-              <EmptyState title="Nothing logged yet this week.">
-                Press Log beside a student under Still to see, or Log session, and it shows up here.
-              </EmptyState>
-            ) : (
-              <p className="tf-empty">
-                {day > td ? 'Nothing logged for this day yet.' : day === td ? 'Nothing logged yet today. Sessions you log show up here.' : 'Nothing logged on this day.'}
-              </p>
-            )}
+            <DayAgenda
+              iso={day}
+              items={dayItems}
+              fresh={fresh}
+              hasFrequencies={hasSchedule}
+              empty={
+                day === td && weekItems.length === 0 && wt.toSee.length > 0 ? (
+                  <EmptyState title="Nothing logged yet this week.">
+                    Press Log beside a student under Still to see, or Log session, and it shows up here.
+                  </EmptyState>
+                ) : (
+                  <p className="tf-empty">
+                    {day > td ? 'Nothing logged for this day yet.' : day === td ? 'Nothing logged yet today. Sessions you log show up here.' : 'Nothing logged on this day.'}
+                  </p>
+                )
+              }
+            />
           </section>
 
           <section className="tf-section" aria-labelledby="tf-tosee-title" data-area="to_see">
@@ -642,7 +738,7 @@ function WeekView({
                           title={`Log a session for ${s.name} on ${fmtDowMD(day)}`}
                           onClick={() => logSession({ studentIds: [s.studentId], date: day })}
                         >
-                          Log
+                          Log{logOn}
                         </button>
                       )}
                     </li>
@@ -675,8 +771,12 @@ function WeekView({
                             {s.left} of {total} left
                           </span>
                         </label>
-                        <button type="button" className="btn btn-quiet btn-small tf-log" onClick={() => logSession({ studentIds: [s.studentId] })}>
-                          Log
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-small tf-log"
+                          onClick={() => logSession({ studentIds: [s.studentId], date: logDay })}
+                        >
+                          Log{logOn}
                         </button>
                       </li>
                     );
@@ -691,6 +791,7 @@ function WeekView({
                     <button type="button" className="btn btn-primary" onClick={logPicked}>
                       {pickedNow.length > 1 && <Users size={17} strokeWidth={2.4} aria-hidden />}
                       {pickedNow.length > 1 ? `Log group of ${pickedNow.length}` : 'Log picked student'}
+                      {logOn}
                     </button>
                   </div>
                 ) : (
@@ -822,7 +923,7 @@ interface MonthDay {
 const NAMES_SHOWN = 3;
 
 /** Month calendar of school days (Mon–Fri); a picked day lists its sessions below. */
-function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (id: string) => void }) {
+function MonthView({ t, who, setWho, back }: { t: TrackerResult; who: string; setWho: (id: string) => void; back: Back | null }) {
   const { data } = useStore();
   const logSession = useLogSession();
   const now = today();
@@ -830,8 +931,15 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
   /** Today, when it is a weekday the grid shows; otherwise nothing is picked. */
   const todayPick = now.getDay() % 6 ? td : '';
   const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const [month, setMonth] = useState(thisMonth);
-  const [day, setDay] = useState(todayPick);
+  const [month, setMonth] = useState(back?.month.month ?? thisMonth);
+  const [day, setDay] = useState(() => {
+    if (!back) return todayPick;
+    const { landed, month: m } = back;
+    return landed.slice(0, 7) === toISO(m.month).slice(0, 7) ? landed : m.day;
+  });
+  useEffect(() => {
+    place.month = { month, day };
+  });
   const isThisMonth = month.getTime() === thisMonth.getTime();
 
   const go = (m: Date) => {
@@ -863,7 +971,7 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
     () => toItems(data.sessionLogs.filter((l) => l.date >= from && l.date <= to)),
     [data.sessionLogs, from, to],
   );
-  const fresh = useFreshKeys(items.map((it) => it.key), from);
+  const fresh = useFreshKeys(items.map((it) => it.key), from, back?.keys);
   const days = useMemo(() => {
     const short = new Map(data.students.map((s) => [s.id, listShortName(data, s)]));
     const out = new Map<string, MonthDay>();
@@ -996,18 +1104,13 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
                     {[fmtDowMD(day), picked ? tallyText(picked) : ''].filter(Boolean).join(' · ')}
                   </span>
                 </h2>
-                <PlannedList iso={day} hasFrequencies={hasFrequencies} />
-                {dayItems.length ? (
-                  <ul className="tf-done-list">
-                    {dayItems.map((it) => (
-                      <li key={it.key}>
-                        <DoneRow item={it} fresh={fresh.has(it.key)} onOpen={() => logSession({ logId: it.logs[0].id })} />
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="tf-empty">{day > td ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'}</p>
-                )}
+                <DayAgenda
+                  iso={day}
+                  items={dayItems}
+                  fresh={fresh}
+                  hasFrequencies={hasFrequencies}
+                  empty={<p className="tf-empty">{day > td ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'}</p>}
+                />
                 <button
                   type="button"
                   className="btn btn-quiet btn-small mv-log"
@@ -1057,16 +1160,54 @@ function planNames(data: AppData, plan: PlannedSession): string {
   );
 }
 
+/** A day's sessions: the planned ones still to log, then the logged ones. A plan moves from one list to the other, never in both. */
+function DayAgenda({
+  iso,
+  items,
+  fresh,
+  hasFrequencies,
+  empty,
+}: {
+  iso: string;
+  items: SessionItem[];
+  fresh: Set<string>;
+  hasFrequencies: boolean;
+  /** Shown when nothing is logged that day. */
+  empty: ReactNode;
+}) {
+  const { data } = useStore();
+  const logSession = useLogSession();
+  const plans = weekdayOf(iso) ? plansOn(data, iso) : [];
+  const open = plans.filter((p) => !planLogged(data, p, iso));
+  return (
+    <>
+      <PlannedList iso={iso} plans={open} hasFrequencies={hasFrequencies} />
+      {items.length > 0 && open.length > 0 && <h3 className="tf-planned-h">Logged</h3>}
+      {items.length ? (
+        <ul className="tf-done-list">
+          {items.map((it) => (
+            <li key={it.key}>
+              <DoneRow item={it} fresh={fresh.has(it.key)} onOpen={() => logSession({ logId: it.logs[0].id })} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        // Planned sessions waiting today or later already say that nothing is logged yet.
+        (open.length === 0 || iso < todayISO()) && empty
+      )}
+    </>
+  );
+}
+
 /**
- * The day's planned sessions above its logged ones: Log prefills the students and date; a plan whose students all
- * have a log that day reads as done. Schedule clashes show as amber notes and never block logging.
+ * The day's planned sessions not logged yet: Log prefills the students and date. Schedule clashes show as amber notes
+ * and never block logging.
  */
-function PlannedList({ iso, hasFrequencies }: { iso: string; hasFrequencies: boolean }) {
+function PlannedList({ iso, plans, hasFrequencies }: { iso: string; plans: PlannedSession[]; hasFrequencies: boolean }) {
   const { data } = useStore();
   const logSession = useLogSession();
   const nav = useNav();
   const wd = weekdayOf(iso);
-  const plans = wd ? plansOn(data, iso) : [];
   if (!plans.length) {
     if (!wd || data.plannedSessions.length || !hasFrequencies) return null;
     return (
@@ -1082,28 +1223,21 @@ function PlannedList({ iso, hasFrequencies }: { iso: string; hasFrequencies: boo
       <h3 className="tf-planned-h">Planned</h3>
       <ul className="tf-plan-list">
         {plans.map((p) => {
-          const done = planLogged(data, p, iso);
           const names = planNames(data, p);
-          const warn = done ? [] : conflictLines(data, planConflicts(data, p, wd!, iso));
+          const warn = conflictLines(data, planConflicts(data, p, wd!, iso));
           return (
-            <li key={p.id} className={`tf-plan${done ? ' done' : ''}`}>
+            <li key={p.id} className="tf-plan">
               <span className="tf-plan-time">{fmtRange(p.start, p.minutes)}</span>
               <span className="tf-plan-who">{names}</span>
               {p.setting && <span className="tf-plan-meta">{p.setting}</span>}
-              {done ? (
-                <span className="tf-plan-done">
-                  <Check size={15} strokeWidth={3} aria-hidden /> Logged
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-small tf-log"
-                  title={`Log ${names} on ${fmtDowMD(iso)}`}
-                  onClick={() => logSession({ studentIds: p.studentIds, date: iso })}
-                >
-                  Log
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn btn-quiet btn-small tf-log"
+                title={`Log ${names} on ${fmtDowMD(iso)}`}
+                onClick={() => logSession({ studentIds: p.studentIds, date: iso })}
+              >
+                Log
+              </button>
               {warn.length > 0 && (
                 <p className="tf-plan-warn">
                   <AlertTriangle size={14} strokeWidth={2.4} aria-hidden />
