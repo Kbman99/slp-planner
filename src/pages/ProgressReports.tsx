@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronRight, ExternalLink } from 'lucide-react';
+import { Check, ChevronRight, ExternalLink, X } from 'lucide-react';
 import { Page, Stat } from '../components/Page';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { DataTable, type Column } from '../components/DataTable';
@@ -16,6 +16,7 @@ import {
   progressReportStep,
 } from '../lib/progressReports';
 import { QUARTERS, type ProgressReportMark, type Quarter, type Student } from '../lib/types';
+import './progressReports.css';
 
 /** Table row: the student plus their progress-report marks (data.progressReports[student.id]). */
 interface Row {
@@ -28,7 +29,15 @@ function isQuarter(v: string | undefined): v is Quarter {
   return !!v && (QUARTERS as readonly string[]).includes(v);
 }
 
-function NoteInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+function NoteInput({
+  value,
+  studentName,
+  onCommit,
+}: {
+  value: string;
+  studentName: string;
+  onCommit: (v: string) => void;
+}) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const save = () => {
@@ -39,7 +48,7 @@ function NoteInput({ value, onCommit }: { value: string; onCommit: (v: string) =
       type="text"
       className="pr-note-input"
       placeholder="Add note…"
-      aria-label="Progress report note"
+      aria-label={`Progress report note for ${studentName}`}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={save}
@@ -184,6 +193,54 @@ export default function ProgressReports() {
 
   const needle = query.trim().toLowerCase();
   const expectedRows = rows.filter((r) => progressReportStep(r.student, activeDue, r.marks[activeQ]) !== 'not_expected');
+  const stepCounts = useMemo(() => {
+    let write = 0;
+    let send = 0;
+    let done = 0;
+    for (const r of expectedRows) {
+      const step = progressReportStep(r.student, activeDue, r.marks[activeQ]);
+      if (step === 'write') write++;
+      else if (step === 'send') send++;
+      else if (step === 'done') done++;
+    }
+    return { write, send, done };
+  }, [expectedRows, activeDue, activeQ]);
+
+  const overdueOtherQuarters = useMemo(() => {
+    return QUARTERS.flatMap((q, i) => {
+      if (q === activeQ) return [];
+      const s = summaries[i];
+      const dLeft = daysUntil(due[q]);
+      if (isDone(s) || s.expected === 0 || dLeft === null || dLeft >= 0) return [];
+      const remaining = rows.filter((r) => {
+        const st = progressReportStep(r.student, due[q], r.marks[q]);
+        return st === 'write' || st === 'send';
+      }).length;
+      if (remaining === 0) return [];
+      return [{ quarter: q, short: QUARTER_INFO[q].short, remaining }];
+    });
+  }, [activeQ, summaries, due, rows]);
+
+  const activeDueText = activeDone
+    ? 'All written and sent'
+    : !activeDue || activeDays === null
+      ? 'No due date set'
+      : activeDays < 0
+        ? `Was due ${fmtDowMD(activeDue)} · ${-activeDays} ${-activeDays === 1 ? 'day' : 'days'} late`
+        : activeDays === 0
+          ? `Due today (${fmtDowMD(activeDue)})`
+          : activeDays <= 7
+            ? `Due ${fmtDowMD(activeDue)} · in ${activeDays} ${activeDays === 1 ? 'day' : 'days'}`
+            : `Due ${fmtDowMD(activeDue)}`;
+
+  const activeDueTone = activeDone
+    ? 'tone-success'
+    : activeDays !== null && activeDays < 0
+      ? 'tone-danger'
+      : activeDays !== null && activeDays <= 7
+        ? 'tone-warning'
+        : 'muted';
+
   const filteredRows = expectedRows.filter((r) => {
     if (needle && !fullName(r.student).toLowerCase().includes(needle) && !r.student.grade.toLowerCase().includes(needle)) {
       return false;
@@ -234,11 +291,12 @@ export default function ProgressReports() {
           const selected = q === activeQ;
           const pct = s.expected ? Math.min(100, (s.written / s.expected) * 100) : 0;
           const dLeft = daysUntil(due[q]);
-          const dueTone = !done && dLeft !== null && dLeft < 0 ? 'tone-danger' : !done && dLeft !== null && dLeft <= 7 ? 'tone-warning' : 'muted';
+          const overdue = !done && s.expected > 0 && dLeft !== null && dLeft < 0;
+          const dueTone = overdue ? 'tone-danger' : !done && dLeft !== null && dLeft <= 7 ? 'tone-warning' : 'muted';
           return (
             <div
               key={q}
-              className={`pr-qtile${selected ? ' is-selected' : ''}${done ? ' is-done' : ''}${fresh.includes(q) ? ' is-fresh' : ''}`}
+              className={`pr-qtile${selected ? ' is-selected' : ''}${done ? ' is-done' : ''}${overdue ? ' is-overdue' : ''}${fresh.includes(q) ? ' is-fresh' : ''}`}
             >
               <button
                 type="button"
@@ -253,7 +311,7 @@ export default function ProgressReports() {
                       <Check size={14} strokeWidth={3} aria-hidden />
                     </span>
                   ) : (
-                    <span className={`pr-qtile-due ${dueTone}`}>{due[q] ? `${!done && dLeft !== null && dLeft < 0 ? 'Was due' : 'Due'} ${fmtDowMD(due[q])}` : 'No date'}</span>
+                    <span className={`pr-qtile-due ${dueTone}`}>{due[q] ? `${overdue ? 'Was due' : 'Due'} ${fmtDowMD(due[q])}` : 'No date'}</span>
                   )}
                 </div>
                 <div className="pr-qtile-meta muted">
@@ -263,16 +321,6 @@ export default function ProgressReports() {
                   <span style={{ width: `${pct}%` }} />
                 </div>
               </button>
-              <div className="pr-qtile-date">
-                <label className="pr-date-label">
-                  <span>Due date</span>
-                  <DateInput
-                    className="pr-due"
-                    value={due[q]}
-                    onCommit={(v) => setSettings((st) => ({ ...st, progressDue: { ...st.progressDue, [q]: v } }))}
-                  />
-                </label>
-              </div>
             </div>
           );
         })}
@@ -298,30 +346,81 @@ export default function ProgressReports() {
             </EmptyState>
           ) : (
             <>
-              <div className="pr-toolbar">
-                <div className="seg" role="group" aria-label="Filter reports">
-                  <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
-                    All ({expectedRows.length})
-                  </button>
-                  <button type="button" aria-pressed={filter === 'write'} className={filter === 'write' ? 'on' : ''} onClick={() => setFilter('write')}>
-                    To write
-                  </button>
-                  <button type="button" aria-pressed={filter === 'send'} className={filter === 'send' ? 'on' : ''} onClick={() => setFilter('send')}>
-                    To send
-                  </button>
-                  <button type="button" aria-pressed={filter === 'done'} className={filter === 'done' ? 'on' : ''} onClick={() => setFilter('done')}>
-                    Done
-                  </button>
+              <div className="pr-sticky-bar">
+                <div className="pr-context">
+                  <div className="pr-context-info">
+                    <h2 className="pr-context-title">{QUARTER_INFO[activeQ].label}</h2>
+                    <span className={`pr-context-due ${activeDueTone}`}>{activeDueText}</span>
+                  </div>
+                  <div className="pr-context-actions">
+                    {overdueOtherQuarters.map((oq) => (
+                      <button
+                        key={oq.quarter}
+                        type="button"
+                        className="pr-jump-btn"
+                        onClick={() => {
+                          setActiveQ(oq.quarter);
+                          setFilter('all');
+                        }}
+                      >
+                        {oq.short}: {oq.remaining} overdue
+                        <ChevronRight size={13} strokeWidth={2.4} aria-hidden />
+                      </button>
+                    ))}
+                    <label className="pr-context-date">
+                      <span>{QUARTER_INFO[activeQ].short} due date</span>
+                      <DateInput
+                        className="pr-due"
+                        value={due[activeQ]}
+                        onCommit={(v) => setSettings((st) => ({ ...st, progressDue: { ...st.progressDue, [activeQ]: v } }))}
+                      />
+                    </label>
+                  </div>
                 </div>
-                <div className="spacer" />
-                <input
-                  type="search"
-                  className="search"
-                  placeholder="Filter student…"
-                  aria-label="Filter student"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
+
+                <div className="pr-toolbar">
+                  <div className="seg" role="group" aria-label="Filter reports">
+                    <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
+                      All <span className="pr-filter-count">{expectedRows.length}</span>
+                    </button>
+                    <button type="button" aria-pressed={filter === 'write'} className={filter === 'write' ? 'on' : ''} onClick={() => setFilter('write')}>
+                      To write <span className="pr-filter-count">{stepCounts.write}</span>
+                    </button>
+                    <button type="button" aria-pressed={filter === 'send'} className={filter === 'send' ? 'on' : ''} onClick={() => setFilter('send')}>
+                      To send <span className="pr-filter-count">{stepCounts.send}</span>
+                    </button>
+                    <button type="button" aria-pressed={filter === 'done'} className={filter === 'done' ? 'on' : ''} onClick={() => setFilter('done')}>
+                      Done <span className="pr-filter-count">{stepCounts.done}</span>
+                    </button>
+                  </div>
+                  <div className="spacer" />
+                  <div className="pr-search-wrap">
+                    <input
+                      type="search"
+                      className="search"
+                      placeholder="Filter student…"
+                      aria-label="Filter student"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && query) {
+                          e.preventDefault();
+                          setQuery('');
+                        }
+                      }}
+                    />
+                    {query && (
+                      <button
+                        type="button"
+                        className="pr-search-clear"
+                        aria-label="Clear student filter"
+                        onClick={() => setQuery('')}
+                      >
+                        <X size={14} strokeWidth={2.4} aria-hidden />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {filteredRows.length === 0 ? (
@@ -374,6 +473,7 @@ export default function ProgressReports() {
                           <input
                             type="checkbox"
                             checked={m.written}
+                            aria-label={`Mark ${QUARTER_INFO[activeQ].short} written for ${fullName(r.student)}`}
                             onChange={(e) => updateMark(r.id, activeQ, { written: e.target.checked })}
                           />
                           <span>Written</span>
@@ -383,6 +483,7 @@ export default function ProgressReports() {
                           <input
                             type="checkbox"
                             checked={m.sent}
+                            aria-label={`Mark ${QUARTER_INFO[activeQ].short} sent for ${fullName(r.student)}`}
                             onChange={(e) => updateMark(r.id, activeQ, { sent: e.target.checked })}
                           />
                           <span>Sent</span>
@@ -390,6 +491,7 @@ export default function ProgressReports() {
 
                         <NoteInput
                           value={m.notes}
+                          studentName={fullName(r.student)}
                           onCommit={(notes) => updateMark(r.id, activeQ, { notes })}
                         />
                       </li>
