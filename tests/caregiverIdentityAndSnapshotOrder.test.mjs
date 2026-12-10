@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-let loader, defaults, people, dashboard, snapshot, reports, undo, navMod, dialogMod, caregiverLogMod;
+let loader, defaults, people, dashboard, snapshot, reports, undo, navMod, dialogMod, caregiverLogMod, snapshotPage, logger;
 
 before(async () => {
   globalThis.__TEST_CG_STORE__ = {
@@ -39,7 +39,7 @@ before(async () => {
       },
     ],
   });
-  [defaults, people, dashboard, snapshot, reports, undo, navMod, dialogMod, caregiverLogMod] = await Promise.all([
+  [defaults, people, dashboard, snapshot, reports, undo, navMod, dialogMod, caregiverLogMod, snapshotPage, logger] = await Promise.all([
     loader.loadLib('defaults'),
     loader.loadLib('people'),
     loader.loadLib('dashboard'),
@@ -49,6 +49,8 @@ before(async () => {
     loader.load('/src/lib/nav.tsx'),
     loader.load('/src/components/Dialog.tsx'),
     loader.load('/src/pages/CaregiverLog.tsx'),
+    loader.load('/src/pages/Snapshot.tsx'),
+    loader.load('/src/components/LogSession.tsx'),
   ]);
 });
 
@@ -169,9 +171,6 @@ test('F4: promoted initial-eval caregiver contacts resolve across Dashboard, Sna
   assert.equal(idx.canonicalId('ev-maya'), 'stu-maya');
   assert.equal(idx.studentId('ev-maya'), 'stu-maya');
   assert.equal(idx.samePerson('ev-maya', 'stu-maya'), true);
-  assert.equal(people.resolvePersonId(d, 'ev-maya'), 'stu-maya');
-  assert.equal(people.resolveStudentId(d, 'ev-maya'), 'stu-maya');
-  assert.equal(people.matchesPerson(d, 'ev-maya', 'stu-maya'), true);
 
   // Dashboard: Maya has Q2 contact via promoted ev-maya even if direct contact is removed
   const dashOnlyEvalContact = dashboard.computeDashboard(
@@ -193,6 +192,23 @@ test('F4: promoted initial-eval caregiver contacts resolve across Dashboard, Sna
   assert.equal(snap.contactsInRange, 2);
   assert.equal(snap.recentContacts.length, 2);
   assert.match(snap.recentContacts[1], /Elena Lopez/);
+
+  globalThis.__TEST_CG_STORE__.data = d;
+  for (const tab of ['overview', 'contacts']) {
+    const snapshotHtml = renderToStaticMarkup(
+      React.createElement(
+        navMod.NavCtx.Provider,
+        { value: { page: 'caseload', params: { tab, period: 'q2' }, go: () => {} } },
+        React.createElement(
+          dialogMod.DialogProvider,
+          null,
+          React.createElement(logger.LogSessionProvider, null, React.createElement(snapshotPage.StudentSnapshot, { studentId: 'stu-maya' })),
+        ),
+      ),
+    );
+    assert.match(snapshotHtml, /Consent follow-up/);
+    assert.match(snapshotHtml, /Schedule update/);
+  }
 
   // Reports: caregiverContacts filtered by stu-maya includes both promoted and direct contacts
   const rep = reports.buildReport(

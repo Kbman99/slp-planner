@@ -36,6 +36,7 @@ import {
   currentPeriod,
   dueLine,
   periodLabel,
+  studentCaregiverContacts,
   type GoalSummary,
   type SnapPeriod,
   type Snapshot,
@@ -660,11 +661,8 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
 
   /** All caregiver contacts for this student, newest first (full unwrapped text). */
   const allContacts = useMemo(
-    () =>
-      data.caregiverContacts
-        .filter((c) => c.person === studentId)
-        .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)),
-    [data.caregiverContacts, studentId],
+    () => studentCaregiverContacts(data, studentId),
+    [data.caregiverContacts, data.students, data.initialEvals, studentId],
   );
 
   const order = useMemo(() => browseOrder(data), [data]);

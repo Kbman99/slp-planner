@@ -206,24 +206,6 @@ export function findPerson(data: AppData, id: string): Person | null {
   return added ? { kind: 'student', rec: added } : { kind: 'initialEval', rec: e };
 }
 
-/** Canonical id for a person reference: promoted initial evals resolve to their caseload student id; others keep raw id. */
-export function resolvePersonId(data: AppData, id: string): string {
-  return findPerson(data, id)?.rec.id ?? id;
-}
-
-/** Resolved caseload student id for a person reference, or null when unpromoted or unmapped. */
-export function resolveStudentId(data: AppData, id: string): string | null {
-  const p = findPerson(data, id);
-  return p?.kind === 'student' ? p.rec.id : null;
-}
-
-/** True when `recordPersonId` matches `filterPersonId` (accounting for promoted initial evals). */
-export function matchesPerson(data: AppData, recordPersonId: string, filterPersonId: string): boolean {
-  if (!filterPersonId) return true;
-  if (!recordPersonId) return false;
-  return resolvePersonId(data, recordPersonId) === resolvePersonId(data, filterPersonId);
-}
-
 /** A person's name as lists show it (see listName). */
 export function personName(data: AppData, id: string): string {
   const p = findPerson(data, id);
