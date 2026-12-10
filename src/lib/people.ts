@@ -57,7 +57,8 @@ export function activeStudents(data: AppData): Student[] {
  * True when the student can have speech sessions on `iso`: marked as enrolled, and past their enrollment date if one is set.
  * Until then nothing about therapy is expected of them; IEP and evaluation deadlines apply either way.
  */
-export const canHaveSessions = (s: Student, iso: string) => s.enrolled !== false && (!s.enrolledDate || s.enrolledDate <= iso);
+export const canHaveSessions = (s: Pick<Student, 'enrolled' | 'enrolledDate'>, iso: string) =>
+  s.enrolled !== false && (!s.enrolledDate || s.enrolledDate <= iso);
 
 /** "Enrolls 1/12/2027" when the day is known, else "Pending enrollment"; '' once they can have sessions. */
 export function pendingEnrollment(s: Student, iso: string): string {

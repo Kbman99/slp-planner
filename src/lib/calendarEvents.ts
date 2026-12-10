@@ -17,8 +17,8 @@ import {
 } from './evals';
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import type { NavParams, PageId } from './nav';
-import { canHaveSessions, listName, type Person } from './people';
-import { conflictLines, occurrences, planConflicts, plansOn, weekdayOf } from './schedule';
+import { listName, type Person } from './people';
+import { canParticipateInPlans, conflictLines, occurrences, planConflicts, plansOn, weekdayOf } from './schedule';
 import { isSchoolDay, summerEnds } from './schoolDays';
 import {
   QUARTERS,
@@ -341,22 +341,16 @@ function firstDateOnOrAfter(dates: readonly string[], target: string): string {
   return lo < dates.length ? dates[lo]! : '';
 }
 
-function hasEligibleStudentOn(plan: PlannedSession, iso: string, studentsById: ReadonlyMap<string, Student>): boolean {
-  for (const id of plan.studentIds) {
-    const s = studentsById.get(id);
-    if (s && canHaveSessions(s, iso)) return true;
-  }
-  return false;
-}
-
 /** Earliest date `>= from` on which at least one student on `plan` can have sessions, or '' if none can ever. */
-function earliestEligibleDate(plan: PlannedSession, from: string, studentsById: ReadonlyMap<string, Student>): string {
+function earliestEligibleDate(data: AppData, plan: PlannedSession, from: string, studentsById: ReadonlyMap<string, Student>, asOf: string): string {
   let earliest = '';
   for (const id of plan.studentIds) {
     const s = studentsById.get(id);
-    if (!s || s.enrolled === false) continue;
-    if (!s.enrolledDate || s.enrolledDate <= from) return from;
-    if (!earliest || s.enrolledDate < earliest) earliest = s.enrolledDate;
+    if (!s) continue;
+    const first = s.enrolledDate && s.enrolledDate > from ? s.enrolledDate : from;
+    if (!canParticipateInPlans(data, s, first, asOf)) continue;
+    if (first === from) return from;
+    if (!earliest || first < earliest) earliest = first;
   }
   return earliest;
 }
@@ -412,12 +406,12 @@ export function buildWeekSchedule(
     const milestones = bucket ? [...bucket.milestones] : [];
 
     // One-off plans are deliberately dated, including on days marked closed.
-    const sessions: CalendarSessionItem[] = plansOn(data, iso)
+    const sessions: CalendarSessionItem[] = plansOn(data, iso, todayIso)
       .filter((plan) => schoolOpen || plan.everyWeeks === 0)
       .map((plan) => {
         const sourcePlan = sourceById.get(plan.id) ?? plan;
         const omittedCount = Math.max(0, sourcePlan.studentIds.length - plan.studentIds.length);
-        const conflicts = wd ? conflictLines(data, planConflicts(data, plan, wd, iso)) : [];
+        const conflicts = wd ? conflictLines(data, planConflicts(data, plan, wd, iso, todayIso)) : [];
         return { plan, sourcePlan, omittedCount, conflicts };
       });
 
@@ -488,6 +482,11 @@ export function findNextScheduledDate(
 
   const tracker = data.settings.tracker;
   const studentsById = index ? index.studentsById : new Map(data.students.map((s) => [s.id, s]));
+  const asOf = toISO(todayDate);
+  const hasEligibleStudentOn = (plan: PlannedSession, iso: string) => plan.studentIds.some((id) => {
+    const student = studentsById.get(id);
+    return !!student && canParticipateInPlans(data, student, iso, asOf);
+  });
 
   for (const p of data.plannedSessions) {
     if (!p.date) continue;
@@ -496,7 +495,7 @@ export function findNextScheduledDate(
       if (p.date < from || p.date > endCap) continue;
       const parsed = parseISO(p.date);
       if (!parsed || toISO(parsed) !== p.date) continue;
-      if (!hasEligibleStudentOn(p, p.date, studentsById)) continue;
+      if (!hasEligibleStudentOn(p, p.date)) continue;
       if (!best || p.date < best) best = p.date;
       continue;
     }
@@ -506,13 +505,13 @@ export function findNextScheduledDate(
     const baseFrom = p.date > from ? p.date : from;
     if (baseFrom > scanTo) continue;
 
-    const scanFrom = earliestEligibleDate(p, baseFrom, studentsById);
+    const scanFrom = earliestEligibleDate(data, p, baseFrom, studentsById, asOf);
     if (!scanFrom || scanFrom > scanTo) continue;
 
     const dates = occurrences(data, p, scanFrom, scanTo);
     for (const iso of dates) {
       if (!isSchoolDay(tracker, iso)) continue;
-      if (!hasEligibleStudentOn(p, iso, studentsById)) continue;
+      if (!hasEligibleStudentOn(p, iso)) continue;
       if (!best || iso < best) best = iso;
       break;
     }

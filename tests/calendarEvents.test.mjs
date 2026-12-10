@@ -297,4 +297,11 @@ test('indexed and unindexed next-date search respects pending enrollments and cl
   assert.deepEqual(breakIndexed, breakUnindexed);
   assert.deepEqual(breakIndexed.schoolDays[1].sessions, []);
   assert.deepEqual(breakIndexed.schoolDays[2].sessions.map((s) => s.plan.id), ['p-oneoff-closed-active']);
+
+  // An undated dismissal suppresses future bookings, including in the empty-week jump.
+  active.dismissed = true;
+  const afterDismissal = calendarEvents.createCalendarEventIndex(d, now);
+  const next = calendarEvents.findNextScheduledDate(d, '2026-12-13', now, afterDismissal);
+  assert.equal(next, '2026-12-29');
+  assert.deepEqual(calendarEvents.buildWeekSchedule(d, '2026-12-21', now, afterDismissal).schoolDays[2].sessions, []);
 });

@@ -130,15 +130,17 @@ export function planDays(p: PlannedSession): Weekday[] {
 /** True when the plan has a session on date `iso` (No School weeks and days skipped; `lastDay` ends open-ended plans). */
 export function occursOn(p: PlannedSession, iso: string, noSchoolWeeks: string[] = [], lastDay = '', noSchoolDays: string[] = []): boolean {
   if (!p.date || !iso || iso < p.date) return false;
-  if (p.everyWeeks === 0) return iso === p.date;
+  if (p.everyWeeks === 0) return iso === p.date && !!parseISO(iso);
   const end = p.until || lastDay;
   if (end && iso > end) return false;
-  const wd = weekdayOf(iso);
+  const start = parseISO(p.date);
+  const d = parseISO(iso);
+  if (!start || !d) return false;
+  const wd = WEEKDAYS[weekdayMon0(d)];
   if (!wd || !planDays(p).includes(wd)) return false;
-  const d = parseISO(iso)!;
-  const monday = toISO(mondayOf(d));
-  if (noSchoolWeeks.includes(monday) || noSchoolDays.includes(iso)) return false;
-  const weeks = Math.round(diffDays(mondayOf(parseISO(p.date)!), mondayOf(d)) / 7);
+  const monday = mondayOf(d);
+  if (noSchoolWeeks.includes(toISO(monday)) || noSchoolDays.includes(iso)) return false;
+  const weeks = Math.round(diffDays(mondayOf(start), monday) / 7);
   return weeks % p.everyWeeks === 0;
 }
 
@@ -171,7 +173,7 @@ export function canParticipateInPlans(
   iso: string,
   asOf = todayISO(),
 ): boolean {
-  if (!canHaveSessions(student as Student, iso)) return false;
+  if (!canHaveSessions(student, iso)) return false;
   const cutoff = dismissalCutoff(data, student, asOf);
   return !cutoff || iso < cutoff;
 }

@@ -20,6 +20,11 @@ const paint = (row, from, to, value, day) => {
   for (let i = schedule.slotOf(from); i < schedule.slotOf(to); i++) slots[i] = value;
 };
 
+test('a recurring plan with a malformed legacy start date is ignored', () => {
+  const plan = { ...defaults.newPlannedSession(), date: '2026-02-30', everyWeeks: 1, weekdays: ['mon'] };
+  assert.equal(schedule.occursOn(plan, '2026-03-02'), false);
+});
+
 function makeFixture() {
   const d = defaults.emptyData();
   d.settings.schoolDay = { start: 8 * 60, end: 12 * 60 }; // 8:00–12:00
