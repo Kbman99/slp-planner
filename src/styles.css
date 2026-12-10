@@ -3850,20 +3850,6 @@ td.tone-warning {
   gap: 6px;
   margin-top: 8px;
 }
-.ls-goal-form {
-  margin-top: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--sunken);
-}
-.ls-goal-form .gf {
-  padding: 0;
-}
-.ls-goal-form .gf-row {
-  grid-template-columns: 110px minmax(140px, 1fr) 140px 140px 120px;
-  gap: 12px;
-}
 /* ===== end Log session panel ===== */
 
 /* ===== Birthdays and streak ===== */
@@ -4608,16 +4594,12 @@ td.tone-warning {
   gap: 14px 16px;
   margin-bottom: 14px;
 }
-.sf .field,
-.gf .field {
+.sf .field {
   gap: 6px;
 }
 .sf .field input,
 .sf .field select,
-.sf .field textarea,
-.gf .field input,
-.gf .field select,
-.gf .field textarea {
+.sf .field textarea {
   width: 100%;
 }
 .sf-check {
@@ -4654,38 +4636,11 @@ td.tone-warning {
   color: var(--text);
   padding: 0 8px 0 0;
 }
-.sf-actions,
 .gf-actions {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 4px 0 24px;
-}
-.gf {
-  display: grid;
-  gap: 14px;
-  padding: 8px 4px;
-}
-.gf-row {
-  display: grid;
-  grid-template-columns: 120px minmax(200px, 1fr) 150px 150px 140px;
-  gap: 14px;
-}
-.gf-tip {
-  font-weight: 600;
-  color: var(--faint);
-  margin-left: 6px;
-}
-.gf-actions {
   margin: 0;
-}
-.snap-goal-new {
-  padding: 16px 20px;
-  border-top: 1px solid var(--line);
-  background: var(--sunken);
-}
-.snap-goal-edit td {
-  background: var(--sunken) !important;
 }
 .snap-empty,
 .snap-goals-foot {
