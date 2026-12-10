@@ -1,12 +1,26 @@
 import type { AppData } from './types';
 
-/** Selectors that always hold student/family/note PII and should be blurred during bug-report screenshots. */
-const PII_SELECTORS = [
-  '.snap-export',
+/**
+ * Selectors that always hold student/family/note PII and should be blurred during bug-report screenshots.
+ * Free-text clinical notes rarely contain a known name, so the text walk below can't be relied on to catch them.
+ */
+export const PII_SELECTOR_LIST: readonly string[] = [
+  // Student Snapshot (src/pages/Snapshot.tsx): profile, recent sessions, goals, sessions and contacts tabs.
+  // Only the free text is blurred; section labels such as "Session notes" stay readable for the report.
   '.snap-profile-hint',
   '.snap-info dd',
   '.snap-row-note',
-  '.snap-text-rows',
+  '.snap-goal-note',
+  '.snap-goal-full',
+  '.snap-obj-text',
+  '.snap-obj-note',
+  '.snap-comment',
+  '.snap-long',
+  '.snap-session-goal-note',
+  '.snap-session-objs > li',
+  '.snap-session-notes > p',
+  '.snap-contact-note:not(.muted)',
+  // Other pages.
   '.billing-note > span',
   '.ro-name',
   '.dash-name-text',
@@ -24,7 +38,8 @@ const PII_SELECTORS = [
   'input[type="tel"]',
   'input[type="date"]',
   'input[type="search"]',
-].join(', ');
+];
+const PII_SELECTORS = PII_SELECTOR_LIST.join(', ');
 
 const EMAIL_OR_PHONE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s.]?\d{3}[-.\s.]?\d{4}\b/i;
 
