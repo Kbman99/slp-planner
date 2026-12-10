@@ -149,23 +149,11 @@ export function occursOn(p: PlannedSession, iso: string, noSchoolWeeks: string[]
 export function plansOn(data: AppData, iso: string): PlannedSession[] {
   const t = data.settings.tracker;
   const eligible = new Set(data.students.filter((s) => canHaveSessions(s, iso)).map((s) => s.id));
+  const schoolOpen = isSchoolDay(t, iso);
   return data.plannedSessions
-    .filter((p) => occursOn(p, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays))
+    .filter((p) => (schoolOpen || p.everyWeeks === 0) && occursOn(p, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays))
     .flatMap((p) => {
       const studentIds = p.studentIds.filter((id) => eligible.has(id));
-      if (!studentIds.length) return [];
-      return [studentIds.length === p.studentIds.length ? p : { ...p, studentIds }];
-    })
-    .sort((a, b) => a.start - b.start);
-}
-
-/** Plans that can fall on `day` (one-offs only when `iso` is their date), excluding dangling student IDs. */
-export function plansForWeekday(data: AppData, day: Weekday, iso = ''): PlannedSession[] {
-  const known = new Set(data.students.map((s) => s.id));
-  return data.plannedSessions
-    .filter((p) => (p.everyWeeks === 0 ? !!iso && p.date === iso : planDays(p).includes(day)))
-    .flatMap((p) => {
-      const studentIds = p.studentIds.filter((id) => known.has(id));
       if (!studentIds.length) return [];
       return [studentIds.length === p.studentIds.length ? p : { ...p, studentIds }];
     })
@@ -180,36 +168,22 @@ export interface Conflict {
   planId?: string;
   /** True when another planned session overlaps the clinician's time with a disjoint set of students. */
   clinician?: boolean;
+  /** Participants actually eligible for the overlapping booking on this date. */
+  clinicianStudentIds?: string[];
   start: number;
   end: number;
 }
 
 /**
  * Where a plan runs into a student's schedule or another plan (including disjoint groups booking the clinician), on `day`.
- * With `iso`, other plans are matched by their exact dates and enrollment; without it, by weekday (they may only overlap some weeks).
+ * Other plans are matched by the exact date and enrollment.
  * Warnings only: nothing here blocks saving.
  */
-export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday, iso = ''): Conflict[] {
+export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday, iso: string): Conflict[] {
   const out: Conflict[] = [];
   const from = slotOf(plan.start);
   const to = slotOf(plan.start + plan.minutes - 1) + 1;
-  const known = iso ? null : new Set(data.students.map((s) => s.id));
-  const others = (
-    iso
-      ? plansOn(data, iso)
-      : data.plannedSessions
-          .filter(
-            (o) =>
-              planDays(o).includes(day) &&
-              (!o.until || !plan.date || o.until >= plan.date) &&
-              (!plan.until || !o.date || o.date <= plan.until),
-          )
-          .flatMap((o) => {
-            const studentIds = o.studentIds.filter((id) => known!.has(id));
-            if (!studentIds.length) return [];
-            return [studentIds.length === o.studentIds.length ? o : { ...o, studentIds }];
-          })
-  ).filter(
+  const others = plansOn(data, iso).filter(
     (o) =>
       o.id !== plan.id &&
       o.start < plan.start + plan.minutes &&
@@ -237,6 +211,7 @@ export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday,
       out.push({
         studentId: '',
         clinician: true,
+        clinicianStudentIds: o.studentIds,
         planId: o.id,
         start: Math.max(o.start, plan.start),
         end: Math.min(o.start + o.minutes, plan.start + plan.minutes),
@@ -255,14 +230,7 @@ export function conflictLines(data: AppData, conflicts: Conflict[]): string[] {
   };
   return conflicts.map((c) => {
     if (c.clinician) {
-      const other = c.planId ? data.plannedSessions.find((p) => p.id === c.planId) : undefined;
-      const who = other
-        ? other.studentIds
-            .map((id) => data.students.find((x) => x.id === id))
-            .filter((s): s is Student => s !== undefined)
-            .map((s) => listShortName(data, s))
-            .join(', ')
-        : '';
+      const who = c.clinicianStudentIds?.map(short).join(', ') ?? '';
       return `Clinician booked${who ? ` (${who})` : ''}: ${fmtClock(c.start)}–${fmtClock(c.end)}`;
     }
     const what = c.categoryId ? cats.get(c.categoryId) || 'Busy' : 'Another planned session';

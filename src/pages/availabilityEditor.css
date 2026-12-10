@@ -1,0 +1,24 @@
+.av-layer-help {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.av-layer-help summary {
+  width: fit-content;
+  padding-block: 3px;
+  color: var(--accent-ink);
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.av-layer-help summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-s);
+}
+
+.av-layer-help p {
+  max-width: 70ch;
+  margin: 4px 0 0 16px;
+}

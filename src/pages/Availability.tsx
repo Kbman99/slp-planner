@@ -8,7 +8,8 @@ import { Page } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
 import { addDays, fmtDowMD, fmtMD, toISO, today, todayISO, weekdayMon0 } from '../lib/dates';
 import { newPlannedSession, uid } from '../lib/defaults';
-import { activeStudents, listName, listShortName } from '../lib/people';
+import { activeStudents, canHaveSessions, listName, listShortName } from '../lib/people';
+import { isSchoolDay } from '../lib/schoolDays';
 import {
   blankSlots,
   conflictLines,
@@ -19,10 +20,12 @@ import {
   FREE_SLOT,
   gradeDay,
   gradeRowFor,
+  hasAvailabilityInfo,
   minOf,
   planConflicts,
   planDays,
-  plansForWeekday,
+  plansOn,
+  recurringPlanWarnings,
   SLOT_MIN,
   slotOf,
   studentDay,
@@ -33,6 +36,7 @@ import {
 import { useStore } from '../lib/store';
 import { track } from '../lib/telemetry';
 import { WEEKDAYS, type AppData, type AvailabilityRow, type PlannedSession, type Student, type Weekday } from '../lib/types';
+import './availabilityEditor.css';
 
 type Day = Weekday | 'all';
 
@@ -242,25 +246,36 @@ export default function Availability() {
   const rows = view === data ? baseRows : buildRows(view);
   const gradeCount = gradeRows.length;
 
-  // ----- planned sessions on the viewed weekday -----
+  // Overlay bookings for the date shown in the grid, while painted layers remain weekday templates.
   const now = todayISO();
-  const dayPlans = day === 'all' ? [] : plansForWeekday(data, day, iso).filter((p) => !p.until || p.until >= now);
-  const planWarn = new Map(
-    dayPlans.map((p) => [p.id, conflictLines(named, planConflicts(data, p, day as Weekday, p.everyWeeks === 0 ? iso : ''))]),
+  const schoolOpen = day === 'all' || isSchoolDay(data.settings.tracker, iso);
+  const dayPlans = day === 'all' ? [] : plansOn(data, iso);
+  const planWarn = day === 'all' ? new Map<string, string[]>() : new Map(
+    dayPlans.map((p) => [p.id, conflictLines(named, planConflicts(data, p, day, iso))]),
   );
 
   const names = (ids: string[]) =>
     ids.map((id) => data.students.find((s) => s.id === id)).map((s) => (s ? listShortName(data, s) : 'Unknown student')).join(', ');
 
   // ----- group finder -----
-  const pickedRows = rows.filter((r) => r.student && picked.includes(r.student.id));
+  const pickedRows = rows.filter((r): r is GridRow & { student: Student } => !!r.student && picked.includes(r.student.id));
   const pickedSet = new Set(picked);
+  const groupLimits = new Map(pickedRows.map(({ student: s }) => [
+    s.id,
+    iso && !canHaveSessions(s, iso) ? 'Not enrolled on this date' : !hasAvailabilityInfo(view, s) ? 'Schedule not set up' : '',
+  ]));
+  const groupUnconfirmed = Array.from(groupLimits.values()).some(Boolean);
   const busyAt = cols.map((i) =>
     pickedRows.flatMap((r) => {
-      const s = r.student!;
+      const s = r.student;
       const why: string[] = [];
-      const cat = catById.get(r.eff[i] ?? '');
-      if (cat) why.push(catName(cat));
+      const limit = groupLimits.get(s.id);
+      if (limit) why.push(limit);
+      const categoryId = r.eff[i];
+      if (categoryId) {
+        const category = catById.get(categoryId);
+        why.push(category ? catName(category) : 'Busy');
+      }
       for (const p of dayPlans)
         if (p.studentIds.includes(s.id) && slotOf(p.start) <= i && i <= slotOf(p.start + p.minutes - 1)) why.push(`Planned ${fmtRange(p.start, p.minutes)}`);
       return why.length ? [`${listShortName(data, s)}: ${why.join(', ')}`] : [];
@@ -271,7 +286,7 @@ export default function Availability() {
       .filter((p) => !p.studentIds.some((id) => pickedSet.has(id)) && slotOf(p.start) <= i && i <= slotOf(p.start + p.minutes - 1))
       .map((p) => `Clinician booked (${names(p.studentIds)}) ${fmtRange(p.start, p.minutes)}`),
   );
-  const freeRanges = picked.length ? runs(cols.map((_, c) => !busyAt[c]!.length && !clinicianBusyAt[c]!.length), from) : [];
+  const freeRanges = picked.length && schoolOpen ? runs(cols.map((_, c) => !busyAt[c]!.length && !clinicianBusyAt[c]!.length), from) : [];
 
   // ----- painting -----
   const write = (targets: { row: GridRow; a: number; b: number }[], value: (row: GridRow) => string, label: string) => {
@@ -429,11 +444,17 @@ export default function Availability() {
     setDrawer({ plan, isNew: true });
   };
   const planFromGroup = () => {
-    const first = freeRanges[0];
+    const first = iso && freeRanges
+      .map(([a, b]) => ({ start: Math.max(minOf(a), schoolDay.start), end: Math.min(minOf(b), schoolDay.end) }))
+      .find(({ start, end }) => end - start >= 30);
     openPlan({
       studentIds: picked,
-      ...(first ? { start: minOf(first[0]), minutes: Math.min(30, (first[1] - first[0]) * SLOT_MIN) } : {}),
+      ...(first ? { start: first.start } : {}),
     });
+  };
+  const editPlan = (plan: PlannedSession) => {
+    const original = data.plannedSessions.find((p) => p.id === plan.id) ?? plan;
+    setDrawer({ plan: original, isNew: false });
   };
   const savePlan = (plan: PlannedSession, isNew: boolean) => {
     if (isNew) add('plannedSessions', plan);
@@ -447,8 +468,19 @@ export default function Availability() {
     setDrawer(null);
   };
 
-  const plans = [...data.plannedSessions].sort(
-    (a, b) => WEEKDAYS.indexOf(planDays(a)[0] ?? 'mon') - WEEKDAYS.indexOf(planDays(b)[0] ?? 'mon') || a.start - b.start,
+  const plans = useMemo(
+    () => [...data.plannedSessions].sort(
+      (a, b) => WEEKDAYS.indexOf(planDays(a)[0] ?? 'mon') - WEEKDAYS.indexOf(planDays(b)[0] ?? 'mon') || a.start - b.start,
+    ),
+    [data.plannedSessions],
+  );
+  const planListWarnings = useMemo(
+    () => viewMode === 'calendar' ? new Map<string, string[]>() : new Map(plans.map((p) => [p.id,
+      p.everyWeeks > 0
+        ? recurringPlanWarnings(named, p, now)
+        : planDays(p).flatMap((wd) => conflictLines(named, planConflicts(named, p, wd, p.date))),
+    ])),
+    [named, now, plans, viewMode],
   );
 
   // ----- rendering helpers -----
@@ -516,7 +548,7 @@ export default function Availability() {
                 aria-label={`Planned session ${fmtRange(p.start, p.minutes)} with ${names(p.studentIds)}`}
                 aria-describedby={warn.length ? `av-plan-warn-${p.id}` : undefined}
                 title={[`Planned ${fmtRange(p.start, p.minutes)}: ${names(p.studentIds)}`, ...warn].join('\n')}
-                onClick={() => setDrawer({ plan: p, isNew: false })}
+                onClick={() => editPlan(p)}
               >
                 {warn.length > 0 && <AlertTriangle size={12} strokeWidth={2.4} aria-hidden />}
                 <span>{fmtClock(p.start)}</span>
@@ -542,8 +574,8 @@ export default function Availability() {
       title="Availability"
       subtitle={
         viewMode === 'calendar'
-          ? 'Week-by-week schedule of planned sessions, scheduled ARDs, and dated milestones.'
-          : "Paint each grade's school day; students follow their grade unless you paint what's different for them."
+          ? 'See planned sessions, ARDs, evaluations, and deadlines by week.'
+          : 'Set grade schedules, add student exceptions, or find a time for a group.'
       }
       actions={
         <>
@@ -557,7 +589,7 @@ export default function Availability() {
                 track('feature', 'availability', 'view_editor');
               }}
             >
-              Availability
+              Edit schedules
             </button>
             <button
               type="button"
@@ -608,19 +640,25 @@ export default function Availability() {
           anchorDate={calDate}
           onAnchorChange={setCalDate}
           onOpenPlan={(dateISO, wd) => openPlan({ date: dateISO, weekdays: [wd] })}
-          onEditPlan={(plan) => setDrawer({ plan, isNew: false })}
+          onEditPlan={editPlan}
         />
       ) : (
       <>
       <div className="av-toolbar">
         <AvailabilityBrushes brush={brush} onBrush={setBrush} resetLabel={day === 'all' ? 'Use grade' : 'Same as every day'} />
+        <details className="av-layer-help">
+          <summary>How schedules work</summary>
+          <p><strong>Every day</strong> sets the usual schedule. Use a weekday tab for times that vary.</p>
+          <p>Students follow their grade schedule. Paint a student row only where that student needs a different schedule.</p>
+          <p>Tick students in the <strong>Group</strong> column, then choose a weekday to see conflicts with sessions already booked on that date.</p>
+        </details>
         {picked.length > 0 && (
           <div className="av-group-bar" data-area="group">
             <p role="status">
               <strong>{picked.length}</strong> picked ·{' '}
-              {freeRanges.length ? (
+              {!schoolOpen ? `no school on ${fmtDowMD(iso)}` : groupUnconfirmed ? 'some students need a schedule or enrollment check' : freeRanges.length ? (
                 <>
-                  free{' '}
+                  {day === 'all' ? 'open in the usual schedule ' : 'open '}
                   {freeRanges.map(([a, b], k) => (
                     <span key={a}>
                       {k > 0 && ', '}
@@ -631,10 +669,10 @@ export default function Availability() {
               ) : (
                 'no time when all are free'
               )}
-              {day === 'all' ? ' every day' : ` on ${fmtDowMD(iso)}`}
+              {schoolOpen && !groupUnconfirmed && day !== 'all' && ` on ${fmtDowMD(iso)}`}
             </p>
             <button type="button" className="btn btn-quiet btn-small" onClick={planFromGroup}>
-              <CalendarPlus size={15} strokeWidth={2.2} aria-hidden /> Plan session
+              <CalendarPlus size={15} strokeWidth={2.2} aria-hidden /> {day === 'all' ? 'Check dates' : 'Plan group session'}
             </button>
             <button type="button" className="btn btn-subtle btn-small" onClick={() => setPicked([])}>
               Clear
@@ -841,9 +879,7 @@ export default function Availability() {
           <ul className="av-list">
             {plans.map((p) => {
               const days = planDays(p);
-              const warn = days.flatMap((wd) =>
-                conflictLines(named, planConflicts(data, p, wd, p.everyWeeks === 0 ? p.date : '')).map((l) => (days.length > 1 ? `${WEEKDAY_LABEL[wd]}: ${l}` : l)),
-              );
+              const warn = planListWarnings.get(p.id) ?? [];
               const repeat = p.everyWeeks === 0 ? `Once on ${fmtDowMD(p.date)}` : p.everyWeeks === 1 ? 'Every week' : `Every ${p.everyWeeks} weeks`;
               const past = p.everyWeeks === 0 ? p.date < now : !!p.until && p.until < now;
               return (

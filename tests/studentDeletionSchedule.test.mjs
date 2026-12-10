@@ -252,7 +252,7 @@ test('applyUndo cleanly reverses deleteStudentData for availability, planned ses
   assert.deepEqual(undone.sessionDrafts[1].draft.originalIds, ['log-s1', 'log-s10']);
 });
 
-test('plansOn, plansForWeekday, planConflicts, conflictLines, and suggestSessionStarts ignore dangling IDs without mutating stored plans', () => {
+test('dated scheduling ignores dangling IDs without mutating stored plans', () => {
   const d = makeFixture();
   d.students[1] = { ...d.students[1], enrolledDate: '2026-12-14' }; // s10 enrolls later
   d.students[2] = { ...d.students[2], dismissed: true }; // s2 dismissed (behavior preserved)
@@ -320,22 +320,12 @@ test('plansOn, plansForWeekday, planConflicts, conflictLines, and suggestSession
     ],
   );
 
-  // plansForWeekday also excludes dangling-only/empty and trims ghost-1 without mutating stored plans
-  const monPlans = schedule.plansForWeekday(d, 'mon', '2026-12-07');
-  assert.deepEqual(
-    monPlans.map((p) => [p.id, p.studentIds]),
-    [
-      ['p-mixed', ['s1', 's10']],
-      ['p-dismissed', ['s2']],
-    ],
-  );
-
   // Stored records are never deleted or mutated automatically
   assert.equal(d.plannedSessions.length, 4);
   assert.deepEqual(d.plannedSessions[0].studentIds, ['ghost-1']);
   assert.deepEqual(d.plannedSessions[2].studentIds, ['ghost-1', 's1', 's10']);
 
-  // Overlapping with p-dangling-only (8:30–9:00) causes NO conflict (dated or weekday-only)
+  // Overlapping with p-dangling-only (8:30–9:00) causes no conflict.
   const probeAtDangling = {
     ...defaults.newPlannedSession(),
     id: 'probe-1',
@@ -346,7 +336,6 @@ test('plansOn, plansForWeekday, planConflicts, conflictLines, and suggestSession
     everyWeeks: 0,
   };
   assert.deepEqual(schedule.planConflicts(d, probeAtDangling, 'mon', '2026-12-07'), []);
-  assert.deepEqual(schedule.planConflicts(d, probeAtDangling, 'mon'), []);
 
   // suggestSessionStarts does NOT treat p-dangling-only (8:30) or p-empty (9:00) as booked clinician time
   const suggested = schedule.suggestSessionStarts(d, probeAtDangling, { limit: 2 });
@@ -368,5 +357,5 @@ test('plansOn, plansForWeekday, planConflicts, conflictLines, and suggestSession
   assert.equal(mixedConflicts[0].clinician, true);
   const lines = schedule.conflictLines(d, mixedConflicts);
   assert.doesNotMatch(lines[0], /Unknown student/);
-  assert.match(lines[0], /Clinician booked \(Maya L\., Theo N\.\): 9:30–10:00/);
+  assert.match(lines[0], /Clinician booked \(Maya L\.\): 9:30–10:00/);
 });
