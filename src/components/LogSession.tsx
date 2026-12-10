@@ -168,6 +168,69 @@ const hasData = (g: GoalScore) =>
       g.objectives?.some(hasObjectiveData),
   );
 
+function cleanGoalScoreFor(
+  studentId: string,
+  g: GoalScore,
+  gi: number,
+  skippedGoals: ReadonlySet<string>,
+  skippedObjectives: ReadonlySet<string>,
+): GoalScore | null {
+  const goalKey = `${studentId}-${g.goalId || gi}`;
+  if (skippedGoals.has(goalKey)) return null;
+  const filledObjs = (g.objectives ?? []).filter(
+    (o) => !skippedObjectives.has(`${goalKey}-${o.objectiveId}`) && hasObjectiveData(o),
+  );
+  const out: GoalScore = {
+    goalId: g.goalId,
+    score: g.score,
+    level: g.level,
+    rating: g.rating,
+    support: g.support,
+  };
+  if (g.notes?.trim()) out.notes = g.notes.trim();
+  if (filledObjs.length) out.objectives = filledObjs;
+  return hasData(out) ? out : null;
+}
+
+/** Lazy per-student session log index for O(1) bucket lookup and on-demand descending date/id sorting. */
+export interface SessionLogIndex {
+  byStudent: Map<string, SessionLog[]>;
+  sorted: Set<string>;
+}
+
+/** Group session logs by studentId in a single pass; individual student buckets sort once on first lookup. */
+export function createSessionLogIndex(sessionLogs: readonly SessionLog[]): SessionLogIndex {
+  const byStudent = new Map<string, SessionLog[]>();
+  for (const log of sessionLogs) {
+    const list = byStudent.get(log.studentId);
+    if (list) list.push(log);
+    else byStudent.set(log.studentId, [log]);
+  }
+  return { byStudent, sorted: new Set() };
+}
+
+/** Previous saved session for a student on or before `date`, matching descending date then same-day id order. */
+export function findLastSession(
+  index: SessionLogIndex,
+  studentId: string | null | undefined,
+  excludeLogId: string | null | undefined,
+  date: string,
+): SessionLog | null {
+  if (studentId == null) return null;
+  const list = index.byStudent.get(studentId);
+  if (!list || !list.length) return null;
+  if (list.length > 1 && !index.sorted.has(studentId)) {
+    list.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    index.sorted.add(studentId);
+  }
+  for (const log of list) {
+    if (log.id !== excludeLogId && (!date || !log.date || log.date <= date)) {
+      return log;
+    }
+  }
+  return null;
+}
+
 const goalOrder = (a: Goal, b: Goal) => a.goal.localeCompare(b.goal) || a.start.localeCompare(b.start);
 
 /** Goals offered for a student on a date: not mastered/discontinued and active that day. */
@@ -507,7 +570,7 @@ function FinalizeDialog({ titleId, onClose, children }: { titleId: string; onClo
   );
 }
 
-function LogSessionEditor({
+export function LogSessionEditor({
   req,
   onClose,
   onOpen,
@@ -597,22 +660,45 @@ function LogSessionEditor({
   useTask('log_session', useNav().page, stage);
   const missing = !d.entries.length ? 'student' : !d.date ? 'date' : null;
 
+  const studentById = useMemo(() => new Map(data.students.map((s) => [s.id, s])), [data.students]);
   const studentName = (id: string) => {
-    const s = data.students.find((x) => x.id === id);
+    const s = studentById.get(id);
     return s ? listName(data, s) : '';
   };
   const goalById = useMemo(() => new Map(data.goals.map((g) => [g.id, g])), [data.goals]);
-  const inDraft = new Set(d.entries.map((e) => e.studentId));
+  const sessionLogIndex = useMemo(() => createSessionLogIndex(data.sessionLogs), [data.sessionLogs]);
+  const entryIdsKey = d.entries.map((e) => e.studentId).join('\0');
+  const inDraft = useMemo(
+    () => new Set(d.entries.length ? entryIdsKey.split('\0') : []),
+    [entryIdsKey, d.entries.length],
+  );
   // Only students enrolled by the session's date, and not dismissed, can be added to it.
-  const addable = sortStudents(
-    data.students.filter(
-      (s) => !s.dismissed && canHaveSessions(s, d.date || todayISO()) && (s.firstName || s.lastName) && !inDraft.has(s.id),
-    ),
+  const addable = useMemo(
+    () =>
+      sortStudents(
+        data.students.filter(
+          (s) => !s.dismissed && canHaveSessions(s, d.date || todayISO()) && (s.firstName || s.lastName) && !inDraft.has(s.id),
+        ),
+      ),
+    [data.students, d.date, inDraft],
+  );
+  const addableOptions = useMemo(
+    () => addable.map((s) => ({ value: s.id, label: listName(data, s) })),
+    // listName reads data.students and data.initialEvals for same-name disambiguation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [addable, data.students, data.initialEvals],
   );
   /** In this session, but the date is before they enrolled (the date was changed, or they came in from elsewhere). */
-  const tooEarly = d.date
-    ? data.students.filter((s) => inDraft.has(s.id) && s.enrolledDate && s.enrolledDate > d.date).map((s) => `${listName(data, s)} enrolls ${fmtDate(s.enrolledDate!)}`)
-    : [];
+  const tooEarly = useMemo(
+    () =>
+      d.date
+        ? data.students
+            .filter((s) => inDraft.has(s.id) && s.enrolledDate && s.enrolledDate > d.date)
+            .map((s) => `${listName(data, s)} enrolls ${fmtDate(s.enrolledDate!)}`)
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.students, data.initialEvals, d.date, inDraft],
+  );
 
   // Today's planned sessions/groups for 1-click group launch.
   const todayPlans = useMemo(
@@ -622,7 +708,12 @@ function LogSessionEditor({
 
   // Students still to see in the session's week (for quick-start picks and Save & next).
   const toSee = useMemo(() => stillToSee(data, d.date), [data.students, data.sessionLogs, data.settings, d.date]); // eslint-disable-line react-hooks/exhaustive-deps
-  const next = useMemo(() => (editing ? null : nextSession(toSee, d)), [toSee, d, editing]);
+  const next = useMemo(
+    () => (editing ? null : nextSession(toSee, d)),
+    // nextSession only reads d.date and each entry's studentId.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [toSee, editing, d.date, entryIdsKey],
+  );
   const otherWeek = toISO(mondayOf(parseISO(d.date) ?? today())) !== toISO(mondayOf(today()));
 
   const gaps = useMemo(
@@ -826,31 +917,13 @@ function LogSessionEditor({
       return n;
     });
 
-  const cleanGoalScore = (studentId: string, g: GoalScore, gi: number): GoalScore | null => {
-    const goalKey = `${studentId}-${g.goalId || gi}`;
-    if (skippedGoals.has(goalKey)) return null;
-    const filledObjs = (g.objectives ?? []).filter(
-      (o) => !skippedObjectives.has(`${goalKey}-${o.objectiveId}`) && hasObjectiveData(o),
-    );
-    const out: GoalScore = {
-      goalId: g.goalId,
-      score: g.score,
-      level: g.level,
-      rating: g.rating,
-      support: g.support,
-    };
-    if (g.notes?.trim()) out.notes = g.notes.trim();
-    if (filledObjs.length) out.objectives = filledObjs;
-    return hasData(out) ? out : null;
-  };
-
   const buildLogs = (): SessionLog[] => {
     const groupId = d.entries.length > 1 ? d.groupId || uid() : '';
     return d.entries.map((e) => ({
       ...newSessionLog(),
       id: e.logId ?? uid(),
       // It may have been marked billed while this draft sat unfinished.
-      billed: data.sessionLogs.find((l) => l.id === e.logId)?.billed ?? e.billed,
+      billed: (e.logId ? data.sessionLogs.find((l) => l.id === e.logId)?.billed : undefined) ?? e.billed,
       date: d.date,
       studentId: e.studentId,
       attendance: e.attendance,
@@ -858,7 +931,7 @@ function LogSessionEditor({
       minutes: d.minutes,
       goals: WORKED(e.attendance)
         ? e.goals
-            .map((g, gi) => cleanGoalScore(e.studentId, g, gi))
+            .map((g, gi) => cleanGoalScoreFor(e.studentId, g, gi, skippedGoals, skippedObjectives))
             .filter((g): g is GoalScore => g !== null)
         : [],
       notes: e.notes,
@@ -991,7 +1064,7 @@ function LogSessionEditor({
   };
 
   const shortName = (id: string) => {
-    const s = data.students.find((x) => x.id === id);
+    const s = studentById.get(id);
     return s ? listShortName(data, s) : '';
   };
 
@@ -1000,24 +1073,38 @@ function LogSessionEditor({
   const reasonId = `${uidBase}-reason`;
   const removable = d.entries.length > 1 || !editing;
 
-  const previews = buildLogs();
   const activeEntry = d.entries[safeIdx];
+  const activeEntryStudentId = activeEntry?.studentId ?? null;
+  const activeEntryLogId = activeEntry?.logId ?? null;
   const activeSeen = activeEntry ? WORKED(activeEntry.attendance) : true;
   const activeName = activeEntry ? studentName(activeEntry.studentId) || '(unknown student)' : '';
 
   /** Previous saved session for the active student ("Last time" continuity strip). */
-  const lastSession = useMemo(() => {
-    if (!activeEntry) return null;
-    const prior = data.sessionLogs
-      .filter(
-        (l) =>
-          l.studentId === activeEntry.studentId &&
-          l.id !== activeEntry.logId &&
-          (!d.date || !l.date || l.date <= d.date),
-      )
-      .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-    return prior[0] ?? null;
-  }, [data.sessionLogs, activeEntry, d.date]);
+  const lastSession = useMemo(
+    () => findLastSession(sessionLogIndex, activeEntryStudentId, activeEntryLogId, d.date),
+    [sessionLogIndex, activeEntryStudentId, activeEntryLogId, d.date],
+  );
+
+  /** Generated progress note for only the active student, avoiding full session-log scans on every keystroke. */
+  const activePreviewNote = useMemo(() => {
+    if (!activeEntry || !activeSeen) return '';
+    const previewLog: SessionLog = {
+      ...newSessionLog(),
+      date: d.date,
+      studentId: activeEntry.studentId,
+      attendance: activeEntry.attendance,
+      setting: d.setting,
+      minutes: d.minutes,
+      goals: activeEntry.goals
+        .map((g, gi) => cleanGoalScoreFor(activeEntry.studentId, g, gi, skippedGoals, skippedObjectives))
+        .filter((g): g is GoalScore => g !== null),
+      notes: activeEntry.notes,
+      groupNotes: d.groupNotes,
+    };
+    return progressNote(data, previewLog, activeName);
+    // progressNote only reads data.goals alongside previewLog and activeName.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEntry, activeSeen, activeName, d.date, d.setting, d.minutes, d.groupNotes, skippedGoals, skippedObjectives, data.goals]);
 
   const entrySummary = (e: Entry) => {
     if (e.attendance && !WORKED(e.attendance)) return e.attendance;
@@ -1235,7 +1322,7 @@ function LogSessionEditor({
                 className="ls-student-pick"
                 label="Add student to session"
                 value=""
-                options={addable.map((s) => ({ value: s.id, label: listName(data, s) }))}
+                options={addableOptions}
                 placeholder="+ Add student…"
                 onCommit={addStudent}
               />
@@ -1694,9 +1781,8 @@ function LogSessionEditor({
               </label>
 
               {activeSeen &&
-                previews[safeIdx] &&
+                activePreviewNote &&
                 (() => {
-                  const note = progressNote(data, previews[safeIdx], activeName);
                   const done = copied === activeEntry.studentId;
                   return (
                     <details className="ls-preview-details">
@@ -1710,14 +1796,14 @@ function LogSessionEditor({
                           onClick={(ev) => {
                             ev.preventDefault();
                             ev.stopPropagation();
-                            copyNote(activeEntry.studentId, note);
+                            copyNote(activeEntry.studentId, activePreviewNote);
                           }}
                         >
                           {done ? <Check size={14} strokeWidth={2.4} aria-hidden /> : <Copy size={14} strokeWidth={2.2} aria-hidden />}
                           {done ? 'Copied' : 'Copy'}
                         </button>
                       </summary>
-                      <p className="ls-preview-body">{note}</p>
+                      <p className="ls-preview-body">{activePreviewNote}</p>
                     </details>
                   );
                 })()}
@@ -1747,7 +1833,7 @@ function LogSessionEditor({
               className="ls-student-pick"
               label="Pick a student"
               value=""
-              options={addable.map((s) => ({ value: s.id, label: listName(data, s) }))}
+              options={addableOptions}
               placeholder="Pick a student…"
               onCommit={addStudent}
             />

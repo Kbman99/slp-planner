@@ -1,0 +1,291 @@
+// Regression and parity tests for src/components/LogSession.tsx derivations and rendering.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { after, before, test } from 'node:test';
+import { createServer } from 'vite';
+import reactPlugin from '@vitejs/plugin-react';
+import { buildTestData } from '../scripts/testData.mjs';
+
+const require = createRequire(import.meta.url);
+const React = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
+
+let server, defaults, dates, schoolDays, schedule, tracker, sessionNext, navMod, dialogMod, logMod;
+
+before(async () => {
+  globalThis.__TEST_LOG_SESSION_STORE__ = {
+    data: null,
+    setData: () => {},
+    add: () => {},
+    patch: () => {},
+  };
+  server = await createServer({
+    configFile: false,
+    plugins: [
+      reactPlugin(),
+      {
+        name: 'test-mock-log-session-store',
+        enforce: 'pre',
+        resolveId(source, importer) {
+          if (source === '../lib/store' && importer?.includes('LogSession')) return '\0test-log-session-store';
+          return null;
+        },
+        load(id) {
+          if (id === '\0test-log-session-store') {
+            return `export function useStore() { return globalThis.__TEST_LOG_SESSION_STORE__; }\n`;
+          }
+          return null;
+        },
+      },
+    ],
+    logLevel: 'error',
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: 'custom',
+  });
+  [defaults, dates, schoolDays, schedule, tracker, sessionNext, navMod, dialogMod, logMod] = await Promise.all([
+    server.ssrLoadModule('/src/lib/defaults.ts'),
+    server.ssrLoadModule('/src/lib/dates.ts'),
+    server.ssrLoadModule('/src/lib/schoolDays.ts'),
+    server.ssrLoadModule('/src/lib/schedule.ts'),
+    server.ssrLoadModule('/src/lib/tracker.ts'),
+    server.ssrLoadModule('/src/lib/sessionNext.ts'),
+    server.ssrLoadModule('/src/lib/nav.tsx'),
+    server.ssrLoadModule('/src/components/Dialog.tsx'),
+    server.ssrLoadModule('/src/components/LogSession.tsx'),
+  ]);
+});
+
+after(async () => {
+  delete globalThis.__TEST_LOG_SESSION_STORE__;
+  await server.close();
+});
+
+function referenceLastSession(sessionLogs, studentId, excludeLogId, date) {
+  if (studentId == null) return null;
+  const prior = sessionLogs
+    .filter(
+      (l) =>
+        l.studentId === studentId &&
+        l.id !== excludeLogId &&
+        (!date || !l.date || l.date <= date),
+    )
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  return prior[0] ?? null;
+}
+
+test('findLastSession preserves same-day id order, date cutoffs, undated fallback, and edited log exclusion', () => {
+  const mk = (id, studentId, date, notes = '') => ({
+    ...defaults.newSessionLog(),
+    id,
+    studentId,
+    date,
+    notes,
+  });
+
+  const logs = [
+    mk('log-a', 's1', '2026-12-10', 'first same-day'),
+    mk('log-c', 's1', '2026-12-10', 'highest id same-day'),
+    mk('log-b', 's1', '2026-12-10', 'middle same-day'),
+    mk('log-prev', 's1', '2026-12-08', 'prior day'),
+    mk('log-future', 's1', '2026-12-15', 'future day'),
+    mk('log-undated', 's1', '', 'legacy undated'),
+    mk('log-other', 's2', '2026-12-10', 'other student'),
+    mk('log-only-undated', 's3', '', 'only undated'),
+    mk('log-s3-future', 's3', '2026-12-20', 's3 future'),
+  ];
+
+  const index = logMod.createSessionLogIndex(logs);
+
+  // Same-day tie-breaker chooses highest localeCompare id
+  assert.equal(logMod.findLastSession(index, 's1', null, '2026-12-10')?.id, 'log-c');
+  // Editing the highest same-day id falls back to the next same-day id
+  assert.equal(logMod.findLastSession(index, 's1', 'log-c', '2026-12-10')?.id, 'log-b');
+  // Editing a lower same-day id still shows the highest same-day id
+  assert.equal(logMod.findLastSession(index, 's1', 'log-a', '2026-12-10')?.id, 'log-c');
+  // Earlier date ignores later logs
+  assert.equal(logMod.findLastSession(index, 's1', null, '2026-12-09')?.id, 'log-prev');
+  // Date before all dated logs falls back to undated log
+  assert.equal(logMod.findLastSession(index, 's1', null, '2026-12-01')?.id, 'log-undated');
+  // Empty draft date includes future logs (newest overall)
+  assert.equal(logMod.findLastSession(index, 's1', null, '')?.id, 'log-future');
+  // Student with only a future dated log and an undated log falls back to undated for earlier date
+  assert.equal(logMod.findLastSession(index, 's3', null, '2026-12-10')?.id, 'log-only-undated');
+  // Editing the only log for a student returns null
+  assert.equal(logMod.findLastSession(index, 's2', 'log-other', '2026-12-10'), null);
+  // Missing / null studentId returns null
+  assert.equal(logMod.findLastSession(index, null, null, '2026-12-10'), null);
+  assert.equal(logMod.findLastSession(index, 'unknown', null, '2026-12-10'), null);
+
+  // Exhaustive parity check against reference implementation
+  for (const sid of ['s1', 's2', 's3', 'unknown', null]) {
+    for (const ex of [null, 'log-a', 'log-b', 'log-c', 'log-prev', 'log-other']) {
+      for (const dt of ['', '2026-12-01', '2026-12-08', '2026-12-10', '2026-12-15', '2026-12-25']) {
+        assert.strictEqual(
+          logMod.findLastSession(index, sid, ex, dt),
+          referenceLastSession(logs, sid, ex, dt),
+          `mismatch for sid=${sid} ex=${ex} dt=${dt}`,
+        );
+      }
+    }
+  }
+});
+
+test('findLastSession matches reference across synthetic longer history', () => {
+  const data = buildTestData({ defaults, dates, schoolDays, schedule, tracker });
+  // Add extra synthetic history including same-day entries
+  const active = data.students.filter((s) => !s.dismissed);
+  let seq = 0;
+  for (const s of active) {
+    for (let k = 0; k < 40; k++) {
+      const d = dates.toISO(dates.addDays(new Date(2026, 0, 5), Math.floor(k * 3)));
+      data.sessionLogs.push({
+        ...defaults.newSessionLog(),
+        id: `syn-parity-${String(seq++).padStart(5, '0')}`,
+        studentId: s.id,
+        date: d,
+        attendance: 'Present',
+        notes: `Synthetic note ${k}`,
+      });
+    }
+  }
+
+  const index = logMod.createSessionLogIndex(data.sessionLogs);
+  const checkDates = ['', '2026-02-01', '2026-04-15', '2026-12-10'];
+  for (const s of active.slice(0, 12)) {
+    const sampleLog = data.sessionLogs.find((l) => l.studentId === s.id);
+    for (const dt of checkDates) {
+      assert.strictEqual(
+        logMod.findLastSession(index, s.id, null, dt),
+        referenceLastSession(data.sessionLogs, s.id, null, dt),
+      );
+      if (sampleLog) {
+        assert.strictEqual(
+          logMod.findLastSession(index, s.id, sampleLog.id, dt),
+          referenceLastSession(data.sessionLogs, s.id, sampleLog.id, dt),
+        );
+      }
+    }
+  }
+});
+
+test('LogSessionPage renders active learner Last time strip, draft undo state, and note preview', () => {
+  const data = defaults.emptyData();
+  const s1 = { ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', grade: '3rd', dateAdded: '2026-08-17', sessionsPerPeriod: 2, perPeriod: 'Weekly', serviceMinutes: 30 };
+  const s2 = { ...defaults.newStudent(), id: 's2', firstName: 'Theo', lastName: 'Nguyen', grade: '3rd', dateAdded: '2026-08-17', sessionsPerPeriod: 2, perPeriod: 'Weekly', serviceMinutes: 30 };
+  const s3 = { ...defaults.newStudent(), id: 's3', firstName: 'Zoe', lastName: 'Patel', grade: '3rd', dateAdded: '2026-08-17', sessionsPerPeriod: 2, perPeriod: 'Weekly', serviceMinutes: 30 };
+  data.students = [s1, s2, s3];
+
+  const g1 = { ...defaults.newGoal(), id: 'g1', studentId: 's1', goal: 'Goal 1', nickname: '/r/ words', start: '2026-08-17', status: 'Active' };
+  const g2 = { ...defaults.newGoal(), id: 'g2', studentId: 's2', goal: 'Goal 1', nickname: 'WH-questions', start: '2026-08-17', status: 'Active' };
+  data.goals = [g1, g2];
+
+  data.sessionLogs = [
+    {
+      ...defaults.newSessionLog(),
+      id: 'log-s1-old',
+      studentId: 's1',
+      date: '2026-12-03',
+      attendance: 'Present',
+      goals: [{ goalId: 'g1', score: '7/10', level: '', rating: '', support: '' }],
+      notes: 'Maya older note',
+    },
+    {
+      ...defaults.newSessionLog(),
+      id: 'log-s2-a',
+      studentId: 's2',
+      date: '2026-12-08',
+      attendance: 'Present',
+      goals: [{ goalId: 'g2', score: '6/10', level: '', rating: '', support: '' }],
+      notes: 'Theo earlier same-day',
+    },
+    {
+      ...defaults.newSessionLog(),
+      id: 'log-s2-b',
+      studentId: 's2',
+      date: '2026-12-08',
+      attendance: 'Present',
+      goals: [{ goalId: 'g2', score: '9/10', level: '', rating: '', support: '' }],
+      notes: 'Theo latest same-day',
+    },
+  ];
+
+  // Saved draft with activeIdx pointing at Theo (index 1) and Zoe in the undo removal stack
+  data.sessionDrafts = [
+    {
+      id: 'draft-1',
+      activeIdx: 1,
+      draft: {
+        groupId: '',
+        date: '2026-12-10',
+        setting: 'Group',
+        minutes: 30,
+        groupNotes: 'Board game articulation',
+        originalIds: [],
+        entries: [
+          { logId: null, billed: false, studentId: 's1', attendance: 'Present', goals: [{ goalId: 'g1', score: '8/10', level: '', rating: '', support: '' }], notes: '' },
+          { logId: null, billed: false, studentId: 's2', attendance: 'Present', goals: [{ goalId: 'g2', score: '8/10', level: '', rating: '', support: '' }], notes: 'Great focus' },
+        ],
+      },
+      skippedGoals: [],
+      skippedObjectives: [],
+      removed: [
+        {
+          entry: { logId: null, billed: false, studentId: 's3', attendance: 'Present', goals: [], notes: '' },
+          index: 2,
+          name: 'Zoe Patel',
+        },
+      ],
+    },
+  ];
+
+  globalThis.__TEST_LOG_SESSION_STORE__.data = data;
+
+  const wrap = (child) =>
+    React.createElement(
+      dialogMod.DialogProvider,
+      null,
+      React.createElement(
+        navMod.NavCtx.Provider,
+        { value: { page: 'logSession', params: {}, go: () => {} } },
+        child,
+      ),
+    );
+
+  // Render empty-start LogSessionPage (shows resume chip for draft-1)
+  const emptyHtml = renderToStaticMarkup(
+    wrap(
+      React.createElement(
+        logMod.LogSessionProvider,
+        null,
+        React.createElement(logMod.LogSessionPage, null),
+      ),
+    ),
+  );
+  assert.match(emptyHtml, /Who did you see\?/);
+  assert.match(emptyHtml, /Maya L\., Theo N\. · 12\/10/);
+
+  // Render resumed draft (activeIdx=1 -> Theo Nguyen) and verify Last time strip, same-day winner, undo banner, and note preview
+  const draftHtml = renderToStaticMarkup(
+    wrap(
+      React.createElement(logMod.LogSessionEditor, {
+        req: { draftId: 'draft-1' },
+        onClose: () => {},
+        onOpen: () => {},
+      }),
+    ),
+  );
+  assert.match(draftHtml, /Group of 2/);
+  assert.match(draftHtml, /<h2>Theo Nguyen<\/h2>/);
+  assert.match(draftHtml, /Last time \(12\/8\)/);
+  assert.match(draftHtml, /Theo latest same-day/);
+  assert.doesNotMatch(draftHtml, /Theo earlier same-day/);
+  assert.match(draftHtml, /Removed <strong>Zoe Patel<\/strong> from this session\./);
+  assert.match(draftHtml, /Great focus/);
+  assert.match(draftHtml, /Board game articulation/);
+  assert.match(draftHtml, /Generated note preview/);
+
+  // Verify Save & next keeps the session date
+  const toSee = sessionNext.stillToSee(data, '2026-12-10');
+  const nxt = sessionNext.nextSession(toSee, data.sessionDrafts[0].draft);
+  assert.deepEqual(nxt, { studentId: 's3', date: '2026-12-10' });
+});
