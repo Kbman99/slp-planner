@@ -53,6 +53,23 @@ function baseData() {
   return d;
 }
 
+test('invalid old evaluation dates do not hide or prevent advancing a triennial deadline', () => {
+  const data = baseData();
+  data.students = [{ ...defaults.newStudent(), id: 'student', triennialDue: '2026-05-15' }];
+  const reeval = {
+    ...defaults.newCaseloadEval(),
+    studentId: 'student',
+    reasons: ['Triennial'],
+    consentDate: '2026-02-30',
+    reedDate: '2026-02-30',
+  };
+  data.caseloadEvals = [reeval];
+  assert.equal(evals.reevalTriennial(data, reeval, '2026-03-01'), '2026-05-15');
+  const meeting = { ...defaults.newIepMeeting(), done: true, person: 'student', meetingType: 'Triennial', date: '2026-03-01' };
+  assert.equal(evals.nextIepDates(data, meeting).dates.triennialDue, '2029-03-01');
+  assert.equal(reeval.reedDate, '2026-02-30');
+});
+
 test('initialEvalAgenda.dueWords handles malformed/rollover dates safely and preserves valid outputs', () => {
   assert.deepEqual(agenda.dueWords('2026-02-30', '2026-12-10', 'overdue'), { label: '', sub: '' });
   assert.deepEqual(agenda.dueWords('2026-04-31', '2026-12-10', 'soon'), { label: '', sub: '' });

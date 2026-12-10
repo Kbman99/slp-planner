@@ -126,6 +126,17 @@ test('manually dated one-off sessions stay visible during a school closure', () 
   assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-21', now), '2026-12-22');
 });
 
+test('calendar week and next-item jump agree when a plan has a malformed end date', () => {
+  const d = fixture();
+  d.plannedSessions = [{ ...d.plannedSessions[0], until: '2026-12-32' }];
+  d.students[0].enrolledDate = '2026-12-33';
+  const now = day(2026, 12, 10);
+  const index = calendarEvents.createCalendarEventIndex(d, now);
+  const week = calendarEvents.buildWeekSchedule(d, '2026-12-14', now, index);
+  assert.equal(week.schoolDays[0].sessions[0].plan.id, 'p-weekly');
+  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-13', now, index), '2026-12-14');
+});
+
 test('buildWeekSchedule combines recurring sessions, untimed ARDs/milestones, enrollment, closures, and weekend deadlines', () => {
   const d = fixture();
   const wk = calendarEvents.buildWeekSchedule(d, '2026-12-09', day(2026, 12, 10));

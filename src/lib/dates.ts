@@ -20,6 +20,9 @@ export function parseISO(s: string | null | undefined): Date | null {
   return d.getFullYear() === y && d.getMonth() === mo && d.getDate() === day ? d : null;
 }
 
+/** Return a stored ISO date only when it represents a real calendar day. */
+export const validISO = (s: string | null | undefined): string => s && parseISO(s) ? s : '';
+
 export function toISO(d: Date | null): string {
   if (!d) return '';
   const p = (n: number) => String(n).padStart(2, '0');

@@ -1,4 +1,4 @@
-import { fmtDate, isBirthday } from './dates';
+import { fmtDate, isBirthday, validISO } from './dates';
 import type { AppData, InitialEval, PlannedSession, SessionDraft, Student } from './types';
 
 export const fullName = (p: { firstName: string; lastName: string }) => `${p.firstName} ${p.lastName}`.trim();
@@ -58,7 +58,7 @@ export function activeStudents(data: AppData): Student[] {
  * Until then nothing about therapy is expected of them; IEP and evaluation deadlines apply either way.
  */
 export const canHaveSessions = (s: Pick<Student, 'enrolled' | 'enrolledDate'>, iso: string) =>
-  s.enrolled !== false && (!s.enrolledDate || s.enrolledDate <= iso);
+  s.enrolled !== false && validISO(s.enrolledDate) <= iso;
 
 /** "Enrolls 1/12/2027" when the day is known, else "Pending enrollment"; '' once they can have sessions. */
 export function pendingEnrollment(s: Student, iso: string): string {

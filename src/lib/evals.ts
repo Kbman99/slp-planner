@@ -12,7 +12,7 @@ import type {
   Settings,
   Student,
 } from './types';
-import { addDaysISO, parseISO, toISO, todayISO } from './dates';
+import { addDaysISO, parseISO, toISO, todayISO, validISO } from './dates';
 import { findPerson } from './people';
 import {
   evalReportDue,
@@ -103,7 +103,6 @@ export function initialEvalStage(ev: InitialEval): EvalStage {
 export const evalDone = (ev: CaseloadEval | InitialEval) =>
   ('qualifies' in ev ? initialEvalStage(ev) : caseloadEvalStage(ev)) === 'done';
 
-const validISO = (date: string | null | undefined): string => (date && parseISO(date) ? date : '');
 
 /** How urgent a deadline is: overdue (before today), soon (within `soonDays`), or ''. */
 export function dueTone(date: string, todayISO: string, soonDays = 14): 'overdue' | 'soon' | '' {
@@ -200,17 +199,18 @@ export function initialReportCopyDue(data: AppData, ev: InitialEval): string {
 }
 
 /** The triennial this re-eval is for: due within a year of consent, or any time when Triennial is the reason. */
-export function reevalTriennial(data: AppData, ev: CaseloadEval): string {
-  const due = data.students.find((s) => s.id === ev.studentId)?.triennialDue ?? '';
+export function reevalTriennial(data: AppData, ev: CaseloadEval, asOf = todayISO()): string {
+  const due = validISO(data.students.find((s) => s.id === ev.studentId)?.triennialDue);
   if (!due) return '';
+  const consent = validISO(ev.consentDate);
   // Moved ahead to the next cycle already: not this re-eval's deadline.
-  if (due > addDaysISO(ev.consentDate || todayISO(), 365)) return '';
-  return ev.reasons.includes('Triennial') || (ev.consentDate && due >= ev.consentDate) ? due : '';
+  if (due > addDaysISO(consent || asOf, 365)) return '';
+  return ev.reasons.includes('Triennial') || (consent && due >= consent) ? due : '';
 }
 
 /** Caseload eval IEP due date: consent + settings.caseloadEvalDays, held to the triennial date as the real limit. */
 export function caseloadEvalIepDue(ev: CaseloadEval, data: AppData, today = todayISO()): string {
-  return activeDue(addDaysISO(ev.consentDate, data.settings.caseloadEvalDays), reevalTriennial(data, ev), today);
+  return activeDue(addDaysISO(ev.consentDate, data.settings.caseloadEvalDays), reevalTriennial(data, ev, today), today);
 }
 
 /** Last day to send a meeting's ARD notice; '' when it is sent, done, or another case manager's job. */
@@ -234,22 +234,23 @@ type IepDates = Partial<Pick<Student, 'annualDue' | 'triennialDue' | 'transferIe
  */
 export function nextIepDates(data: AppData, m: IepMeeting): { studentId: string; dates: IepDates } | null {
   const p = m.person ? findPerson(data, m.person) : null;
-  if (!m.done || !m.date || p?.kind !== 'student') return null;
+  if (!m.done || !validISO(m.date) || p?.kind !== 'student') return null;
   const s = p.rec;
   const dates: IepDates = {};
   const annual = nextAnnualDue(m.date);
-  if (['Annual', 'Triennial', 'Initial'].includes(m.meetingType) && annual > s.annualDue) dates.annualDue = annual;
+  if (['Annual', 'Triennial', 'Initial'].includes(m.meetingType) && annual > validISO(s.annualDue)) dates.annualDue = annual;
   if (m.meetingType === 'Triennial') {
     const from = data.caseloadEvals
       .filter((e) => e.studentId === s.id)
-      .map((e) => reportFinished(e) || e.reedDate || '')
+      .map((e) => reportFinished(e) || validISO(e.reedDate))
       .filter((d) => d && d <= m.date && d > addDaysISO(m.date, -365))
       .sort()
       .pop();
     const next = threeYearsAfter(from || m.date);
-    if (next > s.triennialDue) dates.triennialDue = next;
+    if (next > validISO(s.triennialDue)) dates.triennialDue = next;
   }
-  if (isTransfer(s) && s.transferVerified && !s.transferIepDone && m.date >= s.transferVerified) dates.transferIepDone = m.date;
+  const verified = validISO(s.transferVerified);
+  if (isTransfer(s) && verified && !s.transferIepDone && m.date >= verified) dates.transferIepDone = m.date;
   return Object.keys(dates).length ? { studentId: s.id, dates } : null;
 }
 

@@ -1,7 +1,7 @@
 // The layered weekly schedule behind Availability and planned sessions:
 // grade schedule (every day, with day changes) → a student's own exceptions → planned sessions on top.
 
-import { addDays, addDaysISO, diffDays, fmtMD, mondayOf, parseISO, todayISO, toISO, weekdayMon0 } from './dates';
+import { addDays, addDaysISO, diffDays, fmtMD, mondayOf, parseISO, todayISO, toISO, validISO, weekdayMon0 } from './dates';
 import { canHaveSessions, fullName, listName, listShortName } from './people';
 import { hasSchoolYear, isSchoolDay } from './schoolDays';
 import { WEEKDAYS, type AppData, type AvailabilityRow, type PlannedSession, type Student, type Weekday } from './types';
@@ -131,7 +131,7 @@ export function planDays(p: PlannedSession): Weekday[] {
 export function occursOn(p: PlannedSession, iso: string, noSchoolWeeks: string[] = [], lastDay = '', noSchoolDays: string[] = []): boolean {
   if (!p.date || !iso || iso < p.date) return false;
   if (p.everyWeeks === 0) return iso === p.date && !!parseISO(iso);
-  const end = p.until || lastDay;
+  const end = validISO(p.until) || validISO(lastDay);
   if (end && iso > end) return false;
   const start = parseISO(p.date);
   const d = parseISO(iso);
@@ -390,7 +390,7 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
   let searchEnd = addDaysISO(searchStart, maxSearchDays);
   const capEnd = (() => {
     let c = '';
-    if (repeating && draft.until) c = draft.until;
+    if (repeating) c = validISO(draft.until);
     if (hasSchoolYear(tracker) && searchStart <= tracker.lastDay) {
       c = c && c < tracker.lastDay ? c : tracker.lastDay;
     }

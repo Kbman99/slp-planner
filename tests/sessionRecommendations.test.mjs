@@ -25,6 +25,23 @@ test('a recurring plan with a malformed legacy start date is ignored', () => {
   assert.equal(schedule.occursOn(plan, '2026-03-02'), false);
 });
 
+test('malformed legacy end and enrollment dates do not hide valid suggestions', () => {
+  const d = makeFixture();
+  d.students[0].enrolledDate = '2026-12-33';
+  const draft = {
+    ...defaults.newPlannedSession(),
+    studentIds: ['s1'],
+    date: '2026-12-07',
+    until: '2026-12-32',
+    minutes: 30,
+    everyWeeks: 1,
+    weekdays: ['mon'],
+  };
+  const { suggestions } = schedule.suggestSessionStarts(d, draft);
+  assert.equal(suggestions[0].date, '2026-12-07');
+  assert.equal(draft.until, '2026-12-32');
+});
+
 function makeFixture() {
   const d = defaults.emptyData();
   d.settings.schoolDay = { start: 8 * 60, end: 12 * 60 }; // 8:00–12:00

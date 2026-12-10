@@ -2,7 +2,7 @@
 // All IEP meetings, assessments, and compliance deadlines are untimed (all-day) dates;
 // only PlannedSessions carry clock start times and durations.
 
-import { addDays, mondayOf, parseISO, toISO } from './dates';
+import { addDays, mondayOf, parseISO, toISO, validISO } from './dates';
 import {
   caseloadEvalIepDue,
   evalDone,
@@ -347,7 +347,8 @@ function earliestEligibleDate(data: AppData, plan: PlannedSession, from: string,
   for (const id of plan.studentIds) {
     const s = studentsById.get(id);
     if (!s) continue;
-    const first = s.enrolledDate && s.enrolledDate > from ? s.enrolledDate : from;
+    const enrolled = validISO(s.enrolledDate);
+    const first = enrolled > from ? enrolled : from;
     if (!canParticipateInPlans(data, s, first, asOf)) continue;
     if (first === from) return from;
     if (!earliest || first < earliest) earliest = first;
@@ -500,7 +501,7 @@ export function findNextScheduledDate(
       continue;
     }
 
-    const planEnd = p.until || tracker.lastDay;
+    const planEnd = validISO(p.until) || validISO(tracker.lastDay);
     const scanTo = planEnd && planEnd < endCap ? planEnd : endCap;
     const baseFrom = p.date > from ? p.date : from;
     if (baseFrom > scanTo) continue;
