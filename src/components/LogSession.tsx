@@ -10,7 +10,21 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Plus, UserMinus, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  History,
+  Minus,
+  Plus,
+  RotateCcw,
+  UserMinus,
+  Users,
+} from 'lucide-react';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { bucket, shouldAskEase, taskEnd, track, useTask, type CancelStage } from '../lib/telemetry';
@@ -19,10 +33,12 @@ import { SaveGate } from './SaveGate';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { useDialogs } from './Dialog';
 import { emptyGoalScore, newGoal, newSessionLog, uid } from '../lib/defaults';
-import { todayISO, today } from '../lib/dates';
-import { fullName, sortStudents } from '../lib/people';
+import { fmtMD, todayISO, today } from '../lib/dates';
+import { fullName, parseScore, sortStudents } from '../lib/people';
+import { goalCriterion } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
 import { computeTracker } from '../lib/tracker';
+import { plansOn } from '../lib/schedule';
 import {
   ATTENDANCE_OPTIONS,
   GOAL_NUMBERS,
@@ -34,6 +50,7 @@ import {
   type Goal,
   type GoalScore,
   type ObjectiveScore,
+  type PlannedSession,
   type SessionLog,
 } from '../lib/types';
 import { NumberInput, Select, toOpts } from './cells';
@@ -41,9 +58,11 @@ import { GoalForm } from './GoalForm';
 
 /**
  * Dedicated full-page Session Logger: one calm workspace for a single student or a group session.
- * Shared fields (date, setting, minutes, and group notes for a group) sit at the top.
- * A dedicated Student Bank lets you switch between students with zero risk of accidental removal;
- * removing a student is an explicit action inside that student's header (with confirmation if data was entered).
+ * - Flat hairline-separated session details with quick-tap Minutes presets (15 · 20 · 30).
+ * - Pure-selection Student Bank (zero X buttons on navigation) + safe, confirmed student removal.
+ * - "Last time" continuity strip showing the active student's previous session scores & notes.
+ * - Dual-mode scoring: live + / - trial tally counters AND direct text entry on Goals & Objectives.
+ * - Compact click-to-expand goals that auto-expand when scored.
  */
 
 export interface OpenRequest {
@@ -95,6 +114,15 @@ interface Draft {
 }
 
 const WORKED = (attendance: string) => attendance === 'Present' || attendance === 'Makeup' || attendance === '';
+const QUICK_MINUTES = [15, 20, 30] as const;
+const QUICK_ATTENDANCE = [
+  { value: 'Present', label: 'Present' },
+  { value: 'Makeup', label: 'Makeup' },
+  { value: 'Student Absent', label: 'Absent' },
+] as const;
+const OTHER_ATTENDANCE = ATTENDANCE_OPTIONS.filter(
+  (a) => !QUICK_ATTENDANCE.some((q) => q.value === a),
+);
 
 const hasObjectiveData = (o: ObjectiveScore) => Boolean(o.score.trim() || o.notes.trim());
 
@@ -172,6 +200,15 @@ function draftFor(data: AppData, req: OpenRequest): Draft {
   };
 }
 
+/** Format minutes after midnight (e.g. 615 -> "10:15 AM"). */
+function fmtTime(mins: number): string {
+  const h24 = Math.floor(mins / 60);
+  const m = mins % 60;
+  const h12 = h24 % 12 || 12;
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
 /** True while the user is typing in a text field (shortcuts must not fire there). */
 function isTyping(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
@@ -179,6 +216,115 @@ function isTyping(t: EventTarget | null): boolean {
   if (el.isContentEditable || el.closest('textarea, [contenteditable=""], [contenteditable="true"]')) return true;
   const input = el.closest('input');
   return Boolean(input && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color'].includes(input.type));
+}
+
+/** Parse an "a/b" fraction from a score string, or null if it isn't a fraction. */
+function parseFraction(raw: string): [number, number] | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return [0, 0];
+  const m = /^(\d+)\s*\/\s*(\d+)$/.exec(trimmed);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2])];
+}
+
+/**
+ * Dual-mode score control: live + / - trial tally buttons alongside a direct text input.
+ * Tapping + records a correct trial (a+1 / b+1); tapping - records a miss (a / b+1).
+ * Typing directly ("80%", "4/5") always works seamlessly too.
+ */
+function TallyScore({
+  value,
+  target,
+  label,
+  placeholder = '8/10, 80%',
+  describedBy,
+  compact = false,
+  className,
+  onChange,
+}: {
+  value: string;
+  target?: number | null;
+  label: string;
+  placeholder?: string;
+  describedBy?: string;
+  compact?: boolean;
+  className?: string;
+  onChange: (next: string) => void;
+}) {
+  const [history, setHistory] = useState<string[]>([]);
+  const pct = parseScore(value);
+  const atTarget = pct !== null && target != null && pct >= target;
+
+  const tap = (correct: boolean) => {
+    const frac = parseFraction(value);
+    const [hits, total] = frac ?? [0, 0];
+    setHistory((h) => [...h.slice(-19), value]);
+    onChange(`${hits + (correct ? 1 : 0)}/${total + 1}`);
+  };
+
+  const undo = () => {
+    if (!history.length) return;
+    const prev = history[history.length - 1];
+    setHistory((h) => h.slice(0, -1));
+    onChange(prev);
+  };
+
+  return (
+    <div
+      className={`ls-tally${compact ? ' is-compact' : ''}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="ls-tally-btn is-hit"
+        title={`Add correct trial for ${label}`}
+        aria-label={`Correct trial for ${label}`}
+        onClick={() => tap(true)}
+      >
+        <Plus size={14} strokeWidth={2.6} aria-hidden />
+      </button>
+      <button
+        type="button"
+        className="ls-tally-btn is-miss"
+        title={`Add missed trial for ${label}`}
+        aria-label={`Missed trial for ${label}`}
+        onClick={() => tap(false)}
+      >
+        <Minus size={14} strokeWidth={2.6} aria-hidden />
+      </button>
+      <input
+        className={className ?? 'ls-score'}
+        value={value}
+        placeholder={placeholder}
+        aria-label={`Score for ${label}`}
+        aria-describedby={describedBy}
+        onChange={(ev) => {
+          setHistory([]);
+          onChange(ev.target.value);
+        }}
+      />
+      {pct !== null && (
+        <span
+          className={`ls-tally-pct${atTarget ? ' is-target' : ''}`}
+          title={atTarget ? `Reached ${target}% target` : undefined}
+        >
+          {atTarget && <Check size={12} strokeWidth={2.8} aria-hidden />}
+          {Math.round(pct)}%
+        </span>
+      )}
+      {history.length > 0 && (
+        <button
+          type="button"
+          className="icon-btn ls-tally-undo"
+          title="Undo last tap"
+          aria-label="Undo last tally tap"
+          onClick={undo}
+        >
+          <RotateCcw size={13} strokeWidth={2.4} aria-hidden />
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function LogSessionProvider({ children }: { children: ReactNode }) {
@@ -297,7 +443,10 @@ function LogSessionEditor({
   const pageRef = useRef<HTMLDivElement>(null);
   const studentRef = useRef<HTMLSelectElement>(null);
   const confirming = useRef(false);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  /** Goals manually expanded (in addition to goals that already have entered data). */
+  const [openGoals, setOpenGoals] = useState<Set<string>>(() => new Set());
+  /** Full goal text disclosures. */
+  const [expandedText, setExpandedText] = useState<Set<string>>(() => new Set());
   const [copied, setCopied] = useState('');
   const editing = d.originalIds.length > 0;
 
@@ -326,6 +475,12 @@ function LogSessionEditor({
     data.students.filter(
       (s) => !s.dismissed && s.enrolled !== false && (s.firstName || s.lastName) && !inDraft.has(s.id),
     ),
+  );
+
+  // Today's planned sessions/groups for 1-click group launch.
+  const todayPlans = useMemo(
+    () => (d.date ? plansOn(data, d.date).filter((p) => p.studentIds.length > 0) : []),
+    [data, d.date],
   );
 
   // Students still to see this week (for quick-start picks and Save & next).
@@ -387,6 +542,7 @@ function LogSessionEditor({
         e.studentId === g.studentId ? { ...e, goals: syncGoals(withGoal, e.goals, e.studentId, x.date) } : e,
       ),
     }));
+    setOpenGoals((s) => new Set(s).add(`${g.studentId}-${g.id}`));
     setGoalFor('');
   };
   const setDate = (date: string) =>
@@ -408,6 +564,22 @@ function LogSessionEditor({
       };
     });
     setActiveIdx(d.entries.length);
+  };
+
+  /** Load an entire scheduled plan (solo or group) in one click. */
+  const loadPlannedSession = (plan: PlannedSession) => {
+    const validIds = plan.studentIds.filter((id) => {
+      const s = data.students.find((st) => st.id === id);
+      return s && !s.dismissed && s.enrolled !== false;
+    });
+    if (!validIds.length) return;
+    setD((x) => ({
+      ...x,
+      setting: plan.setting || (validIds.length > 1 ? 'Group' : 'Individual'),
+      minutes: plan.minutes || x.minutes,
+      entries: validIds.map((id) => newEntry(data, id, x.date)),
+    }));
+    setActiveIdx(0);
   };
 
   /** Deliberate removal from the active student header, confirming first if they already have scores or notes. */
@@ -515,6 +687,7 @@ function LogSessionEditor({
     if (ok) onClose();
   };
 
+  // Keyboard shortcuts: Esc to back out, Ctrl/Cmd+Enter to save, Alt+1..9 and Alt+Up/Down to switch students.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (confirming.current || document.querySelector('dialog[open]')) return;
@@ -524,7 +697,28 @@ function LogSessionEditor({
         if (goalFor) setGoalFor('');
         else void requestClose();
       }
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !goalFor) save(false);
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !goalFor) {
+        e.preventDefault();
+        save(false);
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && d.entries.length > 1) {
+        if (e.key === 'ArrowUp' && safeIdx > 0) {
+          e.preventDefault();
+          setActiveIdx(safeIdx - 1);
+          setGoalFor('');
+        } else if (e.key === 'ArrowDown' && safeIdx < d.entries.length - 1) {
+          e.preventDefault();
+          setActiveIdx(safeIdx + 1);
+          setGoalFor('');
+        } else if (e.key >= '1' && e.key <= '9') {
+          const targetIdx = Number(e.key) - 1;
+          if (targetIdx < d.entries.length) {
+            e.preventDefault();
+            setActiveIdx(targetIdx);
+            setGoalFor('');
+          }
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -535,8 +729,16 @@ function LogSessionEditor({
     (d.entries.length && score ? score : studentRef.current)?.focus();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const toggleGoal = (k: string) =>
-    setExpanded((x) => {
+  const toggleOpenGoal = (k: string) =>
+    setOpenGoals((x) => {
+      const n = new Set(x);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+
+  const toggleFullText = (k: string) =>
+    setExpandedText((x) => {
       const n = new Set(x);
       if (n.has(k)) n.delete(k);
       else n.add(k);
@@ -566,6 +768,20 @@ function LogSessionEditor({
   const activeSeen = activeEntry ? WORKED(activeEntry.attendance) : true;
   const activeName = activeEntry ? studentName(activeEntry.studentId) || '(unknown student)' : '';
 
+  /** Previous saved session for the active student ("Last time" continuity strip). */
+  const lastSession = useMemo(() => {
+    if (!activeEntry) return null;
+    const prior = data.sessionLogs
+      .filter(
+        (l) =>
+          l.studentId === activeEntry.studentId &&
+          l.id !== activeEntry.logId &&
+          (!d.date || !l.date || l.date <= d.date),
+      )
+      .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    return prior[0] ?? null;
+  }, [data.sessionLogs, activeEntry, d.date]);
+
   const entrySummary = (e: Entry) => {
     if (e.attendance && !WORKED(e.attendance)) return e.attendance;
     const scored = e.goals.filter(hasData).length;
@@ -576,6 +792,9 @@ function LogSessionEditor({
   const entryDone = (e: Entry) => Boolean(e.notes.trim() || e.goals.some(hasData) || (e.attendance && !WORKED(e.attendance)));
 
   const quickStart = toSee.filter((t) => !inDraft.has(t.studentId)).slice(0, 6);
+  const isOtherAtt = activeEntry
+    ? Boolean(activeEntry.attendance && !QUICK_ATTENDANCE.some((q) => q.value === activeEntry.attendance))
+    : false;
 
   return (
     <div ref={pageRef} className="page ls-page" data-area="log_panel">
@@ -630,7 +849,7 @@ function LogSessionEditor({
         </div>
       </header>
 
-      {/* Flat session details strip (hairline separated, no stacked card) */}
+      {/* Flat session details strip with quick-tap Minutes presets */}
       <section className="ls-details-bar" aria-label="Session details">
         <label className="field">
           Date
@@ -645,10 +864,29 @@ function LogSessionEditor({
             onCommit={(setting) => setD((x) => ({ ...x, setting }))}
           />
         </label>
-        <label className="field">
-          Minutes
-          <NumberInput className="" value={d.minutes} onCommit={(minutes) => setD((x) => ({ ...x, minutes }))} />
-        </label>
+        <div className="field ls-minutes-field">
+          <label htmlFor={`${uidBase}-mins`}>Minutes</label>
+          <div className="ls-minutes-row">
+            <NumberInput
+              className="ls-minutes-input"
+              value={d.minutes}
+              onCommit={(minutes) => setD((x) => ({ ...x, minutes }))}
+            />
+            <div className="ls-minute-presets" role="group" aria-label="Quick minutes">
+              {QUICK_MINUTES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`ls-preset-pill${d.minutes === m ? ' active' : ''}`}
+                  aria-pressed={d.minutes === m}
+                  onClick={() => setD((x) => ({ ...x, minutes: m }))}
+                >
+                  {m}m
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
       </section>
       {weekend && (
         <p className="ls-warn" role="status">
@@ -698,6 +936,7 @@ function LogSessionEditor({
                     role="tab"
                     aria-selected={isActive}
                     className={`ls-roster-item${isActive ? ' active' : ''}`}
+                    title={d.entries.length > 1 && i < 9 ? `${name} (Alt+${i + 1})` : name}
                     onClick={() => {
                       setActiveIdx(i);
                       setGoalFor('');
@@ -742,16 +981,28 @@ function LogSessionEditor({
                 </div>
 
                 <div className="ls-ws-controls">
-                  <label className="ls-ws-att">
-                    <span className="muted">Attendance</span>
+                  {/* 1-click Attendance pills + Other dropdown */}
+                  <div className="ls-att-pills" role="group" aria-label={`Attendance for ${activeName}`}>
+                    {QUICK_ATTENDANCE.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`ls-att-pill${activeEntry.attendance === opt.value ? ' active' : ''}${opt.value === 'Student Absent' && activeEntry.attendance === opt.value ? ' is-absent' : ''}`}
+                        aria-pressed={activeEntry.attendance === opt.value}
+                        onClick={() => setEntry(safeIdx, { attendance: opt.value })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                     <LabeledSelect
-                      className="ls-att"
-                      label={`Attendance for ${activeName}`}
-                      value={activeEntry.attendance}
-                      options={toOpts(ATTENDANCE_OPTIONS)}
-                      onCommit={(attendance) => setEntry(safeIdx, { attendance })}
+                      className={`ls-att-more${isOtherAtt ? ' active' : ''}`}
+                      label={`Other attendance status for ${activeName}`}
+                      placeholder="Other…"
+                      value={isOtherAtt ? activeEntry.attendance : ''}
+                      options={toOpts(OTHER_ATTENDANCE)}
+                      onCommit={(attendance) => attendance && setEntry(safeIdx, { attendance })}
                     />
-                  </label>
+                  </div>
 
                   {d.entries.length > 1 && (
                     <div className="ls-ws-step" role="group" aria-label="Switch student">
@@ -759,7 +1010,7 @@ function LogSessionEditor({
                         type="button"
                         className="icon-btn"
                         disabled={safeIdx === 0}
-                        title="Previous student"
+                        title="Previous student (Alt+Up)"
                         aria-label="Previous student"
                         onClick={() => {
                           setActiveIdx((i) => Math.max(0, i - 1));
@@ -772,7 +1023,7 @@ function LogSessionEditor({
                         type="button"
                         className="icon-btn"
                         disabled={safeIdx >= d.entries.length - 1}
-                        title="Next student"
+                        title="Next student (Alt+Down)"
                         aria-label="Next student"
                         onClick={() => {
                           setActiveIdx((i) => Math.min(d.entries.length - 1, i + 1));
@@ -797,16 +1048,72 @@ function LogSessionEditor({
                 </div>
               </header>
 
+              {/* "Last time" continuity strip */}
+              {lastSession && (
+                <details className="ls-last-strip">
+                  <summary>
+                    <History size={14} strokeWidth={2.2} aria-hidden />
+                    <strong>Last time ({fmtMD(lastSession.date)})</strong>
+                    {lastSession.attendance && lastSession.attendance !== 'Present' && (
+                      <span className="ls-last-att">{lastSession.attendance}</span>
+                    )}
+                    <span className="ls-last-summary">
+                      {[
+                        ...lastSession.goals
+                          .filter((gs) => gs.score)
+                          .map((gs) => {
+                            const gl = goalById.get(gs.goalId);
+                            return `${gl ? gl.nickname || gl.goal : 'Goal'} ${gs.score}`;
+                          }),
+                        lastSession.notes.trim(),
+                        lastSession.groupNotes.trim() && `Group: ${lastSession.groupNotes.trim()}`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'No notes recorded'}
+                    </span>
+                    <ChevronDown size={14} strokeWidth={2.2} className="ls-last-caret" aria-hidden />
+                  </summary>
+                  <div className="ls-last-body">
+                    {lastSession.goals.length > 0 && (
+                      <ul className="ls-last-goals">
+                        {lastSession.goals.map((gs, i) => {
+                          const gl = goalById.get(gs.goalId);
+                          return (
+                            <li key={`${gs.goalId}-${i}`}>
+                              <b>{gl ? `${gl.goal} · ${gl.nickname || gl.goal}` : 'Goal'}:</b>{' '}
+                              {[gs.score, gs.level, gs.support, gs.rating, gs.notes].filter(Boolean).join(' · ') || 'Targeted'}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                    {lastSession.groupNotes.trim() && (
+                      <p>
+                        <b>Group notes:</b> {lastSession.groupNotes}
+                      </p>
+                    )}
+                    {lastSession.notes.trim() && (
+                      <p>
+                        <b>Session notes:</b> {lastSession.notes}
+                      </p>
+                    )}
+                  </div>
+                </details>
+              )}
+
               {activeSeen ? (
                 <div className="ls-goals-section">
                   {activeEntry.goals.length > 0 ? (
                     <div className="ls-goals-list">
                       {activeEntry.goals.map((g, gi) => {
                         const goal = goalById.get(g.goalId);
-                        const k = `${activeEntry.studentId}-${gi}`;
-                        const open = expanded.has(k);
+                        const goalKey = `${activeEntry.studentId}-${g.goalId || gi}`;
+                        const filled = hasData(g);
+                        const isOpen = filled || openGoals.has(goalKey);
+                        const fullOpen = expandedText.has(goalKey);
                         const textId = `${uidBase}-goal-${safeIdx}-${gi}`;
                         const nick = goal ? goal.nickname || goal.goal : 'unassigned goal';
+                        const target = goal ? goalCriterion(goal.fullGoal) : null;
                         const describedBy = goal?.fullGoal ? textId : undefined;
                         const activeObjectives = (goal?.objectives ?? []).filter(
                           (o) => o.status !== 'Mastered' && o.status !== 'Discontinued',
@@ -823,144 +1130,170 @@ function LogSessionEditor({
                         ];
 
                         return (
-                          <div key={`${g.goalId}-${gi}`} className={`ls-goal-item${hasData(g) ? ' ls-filled' : ''}`}>
-                            <div className="ls-goal-card-head">
-                              {goal ? (
-                                <div className="ls-goal-title-wrap">
-                                  <span className="ls-goal-line">
-                                    <span>
-                                      <b>{goal.goal.replace('Goal ', '')}</b> · {nick}
-                                    </span>
-                                    {goal.fullGoal && (
-                                      <button
-                                        type="button"
-                                        className={`icon-btn ls-goal-toggle${open ? ' open' : ''}`}
-                                        aria-expanded={open}
-                                        aria-controls={textId}
-                                        aria-label={`${open ? 'Hide' : 'Show'} full goal: ${nick}`}
-                                        title={open ? 'Hide full goal' : 'Show full goal'}
-                                        onClick={() => toggleGoal(k)}
-                                      >
-                                        <ChevronDown size={16} strokeWidth={2.2} aria-hidden />
-                                      </button>
+                          <div
+                            key={`${g.goalId}-${gi}`}
+                            className={`ls-goal-item${filled ? ' ls-filled' : ''}${isOpen ? ' is-open' : ''}`}
+                          >
+                            {/* Compact header row: Goal title + live + / - tally right on the row */}
+                            <div className="ls-goal-row-top">
+                              <button
+                                type="button"
+                                className="ls-goal-expand"
+                                aria-expanded={isOpen}
+                                onClick={() => toggleOpenGoal(goalKey)}
+                              >
+                                <ChevronRight size={15} strokeWidth={2.4} className="ls-goal-chevron" aria-hidden />
+                                {goal ? (
+                                  <span className="ls-goal-label">
+                                    <b>{goal.goal.replace('Goal ', '')}</b> · {nick}
+                                    {target !== null && <span className="ls-goal-target">target {target}%</span>}
+                                    {shownObjectives.length > 0 && (
+                                      <span className="ls-goal-obj-count">
+                                        {shownObjectives.length} {shownObjectives.length === 1 ? 'obj' : 'objs'}
+                                      </span>
                                     )}
                                   </span>
-                                  {goal.fullGoal && (
-                                    <span id={textId} className="ls-goal-text" hidden={!open}>
-                                      {goal.fullGoal}
-                                    </span>
-                                  )}
-                                  {goal.notes?.trim() && (
-                                    <span className="ls-goal-standing-note">Goal note: {goal.notes}</span>
-                                  )}
-                                </div>
-                              ) : (
-                                <LabeledSelect
-                                  label={`Goal for ${activeName}`}
-                                  value=""
-                                  placeholder="(no goal) — assign…"
-                                  options={activeGoals(data, activeEntry.studentId, d.date).map((x) => ({
-                                    value: x.id,
-                                    label: `${x.goal.replace('Goal ', '')} · ${x.nickname || x.goal}`,
-                                  }))}
-                                  onCommit={(goalId) => setGoal(safeIdx, gi, { goalId })}
-                                />
-                              )}
-                            </div>
+                                ) : (
+                                  <span className="ls-goal-label muted">(unassigned goal)</span>
+                                )}
+                              </button>
 
-                            <div className="ls-goal-inputs">
-                              <label className="ls-mini-field">
-                                <span>Score</span>
-                                <input
-                                  className="ls-score"
-                                  value={g.score}
-                                  placeholder="8/10, 80%"
-                                  aria-label={`Score for ${nick}`}
-                                  aria-describedby={describedBy}
-                                  onChange={(ev) => setGoal(safeIdx, gi, { score: ev.target.value })}
-                                />
-                              </label>
-                              <label className="ls-mini-field">
-                                <span>Level</span>
-                                <LabeledSelect
-                                  label={`Level for ${nick}`}
-                                  describedBy={describedBy}
-                                  placeholder="Level…"
-                                  value={g.level}
-                                  options={toOpts(LEVEL_OPTIONS)}
-                                  onCommit={(level) => setGoal(safeIdx, gi, { level })}
-                                />
-                              </label>
-                              <label className="ls-mini-field">
-                                <span>Support</span>
-                                <LabeledSelect
-                                  label={`Support for ${nick}`}
-                                  describedBy={describedBy}
-                                  placeholder="Support…"
-                                  value={g.support}
-                                  options={toOpts(SUPPORT_OPTIONS)}
-                                  onCommit={(support) => setGoal(safeIdx, gi, { support })}
-                                />
-                              </label>
-                              <label className="ls-mini-field">
-                                <span>Rating</span>
-                                <LabeledSelect
-                                  label={`Rating for ${nick}`}
-                                  describedBy={describedBy}
-                                  placeholder="Rating…"
-                                  value={g.rating}
-                                  options={toOpts(RATING_OPTIONS)}
-                                  onCommit={(rating) => setGoal(safeIdx, gi, { rating })}
-                                />
-                              </label>
-                            </div>
-
-                            <label className="ls-goal-note-field">
-                              <span>Goal notes</span>
-                              <input
-                                value={g.notes ?? ''}
-                                placeholder={`Session notes for ${nick}…`}
-                                onChange={(ev) => setGoal(safeIdx, gi, { notes: ev.target.value })}
+                              <TallyScore
+                                value={g.score}
+                                target={target}
+                                label={nick}
+                                describedBy={describedBy}
+                                onChange={(score) => {
+                                  setGoal(safeIdx, gi, { score });
+                                  if (score) setOpenGoals((s) => new Set(s).add(goalKey));
+                                }}
                               />
-                            </label>
+                            </div>
 
-                            {shownObjectives.length > 0 && (
-                              <div className="ls-obj-list" aria-label={`Objectives for ${nick}`}>
-                                <div className="ls-obj-head">Objectives</div>
-                                {shownObjectives.map((obj, oi) => {
-                                  const os = objScoreMap.get(obj.id) ?? { objectiveId: obj.id, score: '', notes: '' };
-                                  const objFilled = hasObjectiveData(os);
-                                  return (
-                                    <div key={obj.id} className={`ls-obj-row${objFilled ? ' is-filled' : ''}`}>
-                                      <div className="ls-obj-label">
-                                        <span className="ls-obj-text">
-                                          <b>{oi + 1}.</b> {obj.text || 'Untitled objective'}
-                                        </span>
-                                        {obj.notes.trim() && (
-                                          <span className="ls-obj-standing">{obj.notes}</span>
-                                        )}
-                                      </div>
-                                      <input
-                                        className="ls-obj-score"
-                                        value={os.score}
-                                        placeholder="Score (e.g. 7/10)"
-                                        aria-label={`Score for objective ${oi + 1}`}
-                                        onChange={(ev) =>
-                                          setObjectiveScore(safeIdx, gi, obj.id, { score: ev.target.value })
-                                        }
-                                      />
-                                      <input
-                                        className="ls-obj-notes"
-                                        value={os.notes}
-                                        placeholder="Objective notes…"
-                                        aria-label={`Notes for objective ${oi + 1}`}
-                                        onChange={(ev) =>
-                                          setObjectiveScore(safeIdx, gi, obj.id, { notes: ev.target.value })
-                                        }
-                                      />
-                                    </div>
-                                  );
-                                })}
+                            {/* Expanded details: Level/Support/Rating, Goal notes, and Objectives */}
+                            {isOpen && (
+                              <div className="ls-goal-body">
+                                {!goal && (
+                                  <LabeledSelect
+                                    label={`Goal for ${activeName}`}
+                                    value=""
+                                    placeholder="(no goal) — assign…"
+                                    options={activeGoals(data, activeEntry.studentId, d.date).map((x) => ({
+                                      value: x.id,
+                                      label: `${x.goal.replace('Goal ', '')} · ${x.nickname || x.goal}`,
+                                    }))}
+                                    onCommit={(goalId) => setGoal(safeIdx, gi, { goalId })}
+                                  />
+                                )}
+
+                                {goal?.fullGoal && (
+                                  <div className="ls-goal-full-wrap">
+                                    <button
+                                      type="button"
+                                      className="link-btn ls-goal-full-btn"
+                                      aria-expanded={fullOpen}
+                                      aria-controls={textId}
+                                      onClick={() => toggleFullText(goalKey)}
+                                    >
+                                      {fullOpen ? 'Hide full goal text' : 'Show full goal text'}
+                                    </button>
+                                    {fullOpen && (
+                                      <p id={textId} className="ls-goal-text">
+                                        {goal.fullGoal}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+
+                                {goal?.notes?.trim() && (
+                                  <p className="ls-goal-standing-note">Goal note: {goal.notes}</p>
+                                )}
+
+                                <div className="ls-goal-inputs">
+                                  <label className="ls-mini-field">
+                                    <span>Level</span>
+                                    <LabeledSelect
+                                      label={`Level for ${nick}`}
+                                      describedBy={describedBy}
+                                      placeholder="Level…"
+                                      value={g.level}
+                                      options={toOpts(LEVEL_OPTIONS)}
+                                      onCommit={(level) => setGoal(safeIdx, gi, { level })}
+                                    />
+                                  </label>
+                                  <label className="ls-mini-field">
+                                    <span>Support</span>
+                                    <LabeledSelect
+                                      label={`Support for ${nick}`}
+                                      describedBy={describedBy}
+                                      placeholder="Support…"
+                                      value={g.support}
+                                      options={toOpts(SUPPORT_OPTIONS)}
+                                      onCommit={(support) => setGoal(safeIdx, gi, { support })}
+                                    />
+                                  </label>
+                                  <label className="ls-mini-field">
+                                    <span>Rating</span>
+                                    <LabeledSelect
+                                      label={`Rating for ${nick}`}
+                                      describedBy={describedBy}
+                                      placeholder="Rating…"
+                                      value={g.rating}
+                                      options={toOpts(RATING_OPTIONS)}
+                                      onCommit={(rating) => setGoal(safeIdx, gi, { rating })}
+                                    />
+                                  </label>
+                                </div>
+
+                                <label className="ls-goal-note-field">
+                                  <span>Goal notes</span>
+                                  <input
+                                    value={g.notes ?? ''}
+                                    placeholder={`Session notes for ${nick}…`}
+                                    onChange={(ev) => setGoal(safeIdx, gi, { notes: ev.target.value })}
+                                  />
+                                </label>
+
+                                {shownObjectives.length > 0 && (
+                                  <div className="ls-obj-list" aria-label={`Objectives for ${nick}`}>
+                                    <div className="ls-obj-head">Objectives</div>
+                                    {shownObjectives.map((obj, oi) => {
+                                      const os = objScoreMap.get(obj.id) ?? { objectiveId: obj.id, score: '', notes: '' };
+                                      const objFilled = hasObjectiveData(os);
+                                      return (
+                                        <div key={obj.id} className={`ls-obj-row${objFilled ? ' is-filled' : ''}`}>
+                                          <div className="ls-obj-label">
+                                            <span className="ls-obj-text">
+                                              <b>{oi + 1}.</b> {obj.text || 'Untitled objective'}
+                                            </span>
+                                            {obj.notes.trim() && (
+                                              <span className="ls-obj-standing">{obj.notes}</span>
+                                            )}
+                                          </div>
+                                          <TallyScore
+                                            compact
+                                            value={os.score}
+                                            label={`objective ${oi + 1}`}
+                                            placeholder="7/10"
+                                            className="ls-obj-score"
+                                            onChange={(score) =>
+                                              setObjectiveScore(safeIdx, gi, obj.id, { score })
+                                            }
+                                          />
+                                          <input
+                                            className="ls-obj-notes"
+                                            value={os.notes}
+                                            placeholder="Objective notes…"
+                                            aria-label={`Notes for objective ${oi + 1}`}
+                                            onChange={(ev) =>
+                                              setObjectiveScore(safeIdx, gi, obj.id, { notes: ev.target.value })
+                                            }
+                                          />
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -1044,7 +1377,7 @@ function LogSessionEditor({
       ) : (
         <section className="ls-start-empty" aria-label="Choose a student">
           <h2>Who did you see?</h2>
-          <p className="muted">Pick a student to start logging, or add several for a group session.</p>
+          <p className="muted">Pick a student to start logging, or launch a scheduled group in one click.</p>
           <div className="ls-start-picker">
             <LabeledSelect
               id={`${uidBase}-student`}
@@ -1057,6 +1390,31 @@ function LogSessionEditor({
               onCommit={addStudent}
             />
           </div>
+
+          {todayPlans.length > 0 && (
+            <div className="ls-quick-picks">
+              <span className="muted ls-quick-label">
+                <CalendarClock size={14} strokeWidth={2.2} aria-hidden /> Scheduled for {fmtMD(d.date)}:
+              </span>
+              <div className="ls-quick-chips">
+                {todayPlans.map((plan) => {
+                  const names = plan.studentIds.map(shortName).filter(Boolean).join(', ');
+                  if (!names) return null;
+                  return (
+                    <button
+                      key={plan.id}
+                      type="button"
+                      className="btn btn-small"
+                      onClick={() => loadPlannedSession(plan)}
+                    >
+                      {fmtTime(plan.start)} · {names} ({plan.minutes}m)
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {quickStart.length > 0 && (
             <div className="ls-quick-picks">
               <span className="muted">Still to see this week:</span>
@@ -1084,7 +1442,10 @@ function LogSessionEditor({
             {missing === 'student' ? 'Pick a student first' : 'Add a date'}
           </span>
         ) : (
-          <span className="muted ls-hint">{IS_MAC ? 'Cmd' : 'Ctrl'}+Enter to save · Esc to go back</span>
+          <span className="muted ls-hint">
+            {IS_MAC ? 'Cmd' : 'Ctrl'}+Enter to save · Esc to go back
+            {d.entries.length > 1 ? ' · Alt+1–9 switches students' : ''}
+          </span>
         )}
         <span className="spacer" />
         <button type="button" className="btn" onClick={() => void requestClose()}>

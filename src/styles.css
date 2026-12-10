@@ -6706,12 +6706,48 @@ select:not([multiple]) option {
 }
 .ls-details-bar {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: 160px 160px minmax(220px, 1fr);
   gap: 12px 16px;
-  max-width: 620px;
+  max-width: 720px;
   padding: 14px 0;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
+  align-items: end;
+}
+.ls-minutes-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ls-minutes-input {
+  width: 78px;
+}
+.ls-minute-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ls-preset-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.14s var(--ease-out), border-color 0.14s var(--ease-out), color 0.14s var(--ease-out);
+}
+.ls-preset-pill:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.ls-preset-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .ls-group-band {
   padding: 14px 18px;
@@ -6875,12 +6911,262 @@ select:not([multiple]) option {
   align-items: center;
   gap: 10px;
 }
-.ls-ws-att {
+.ls-att-pills {
   display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  border: 1px solid var(--line);
+}
+.ls-att-pill {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+  transition: background 0.14s var(--ease-out), color 0.14s var(--ease-out);
+}
+.ls-att-pill:hover {
+  color: var(--text);
+}
+.ls-att-pill.active {
+  background: var(--surface);
+  color: var(--accent-ink);
+  box-shadow: 0 1px 2px rgba(43, 40, 56, 0.08);
+}
+.ls-att-pill.is-absent {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  box-shadow: none;
+}
+.ls-att-more {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 750;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+.ls-att-more.active {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+/* "Last time" continuity strip */
+.ls-last-strip {
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  padding: 9px 12px;
+  font-size: 13.5px;
+}
+.ls-last-strip > summary {
+  display: flex;
   align-items: center;
   gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text);
+}
+.ls-last-strip > summary::-webkit-details-marker {
+  display: none;
+}
+.ls-last-strip > summary > svg:first-child {
+  color: var(--muted);
+  flex: none;
+}
+.ls-last-att {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  font-size: 13px;
+  font-weight: 750;
+  flex: none;
+}
+.ls-last-summary {
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.ls-last-caret {
+  color: var(--muted);
+  flex: none;
+  transition: transform 0.16s var(--ease-out);
+}
+.ls-last-strip[open] .ls-last-caret {
+  transform: rotate(180deg);
+}
+.ls-last-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
   font-size: 13.5px;
+}
+.ls-last-body p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.ls-last-goals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+/* Compact expandable Goal rows + Live Tally widget */
+.ls-goal-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.ls-goal-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 2px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.ls-goal-expand:hover {
+  background: var(--hover);
+}
+.ls-goal-chevron {
+  color: var(--muted);
+  flex: none;
+  transition: transform 0.16s var(--ease-out);
+}
+.ls-goal-item.is-open .ls-goal-chevron {
+  transform: rotate(90deg);
+}
+.ls-goal-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.ls-goal-target {
+  font-size: 13px;
   font-weight: 700;
+  color: var(--muted);
+}
+.ls-goal-obj-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 750;
+}
+.ls-goal-body {
+  display: grid;
+  gap: 10px;
+  padding: 8px 0 2px 22px;
+}
+.ls-goal-full-wrap {
+  display: grid;
+  gap: 4px;
+}
+.ls-goal-full-btn {
+  justify-self: start;
+  font-size: 13px;
+}
+
+/* Dual-mode + / - Live Tally + Score input */
+.ls-tally {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.ls-tally-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  flex: none;
+  transition: background 0.12s var(--ease-out), border-color 0.12s var(--ease-out), color 0.12s var(--ease-out);
+}
+.ls-tally.is-compact .ls-tally-btn {
+  width: 26px;
+  height: 26px;
+}
+.ls-tally-btn.is-hit:hover {
+  background: var(--success-soft);
+  border-color: var(--success);
+  color: var(--success-ink);
+}
+.ls-tally-btn.is-miss:hover {
+  background: var(--warning-soft);
+  border-color: var(--warning);
+  color: var(--warning-ink);
+}
+.ls-tally .ls-score {
+  width: 96px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.ls-tally.is-compact .ls-obj-score {
+  width: 72px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ls-tally-pct {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.ls-tally-pct.is-target {
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+.ls-tally-undo {
+  width: 24px;
+  height: 24px;
+  color: var(--muted);
+}
+.ls-quick-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .ls-ws-step {
   display: inline-flex;
@@ -6970,8 +7256,8 @@ select:not([multiple]) option {
 }
 .ls-obj-row {
   display: grid;
-  grid-template-columns: minmax(160px, 1.4fr) 128px minmax(160px, 1.2fr);
-  gap: 8px;
+  grid-template-columns: minmax(150px, 1.3fr) auto minmax(150px, 1.1fr);
+  gap: 8px 10px;
   align-items: center;
   padding: 8px 10px;
   border-radius: var(--radius-s);
@@ -7073,6 +7359,9 @@ select:not([multiple]) option {
 }
 
 @container (max-width: 780px) {
+  .ls-details-bar {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  }
   .ls-split {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
@@ -7097,6 +7386,9 @@ select:not([multiple]) option {
   }
   .ls-active-pane {
     padding: 16px;
+  }
+  .ls-goal-body {
+    padding-left: 0;
   }
 }
 @container (max-width: 580px) {
