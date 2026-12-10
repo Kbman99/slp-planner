@@ -57,7 +57,7 @@ const page = (id: PageId): NavEntry => ({ ...PAGE_META[id], pages: [id] });
 export const PINNED: NavEntry[] = [
   page('dashboard'),
   page('caseload'),
-  { label: 'Sessions', icon: NotebookPen, pages: ['sessionLogs', 'tracker', 'billing'] },
+  { label: 'Sessions', icon: NotebookPen, pages: ['sessionLogs', 'availability', 'tracker', 'billing'] },
 ];
 
 export interface NavGroup {
@@ -73,7 +73,6 @@ export const GROUPS: NavGroup[] = [
     title: 'Students',
     entries: [
       page('goals'),
-      page('availability'),
       page('dismissals'),
       { label: 'Contacts', icon: Phone, pages: ['caregiverLog', 'staffLog', 'staffInfo'] },
     ],

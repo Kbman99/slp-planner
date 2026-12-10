@@ -93,8 +93,6 @@ export interface CaseloadEvalChecklist {
 export interface CaseloadEval {
   id: string;
   studentId: string;
-  /** settings.lists.evalStatus: Completed | In Progress | Not Started */
-  status: string;
   reasons: string[];
   areasOfConcern: string[];
   consentDate: ISODate;
@@ -116,7 +114,6 @@ export interface InitialEval {
   id: string;
   firstName: string;
   lastName: string;
-  status: string;
   reason: string;
   dob: ISODate;
   teacher: string;
@@ -177,6 +174,8 @@ export interface Staff {
   room: string;
   ext: string;
   email: string;
+  phone?: string;
+  building?: string;
 }
 
 export interface StaffContact {
@@ -201,6 +200,8 @@ export interface Goal {
   fullGoal: string;
   /** '' behaves like Active */
   status: string;
+  /** Day the status last became Mastered; '' or missing when not mastered (or mastered before this was recorded). */
+  masteredOn?: ISODate;
   /** Phrase used in billing notes: "<Name> worked on <wording>". */
   sessionWording: string;
 }
@@ -270,15 +271,47 @@ export interface AvailabilityCategory {
   color: string;
 }
 
-/** AVAILABILITY: a labelled row of time slots, each slot holding a category id ('' = available). */
+export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+
+/**
+ * AVAILABILITY: one layer of the weekly schedule, a row of 15-minute slots starting at SCHEDULE_START (7:00).
+ * Slot values: '' = nothing here (a grade row: free; a student row or a day: falls through to the layer below),
+ * FREE_SLOT = free even where the layer below is busy, otherwise an AvailabilityCategory id (busy).
+ * A student row stores only that student's differences from their grade's row.
+ */
 export interface AvailabilityRow {
   id: string;
   kind: 'grade' | 'student';
-  /** grade label for kind 'grade'; for 'student' the grade text */
+  /** The grade label ('' on student rows; a student's grade is read live from the caseload). */
   grade: string;
-  studentName: string;
-  teacher: string;
+  /** Student.id on student rows; '' on grade rows and on an imported row that matched no student. */
+  studentId: string;
+  /** Only on a student row that matched no student: the name it came in with. */
+  studentName?: string;
+  /** The every-day schedule. */
   slots: string[];
+  /** A weekday that differs: its own slots, '' falling through to `slots`. */
+  days: Partial<Record<Weekday, string[]>>;
+}
+
+/** A session planned ahead: one date, or repeating every N weeks on the given weekdays. */
+export interface PlannedSession {
+  id: string;
+  studentIds: string[];
+  /** Start, in minutes after midnight (615 = 10:15). */
+  start: number;
+  minutes: number;
+  /** First date; a one-off plan's only date. */
+  date: ISODate;
+  /** 0 = one-off, 1 = every week, 2 = every other week, … */
+  everyWeeks: number;
+  /** Weekdays a repeating plan falls on (empty = the first date's weekday). */
+  weekdays: Weekday[];
+  /** Last date a repeating plan runs ('' = through the school year's last day). */
+  until: ISODate;
+  setting: string;
+  notes: string;
 }
 
 export interface DropdownLists {
@@ -288,7 +321,6 @@ export interface DropdownLists {
   eligibility: string[];
   goalAreas: string[];
   iepStatus: string[];
-  evalStatus: string[];
   caseloadEvalReason: string[];
   areasOfConcern: string[];
   contactType: string[];
@@ -340,6 +372,12 @@ export interface Settings {
   backupFolder: string;
   /** With the app lock on: lock after this many idle minutes (0 = only on start). */
   autoLockMinutes: number;
+  /** The school day the Availability grid shows, in minutes after midnight. */
+  schoolDay: { start: number; end: number };
+  /** Optional so existing planners do not automatically enter first-run setup. */
+  gettingStarted?: { calendarReviewed: boolean; hidden: boolean };
+  /** First-run popup tutorial has been entered or dismissed on this planner. */
+  tutorialSeen?: boolean;
 }
 
 export interface AppData {
@@ -359,6 +397,7 @@ export interface AppData {
   ageCalc: AgeCalcRow[];
   availabilityCategories: AvailabilityCategory[];
   availability: AvailabilityRow[];
+  plannedSessions: PlannedSession[];
 }
 
 /** Collections that hold arrays of records with `id`. */

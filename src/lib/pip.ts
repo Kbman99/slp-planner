@@ -12,12 +12,23 @@ export const countWord = (n: number, lower = false) => {
 /** "3 weeks in a row with everyone seen" once the run is worth mentioning (2+ weeks). */
 export const streakLine = (streak: number) => (streak >= 2 ? `${streak} weeks in a row with everyone seen.` : '');
 
+/** Pip's birthday line for the Dashboard, from first names: one or two by name, three or more counted. */
+export function birthdayLine(names: string[]): string {
+  if (names.length === 0) return '';
+  if (names.length === 1) return `It's ${names[0]}'s birthday today.`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} have birthdays today.`;
+  return `${countWord(names.length)} birthdays today.`;
+}
+
 /**
  * Pip's pose and one line for the Dashboard greeting, from how the week is going.
  * Behind = fewer sessions logged than an even pace over the week's session days would have by now.
  */
 export function pipGreeting(d: DashboardSummary, sessionDays: number, now: Date): { pose: MascotPose; line: string } {
   if (d.caseloadSize === 0) return { pose: 'calm', line: "Add your caseload and I'll keep track of who to see each week." };
+  if (d.weekExpected === 0 && d.scheduledCount === 0) {
+    return { pose: 'calm', line: "Set session frequencies on your caseload and I'll track who to see each week." };
+  }
   if (d.weekType === 'No School') return { pose: 'sleep', line: 'No school this week. Enjoy the break.' };
   if (d.weekType === '') return { pose: 'calm', line: "Today is outside the school year, so there's nobody to see." };
   if (d.weekExpected === 0) return { pose: 'hello', line: 'No sessions expected this week. A good week to catch up on paperwork.' };

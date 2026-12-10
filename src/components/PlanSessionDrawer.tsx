@@ -1,0 +1,210 @@
+import { AlertTriangle, X } from 'lucide-react';
+import { useState } from 'react';
+import { FormDrawer } from './FormDrawer';
+import { activeStudents, fullName } from '../lib/people';
+import { conflictLines, DEFAULT_SCHOOL_DAY, planConflicts, planDays, WEEKDAY_LABEL, weekdayOf } from '../lib/schedule';
+import { SETTING_OPTIONS, WEEKDAYS, type AppData, type PlannedSession } from '../lib/types';
+
+const QUICK_MINUTES = [15, 20, 30, 45];
+const REPEATS = [
+  { value: 0, label: 'Does not repeat' },
+  { value: 1, label: 'Every week' },
+  { value: 2, label: 'Every 2 weeks' },
+  { value: 3, label: 'Every 3 weeks' },
+  { value: 4, label: 'Every 4 weeks' },
+];
+
+const toTime = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+const fromTime = (v: string) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(v);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+/**
+ * Plan a session ahead (one date, or every N weeks on chosen weekdays).
+ * Conflicts with the students' schedules or other plans are amber warnings; they never block saving.
+ * `data` should carry display names for categories (warnings read them).
+ */
+export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCancel }: {
+  data: AppData;
+  initial: PlannedSession;
+  isNew: boolean;
+  onSave: (plan: PlannedSession) => void;
+  onDelete?: () => void;
+  onCancel: () => void;
+}) {
+  const [d, setD] = useState(initial);
+  const set = (p: Partial<PlannedSession>) => setD((x) => ({ ...x, ...p }));
+  const day = data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY;
+
+  const byId = new Map(data.students.map((s) => [s.id, s]));
+  const addable = activeStudents(data).filter((s) => !d.studentIds.includes(s.id));
+  const days = planDays(d);
+  const repeating = d.everyWeeks > 0;
+
+  // Live warnings, per weekday the plan falls on (a one-off checks its exact date).
+  const warnings: string[] = [];
+  if (d.studentIds.length && d.minutes > 0) {
+    for (const wd of days) {
+      const lines = conflictLines(data, planConflicts(data, d, wd, repeating ? '' : d.date));
+      for (const l of lines) warnings.push(days.length > 1 ? `${WEEKDAY_LABEL[wd]}: ${l}` : l);
+    }
+  }
+
+  const valid = d.studentIds.length > 0 && !!d.date && d.minutes > 0 && days.length > 0;
+
+  const setRepeat = (everyWeeks: number) => {
+    const first = weekdayOf(d.date);
+    set({ everyWeeks, weekdays: everyWeeks > 0 && !d.weekdays.length && first ? [first] : d.weekdays });
+  };
+
+  return (
+    <FormDrawer
+      title={isNew ? 'Plan session' : 'Edit planned session'}
+      onCancel={onCancel}
+      onSubmit={() => onSave({ ...d, weekdays: repeating ? d.weekdays : [], until: repeating ? d.until : '' })}
+      submit={{ label: isNew ? 'Plan session' : 'Save plan', disabled: !valid }}
+      footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete plan</button>}
+    >
+      <div className="drawer-fields">
+        <div className="field ls-students">
+          <label htmlFor="plan-student">Students</label>
+          <select
+            id="plan-student"
+            className="ls-student-pick"
+            data-initial-focus={!d.studentIds.length ? '' : undefined}
+            value=""
+            onChange={(e) => e.target.value && set({ studentIds: [...d.studentIds, e.target.value] })}
+          >
+            <option value="">{d.studentIds.length ? 'Add another student…' : 'Pick a student…'}</option>
+            {addable.map((s) => <option key={s.id} value={s.id}>{fullName(s)}</option>)}
+          </select>
+          {d.studentIds.length > 0 && (
+            <ul className="ls-chips" aria-label="Students in this plan">
+              {d.studentIds.map((id) => {
+                const name = byId.get(id) ? fullName(byId.get(id)!) : 'Unknown student';
+                return (
+                  <li key={id} className="ls-chip">
+                    {name}
+                    <button
+                      type="button"
+                      className="ls-chip-x"
+                      aria-label={`Remove ${name}`}
+                      title="Remove student"
+                      onClick={() => set({ studentIds: d.studentIds.filter((x) => x !== id) })}
+                    >
+                      <X size={14} strokeWidth={2.4} aria-hidden />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="drawer-field-pair">
+          <label className="field">
+            Start time
+            <input
+              type="time"
+              step={300}
+              min={toTime(day.start)}
+              max={toTime(day.end)}
+              data-initial-focus={d.studentIds.length ? '' : undefined}
+              value={toTime(d.start)}
+              onChange={(e) => {
+                const m = fromTime(e.target.value);
+                if (m !== null) set({ start: m });
+              }}
+            />
+          </label>
+          <label className="field">
+            Length (minutes)
+            <input
+              type="number"
+              min={5}
+              step={5}
+              value={d.minutes || ''}
+              onChange={(e) => set({ minutes: Math.max(0, Math.round(Number(e.target.value) || 0)) })}
+            />
+          </label>
+        </div>
+        <div className="plan-quick" role="group" aria-label="Quick lengths">
+          {QUICK_MINUTES.map((m) => (
+            <button key={m} type="button" className="btn btn-small" aria-pressed={d.minutes === m} onClick={() => set({ minutes: m })}>
+              {m} min
+            </button>
+          ))}
+        </div>
+
+        <div className="drawer-field-pair">
+          <label className="field">
+            Repeat
+            <select value={d.everyWeeks} onChange={(e) => setRepeat(Number(e.target.value))}>
+              {REPEATS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            {repeating ? 'First date' : 'Date'}
+            <input type="date" required value={d.date} onChange={(e) => set({ date: e.target.value })} />
+          </label>
+        </div>
+
+        {repeating && (
+          <div className="field">
+            <span id="plan-days">On</span>
+            <div className="plan-days" role="group" aria-labelledby="plan-days">
+              {WEEKDAYS.map((wd) => {
+                const on = d.weekdays.includes(wd);
+                return (
+                  <button
+                    key={wd}
+                    type="button"
+                    className="btn btn-small"
+                    aria-pressed={on}
+                    onClick={() => set({ weekdays: on ? d.weekdays.filter((x) => x !== wd) : WEEKDAYS.filter((x) => x === wd || d.weekdays.includes(x)) })}
+                  >
+                    {WEEKDAY_LABEL[wd]}
+                  </button>
+                );
+              })}
+            </div>
+            {!d.weekdays.length && <span className="field-hint">None picked: repeats on the first date's weekday.</span>}
+          </div>
+        )}
+        {!days.length && d.date && <p className="field-hint">That date is a weekend. Pick a school day.</p>}
+
+        {repeating && (
+          <label className="field">
+            Ends
+            <input type="date" min={d.date} value={d.until} onChange={(e) => set({ until: e.target.value })} />
+            <span className="field-hint">Leave blank to run through the school year.</span>
+          </label>
+        )}
+
+        <label className="field">
+          Setting
+          <select value={d.setting} onChange={(e) => set({ setting: e.target.value })}>
+            <option value="">Not set</option>
+            {SETTING_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          Notes
+          <textarea rows={3} value={d.notes} onChange={(e) => set({ notes: e.target.value })} />
+        </label>
+
+        {warnings.length > 0 && (
+          <div className="plan-warn" role="status">
+            <p className="plan-warn-title">
+              <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> Runs into {warnings.length === 1 ? 'something' : `${warnings.length} things`}. You can still save it.
+            </p>
+            <ul>
+              {warnings.map((w, i) => <li key={i}>{w}</li>)}
+            </ul>
+          </div>
+        )}
+      </div>
+    </FormDrawer>
+  );
+}

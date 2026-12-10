@@ -5,7 +5,6 @@ import * as XLSX from 'xlsx';
 import type {
   AppData,
   AvailabilityCategory,
-  AvailabilityRow,
   Caregiver,
   DropdownLists,
   Palette,
@@ -16,7 +15,6 @@ import type {
 } from './types';
 import { QUALIFIES_OPTIONS } from './types';
 import {
-  AVAILABILITY_SLOT_COUNT,
   defaultAvailabilityCategories,
   emptyData,
   newCaseloadEval,
@@ -30,6 +28,27 @@ import {
   uid,
 } from './defaults';
 import { fullName } from './people';
+import { parseISO } from './dates';
+import { SHEET_SLOT_COUNT, migrateAvailability, type LegacyAvailabilityRow } from './schedule';
+
+export interface ImportCount {
+  label: string;
+  count: number;
+}
+
+export interface ImportValidation {
+  /** True when the workbook matches the SLP Planner layout and can safely be imported. */
+  ok: boolean;
+  /** Blocking problems that stop the import so existing data isn't wiped by a wrong/broken file. */
+  errors: string[];
+  /** Non-blocking issues the user should review (skipped tabs/columns, unreadable dates, unmatched names). */
+  warnings: string[];
+  /** Helpful adjustments made automatically during import. */
+  notes: string[];
+  counts: ImportCount[];
+  tabsFound: string[];
+  tabsMissing: string[];
+}
 
 type Cell = XLSX.CellObject | undefined;
 
@@ -224,28 +243,38 @@ const CHECK_KEYS_CASELOAD_EVAL = [
   'draftIep',
 ] as const;
 
-export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data: AppData; report: string[] } {
+export function importFromXlsx(
+  bytes: ArrayBuffer,
+  settings?: Settings,
+): { data: AppData; report: string[]; validation: ImportValidation } {
   const wb = XLSX.read(bytes, { type: 'array', cellDates: true, cellStyles: true });
   const base = emptyData();
   const data: AppData = { ...base, settings: settings ? normalizeData({ settings }).settings : base.settings };
-  const report: string[] = [];
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const notes: string[] = [];
+  const tabsFound: string[] = [];
+  const tabsMissing: string[] = [];
   const unmatched = new Map<string, Set<string>>(); // name → tabs
+  const badDates = new Map<string, { count: number; sample: string }>();
 
   const tabNames = new Map(wb.SheetNames.map((n) => [normHeader(n), n]));
   const tab = (name: string): Tab | null => {
     const real = tabNames.get(normHeader(name));
     if (!real) {
-      report.push(`Warning: Tab "${name}" not found — skipped.`);
+      tabsMissing.push(name);
+      warnings.push(`Tab "${name}" was not found and was skipped.`);
       return null;
     }
+    tabsFound.push(real);
     return new Tab(wb.Sheets[real], real);
   };
-  /** Open a tab and locate its header row; null (with a report line) when either is missing. */
+  /** Open a tab and locate its header row; null (with a warning) when either is missing. */
   const open = (name: string, headerRow: number, probe: string): Tab | null => {
     const t = tab(name);
     if (!t) return null;
     if (!t.useHeader(headerRow, probe)) {
-      report.push(`Warning: ${name}: header row not found (looked for "${probe}") — skipped.`);
+      warnings.push(`${t.name}: header row not found (expected "${probe}") — tab skipped.`);
       return null;
     }
     return t;
@@ -259,8 +288,24 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
       out[k] = t.col(h, letter);
       if (out[k] < 0) missing.push(h);
     }
-    if (missing.length) report.push(`Warning: ${t.name}: column(s) not found: ${missing.join(', ')}.`);
+    if (missing.length) warnings.push(`${t.name}: column(s) not found: ${missing.join(', ')}.`);
     return out;
+  };
+  /** Read a date cell; if non-empty text cannot be parsed as a date, record a validation warning. */
+  const readDate = (t: Tab, r: number, colIdx: number, colLabel: string): string => {
+    if (colIdx < 0) return '';
+    const c = t.at(r, colIdx);
+    const iso = dateOf(c);
+    if (!iso && c && c.v != null && c.v !== '') {
+      const raw = textOf(c);
+      if (raw && !/^[-—–n/a]+$/i.test(raw)) {
+        const key = `${t.name} → ${colLabel}`;
+        const cur = badDates.get(key);
+        if (cur) cur.count++;
+        else badDates.set(key, { count: 1, sample: `row ${r}: "${raw}"` });
+      }
+    }
+    return iso;
   };
   const noteUnmatched = (name: string, tabName: string) => {
     const set = unmatched.get(name) ?? new Set<string>();
@@ -289,7 +334,6 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
       ['eligibility', 'E'],
       ['goalAreas', 'F'],
       ['iepStatus', 'H'],
-      ['evalStatus', 'J'],
       ['caseloadEvalReason', 'K'],
       ['areasOfConcern', 'L'],
       ['contactType', 'N'],
@@ -354,14 +398,14 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
         firstName,
         lastName,
         idNumber: textOf(t.at(r, c.idNumber)),
-        dob: dateOf(t.at(r, c.dob)),
+        dob: readDate(t, r, c.dob, 'DOB'),
         teacher: textOf(t.at(r, c.teacher)),
         grade: textOf(t.at(r, c.grade)),
         homeLanguage: textOf(t.at(r, c.language)),
         interpreter: boolOf(t.at(r, c.interpreter)),
         meetingType: textOf(t.at(r, c.meetingType)),
-        annualDue: dateOf(t.at(r, c.annual)),
-        triennialDue: dateOf(t.at(r, c.triennial)),
+        annualDue: readDate(t, r, c.annual, 'Annual IEP due date'),
+        triennialDue: readDate(t, r, c.triennial, 'Triennial IEP due date'),
         serviceMinutes: numOf(t.at(r, c.minutes)),
         perPeriod: textOf(t.at(r, c.perPeriod)),
         sessionsPerPeriod: numOf(t.at(r, c.sessions)),
@@ -376,11 +420,11 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
         caregiver2: caregiver(t, r, c.cg2n, c.cg2p, c.cg2e),
         notes: textOf(t.at(r, c.notes)),
         howAdded: textOf(t.at(r, c.howAdded)),
-        dateAdded: dateOf(t.at(r, c.dateAdded)),
+        dateAdded: readDate(t, r, c.dateAdded, 'Date added'),
       };
       data.students.push(s);
       const key = nameKey(fullName(s));
-      if (studentByName.has(key)) report.push(`Warning: CASELOAD: duplicate name "${fullName(s)}" (row ${r}); references go to the first.`);
+      if (studentByName.has(key)) warnings.push(`CASELOAD: duplicate name "${fullName(s)}" (row ${r}); references go to the first.`);
       else studentByName.set(key, s.id);
     }
   }
@@ -393,7 +437,6 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
     const c = cols(t, {
       first: ['FIRST NAME', 'D'],
       last: ['LAST NAME', 'E'],
-      status: ['STATUS', 'F'],
       reason: ['REASON FOR EVALUATION', 'G'],
       dob: ['DOB', 'H'],
       teacher: ['TEACHER', 'I'],
@@ -435,14 +478,13 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
       let qualifies = textOf(t.at(r, c.qualifies));
       if (/^yes$/i.test(qualifies)) {
         qualifies = QUALIFIES_OPTIONS[0];
-        report.push(`ℹ️ INITIAL EVALS: "${firstName} ${lastName}" qualifies "Yes" → "${qualifies}".`);
+        notes.push(`INITIAL EVALS: "${firstName} ${lastName}" qualifies "Yes" mapped to "${qualifies}".`);
       }
       const ev = newInitialEval();
       const e = {
         ...ev,
         firstName,
         lastName,
-        status: textOf(t.at(r, c.status)),
         reason: textOf(t.at(r, c.reason)),
         dob: dateOf(t.at(r, c.dob)),
         teacher: textOf(t.at(r, c.teacher)),
@@ -517,7 +559,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
       notes: ['NOTES', 'S'],
     });
     for (let r = t.headerRow + 1; r <= t.lastRow; r++) {
-      const date = dateOf(t.at(r, c.date));
+      const date = readDate(t, r, c.date, 'Meeting date');
       const name = textOf(t.at(r, c.student));
       const status = textOf(t.at(r, c.status));
       const meetingType = textOf(t.at(r, c.type));
@@ -550,7 +592,6 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
     const t = ce;
     const c = cols(t, {
       student: ['STUDENT NAME', 'D'],
-      status: ['STATUS', 'E'],
       reasons: ['REASON FOR EVALUATION', 'F'],
       areas: ['AREA S OF CONCERN', 'H'],
       consent: ['DATE CONSENT RECEIVED', 'K'],
@@ -574,17 +615,15 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
     const ckCols = [c.consentCk, c.sendCg, c.sendTe, c.cgInput, c.teInput, c.observation, c.testing, c.report, c.draftIep];
     for (let r = t.headerRow + 1; r <= t.lastRow; r++) {
       const name = textOf(t.at(r, c.student));
-      const status = textOf(t.at(r, c.status));
       const notes = textOf(t.at(r, c.notes));
       const consentDate = dateOf(t.at(r, c.consent));
-      if (!name && !status && !notes && !consentDate) continue;
+      if (!name && !notes && !consentDate) continue;
       const base = newCaseloadEval();
       const checklist = { ...base.checklist };
       CHECK_KEYS_CASELOAD_EVAL.forEach((k, i) => (checklist[k] = boolOf(t.at(r, ckCols[i]))));
       data.caseloadEvals.push({
         ...base,
         studentId: studentRef(name, t.name),
-        status,
         reasons: multiOf(t.at(r, c.reasons)),
         areasOfConcern: multiOf(t.at(r, c.areas)),
         consentDate,
@@ -652,7 +691,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
         const i = studentIdx.get(id);
         if (link && i !== undefined) data.students[i] = { ...data.students[i], dataLink: link };
       }
-    } else report.push('Warning: PROGRESS REPORTS: header row not found — only due dates imported.');
+    } else warnings.push('PROGRESS REPORTS: header row not found — only due dates imported.');
   }
 
   // ----- CAREGIVER CONTACT LOG -----
@@ -729,7 +768,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
       }
       data.staffContacts.push({ id: uid(), date, staffId, contactType, notes });
     }
-    if (added.length) report.push(`ℹ️ Added to Staff Contact Info from the staff log: ${added.join(', ')}.`);
+    if (added.length) notes.push(`Added to Staff Contact Info from the staff log: ${added.join(', ')}.`);
   }
 
   // ----- GOALS -----
@@ -796,7 +835,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
         rating: textOf(t.at(r, g.rating)),
         support: textOf(t.at(r, g.support)),
       }));
-      const date = dateOf(t.at(r, c.date));
+      const date = readDate(t, r, c.date, 'Date');
       const name = textOf(t.at(r, c.student));
       const attendance = textOf(t.at(r, c.attendance));
       const setting = textOf(t.at(r, c.setting));
@@ -820,8 +859,8 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
       });
     }
     if (unmatchedGoals)
-      report.push(
-        `Warning: SESSION LOGS: ${unmatchedGoals} goal pick(s) had no matching goal on the GOALS tab; their scores were kept without a goal.`,
+      warnings.push(
+        `SESSION LOGS: ${unmatchedGoals} goal pick(s) had no matching goal on the GOALS tab; their scores were kept without a goal.`,
       );
   }
 
@@ -880,7 +919,7 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
     const byColor = new Map(data.availabilityCategories.map((k) => [k.color.toUpperCase(), k.id]));
     const firstSlot = XLSX.utils.decode_col('D');
     const slotsOf = (r: number): string[] =>
-      Array.from({ length: AVAILABILITY_SLOT_COUNT }, (_, i) => {
+      Array.from({ length: SHEET_SLOT_COUNT }, (_, i) => {
         const color = fillOf(av.at(r, firstSlot + i));
         if (color === '' || color === '#93C47D' || color === '#FFFFFF') return '';
         let id = byColor.get(color);
@@ -889,14 +928,14 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
           id = uid();
           data.availabilityCategories.push({ id, name: `Color ${color}`, color });
           byColor.set(color, id);
-          report.push(`ℹ️ AVAILABILITY: color ${color} isn't in the color key — added as a category.`);
+          notes.push(`AVAILABILITY: color ${color} isn't in the color key — added as a category.`);
         }
         return id;
       });
-    const rows: AvailabilityRow[] = [];
+    const rows: LegacyAvailabilityRow[] = [];
     for (let r = 3; r <= 15; r += 2) {
       const grade = textOf(av.at(r, 2));
-      if (grade) rows.push({ id: uid(), kind: 'grade', grade, studentName: '', teacher: '', slots: slotsOf(r) });
+      if (grade) rows.push({ id: uid(), kind: 'grade', grade, slots: slotsOf(r) });
     }
     for (let r = 18; r <= av.lastRow; r++) {
       const studentName = textOf(av.at(r, 0));
@@ -904,29 +943,72 @@ export function importFromXlsx(bytes: ArrayBuffer, settings?: Settings): { data:
       if (!studentName && !teacher) continue;
       rows.push({ id: uid(), kind: 'student', grade: textOf(av.at(r, 2)), studentName, teacher, slots: slotsOf(r) });
     }
-    if (rows.length) data.availability = rows;
-    if (!fillsSeen) report.push('ℹ️ AVAILABILITY: no cell colors in the file — rows imported with all slots available.');
+    // Students follow their grade's row; a student row keeps only where it differs.
+    if (rows.length) data.availability = migrateAvailability(rows, data.students);
+    if (!fillsSeen) notes.push('AVAILABILITY: no cell colors in the file — rows imported with all slots available.');
   }
 
-  // ----- report -----
-  const counts: [string, number][] = [
-    ['Caseload students', data.students.length],
-    ['Initial evals', data.initialEvals.length],
-    ['IEP meetings', data.iepMeetings.length],
-    ['Caseload evals', data.caseloadEvals.length],
-    ['Dismissals', data.dismissals.length],
-    ['Progress report rows', Object.keys(data.progressReports).length],
-    ['Caregiver contacts', data.caregiverContacts.length],
-    ['Staff', data.staff.length],
-    ['Staff contacts', data.staffContacts.length],
-    ['Goals', data.goals.length],
-    ['Session logs', data.sessionLogs.length],
-    ['Age calculator rows', data.ageCalc.length],
-    ['Availability rows', data.availability.length],
-  ];
-  report.unshift(...counts.map(([label, n]) => `${label}: ${n}`));
-  for (const [name, tabs] of unmatched) {
-    report.push(`Warning: "${name}" (${[...tabs].join(', ')}) doesn't match anyone on the caseload — imported without a student.`);
+  // ----- post-import validation -----
+  for (const [where, info] of badDates) {
+    warnings.push(`${where}: ${info.count} date value(s) couldn't be read (e.g. ${info.sample}) — left blank.`);
   }
-  return { data, report };
+  for (const [name, tabs] of unmatched) {
+    warnings.push(`"${name}" (${[...tabs].join(', ')}) doesn't match anyone on CASELOAD — imported without a student.`);
+  }
+
+  const trStart = parseISO(data.settings.tracker.firstMonday);
+  const trEnd = parseISO(data.settings.tracker.lastDay);
+  if (tr && (!trStart || trStart.getDay() !== 1 || !trEnd || trEnd < trStart)) {
+    warnings.push('SESSION TRACKER: school year dates look incomplete or First Monday is not a Monday — review Session Tracker after importing.');
+  }
+
+  const unscheduled = data.students.filter(
+    (s) =>
+      !s.dismissed &&
+      s.perPeriod !== 'Consult only' &&
+      !((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod)),
+  );
+  if (unscheduled.length > 0) {
+    warnings.push(
+      `${unscheduled.length} active student${unscheduled.length === 1 ? '' : 's'} had no session frequency set — review their Services section so weekly counts stay accurate.`,
+    );
+  }
+
+  const counts: ImportCount[] = [
+    { label: 'Caseload students', count: data.students.length },
+    { label: 'Initial evals', count: data.initialEvals.length },
+    { label: 'IEP meetings', count: data.iepMeetings.length },
+    { label: 'Caseload evals', count: data.caseloadEvals.length },
+    { label: 'Dismissals', count: data.dismissals.length },
+    { label: 'Progress report rows', count: Object.keys(data.progressReports).length },
+    { label: 'Caregiver contacts', count: data.caregiverContacts.length },
+    { label: 'Staff', count: data.staff.length },
+    { label: 'Staff contacts', count: data.staffContacts.length },
+    { label: 'Goals', count: data.goals.length },
+    { label: 'Session logs', count: data.sessionLogs.length },
+    { label: 'Age calculator rows', count: data.ageCalc.length },
+    { label: 'Availability rows', count: data.availability.length },
+  ];
+  const totalRows = counts.reduce((sum, item) => sum + item.count, 0);
+
+  if (wb.SheetNames.length === 0) {
+    errors.push('This workbook has no tabs.');
+  } else if (tabsFound.length === 0) {
+    const sampleTabs = wb.SheetNames.slice(0, 6).join(', ');
+    errors.push(
+      `This file doesn’t match the SLP Planner spreadsheet layout — none of the expected tabs (like CASELOAD, GOALS, or SESSION LOGS) were found. Tabs in file: ${sampleTabs}${wb.SheetNames.length > 6 ? '…' : ''}.`,
+    );
+  } else if (totalRows === 0) {
+    errors.push('No rows were found to import. Check that your spreadsheet has student or session rows below the headers.');
+  }
+
+  const ok = errors.length === 0;
+  const validation: ImportValidation = { ok, errors, warnings, notes, counts, tabsFound, tabsMissing };
+  const report = [
+    ...counts.map((c) => `${c.label}: ${c.count}`),
+    ...errors.map((e) => `Error: ${e}`),
+    ...warnings.map((w) => `Warning: ${w}`),
+    ...notes,
+  ];
+  return { data, report, validation };
 }

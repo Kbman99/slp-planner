@@ -63,3 +63,35 @@ export function LineChart({
     </svg>
   );
 }
+
+/**
+ * A goal's scores as a small line climbing toward its dashed target, evenly spaced by session.
+ * The floor sits just under the lowest score or target, so a real climb reads as one. Carries its own label.
+ */
+export function GoalSpark({ values, target, width = 168, height = 44 }: {
+  values: number[];
+  target: number | null;
+  width?: number;
+  height?: number;
+}) {
+  const pad = 5;
+  const n = values.length;
+  const lowest = Math.min(...values, target ?? 100);
+  const floor = Math.max(0, Math.floor((lowest - 10) / 10) * 10);
+  const x = (i: number) => (n > 1 ? pad + (i / (n - 1)) * (width - 2 * pad) : width / 2);
+  const y = (v: number) => pad + (1 - (Math.max(floor, Math.min(100, v)) - floor) / (100 - floor)) * (height - 2 * pad);
+  const path = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const label = n
+    ? `Scores: ${values.map((v) => `${Math.round(v)}%`).join(', ')}${target !== null ? `. Target ${target}%` : ''}`
+    : 'No scores yet';
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className="goal-spark" role="img" aria-label={label}>
+      <line x1={pad} x2={width - pad} y1={height - pad} y2={height - pad} className="goal-spark-base" />
+      {target !== null && <line x1={pad} x2={width - pad} y1={y(target)} y2={y(target)} className="goal-spark-target" />}
+      {n > 1 && <path d={path} className="goal-spark-line" />}
+      {values.map((v, i) => (
+        <circle key={i} cx={x(i)} cy={y(v)} r={i === n - 1 ? 3.5 : 2} className={`goal-spark-dot${i === n - 1 ? ' is-last' : ''}`} />
+      ))}
+    </svg>
+  );
+}

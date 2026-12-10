@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-09T07:27:45.426028+00:00",
+  "generatedAt": "2026-12-09T23:20:27.696085+00:00",
   "title": "Design System: SLP Planner",
   "extensions": {
     "colorMeta": {
@@ -112,6 +112,81 @@
       "hairline-strong": {
         "role": "neutral",
         "displayName": "Hairline Strong"
+      },
+      "primary-fill": {
+        "role": "primary",
+        "displayName": "Primary Fill",
+        "note": "--primary = color-mix(in srgb, var(--accent) 88%, var(--scrim-ink)); the live accent deepened so white text clears 4.5:1. Hex is the default-violet value."
+      },
+      "scrim-ink": {
+        "role": "neutral",
+        "displayName": "Scrim Ink",
+        "note": "Always-dark backdrop; --scrim is scrim-ink at 48% behind dialogs and drawers in both themes."
+      },
+      "accent-ocean": {
+        "role": "primary",
+        "displayName": "Ocean (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "accent-berry": {
+        "role": "primary",
+        "displayName": "Berry (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "accent-coral": {
+        "role": "primary",
+        "displayName": "Coral (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "accent-plum": {
+        "role": "primary",
+        "displayName": "Plum (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "accent-slate": {
+        "role": "primary",
+        "displayName": "Slate (accent preset)",
+        "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
+      },
+      "category-slate": {
+        "role": "categorical",
+        "displayName": "Slate (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-cyan": {
+        "role": "categorical",
+        "displayName": "Cyan (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-blue": {
+        "role": "categorical",
+        "displayName": "Blue (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-pink": {
+        "role": "categorical",
+        "displayName": "Pink (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-taupe": {
+        "role": "categorical",
+        "displayName": "Taupe (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-plum": {
+        "role": "categorical",
+        "displayName": "Plum (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-navy": {
+        "role": "categorical",
+        "displayName": "Navy (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
+      },
+      "category-mauve": {
+        "role": "categorical",
+        "displayName": "Mauve (availability category)",
+        "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
       }
     },
     "typographyMeta": {
@@ -322,6 +397,21 @@
         "name": "The Sunk-Not-Stacked Rule",
         "body": "Separate regions by tone and hairlines, not by shadowed cards. A shadow means \"this floats above the page\" or \"this is the one action\".",
         "section": "elevation"
+      },
+      {
+        "name": "The Words-Plus-Color Rule",
+        "body": "Urgency is written, then tinted: \"Overdue · 11/9\" in danger ink, \"Due Sat 12/19 · in 10 days\" in amber ink within 14 days, plain otherwise. Never color alone; done items are never toned.",
+        "section": "colors"
+      },
+      {
+        "name": "The Accents-Are-Not-Statuses Rule",
+        "body": "Neither an accent preset nor an Availability category hue may be green, amber or red.",
+        "section": "colors"
+      },
+      {
+        "name": "The Scaled Celebration Rule",
+        "body": "Celebration scales with consequence and inversely with frequency: a check pop and logo hop for routine saves; confetti and Pip only for week complete, goal mastered and add-to-caseload; reduced motion keeps only the end state.",
+        "section": "components"
       }
     ],
     "dos": [
@@ -331,14 +421,20 @@
       "**Do** separate regions with the lavender sunken tone and 1px hairlines before reaching for a card or a shadow.",
       "**Do** round by size: 8px controls, 12px buttons and rows, 16px cards and tiles, circles for checks.",
       "**Do** reserve motion for state change and completion, ease-out at 0.15s for states, and honor reduced motion.",
-      "**Do** define every new color as a light value plus a dark-theme override on the same token."
+      "**Do** define every new color as a light value plus a dark-theme override on the same token.",
+      "**Do** write urgency in words with the date, then tint it; leave done items plain.",
+      "**Do** derive status from the record instead of adding a status field.",
+      "**Do** edit records in the right-side drawer from an agenda; keep the Table one switch away."
     ],
     "donts": [
       "**Don't** use green, amber or red for anything but done, owed and danger.",
       "**Don't** add a second accent hue or a second typeface.",
       "**Don't** put shadows on cards or tiles at rest; Pop is for floating layers only.",
       "**Don't** use emoji as icons; use lucide-react line icons.",
-      "**Don't** open a working surface on a grid of colored stat cards or a log table; the day and the checklist come first."
+      "**Don't** open a working surface on a grid of colored stat cards or a log table; the day and the checklist come first.",
+      "**Don't** use a category hue outside Availability, or at full strength.",
+      "**Don't** use bounce or elastic easing; ease out.",
+      "**Don't** celebrate a routine action with confetti."
     ]
   }
 }

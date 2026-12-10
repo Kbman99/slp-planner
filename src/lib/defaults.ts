@@ -3,25 +3,25 @@ import type {
   AvailabilityCategory,
   Caregiver,
   CaseloadEval,
+  DropdownLists,
   Goal,
   GoalScore,
   IepMeeting,
   InitialEval,
   Palette,
+  PlannedSession,
   Settings,
   SessionLog,
   Student,
 } from './types';
 import { addDays, schoolYearStart, toISO, today } from './dates';
+import { DEFAULT_SCHOOL_DAY, defaultGradeRows, isLegacyAvailability, migrateAvailability, type LegacyAvailabilityRow } from './schedule';
 
 export function uid(): string {
   return crypto.randomUUID();
 }
 
 export const emptyCaregiver = (): Caregiver => ({ name: '', phone: '', email: '' });
-
-/** Number of 15-minute availability slots: 8:00 through 2:30 (matches the sheet). */
-export const AVAILABILITY_SLOT_COUNT = 27;
 
 /** Colors of the current design; Customize can change them. */
 export const DEFAULT_PALETTE: Palette = {
@@ -34,6 +34,19 @@ export const DEFAULT_PALETTE: Palette = {
   blue: '#4C8FD6',
   orange: '#E59A1A',
 };
+
+/**
+ * Accent choices offered in Customize. Each keeps white button text at 4.5:1 or better on the darkened primary
+ * fill, and none reads as the green, amber or red that mean done, owed and danger.
+ */
+export const ACCENT_PRESETS: { name: string; color: string }[] = [
+  { name: 'Violet', color: DEFAULT_PALETTE.purple },
+  { name: 'Ocean', color: '#2F7BC8' },
+  { name: 'Berry', color: '#C2408A' },
+  { name: 'Coral', color: '#C9603E' },
+  { name: 'Plum', color: '#8E44AD' },
+  { name: 'Slate', color: '#56677F' },
+];
 
 /** Defaults of the first design, still saved in most files because they were written out with the data. */
 const FIRST_PALETTE: Palette = {
@@ -74,7 +87,6 @@ export function defaultSettings(): Settings {
       eligibility: ['SI', 'SLD', 'OHI', 'AU', 'ID', 'ED', 'VI', 'HI', 'OI', 'TBI', 'MD', 'DD'],
       goalAreas: ['Artic/Phono', 'Language', 'Pragmatics', 'Fluency', 'AAC', 'Voice', 'Hearing'],
       iepStatus: ['Tentative', 'Confirmed'],
-      evalStatus: ['Completed', 'In Progress', 'Not Started'],
       caseloadEvalReason: ['Triennial', 'Dismissal', 'Caregiver Request'],
       areasOfConcern: ['Artic/Phono', 'Language', 'Pragmatics', 'Fluency', 'AAC', 'Voice', 'Hearing'],
       contactType: ['Phone', 'Email', 'In-Person', 'Class Dojo', 'DocuSign', 'Text', 'Google chat', 'Sent in backpack'],
@@ -100,6 +112,7 @@ export function defaultSettings(): Settings {
     theme: 'light',
     backupFolder: '',
     autoLockMinutes: 15,
+    schoolDay: { ...DEFAULT_SCHOOL_DAY },
   };
 }
 
@@ -130,14 +143,8 @@ export function emptyData(): AppData {
     sessionLogs: [],
     ageCalc: [],
     availabilityCategories: defaultAvailabilityCategories(),
-    availability: ['PK', 'KG', '1st', '2nd', '3rd', '4th', '5th'].map((grade) => ({
-      id: uid(),
-      kind: 'grade' as const,
-      grade,
-      studentName: '',
-      teacher: '',
-      slots: Array(AVAILABILITY_SLOT_COUNT).fill(''),
-    })),
+    availability: defaultGradeRows(uid),
+    plannedSessions: [],
   };
 }
 
@@ -211,7 +218,6 @@ export function newCaseloadEval(): CaseloadEval {
   return {
     id: uid(),
     studentId: '',
-    status: 'Not Started',
     reasons: [],
     areasOfConcern: [],
     consentDate: '',
@@ -228,7 +234,6 @@ export function newInitialEval(): InitialEval {
     id: uid(),
     firstName: '',
     lastName: '',
-    status: 'Not Started',
     reason: '',
     dob: '',
     teacher: '',
@@ -306,7 +311,22 @@ const isLegacyLog = (l: SessionLog) => l.groupId === undefined || l.goals.some((
 
 /** True when `raw` holds data in an older shape that normalizeData() rewrites (so it should be saved back). */
 export function needsMigration(raw: Partial<AppData>): boolean {
-  return (raw.sessionLogs ?? []).some(isLegacyLog);
+  return (raw.sessionLogs ?? []).some(isLegacyLog) || isLegacyAvailability(raw.availability ?? []);
+}
+
+export function newPlannedSession(): PlannedSession {
+  return {
+    id: uid(),
+    studentIds: [],
+    start: 9 * 60,
+    minutes: 30,
+    date: toISO(today()),
+    everyWeeks: 1,
+    weekdays: [],
+    until: '',
+    setting: '',
+    notes: '',
+  };
 }
 
 export function newGoal(): Goal {
@@ -331,19 +351,36 @@ export function normalizeData(raw: Partial<AppData>): AppData {
   const base = emptyData();
   const s = raw.settings ?? ({} as Partial<Settings>);
   const goals = raw.goals ?? [];
+  // Evals used to carry a typed status (now derived) and Settings had its list: drop them from old files.
+  const { evalStatus: _evalStatus, ...lists } = (s.lists ?? {}) as Partial<DropdownLists> & { evalStatus?: unknown };
+  const dropStatus = <E extends object>(list: E[] | undefined): E[] =>
+    (list ?? []).map((e) => {
+      if (!('status' in e)) return e;
+      const { status: _status, ...rest } = e as E & { status: unknown };
+      return rest as E;
+    });
   return {
     ...base,
     ...raw,
     version: 1,
+    caseloadEvals: dropStatus(raw.caseloadEvals),
+    initialEvals: dropStatus(raw.initialEvals),
     settings: {
       ...base.settings,
       ...s,
       palette: { ...base.settings.palette, ...s.palette },
-      lists: { ...base.settings.lists, ...s.lists },
+      lists: { ...base.settings.lists, ...lists },
       progressDue: { ...base.settings.progressDue, ...s.progressDue },
       tracker: { ...base.settings.tracker, ...s.tracker },
+      schoolDay: { ...base.settings.schoolDay, ...s.schoolDay },
       userName: typeof s.userName === 'string' ? s.userName : '',
     },
+    availability: !raw.availability
+      ? base.availability
+      : isLegacyAvailability(raw.availability)
+        ? migrateAvailability(raw.availability as unknown as LegacyAvailabilityRow[], raw.students ?? [])
+        : raw.availability,
+    plannedSessions: raw.plannedSessions ?? [],
     sessionLogs: (raw.sessionLogs ?? []).map((l) =>
       isLegacyLog(l)
         ? {

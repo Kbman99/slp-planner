@@ -4,6 +4,7 @@ import { ATTENDANCE_OPTIONS, LEVEL_OPTIONS, QUARTERS } from './types';
 import { computeTracker, type TrackerRow } from './tracker';
 import { addDaysISO, diffDays, fmtDate, fmtShort, parseISO, schoolYearStart, toISO } from './dates';
 import { caregiverNames, fullName, parseScore } from './people';
+import { goalCriterion } from './goalProgress';
 
 export type SnapPeriod = Quarter | 'year';
 export const SNAP_PERIODS: SnapPeriod[] = [...QUARTERS, 'year'];
@@ -100,8 +101,7 @@ function summarizeGoal(goal: Goal, logs: SessionLog[], range: { from: string; to
   const pa = k ? Math.round(avgOf(v.slice(0, k))) : 0;
   const pb = cnt - k ? Math.round(avgOf(v.slice(k))) : 0;
   const lt = cnt ? Math.round(avgOf(v.slice(cnt - Math.min(3, cnt)))) : 0;
-  const tm = /(\d+)\s*%/.exec(goal.fullGoal);
-  const t = tm ? Number(tm[1]) : null;
+  const t = goalCriterion(goal.fullGoal);
 
   // By level: only slots with a score typed; averages use the numeric ones.
   const lv = new Map<string, number[]>();

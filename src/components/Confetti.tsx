@@ -32,14 +32,14 @@ const pieces = Array.from({ length: PIECES }, (_, i) => {
 });
 
 /**
- * The week-complete burst: one pass of confetti from the "Still to see" section across the page, then gone.
+ * One pass of confetti from a section (`from`, a selector; the week's "Still to see" by default) across the page, then gone.
  * Skipped entirely with reduced motion (Pip's celebrate pose still carries the moment).
  */
-export function Confetti({ onDone }: { onDone: () => void }) {
+export function Confetti({ onDone, from = '[data-area="to_see"]' }: { onDone: () => void; from?: string }) {
   // Measured once when the burst starts; the section it bursts from is already on screen.
   const [origin] = useState(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
-    const r = (document.querySelector('[data-area="to_see"]') ?? document.querySelector('.main'))?.getBoundingClientRect();
+    const r = (document.querySelector(from) ?? document.querySelector('.main'))?.getBoundingClientRect();
     return r ? { x: r.left + Math.min(r.width / 2, 260), y: Math.max(r.top + 40, 120) } : { x: innerWidth / 2, y: innerHeight / 3 };
   });
 

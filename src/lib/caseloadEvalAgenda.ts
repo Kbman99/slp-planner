@@ -1,0 +1,107 @@
+// The Caseload Evals agenda: open re-evals grouped by how urgent their IEP due date is, students whose
+// triennial is coming up without a re-eval, and finished ones. Pure functions of AppData + today.
+import { addDaysISO, fmtDowMD, fmtMD, relDays } from './dates';
+import { caseloadEvalIepDue, caseloadEvalStage, dueTone } from './evals';
+import { activeStudents, personName } from './people';
+import { newCaseloadEval } from './defaults';
+import type { AppData, CaseloadEval, Settings, Student } from './types';
+
+/** An open re-eval counts as "due soon" when its IEP due date is within this many days. */
+export const RE_EVAL_SOON_DAYS = 30;
+/** Students show under "Needs a re-eval" when their triennial is due within this many days. */
+export const RE_EVAL_LEAD_DAYS = 120;
+
+export type ReEvalSection = 'overdue' | 'soon' | 'needs' | 'consent' | 'active' | 'done';
+
+export interface ReEvalItem {
+  ev: CaseloadEval;
+  name: string;
+  due: string;
+}
+
+export interface ReEvalNeed {
+  student: Student;
+  due: string;
+}
+
+export interface ReEvalAgenda {
+  overdue: ReEvalItem[];
+  soon: ReEvalItem[];
+  consent: ReEvalItem[];
+  active: ReEvalItem[];
+  done: ReEvalItem[];
+  needs: ReEvalNeed[];
+  /** Re-evals that still need work. */
+  open: number;
+}
+
+/** Sort by IEP due date (blank last), then by name. */
+const byDue = (a: ReEvalItem, b: ReEvalItem) =>
+  (a.due && b.due ? a.due.localeCompare(b.due) : Number(!a.due) - Number(!b.due)) || a.name.localeCompare(b.name);
+
+export function buildCaseloadEvalAgenda(data: AppData, todayISO: string): ReEvalAgenda {
+  const out: ReEvalAgenda = { overdue: [], soon: [], consent: [], active: [], done: [], needs: [], open: 0 };
+  const soon = addDaysISO(todayISO, RE_EVAL_SOON_DAYS);
+  for (const ev of data.caseloadEvals) {
+    const item = { ev, name: personName(data, ev.studentId) || 'No student picked', due: caseloadEvalIepDue(ev, data.settings) };
+    const stage = caseloadEvalStage(ev);
+    if (stage === 'done') {
+      out.done.push(item);
+      continue;
+    }
+    out.open++;
+    if (item.due && item.due < todayISO) out.overdue.push(item);
+    else if (item.due && item.due <= soon) out.soon.push(item);
+    else if (stage === 'consent') out.consent.push(item);
+    else out.active.push(item);
+  }
+  for (const list of [out.overdue, out.soon, out.consent, out.active]) list.sort(byDue);
+  // Most recently due first, so a just-finished re-eval sits at the top of Done.
+  out.done.sort((a, b) => -byDue(a, b));
+
+  const lead = addDaysISO(todayISO, RE_EVAL_LEAD_DAYS);
+  for (const student of activeStudents(data)) {
+    const due = student.triennialDue;
+    if (!due || due > lead) continue;
+    // An open re-eval, or one started within the year before this triennial, already covers it.
+    const cycleStart = addDaysISO(due, -365);
+    const covered = data.caseloadEvals.some(
+      (ev) => ev.studentId === student.id && (caseloadEvalStage(ev) !== 'done' || !ev.consentDate || ev.consentDate >= cycleStart),
+    );
+    if (!covered) out.needs.push({ student, due });
+  }
+  out.needs.sort((a, b) => a.due.localeCompare(b.due));
+  return out;
+}
+
+/** Reasons a re-eval starts with: the student's meeting type when it is one of the reasons, else Triennial. */
+export function defaultReasons(student: Student, settings: Settings): string[] {
+  const reasons = settings.lists.caseloadEvalReason;
+  if (reasons.includes(student.meetingType)) return [student.meetingType];
+  return reasons.includes('Triennial') ? ['Triennial'] : [];
+}
+
+/** A new, unsaved re-eval for a student, filled in from the student record. */
+export function reEvalDraft(student: Student, settings: Settings): CaseloadEval {
+  return {
+    ...newCaseloadEval(),
+    studentId: student.id,
+    reasons: defaultReasons(student, settings),
+    areasOfConcern: [...student.goalAreas],
+  };
+}
+
+/**
+ * A deadline in words, so urgency never rests on color alone:
+ * "Overdue · 11/14", "Due Sat 12/19 · in 10 days", "Due Mon 2/8".
+ */
+export function dueWords(date: string, todayISO: string, soonDays = RE_EVAL_SOON_DAYS): { text: string; tone: 'overdue' | 'soon' | '' } {
+  const tone = dueTone(date, todayISO, soonDays);
+  if (!date) return { text: '', tone };
+  if (tone === 'overdue') return { text: `Overdue · ${fmtMD(date)}`, tone };
+  if (tone === 'soon') return { text: `Due ${fmtDowMD(date)} · ${relDays(date)}`, tone };
+  return { text: `Due ${fmtDowMD(date)}`, tone };
+}
+
+export const toneClass = (tone: 'overdue' | 'soon' | '') =>
+  tone === 'overdue' ? 'tone-danger' : tone === 'soon' ? 'tone-warning' : '';

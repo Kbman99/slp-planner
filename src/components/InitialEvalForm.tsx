@@ -1,0 +1,289 @@
+import { AlertTriangle, Check, MessageSquarePlus, UserPlus } from 'lucide-react';
+import { useState } from 'react';
+import { FormDrawer } from './FormDrawer';
+import { useDialogs } from './Dialog';
+import { Select, toOpts } from './cells';
+import { addDaysISO, ageString, diffDays, fmtDowMD, parseISO, todayISO } from '../lib/dates';
+import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, nextChecklistItem } from '../lib/evals';
+import { useNav } from '../lib/nav';
+import { QUALIFIES_CHOICES, awaitingCaseload, initialArdDue } from '../lib/initialEvalAgenda';
+import { fullName } from '../lib/people';
+import type { AppData, Caregiver, InitialEval } from '../lib/types';
+
+const hasCaregiver = (c: Caregiver) => Boolean(c.name || c.phone || c.email);
+
+/** Add or edit one initial eval in a side drawer. Changes apply on Save. */
+export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDelete, onAddToCaseload, onLogContact, onOpenStudent }: {
+  data: AppData;
+  initial: InitialEval;
+  editing: boolean;
+  onSave: (ev: InitialEval) => void;
+  onCancel: () => void;
+  onDelete: (ev: InitialEval) => void;
+  /** Saves the draft and adds the student to the caseload in one undoable step. */
+  onAddToCaseload: (ev: InitialEval) => void;
+  onLogContact: (ev: InitialEval) => void;
+  onOpenStudent: (studentId: string) => void;
+}) {
+  const { confirm } = useDialogs();
+  const { go } = useNav();
+  const [ev, setEv] = useState(initial);
+  const [overriding, setOverriding] = useState(Boolean(initial.evalDue));
+  const [showCaregiver2, setShowCaregiver2] = useState(hasCaregiver(initial.caregiver2));
+  const set = (patch: Partial<InitialEval>) => setEv((e) => ({ ...e, ...patch }));
+  const setCaregiver = (which: 'caregiver1' | 'caregiver2', patch: Partial<Caregiver>) =>
+    setEv((e) => ({ ...e, [which]: { ...e[which], ...patch } }));
+  const { settings } = data;
+  const lists = settings.lists;
+  const days = settings.initialEvalDays;
+  const name = fullName(ev);
+  const first = ev.firstName || 'this student';
+
+  // One truth for consent: the date drives the "Consent" item and ticking the item stamps today.
+  const setConsentDate = (consentDate: string) => set({ consentDate, checklist: { ...ev.checklist, consent: Boolean(consentDate) } });
+  const tick = (key: keyof InitialEval['checklist'], on: boolean) =>
+    key === 'consent'
+      ? setConsentDate(on ? ev.consentDate || todayISO() : '')
+      : set({ checklist: { ...ev.checklist, [key]: on } });
+
+  const computedDue = addDaysISO(ev.consentDate, days);
+  const due = ev.evalDue || computedDue;
+  const drift = ev.evalDue && computedDue ? diffDays(parseISO(computedDue)!, parseISO(ev.evalDue)!) : 0;
+  const ardDue = initialArdDue(ev, settings);
+  const next = nextChecklistItem(ev.checklist, INITIAL_EVAL_CHECKLIST_ITEMS);
+  const added = ev.addedStudentId && data.students.some((s) => s.id === ev.addedStudentId) ? ev.addedStudentId : '';
+  const age = ageString(ev.dob, ev.assessmentDate);
+  const complete = Boolean(ev.firstName.trim() && ev.lastName.trim());
+  const count = checklistCount(ev.checklist);
+  const testingBeforeConsent = ev.assessmentDate && ev.consentDate && ev.assessmentDate < ev.consentDate;
+
+  const openSettings = async () => {
+    const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
+    if (dirty && !(await confirm({ title: 'Leave without saving this eval?', confirmLabel: 'Leave', cancelLabel: 'Keep editing' }))) return;
+    go('customize', {}, 'link');
+  };
+
+  return (
+    <FormDrawer
+      title={editing ? name || 'Initial eval' : 'Add referral'}
+      onCancel={onCancel}
+      onSubmit={() => onSave(ev)}
+      submit={{ label: editing ? 'Save' : 'Add referral', disabled: !complete }}
+      footerStart={editing && <button type="button" className="btn btn-danger" onClick={() => onDelete(initial)}>Delete eval</button>}
+    >
+      <div className="ie-form">
+        <section className="ie-section" aria-labelledby="ie-referral">
+          <h3 id="ie-referral">Referral</h3>
+          <div className="drawer-field-pair">
+            <label className="field">
+              First name
+              <input required data-initial-focus={editing ? undefined : ''} value={ev.firstName} onChange={(e) => set({ firstName: e.target.value })} />
+            </label>
+            <label className="field">
+              Last name
+              <input required value={ev.lastName} onChange={(e) => set({ lastName: e.target.value })} />
+            </label>
+          </div>
+          <div className="drawer-field-pair">
+            <label className="field">
+              Date of birth
+              <input type="date" value={ev.dob} onChange={(e) => set({ dob: e.target.value })} />
+            </label>
+            <label className="field">
+              Grade
+              <Select className="" value={ev.grade} options={toOpts(lists.grade)} onCommit={(grade) => set({ grade })} />
+            </label>
+          </div>
+          <div className="drawer-field-pair">
+            <label className="field">
+              Teacher
+              <input value={ev.teacher} onChange={(e) => set({ teacher: e.target.value })} />
+            </label>
+            <label className="field">
+              Referred by
+              <input value={ev.referrer} onChange={(e) => set({ referrer: e.target.value })} />
+            </label>
+          </div>
+          <div className="drawer-field-pair">
+            <label className="field">
+              Referral date
+              <input type="date" value={ev.referralDate} onChange={(e) => set({ referralDate: e.target.value })} />
+            </label>
+            <label className="field">
+              Reason
+              <Select className="" value={ev.reason} options={toOpts(lists.initialEvalReason)} onCommit={(reason) => set({ reason })} />
+            </label>
+          </div>
+          <fieldset className="ie-chips">
+            <legend>Areas of concern</legend>
+            <div>
+              {lists.areasOfConcern.map((area) => {
+                const on = ev.areasOfConcern.includes(area);
+                return (
+                  <button key={area} type="button" className={`ie-chip${on ? ' on' : ''}`} aria-pressed={on}
+                    onClick={() => set({ areasOfConcern: on ? ev.areasOfConcern.filter((a) => a !== area) : [...ev.areasOfConcern, area] })}>
+                    {on && <Check size={14} strokeWidth={2.6} aria-hidden />}{area}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        </section>
+
+        <section className="ie-section" aria-labelledby="ie-timeline">
+          <h3 id="ie-timeline">Consent &amp; timeline</h3>
+          <div className="drawer-field-pair">
+            <label className="field">
+              Consent received
+              <input type="date" value={ev.consentDate} onChange={(e) => setConsentDate(e.target.value)} />
+            </label>
+            <div className="field">
+              Eval due
+              {overriding ? (
+                <input type="date" aria-label="Eval due" value={ev.evalDue}
+                  onChange={(e) => set({ evalDue: e.target.value })} />
+              ) : (
+                <span className="ie-computed">{due ? fmtDowMD(due) : 'Starts at consent'}</span>
+              )}
+            </div>
+          </div>
+          {overriding ? (
+            <p className="field-hint">
+              Set by you ·{' '}
+              <button type="button" className="link-btn" onClick={() => { set({ evalDue: '' }); setOverriding(false); }}>
+                Reset to consent + {days}
+              </button>
+            </p>
+          ) : (
+            <p className="field-hint">
+              {days} calendar days after consent ·{' '}
+              <button type="button" className="link-btn" onClick={openSettings}>Change in Settings</button> ·{' '}
+              <button type="button" className="link-btn" onClick={() => { set({ evalDue: due }); setOverriding(true); }}>
+                Set a different date
+              </button>
+            </p>
+          )}
+          {drift !== 0 && (
+            <p className="ie-warning" role="status">
+              <AlertTriangle size={16} strokeWidth={2.2} aria-hidden />
+              Consent + {days} is {fmtDowMD(computedDue)}; this date is {Math.abs(drift)} {Math.abs(drift) === 1 ? 'day' : 'days'} {drift > 0 ? 'later' : 'earlier'}.
+            </p>
+          )}
+          <div className="drawer-field-pair">
+            <label className="field">
+              Testing date
+              <input type="date" value={ev.assessmentDate} onChange={(e) => set({ assessmentDate: e.target.value })} />
+            </label>
+            <label className="field">
+              Peer review by
+              <input type="date" value={ev.peerReviewBy} onChange={(e) => set({ peerReviewBy: e.target.value })} />
+            </label>
+          </div>
+          {testingBeforeConsent && (
+            <p className="ie-warning" role="status">
+              <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> Testing is before consent ({fmtDowMD(ev.consentDate)}).
+            </p>
+          )}
+          {age && <p className="field-hint">Age at testing: {age}</p>}
+          <p className="ie-computed-line">
+            Initial ARD due <strong>{ardDue ? fmtDowMD(ardDue) : '—'}</strong>
+            <span className="field-hint">{settings.initialIepDays} calendar days after the eval is due. It shows on IEP Meetings.</span>
+          </p>
+        </section>
+
+        <section className="ie-section" aria-labelledby="ie-checklist">
+          <h3 id="ie-checklist">Checklist <span className="ie-count"><b>{count.done}</b> of {count.total}</span></h3>
+          <ul className="ie-checklist">
+            {INITIAL_EVAL_CHECKLIST_ITEMS.map(([key, label]) => {
+              const on = ev.checklist[key];
+              return (
+                <li key={key} className={label === next ? 'is-next' : undefined}>
+                  <label>
+                    <input type="checkbox" className="ie-check" checked={on} onChange={(e) => tick(key, e.target.checked)} />
+                    <span>{label}</span>
+                    {key === 'consent' && ev.consentDate && <span className="ie-item-note">{fmtDowMD(ev.consentDate)}</span>}
+                    {label === next && <span className="ie-next-tag">Next</span>}
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          <label className="ie-ready">
+            <input type="checkbox" checked={ev.ready} onChange={(e) => set({ ready: e.target.checked })} />
+            Ready for the ARD
+          </label>
+        </section>
+
+        <section className="ie-section" aria-labelledby="ie-decision">
+          <h3 id="ie-decision">Decision</h3>
+          <fieldset className="ie-decision" aria-label="Qualifies for speech?">
+            {[...QUALIFIES_CHOICES, { value: '', label: 'Not decided yet', next: 'Decide at the ARD.' }].map((c) => (
+              <label key={c.value || 'none'}>
+                <input type="radio" name="qualifies" checked={ev.qualifies === c.value} onChange={() => set({ qualifies: c.value })} />
+                <span>
+                  <strong>{c.label}</strong>
+                  <span className="field-hint">{c.next}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          {added ? (
+            <p className="ie-on-caseload">
+              <Check size={16} strokeWidth={2.4} aria-hidden /> On your caseload ·{' '}
+              <button type="button" className="link-btn" onClick={() => onOpenStudent(added)}>Open {first}&rsquo;s page</button>
+            </p>
+          ) : awaitingCaseload(ev) && (
+            <button type="button" className="btn btn-small" disabled={!complete} onClick={() => onAddToCaseload(ev)}>
+              <UserPlus size={16} strokeWidth={2.2} aria-hidden /> Add {ev.firstName || 'student'} to caseload
+            </button>
+          )}
+        </section>
+
+        <section className="ie-section" aria-labelledby="ie-caregivers">
+          <div className="ie-section-head">
+            <h3 id="ie-caregivers">Caregivers</h3>
+            {editing && (
+              <button type="button" className="btn btn-small" onClick={() => onLogContact(ev)}>
+                <MessageSquarePlus size={16} strokeWidth={2.2} aria-hidden /> Log contact
+              </button>
+            )}
+          </div>
+          <CaregiverFields n={1} value={ev.caregiver1} onChange={(p) => setCaregiver('caregiver1', p)} />
+          {showCaregiver2 ? (
+            <CaregiverFields n={2} value={ev.caregiver2} onChange={(p) => setCaregiver('caregiver2', p)} />
+          ) : (
+            <button type="button" className="link-btn ie-add-caregiver" onClick={() => setShowCaregiver2(true)}>
+              Add a second caregiver
+            </button>
+          )}
+        </section>
+
+        <section className="ie-section" aria-labelledby="ie-notes">
+          <h3 id="ie-notes">Notes</h3>
+          <textarea aria-labelledby="ie-notes" className="ie-notes" rows={3} value={ev.notes} onChange={(e) => set({ notes: e.target.value })} />
+        </section>
+      </div>
+    </FormDrawer>
+  );
+}
+
+function CaregiverFields({ n, value, onChange }: { n: 1 | 2; value: Caregiver; onChange: (patch: Partial<Caregiver>) => void }) {
+  return (
+    <div className="ie-caregiver">
+      <label className="field">
+        {n === 1 ? 'Caregiver name' : 'Second caregiver name'}
+        <input value={value.name} onChange={(e) => onChange({ name: e.target.value })} />
+      </label>
+      <div className="drawer-field-pair">
+        <label className="field">
+          Phone
+          <input type="tel" value={value.phone} onChange={(e) => onChange({ phone: e.target.value })} />
+        </label>
+        <label className="field">
+          Email
+          <input type="email" value={value.email} onChange={(e) => onChange({ email: e.target.value })} />
+        </label>
+      </div>
+    </div>
+  );
+}

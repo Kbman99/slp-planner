@@ -5,14 +5,18 @@ import type { NavParams, PageId } from './nav';
 import { computeTracker, weekStreak, type WeekType } from './tracker';
 import {
   caseloadEvalIepDue,
+  caseloadEvalStage,
   checklistProgress,
+  evalDone,
   iepMeetingStats,
   initialEvalDue,
+  initialEvalStage,
   quarterSummary,
-  statusCounts,
+  stageCounts,
+  type EvalStage,
 } from './evals';
 import { monthRange, WHOLE_YEAR } from './billing';
-import { addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, parseISO, schoolYearStart, toISO } from './dates';
+import { addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, parseISO, schoolYearStart, toISO } from './dates';
 import { activeStudents, fullName, personName } from './people';
 
 /** Weekly service minutes as on the CASELOAD header (Monthly ÷ 4, Yearly ÷ 40). */
@@ -88,6 +92,10 @@ export interface DashboardSummary {
   /** Direct weeks in a row with everyone seen (see weekStreak). */
   streak: number;
   caseloadSize: number;
+  /** Active students with a session frequency (or Consult only) configured. */
+  scheduledCount: number;
+  /** Active students missing a session frequency so weekly expectations can be set up. */
+  unscheduledStudents: { studentId: string; name: string }[];
   speechOnly: number;
   minutesWeek: number;
   minutesMonth: number;
@@ -97,7 +105,8 @@ export interface DashboardSummary {
   speechDismissals: number;
   movedWithdrew: number;
   addedThisYear: number;
-  evals: { completed: number; inProgress: number; notStarted: number };
+  /** Caseload and initial evals by derived stage. */
+  evals: Record<EvalStage, number>;
   /** Overdue, today and the next few days: the callout. */
   attention: ComingItem[];
   /** The rest of the next two weeks. */
@@ -169,20 +178,22 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     }
   }
   for (const ev of data.caseloadEvals) {
-    if (ev.status === 'Completed') continue;
+    if (evalDone(ev)) continue;
     const name = personName(data, ev.studentId);
+    const params = { evalId: ev.id };
     if (inRange(ev.peerReviewBy))
-      raw.push({ date: ev.peerReviewBy, text: `Send eval to peer review – ${name}`, page: 'caseloadEvals' });
+      raw.push({ date: ev.peerReviewBy, text: `Send eval to peer review – ${name}`, page: 'caseloadEvals', params });
     const due = caseloadEvalIepDue(ev, settings);
-    if (inRange(due)) raw.push({ date: due, text: `Eval IEP due – ${name}`, page: 'caseloadEvals' });
+    if (inRange(due)) raw.push({ date: due, text: `Eval IEP due – ${name}`, page: 'caseloadEvals', params });
   }
   for (const ev of data.initialEvals) {
-    if (ev.status === 'Completed') continue;
+    if (evalDone(ev)) continue;
     const name = fullName(ev);
+    const params = { evalId: ev.id };
     if (inRange(ev.peerReviewBy))
-      raw.push({ date: ev.peerReviewBy, text: `Send initial eval to peer review – ${name}`, page: 'initialEvals' });
+      raw.push({ date: ev.peerReviewBy, text: `Send initial eval to peer review – ${name}`, page: 'initialEvals', params });
     const due = initialEvalDue(ev, settings);
-    if (inRange(due)) raw.push({ date: due, text: `Initial eval due – ${name}`, page: 'initialEvals' });
+    if (inRange(due)) raw.push({ date: due, text: `Initial eval due – ${name}`, page: 'initialEvals', params });
   }
   for (const s of notDismissed) {
     const name = fullName(s);
@@ -208,7 +219,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     .filter((m) => !m.done && m.date >= t)
     .sort(byDate)
     .map((m) => {
-      const prep = checklistProgress(m.checklist, m.ready);
+      const prep = checklistProgress(m.checklist);
       const tone = toneOf(m.date, t, soon);
       const kind = [m.meetingType, m.status].filter(Boolean).join(', ');
       return {
@@ -224,27 +235,28 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
 
   // EVALS DUE IN 60 DAYS
   const evalsDue: DashEntry[] = [];
-  const evalEntry = (key: string, name: string, due: string, status: string, prep: { value: number; max: number }, page: PageId, kind: string) => {
+  const evalEntry = (key: string, name: string, due: string, stage: EvalStage, prep: { value: number; max: number }, page: PageId, kind: string) => {
     const tone = toneOf(due, t, soon);
     evalsDue.push({
       key,
       name,
       date: due,
       dateLabel: labelOf(due, tone),
-      note: `${kind} · ${status === 'Not Started' ? 'not started' : `${prep.value} of ${prep.max} done`}`,
+      note: `${kind} · ${stage === 'consent' ? 'waiting on consent' : stage === 'decision' ? 'decision needed' : `${prep.value} of ${prep.max} done`}`,
       tone,
       page,
+      params: { evalId: key },
     });
   };
   for (const ev of data.caseloadEvals) {
     const due = caseloadEvalIepDue(ev, settings);
-    if (ev.status === 'Completed' || !due || due > in60) continue;
-    evalEntry(ev.id, personName(data, ev.studentId), due, ev.status, checklistProgress(ev.checklist, ev.ready), 'caseloadEvals', 'Re-eval');
+    if (evalDone(ev) || !due || due > in60) continue;
+    evalEntry(ev.id, personName(data, ev.studentId), due, caseloadEvalStage(ev), checklistProgress(ev.checklist), 'caseloadEvals', 'Re-eval');
   }
   for (const ev of data.initialEvals) {
     const due = initialEvalDue(ev, settings);
-    if (ev.status === 'Completed' || !due || due > in60) continue;
-    evalEntry(ev.id, fullName(ev), due, ev.status, checklistProgress(ev.checklist, ev.ready), 'initialEvals', 'Initial');
+    if (evalDone(ev) || !due || due > in60) continue;
+    evalEntry(ev.id, fullName(ev), due, initialEvalStage(ev), checklistProgress(ev.checklist), 'initialEvals', 'Initial');
   }
   evalsDue.sort(byDate);
 
@@ -287,8 +299,8 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     if (!dob) continue;
     for (let k = 0; k < 7; k++) {
       const d = addDays(today, k);
-      if (d.getMonth() !== dob.getMonth() || d.getDate() !== dob.getDate()) continue;
       const date = toISO(d);
+      if (!isBirthday(s.dob, date)) continue;
       const tone: ComingTone = k === 0 ? 'today' : '';
       birthdays.push({
         key: s.id,
@@ -320,6 +332,13 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     .map(([grade, count]) => ({ grade, count }))
     .sort((a, b) => rank(a.grade) - rank(b.grade) || a.grade.localeCompare(b.grade));
 
+  const isScheduled = (s: Student) =>
+    s.perPeriod === 'Consult only' ||
+    ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
+  const unscheduledStudents = active
+    .filter((s) => !isScheduled(s))
+    .map((s) => ({ studentId: s.id, name: fullName(s) }));
+
   return {
     weekLogged: tracker.rows.reduce((a, r) => a + Math.min(r.weekLogged, r.weekExpected), 0),
     weekExpected: tracker.rows.reduce((a, r) => a + r.weekExpected, 0),
@@ -333,6 +352,8 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
       .sort((a, b) => b.owed - a.owed)
       .map((r) => ({ studentId: r.studentId, name: r.name, owed: r.owed })),
     caseloadSize: active.length,
+    scheduledCount: active.length - unscheduledStudents.length,
+    unscheduledStudents,
     speechOnly: active.filter((s) => s.speechOnly).length,
     minutesWeek: notDismissed.reduce((a, s) => a + weeklyMinutes(s), 0),
     minutesMonth: notDismissed.reduce((a, s) => a + monthlyMinutes(s), 0),
@@ -341,7 +362,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     speechDismissals: data.dismissals.filter((d) => d.reason === 'Dismissed from Speech').length,
     movedWithdrew: data.dismissals.filter((d) => d.reason === 'Moved / Withdrew').length,
     addedThisYear: data.students.filter((s) => s.howAdded && s.howAdded !== 'Returning').length,
-    evals: statusCounts([...data.caseloadEvals, ...data.initialEvals]),
+    evals: stageCounts([...data.caseloadEvals, ...data.initialEvals]),
     attention,
     comingUp,
     meetings,

@@ -1,40 +1,71 @@
 import { useState, type ReactNode } from 'react';
 import { useStore } from '../lib/store';
 import { HOW_ADDED_OPTIONS, type Caregiver, type Student } from '../lib/types';
-import { Card } from './Page';
+import { useDialogs } from './Dialog';
+import { FormDrawer } from './FormDrawer';
 import { MultiSelect } from './cells';
-import { SaveGate } from './SaveGate';
 
-/** Edit form for one caseload student; the same four sections as the student profile. Changes apply on Save. */
+/** Right-side drawer form for one caseload student; changes apply on Save, and dirty drafts confirm before discarding. */
 export function StudentForm({
   student,
+  isNew = false,
+  focusFrequency = false,
   onSave,
   onCancel,
   onDelete,
 }: {
   student: Student;
+  isNew?: boolean;
+  focusFrequency?: boolean;
   onSave: (s: Student) => void;
   onCancel: () => void;
   /** Shown as "Delete student" when given. */
   onDelete?: () => void;
 }) {
   const { data } = useStore();
+  const { confirm } = useDialogs();
   const l = data.settings.lists;
   const [d, setD] = useState<Student>(student);
   const set = (p: Partial<Student>) => setD((x) => ({ ...x, ...p }));
   const setCg = (which: 'caregiver1' | 'caregiver2', p: Partial<Caregiver>) =>
     setD((x) => ({ ...x, [which]: { ...x[which], ...p } }));
 
-  const text = (label: string, key: keyof Student, type = 'text') => (
+  const named = Boolean(d.firstName.trim() || d.lastName.trim());
+  const dirty = JSON.stringify(d) !== JSON.stringify(student);
+
+  const requestCancel = async () => {
+    if (dirty) {
+      const ok = await confirm({
+        title: 'Discard unsaved changes?',
+        message: 'Your edits to this student haven’t been saved yet.',
+        confirmLabel: 'Discard changes',
+        cancelLabel: 'Keep editing',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    onCancel();
+  };
+
+  const text = (label: string, key: keyof Student, type = 'text', initialFocus = false) => (
     <Field label={label}>
-      <input type={type} value={String(d[key] ?? '')} onChange={(e) => set({ [key]: e.target.value } as Partial<Student>)} />
+      <input
+        type={type}
+        data-initial-focus={initialFocus ? '' : undefined}
+        value={String(d[key] ?? '')}
+        onChange={(e) => set({ [key]: e.target.value } as Partial<Student>)}
+      />
     </Field>
   );
-  const select = (label: string, key: keyof Student, options: readonly string[]) => {
+  const select = (label: string, key: keyof Student, options: readonly string[], initialFocus = false) => {
     const v = String(d[key] ?? '');
     return (
       <Field label={label}>
-        <select value={v} onChange={(e) => set({ [key]: e.target.value } as Partial<Student>)}>
+        <select
+          data-initial-focus={initialFocus ? '' : undefined}
+          value={v}
+          onChange={(e) => set({ [key]: e.target.value } as Partial<Student>)}
+        >
           <option value="" />
           {v && !options.includes(v) && <option value={v}>{v}</option>}
           {options.map((o) => (
@@ -80,22 +111,26 @@ export function StudentForm({
     </fieldset>
   );
 
-  const named = Boolean(d.firstName.trim() || d.lastName.trim());
-
   return (
-    <form
-      className="sf"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (named) onSave(d);
-      }}
-      onKeyDown={(e) => e.key === 'Escape' && onCancel()}
+    <FormDrawer
+      title={isNew ? 'Add student' : 'Edit student'}
+      onCancel={() => void requestCancel()}
+      onSubmit={() => named && onSave(d)}
+      submit={{ label: isNew ? 'Add student' : 'Save changes', disabled: !named }}
+      footerStart={
+        onDelete && (
+          <button type="button" className="btn btn-danger" onClick={onDelete}>
+            Delete student
+          </button>
+        )
+      }
     >
-      <Card className="snap-profile">
-        <section className="snap-section">
+      <div className="sf-drawer-body">
+        {!named && <p className="field-hint">Enter a first or last name to save.</p>}
+        <section className="sf-drawer-section">
           <h3>Student</h3>
           <div className="sf-grid">
-            {text('First name', 'firstName')}
+            {text('First name', 'firstName', 'text', !focusFrequency)}
             {text('Last name', 'lastName')}
             {text('ID number', 'idNumber')}
             {text('DOB', 'dob', 'date')}
@@ -106,21 +141,17 @@ export function StudentForm({
             <textarea rows={3} value={d.notes} onChange={(e) => set({ notes: e.target.value })} />
           </Field>
         </section>
-        <section className="snap-section">
-          <h3>IEP & dates</h3>
-          <div className="sf-grid">
-            {select('Meeting type this year', 'meetingType', l.meetingType)}
-            {text('Annual IEP due', 'annualDue', 'date')}
-            {text('Triennial IEP due', 'triennialDue', 'date')}
-            {text('Date added', 'dateAdded', 'date')}
-            {select('How added', 'howAdded', HOW_ADDED_OPTIONS)}
-          </div>
-        </section>
-        <section className="snap-section">
+
+        <section className="sf-drawer-section">
           <h3>Services</h3>
+          {focusFrequency && (
+            <p className="field-hint">
+              Choose the period and number of sessions from this student’s IEP. Only Weekly and 3:1 Model appear in the weekly checklist.
+            </p>
+          )}
           <div className="sf-grid">
             {num('Service minutes', 'serviceMinutes')}
-            {select('Per period', 'perPeriod', l.perPeriod)}
+            {select('Per period', 'perPeriod', l.perPeriod, focusFrequency)}
             {num('Sessions per period', 'sessionsPerPeriod')}
             {select('Primary eligibility', 'primaryEligibility', l.eligibility)}
             {select('Secondary eligibility', 'secondaryEligibility', l.eligibility)}
@@ -136,32 +167,27 @@ export function StudentForm({
           </div>
           {check('Speech only', 'speechOnly')}
         </section>
-        <section className="snap-section">
+
+        <section className="sf-drawer-section">
+          <h3>IEP & dates</h3>
+          <div className="sf-grid">
+            {select('Meeting type this year', 'meetingType', l.meetingType)}
+            {text('Annual IEP due', 'annualDue', 'date')}
+            {text('Triennial IEP due', 'triennialDue', 'date')}
+            {text('Date added', 'dateAdded', 'date')}
+            {select('How added', 'howAdded', HOW_ADDED_OPTIONS)}
+          </div>
+        </section>
+
+        <section className="sf-drawer-section">
           <h3>Family & language</h3>
           <div className="sf-grid">{text('Home language', 'homeLanguage')}</div>
           {check('Interpreter needed', 'interpreter')}
           {caregiver('Caregiver 1', 'caregiver1')}
           {caregiver('Caregiver 2', 'caregiver2')}
         </section>
-      </Card>
-      <div className="sf-actions">
-        {onDelete && (
-          <button type="button" className="btn btn-danger" onClick={onDelete}>
-            Delete student
-          </button>
-        )}
-        {!named && <span className="muted">Enter a first or last name to save.</span>}
-        <span className="spacer" />
-        <button type="button" className="btn" onClick={onCancel}>
-          Cancel
-        </button>
-        <SaveGate form="student" missing={named ? null : "name"}>
-          <button type="submit" className="btn btn-primary" disabled={!named}>
-            Save changes
-          </button>
-        </SaveGate>
       </div>
-    </form>
+    </FormDrawer>
   );
 }
 

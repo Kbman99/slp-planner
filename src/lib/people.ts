@@ -1,3 +1,4 @@
+import { isBirthday } from './dates';
 import type { AppData, InitialEval, Student } from './types';
 
 export const fullName = (p: { firstName: string; lastName: string }) => `${p.firstName} ${p.lastName}`.trim();
@@ -13,6 +14,11 @@ export function sortStudents<T extends { firstName: string; lastName: string }>(
   return [...list].sort(
     (a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName),
   );
+}
+
+/** Caseload students (not dismissed) whose birthday is `iso`. */
+export function birthdaysOn(data: AppData, iso: string): Student[] {
+  return activeStudents(data).filter((s) => isBirthday(s.dob, iso));
 }
 
 export interface PersonOption {
@@ -63,6 +69,26 @@ export function findPerson(data: AppData, id: string): Person | null {
 export function personName(data: AppData, id: string): string {
   const p = findPerson(data, id);
   return p ? fullName(p.rec) : '';
+}
+
+/** "José O'Neil" → "jose o neil": lower case, accents dropped, punctuation as spaces. */
+export const slugName = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Forgiving name search: every typed word starts a word of the name ("may lo"), the letters run together
+ * anywhere in it ("alop"), or they start its initials ("ml"). Case, accents and punctuation are ignored.
+ */
+export function nameMatches(name: string, query: string): boolean {
+  const q = slugName(query);
+  if (!q) return true;
+  const words = slugName(name).split(' ').filter(Boolean);
+  const packed = q.replace(/ /g, '');
+  return (
+    q.split(' ').every((part) => words.some((w) => w.startsWith(part))) ||
+    words.join('').includes(packed) ||
+    (packed.length > 1 && words.map((w) => w[0]).join('').startsWith(packed))
+  );
 }
 
 /** "Rhoe or Evalin" — the caregiver-name lookup from the Caregiver Contact Log. */

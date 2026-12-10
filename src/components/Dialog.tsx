@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { track } from '../lib/telemetry';
 
 /** In-app replacement for window.confirm / alert / prompt, styled like the rest of the app. */
@@ -77,15 +77,33 @@ export function DialogProvider({ children }: { children: ReactNode }) {
 
 function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, text: string) => void }) {
   const okRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDialogElement>(null);
   const [text, setText] = useState('');
-  useEffect(() => (p.kind === 'password' ? inputRef.current : okRef.current)?.focus(), [p.kind]);
+  // A modal <dialog>, so the confirm sits above (and stays usable over) any open drawer, which is modal too.
+  useLayoutEffect(() => {
+    const dialog = box.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  // Destructive confirms start on Cancel, so Enter never deletes by accident.
+  useEffect(
+    () => (p.kind === 'password' ? inputRef.current : p.danger && p.kind === 'confirm' ? cancelRef.current : okRef.current)?.focus(),
+    [p.kind, p.danger],
+  );
   return (
-    <div
+    <dialog
+      ref={box}
       className="dlg-overlay dlg-top"
       onMouseDown={(e) => e.target === e.currentTarget && onDone(false, '')}
+      onCancel={(e) => {
+        e.preventDefault();
+        onDone(false, '');
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
+          e.preventDefault();
           e.stopPropagation();
           onDone(false, '');
         }
@@ -117,7 +135,7 @@ function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, text: str
         <div className="gf-actions">
           <span className="spacer" />
           {p.kind !== 'alert' && (
-            <button type="button" className="btn" onClick={() => onDone(false, '')}>
+            <button ref={cancelRef} type="button" className="btn" onClick={() => onDone(false, '')}>
               {p.cancelLabel ?? 'Cancel'}
             </button>
           )}
@@ -131,6 +149,6 @@ function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, text: str
           </button>
         </div>
       </form>
-    </div>
+    </dialog>
   );
 }

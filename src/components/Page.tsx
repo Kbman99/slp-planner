@@ -10,7 +10,7 @@ export function Page({
   art,
   children,
 }: {
-  title: string;
+  title: ReactNode;
   subtitle?: ReactNode;
   stats?: ReactNode;
   actions?: ReactNode;
@@ -77,14 +77,16 @@ export function Card({
   actions,
   children,
   className,
+  tourAnchor,
 }: {
   title?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  tourAnchor?: string;
 }) {
   return (
-    <section className={`card ${className ?? ''}`} data-area="card">
+    <section className={`card ${className ?? ''}`} data-area="card" data-tour-anchor={tourAnchor}>
       {(title || actions) && (
         <div className="card-head">
           {title && <h2 className="card-title">{title}</h2>}

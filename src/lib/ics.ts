@@ -1,7 +1,7 @@
 import type { AppData, Quarter } from './types';
 import { QUARTERS } from './types';
 import { addDays, parseISO, toISO } from './dates';
-import { caseloadEvalIepDue, iepMeetingDue, initialEvalDue } from './evals';
+import { caseloadEvalIepDue, evalDone, iepMeetingDue, initialEvalDue } from './evals';
 import { findPerson, fullName } from './people';
 
 export interface CalendarOptions {
@@ -83,7 +83,7 @@ export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions 
   }
 
   for (const ev of data.caseloadEvals) {
-    if (ev.status === 'Completed') continue;
+    if (evalDone(ev)) continue;
     const s = data.students.find((x) => x.id === ev.studentId);
     if (!s || s.dismissed) continue;
     push({ uid: `celpeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send eval to peer review – ${name(s)}` });
@@ -92,7 +92,7 @@ export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions 
   }
 
   for (const ev of data.initialEvals) {
-    if (ev.status === 'Completed' || ev.addedStudentId) continue;
+    if (evalDone(ev) || ev.addedStudentId) continue;
     push({ uid: `inipeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send initial eval to peer review – ${name(ev)}` });
     push({ uid: `inidue-${ev.id}`, date: initialEvalDue(ev, data.settings), summary: `Initial eval due – ${name(ev)}` });
   }

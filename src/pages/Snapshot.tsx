@@ -1,18 +1,22 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Pencil, Plus, Printer, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Printer, RotateCcw } from 'lucide-react';
+import { BirthdayCake } from '../components/BirthdayCake';
 import { Card, Page, Stat } from '../components/Page';
 import { useDialogs } from '../components/Dialog';
-import { CopyButton, Select, toOpts } from '../components/cells';
+import { CopyButton, Select } from '../components/cells';
 import { LineChart } from '../components/charts';
 import { useLogSession } from '../components/LogSession';
 import { StudentForm } from '../components/StudentForm';
 import { DismissDialog, PaperworkCard, reactivate } from '../components/Paperwork';
-import { GoalForm } from '../components/GoalForm';
+import { GoalDrawer } from '../components/GoalDrawer';
+import { MasteredSticker } from '../components/MasteredSticker';
+import { ContactForm } from '../components/ContactForm';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { taskEnd } from '../lib/telemetry';
 import { useNav } from '../lib/nav';
-import { ageNow, daysUntil, fmtDate, fmtMD, fmtShort, today, todayISO } from '../lib/dates';
+import { ageNow, daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, today, todayISO } from '../lib/dates';
+import { stampMastered } from '../lib/goalProgress';
 import { sortStudents, studentOptions } from '../lib/people';
 import { newGoal, uid } from '../lib/defaults';
 import { GOAL_NUMBERS, type AppData, type Goal, type Student } from '../lib/types';
@@ -41,7 +45,7 @@ function Info({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
-/** One titled group inside the profile card. */
+/** One titled group inside the full profile disclosure. */
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="snap-section">
@@ -64,7 +68,113 @@ const caregiverLine = (c: { name: string; phone: string; email: string }) => {
   return ln || c.email ? [ln, c.email].filter(Boolean).join('\n') : '—';
 };
 
-function GoalRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) {
+/** Compact, scannable goal progress row with on-demand full details. */
+function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) {
+  const grey = s.goal.status === 'Mastered' || s.goal.status === 'Discontinued';
+  const progressTone =
+    s.making === 'Yes' ? 'tone-success' : s.making === 'No' || s.making.startsWith('Review') ? 'tone-warning' : 'muted';
+  const metTone = s.met.startsWith('Mastered') ? 'tone-success' : 'muted';
+  return (
+    <li className={`snap-goal-item${grey ? ' is-closed' : ''}`}>
+      <div className="snap-goal-top">
+        <div className="snap-goal-id">
+          <div className="snap-goal-head">
+            <span className="snap-goal-num">{s.goal.goal}</span>
+            <span className="snap-goal-nick">{s.goal.nickname || 'Untitled goal'}</span>
+            {grey && (
+              <span className="snap-goal-status muted">
+                {s.goal.status === 'Mastered' && <MasteredSticker decorative />}
+                {s.goal.status}
+              </span>
+            )}
+          </div>
+          <div className="snap-goal-meta">
+            <span className={progressTone}>Progress: {s.making}</span>
+            <span className="snap-sep" aria-hidden>·</span>
+            <span className={metTone}>{s.met}</span>
+            {s.latestSupport && (
+              <>
+                <span className="snap-sep" aria-hidden>·</span>
+                <span className="muted">{s.latestSupport}</span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="snap-goal-metrics">
+          <span className="snap-goal-metric">
+            <b>{s.avg === null ? '—' : `${s.avg}%`}</b>
+            <span className="muted">avg</span>
+          </span>
+          <span className="snap-goal-metric">
+            <b>{s.cnt}</b>
+            <span className="muted">{s.cnt === 1 ? 'score' : 'scores'}</span>
+          </span>
+          <span className="snap-goal-metric">
+            <b>{s.sessions}</b>
+            <span className="muted">{s.sessions === 1 ? 'session' : 'sessions'}</span>
+          </span>
+        </div>
+
+        <div className="snap-goal-trend">
+          {s.points.length < 2 ? (
+            <span className="muted">
+              {s.points.length} score{s.points.length === 1 ? '' : 's'}
+            </span>
+          ) : (
+            <LineChart points={s.points} from={s.from} to={s.to} target={s.criterion} width={180} height={64} />
+          )}
+        </div>
+
+        <div className="snap-goal-btns no-print">
+          <CopyButton text={s.comment} label="Copy note" className="btn btn-small btn-quiet" />
+          <button type="button" className="icon-btn" title="Edit goal" aria-label={`Edit ${s.goal.goal}`} onClick={onEdit}>
+            <Pencil {...ICON} />
+          </button>
+        </div>
+      </div>
+
+      <details className="snap-goal-more">
+        <summary>
+          <ChevronDown size={15} strokeWidth={2.2} aria-hidden />
+          Full goal &amp; draft note
+        </summary>
+        <div className="snap-goal-more-body">
+          {s.goal.fullGoal && <p className="snap-goal-full">{s.goal.fullGoal}</p>}
+          <dl className="snap-goal-facts">
+            <div>
+              <dt>Window</dt>
+              <dd>
+                {fmtShort(s.from)} – {fmtShort(s.to)}
+                {s.goal.start ? ` (started ${fmtShort(s.goal.start)})` : ''}
+              </dd>
+            </div>
+            {s.byLevel && (
+              <div>
+                <dt>By level</dt>
+                <dd>{s.byLevel}</dd>
+              </div>
+            )}
+            {s.latestRating && (
+              <div>
+                <dt>Latest rating</dt>
+                <dd>{s.latestRating}</dd>
+              </div>
+            )}
+          </dl>
+          {s.comment && (
+            <div className="snap-goal-draft">
+              <div className="snap-comment">{s.comment}</div>
+              <CopyButton text={s.comment} label="Copy note" className="btn btn-small no-print" />
+            </div>
+          )}
+        </div>
+      </details>
+    </li>
+  );
+}
+
+function GoalTableRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) {
   const grey = s.goal.status === 'Mastered' || s.goal.status === 'Discontinued';
   return (
     <tr className={grey ? 'row-grey' : undefined}>
@@ -75,7 +185,12 @@ function GoalRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) {
       </td>
       <td className="snap-nowrap">
         <b>{s.goal.goal}</b>
-        {grey && <div className="muted">{s.goal.status}</div>}
+        {grey && (
+          <div className="muted">
+            {s.goal.status === 'Mastered' && <MasteredSticker decorative />}
+            {s.goal.status}
+          </div>
+        )}
       </td>
       <td>{s.goal.nickname}</td>
       <td className="snap-nowrap">{fmtShort(s.goal.start)}</td>
@@ -128,7 +243,7 @@ function facts(s: Student): string {
 
 /**
  * One student's page, shown inside the Caseload page (nav params: studentId, period).
- * Back returns to the caseload table; the arrows and arrow keys step through students, keeping the quarter.
+ * Back returns to the caseload table; the arrows and arrow keys step through students, keeping the report period.
  */
 export function StudentSnapshot({ studentId }: { studentId: string }) {
   const { data } = useStore();
@@ -137,8 +252,10 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const { patch, remove, add, setData } = useStore();
   const { confirm } = useDialogs();
   const [editing, setEditing] = useState(params.edit === '1');
-  /** goal id being edited, 'new' for the add form, '' for none */
-  const [goalEdit, setGoalEdit] = useState('');
+  const [focusFreq, setFocusFreq] = useState(params.setup === 'frequency');
+  /** goal being edited in GoalDrawer, or null */
+  const [goalDrawer, setGoalDrawer] = useState<{ goal: Goal; isNew: boolean } | null>(null);
+  const [goalsView, setGoalsView] = useState<'progress' | 'table'>('progress');
   const [contactOpen, setContactOpen] = useState(false);
   const [dismissOpen, setDismissOpen] = useState(false);
   const period = (SNAP_PERIODS as readonly string[]).includes(params.period)
@@ -157,7 +274,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest('input, select, textarea, [contenteditable]') || document.querySelector('.ls-overlay, .sf, .gf, .sc-form')) return;
+      if (t.closest('input, select, textarea, [contenteditable]') || document.querySelector('.ls-overlay, dialog[open]')) return;
       if (e.key === 'ArrowLeft' && prevId) go('caseload', { studentId: prevId, period });
       if (e.key === 'ArrowRight' && nextId) go('caseload', { studentId: nextId, period });
       if (e.key === 'Escape') go('caseload');
@@ -188,7 +305,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
           <ChevronLeft {...ICON} />
         </button>
         <span className="muted">
-          {idx + 1} of {order.length}
+          <b>{idx + 1}</b> of <b>{order.length}</b>
         </span>
         <button
           type="button"
@@ -207,7 +324,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
         <Select className="filter" value={studentId} options={studentOptions(data)} onCommit={show} />
       </label>
       <label className="snap-pick">
-        Showing
+        Report period
         <Select
           className="filter"
           value={period}
@@ -215,6 +332,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
           onCommit={(v) => go('caseload', { studentId, period: v || 'year' })}
         />
       </label>
+      {snap && <CopyButton text={snap.exportText} label="Copy report" className="btn btn-small" />}
     </div>
   );
 
@@ -233,19 +351,29 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const tr = snap.tracker;
   const isNew = params.new === '1';
 
+  const openEdit = (frequency = false) => {
+    setFocusFreq(frequency);
+    setEditing(true);
+  };
+
   const saveInfo = (next: typeof s) => {
     patch('students', studentId, next);
     setEditing(false);
+    setFocusFreq(false);
     if (isNew) taskEnd('add_student', 'done');
-    if (isNew || params.edit) go('caseload', { studentId, period });
+    if (params.setup === 'student' || params.setup === 'frequency') go('dashboard');
+    else if (isNew || params.edit) go('caseload', { studentId, period });
   };
   const cancelInfo = () => {
     setEditing(false);
+    setFocusFreq(false);
     // A student created by "Add student" and never saved is discarded.
     if (isNew) {
       taskEnd('add_student', 'cancel');
       remove('students', studentId);
-      go('caseload');
+      go('caseload', params.setup === 'student' ? { setup: 'student' } : undefined);
+    } else if (params.setup === 'frequency') {
+      go('dashboard');
     }
   };
   const deleteStudent = async () => {
@@ -257,6 +385,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       danger: true,
     });
     if (!ok) return;
+    setEditing(false);
     setData((d) => {
       const { [studentId]: _gone, ...progressReports } = d.progressReports;
       return {
@@ -280,12 +409,14 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   );
   const blankGoal = (): Goal => ({ ...newGoal(), studentId, goal: GOAL_NUMBERS.find((n) => !usedNumbers.has(n)) ?? '' });
   const saveGoal = (g: Goal) => {
-    if (data.goals.some((x) => x.id === g.id)) patch('goals', g.id, g);
+    const prev = data.goals.find((x) => x.id === g.id);
+    const next = { ...g, ...stampMastered(prev, g, todayISO()) };
+    if (prev) patch('goals', g.id, next);
     else {
-      add('goals', g);
+      add('goals', next);
       taskEnd('add_goal', 'done');
     }
-    setGoalEdit('');
+    setGoalDrawer(null);
   };
   const deleteGoal = async (g: Goal) => {
     const used = data.sessionLogs.filter((l) => l.goals.some((x) => x.goalId === g.id)).length;
@@ -299,131 +430,188 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     });
     if (!ok) return;
     remove('goals', g.id, deletedLabel('goal', s.firstName));
-    setGoalEdit('');
+    setGoalDrawer(null);
   };
-  const goalCols = 17;
+
   const name = s.firstName || s.lastName ? `${s.firstName} ${s.lastName}`.trim() : 'New student';
+  const hasSchedule =
+    s.perPeriod === 'Consult only' ||
+    ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
+  const serviceSummary = [
+    s.serviceMinutes !== null ? `${s.serviceMinutes} min` : '',
+    s.perPeriod,
+    s.sessionsPerPeriod !== null ? `${s.sessionsPerPeriod}/period` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <Page
-      title={name}
-      subtitle={facts(s) || undefined}
-      stats={
-        editing ? undefined : (
+      title={
+        isBirthday(s.dob, todayISO()) ? (
           <>
-            <span className="stat snap-range">
-              {snap.label}: {fmtDate(snap.from)} – {fmtDate(snap.to)}
-            </span>
-            {tr && !s.dismissed && (
-              <Stat value={tr.owed} label={tr.owed === 1 ? 'makeup owed' : 'makeups owed'} tone={tr.owed > 0 ? 'warning' : undefined} />
-            )}
+            {name} <BirthdayCake size={20} />
           </>
+        ) : (
+          name
         )
       }
+      subtitle={facts(s) || undefined}
+      stats={
+        <>
+          <span className="stat snap-range">
+            Report period: {snap.label} ({fmtDate(snap.from)} – {fmtDate(snap.to)})
+          </span>
+          {tr && !s.dismissed && (
+            <Stat value={tr.owed} label={tr.owed === 1 ? 'makeup owed (all year)' : 'makeups owed (all year)'} tone={tr.owed > 0 ? 'warning' : undefined} />
+          )}
+        </>
+      }
       actions={
-        editing ? undefined : (
-          <>
-            <button type="button" className="icon-btn no-print" title="Print" aria-label="Print" onClick={() => window.print()}>
-              <Printer {...ICON} />
-            </button>
-            <button
-              type="button"
-              className="btn btn-subtle no-print"
-              onClick={async () => {
-                if (!s.dismissed) return setDismissOpen(true);
-                const ok = await confirm({
-                  title: `Reactivate ${s.firstName}?`,
-                  message: 'They go back on the active caseload, and their entry on the Dismissals log is removed.',
-                  confirmLabel: 'Reactivate',
-                });
-                if (ok) reactivate(setData, studentId);
-              }}
-            >
-              {s.dismissed ? (
-                <>
-                  <RotateCcw {...ICON} /> Reactivate
-                </>
-              ) : (
-                'Dismiss…'
-              )}
-            </button>
-            <button type="button" className="btn no-print" onClick={() => setEditing(true)}>
-              <Pencil {...ICON} /> Edit info
-            </button>
-            <button type="button" className="btn btn-primary no-print" onClick={() => logSession({ studentIds: [studentId] })}>
-              <Plus {...ICON} /> Log session
-            </button>
-          </>
-        )
+        <>
+          <button type="button" className="icon-btn no-print" title="Print" aria-label="Print" onClick={() => window.print()}>
+            <Printer {...ICON} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-subtle no-print"
+            onClick={async () => {
+              if (!s.dismissed) return setDismissOpen(true);
+              const ok = await confirm({
+                title: `Reactivate ${s.firstName}?`,
+                message: 'They go back on the active caseload, and their entry on the Dismissals log is removed.',
+                confirmLabel: 'Reactivate',
+              });
+              if (ok) reactivate(setData, studentId);
+            }}
+          >
+            {s.dismissed ? (
+              <>
+                <RotateCcw {...ICON} /> Reactivate
+              </>
+            ) : (
+              'Dismiss'
+            )}
+          </button>
+          <button type="button" className="btn no-print" onClick={() => openEdit(false)}>
+            <Pencil {...ICON} /> Edit info
+          </button>
+          <button type="button" className="btn btn-primary no-print" onClick={() => logSession({ studentIds: [studentId] })}>
+            <Plus {...ICON} /> Log session
+          </button>
+        </>
       }
     >
       {bar}
 
-      {editing ? (
-        <StudentForm student={s} onSave={saveInfo} onCancel={cancelInfo} onDelete={isNew ? undefined : deleteStudent} />
-      ) : (
-        <Card className="snap-profile">
-          <Section title="Student">
-            <Info
-              rows={[
-                ['Grade', s.grade],
-                ['Teacher', s.teacher],
-                ['ID number', s.idNumber],
-                ['Birthday', fmtDate(s.dob)],
-                ['Age', ageNow(s.dob)],
-                ['Status', s.dismissed ? 'Dismissed' : 'Active'],
-                ['Notes', s.notes || '—'],
-              ]}
-            />
-          </Section>
-          <Section title="IEP & dates">
-            <Info
-              rows={[
-                ['Meeting type', s.meetingType],
-                ['Annual IEP', <Due iso={s.annualDue} />],
-                ['Triennial', <Due iso={s.triennialDue} />],
-                ['Date added', s.dateAdded ? `${fmtDate(s.dateAdded)}${s.howAdded ? ` (${s.howAdded})` : ''}` : 'Start of year'],
-                ['Next progress report', snap.nextProgressDue],
-              ]}
-            />
-          </Section>
-          <Section title="Services">
-            <Info
-              rows={[
-                ['Minutes', s.serviceMinutes !== null || s.perPeriod ? `${s.serviceMinutes ?? ''} min  ·  ${s.perPeriod}` : ''],
-                ['Sessions', s.sessionsPerPeriod !== null ? `${s.sessionsPerPeriod} per period` : ''],
-                [
-                  'Eligibility',
-                  s.primaryEligibility || s.secondaryEligibility
-                    ? s.primaryEligibility + (s.secondaryEligibility ? ` / ${s.secondaryEligibility}` : '')
-                    : '—',
-                ],
-                ['Goal areas', s.goalAreas.join(', ')],
-                ['Services', [s.services, s.speechOnly ? 'Speech only' : ''].filter(Boolean).join('  ·  ')],
-                ['Case manager', s.caseManager],
-              ]}
-            />
-          </Section>
-          <Section title="Family & language">
-            <Info
-              rows={[
-                ['Language', (s.homeLanguage || '—') + (s.interpreter ? '  ·  Interpreter needed' : '')],
-                ['Caregiver 1', caregiverLine(s.caregiver1)],
-                ['Caregiver 2', caregiverLine(s.caregiver2)],
-                ['Last contact', snap.lastContact],
-                ['Contacts', `${snap.contactsInRange} logged in ${snap.label}`],
-              ]}
-            />
-          </Section>
-        </Card>
-      )}
+      <section className="snap-overview" aria-label="Student key dates and details">
+        <dl className="snap-overview-grid">
+          <div>
+            <dt>Annual IEP</dt>
+            <dd><Due iso={s.annualDue} /></dd>
+          </div>
+          <div>
+            <dt>Triennial</dt>
+            <dd><Due iso={s.triennialDue} /></dd>
+          </div>
+          <div>
+            <dt>Next progress report</dt>
+            <dd>{snap.nextProgressDue || <span className="muted">—</span>}</dd>
+          </div>
+          <div>
+            <dt>Services</dt>
+            <dd>
+              {hasSchedule ? (
+                serviceSummary
+              ) : (
+                <>
+                  <span className="muted">Not set</span>{' '}
+                  <button type="button" className="link-btn no-print" onClick={() => openEdit(true)}>
+                    Set frequency
+                  </button>
+                </>
+              )}
+            </dd>
+          </div>
+        </dl>
+
+        <details className="snap-profile-details">
+          <summary>
+            <ChevronDown size={16} strokeWidth={2.2} aria-hidden />
+            <span>Full profile</span>
+            <span className="muted snap-profile-hint">
+              {[
+                s.caregiver1.name && `Caregiver: ${s.caregiver1.name}`,
+                s.homeLanguage && `${s.homeLanguage}${s.interpreter ? ' (interpreter)' : ''}`,
+                s.primaryEligibility,
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'Student, IEP dates, services & family'}
+            </span>
+          </summary>
+          <div className="snap-profile-grid">
+            <Section title="Student">
+              <Info
+                rows={[
+                  ['Grade', s.grade],
+                  ['Teacher', s.teacher],
+                  ['ID number', s.idNumber],
+                  ['Birthday', fmtDate(s.dob)],
+                  ['Age', ageNow(s.dob)],
+                  ['Status', s.dismissed ? 'Dismissed' : 'Active'],
+                  ['Notes', s.notes || '—'],
+                ]}
+              />
+            </Section>
+            <Section title="IEP & dates">
+              <Info
+                rows={[
+                  ['Meeting type', s.meetingType],
+                  ['Annual IEP', <Due iso={s.annualDue} />],
+                  ['Triennial', <Due iso={s.triennialDue} />],
+                  ['Date added', s.dateAdded ? `${fmtDate(s.dateAdded)}${s.howAdded ? ` (${s.howAdded})` : ''}` : 'Start of year'],
+                  ['Next progress report', snap.nextProgressDue],
+                ]}
+              />
+            </Section>
+            <Section title="Services">
+              <Info
+                rows={[
+                  ['Minutes', s.serviceMinutes !== null || s.perPeriod ? `${s.serviceMinutes ?? ''} min  ·  ${s.perPeriod}` : ''],
+                  ['Sessions', s.sessionsPerPeriod !== null ? `${s.sessionsPerPeriod} per period` : ''],
+                  [
+                    'Eligibility',
+                    s.primaryEligibility || s.secondaryEligibility
+                      ? s.primaryEligibility + (s.secondaryEligibility ? ` / ${s.secondaryEligibility}` : '')
+                      : '—',
+                  ],
+                  ['Goal areas', s.goalAreas.join(', ')],
+                  ['Services', [s.services, s.speechOnly ? 'Speech only' : ''].filter(Boolean).join('  ·  ')],
+                  ['Case manager', s.caseManager],
+                ]}
+              />
+            </Section>
+            <Section title="Family & language">
+              <Info
+                rows={[
+                  ['Language', (s.homeLanguage || '—') + (s.interpreter ? '  ·  Interpreter needed' : '')],
+                  ['Caregiver 1', caregiverLine(s.caregiver1)],
+                  ['Caregiver 2', caregiverLine(s.caregiver2)],
+                  ['Last contact', snap.lastContact],
+                  [`Contacts (${snap.label})`, `${snap.contactsInRange} logged`],
+                ]}
+              />
+            </Section>
+          </div>
+        </details>
+      </section>
 
       <div className="cards snap-cards">
         <Card title="Sessions">
           <Info
             rows={[
               [
-                `This ${snap.period === 'year' ? 'year' : 'quarter'}`,
+                snap.label,
                 snap.attendanceTotal
                   ? [`${snap.attendanceTotal} logged`, ...snap.attendance.map(([a, n]) => `${a} ${n}`)].join('  ·  ')
                   : `No sessions logged in ${snap.label}`,
@@ -437,7 +625,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                   : 'Not on Session Tracker',
               ],
               [
-                'Makeups',
+                'Makeups (all year)',
                 tr ? `Excused misses: ${tr.excused}  ·  Makeups done: ${tr.makeupsDone}  ·  Still owed: ${tr.owed}` : '—',
               ],
             ]}
@@ -472,15 +660,14 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
         <Card
           title="Caregiver contacts"
           actions={
-            !contactOpen && (
-              <button type="button" className="btn btn-small no-print" onClick={() => setContactOpen(true)}>
-                <Plus {...ICON} /> Log contact
-              </button>
-            )
+            <button type="button" className="btn btn-small no-print" onClick={() => setContactOpen(true)}>
+              <Plus {...ICON} /> Log contact
+            </button>
           }
         >
           {contactOpen && (
             <ContactForm
+              title="Log caregiver contact"
               onCancel={() => setContactOpen(false)}
               onSave={(c) => {
                 add('caregiverContacts', { id: uid(), person: studentId, ...c });
@@ -495,7 +682,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
               ))}
             </ul>
           ) : (
-            !contactOpen && <p className="muted">None logged yet</p>
+            <p className="muted">None logged yet</p>
           )}
         </Card>
       </div>
@@ -503,72 +690,71 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       <Card
         title={`Goals · ${snap.label}`}
         actions={
-          goalEdit !== 'new' && (
-            <button type="button" className="btn btn-small no-print" onClick={() => setGoalEdit('new')}>
+          <div className="snap-goals-actions no-print">
+            {snap.goals.length > 0 && (
+              <div className="seg" role="group" aria-label="Goals view">
+                <button type="button" aria-pressed={goalsView === 'progress'} className={goalsView === 'progress' ? 'on' : ''} onClick={() => setGoalsView('progress')}>
+                  Progress
+                </button>
+                <button type="button" aria-pressed={goalsView === 'table'} className={goalsView === 'table' ? 'on' : ''} onClick={() => setGoalsView('table')}>
+                  Table
+                </button>
+              </div>
+            )}
+            <button type="button" className="btn btn-small" onClick={() => setGoalDrawer({ goal: blankGoal(), isNew: true })}>
               <Plus {...ICON} /> Add goal
             </button>
-          )
+          </div>
         }
         className="snap-goals"
       >
-        {goalEdit === 'new' && (
-          <div className="snap-goal-new">
-            <GoalForm goal={blankGoal()} isNew onSave={saveGoal} onCancel={() => setGoalEdit('')} />
-          </div>
-        )}
         {snap.goals.length ? (
-          <div className="table-scroll">
-            <table className="grid snap-table">
-              <thead>
-                <tr>
-                  {[
-                    '',
-                    'Goal',
-                    'Nickname',
-                    'Start',
-                    'From',
-                    'To',
-                    'Sessions',
-                    'Avg %',
-                    '# scores',
-                    'Trend',
-                    'By level',
-                    'Latest rating',
-                    'Latest support',
-                    'Full goal',
-                    'Making progress?',
-                    'Goal met?',
-                    'Comment (draft)',
-                  ].map((h, i) => (
-                    <th key={i} className={i === 0 ? 'no-print' : undefined}>
-                      {h}
-                    </th>
+          goalsView === 'progress' ? (
+            <ul className="snap-goal-list">
+              {snap.goals.map((g) => (
+                <GoalProgressRow key={g.goal.id} s={g} onEdit={() => setGoalDrawer({ goal: g.goal, isNew: false })} />
+              ))}
+            </ul>
+          ) : (
+            <div className="table-scroll">
+              <table className="grid snap-table">
+                <thead>
+                  <tr>
+                    {[
+                      '',
+                      'Goal',
+                      'Nickname',
+                      'Start',
+                      'From',
+                      'To',
+                      'Sessions',
+                      'Avg %',
+                      '# scores',
+                      'Trend',
+                      'By level',
+                      'Latest rating',
+                      'Latest support',
+                      'Full goal',
+                      'Making progress?',
+                      'Goal met?',
+                      'Comment (draft)',
+                    ].map((h, i) => (
+                      <th key={i} className={i === 0 ? 'no-print' : undefined}>
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {snap.goals.map((g) => (
+                    <GoalTableRow key={g.goal.id} s={g} onEdit={() => setGoalDrawer({ goal: g.goal, isNew: false })} />
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {snap.goals.map((g) =>
-                  goalEdit === g.goal.id ? (
-                    <tr key={g.goal.id} className="snap-goal-edit">
-                      <td colSpan={goalCols}>
-                        <GoalForm
-                          goal={g.goal}
-                          isNew={false}
-                          onSave={saveGoal}
-                          onCancel={() => setGoalEdit('')}
-                          onDelete={() => deleteGoal(g.goal)}
-                        />
-                      </td>
-                    </tr>
-                  ) : (
-                    <GoalRow key={g.goal.id} s={g} onEdit={() => setGoalEdit(g.goal.id)} />
-                  ),
-                )}
-              </tbody>
-            </table>
-          </div>
+                </tbody>
+              </table>
+            </div>
+          )
         ) : (
-          goalEdit !== 'new' && <p className="muted snap-empty">No goals active in {snap.label} yet.</p>
+          <p className="muted snap-empty">No goals active in {snap.label} yet.</p>
         )}
         <p className="muted snap-goals-foot no-print">
           Showing goals active in {snap.label}.{' '}
@@ -579,59 +765,37 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       </Card>
 
       <PaperworkCard student={s} />
-      {dismissOpen && <DismissDialog student={s} onClose={() => setDismissOpen(false)} />}
 
-      <Card title="Progress report export" actions={<CopyButton text={snap.exportText} />} className="snap-export-card">
+      <Card
+        title={`Progress report · ${snap.label}`}
+        actions={<CopyButton text={snap.exportText} label="Copy report" />}
+        className="snap-export-card"
+      >
         <pre className="snap-export">{snap.exportText}</pre>
       </Card>
-    </Page>
-  );
-}
 
-/** Quick caregiver-contact entry for one student (adds to the Caregiver Contact Log). */
-function ContactForm({
-  onSave,
-  onCancel,
-}: {
-  onSave: (c: { date: string; contactType: string; notes: string }) => void;
-  onCancel: () => void;
-}) {
-  const { data } = useStore();
-  const [date, setDate] = useState(todayISO());
-  const [contactType, setType] = useState(data.settings.lists.contactType[0] ?? '');
-  const [notes, setNotes] = useState('');
-  return (
-    <form
-      className="sc-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSave({ date, contactType, notes });
-      }}
-      onKeyDown={(e) => e.key === 'Escape' && onCancel()}
-    >
-      <div className="row">
-        <label className="field">
-          Date
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        </label>
-        <label className="field">
-          Type
-          <Select className="" value={contactType} options={toOpts(data.settings.lists.contactType)} onCommit={setType} />
-        </label>
-      </div>
-      <label className="field">
-        Notes
-        <textarea autoFocus rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
-      </label>
-      <div className="gf-actions">
-        <span className="spacer" />
-        <button type="button" className="btn" onClick={onCancel}>
-          Cancel
-        </button>
-        <button type="submit" className="btn btn-primary" disabled={!date}>
-          Save contact
-        </button>
-      </div>
-    </form>
+      {editing && (
+        <StudentForm
+          student={s}
+          isNew={isNew}
+          focusFrequency={focusFreq}
+          onSave={saveInfo}
+          onCancel={cancelInfo}
+          onDelete={isNew ? undefined : deleteStudent}
+        />
+      )}
+      {goalDrawer && (
+        <GoalDrawer
+          data={data}
+          initial={goalDrawer.goal}
+          isNew={goalDrawer.isNew}
+          todayISO={todayISO()}
+          onSave={saveGoal}
+          onDelete={goalDrawer.isNew ? undefined : () => void deleteGoal(goalDrawer.goal)}
+          onCancel={() => setGoalDrawer(null)}
+        />
+      )}
+      {dismissOpen && <DismissDialog student={s} onClose={() => setDismissOpen(false)} />}
+    </Page>
   );
 }

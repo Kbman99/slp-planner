@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, CircleAlert } from 'lucide-react';
 import { useDialogs } from '../components/Dialog';
 import { Card, Page } from '../components/Page';
 import { emptyData, normalizeData } from '../lib/defaults';
 import { todayISO } from '../lib/dates';
+import type { ImportValidation } from '../lib/importXlsx';
 import { useStore, type BackupStatus, type PendingUsage, type UpdateState } from '../lib/store';
 import { useAppLock } from '../components/AppLock';
 import type { AppData } from '../lib/types';
 import { taskEnd, taskOpen, track } from '../lib/telemetry';
 import { useReports, WhatWeCollect } from '../components/Feedback';
 import { SaveGate } from '../components/SaveGate';
+import { useNav } from '../lib/nav';
 
 /** Browser fallback for window.desktop.openFile. */
 function pickFile(input: HTMLInputElement | null, accept: string): Promise<{ name: string; bytes: ArrayBuffer } | null> {
@@ -28,14 +31,24 @@ function pickFile(input: HTMLInputElement | null, accept: string): Promise<{ nam
 
 export default function Settings() {
   const { data, replaceAll, setSettings } = useStore();
+  const { go, params } = useNav();
   const { confirm, password } = useDialogs();
   const s = data.settings;
   const fileRef = useRef<HTMLInputElement>(null);
+  const importButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (params.setup === 'import') importButtonRef.current?.focus();
+  }, [params.setup]);
   const [msg, setMsg] = useState<string>('');
-  const [report, setReport] = useState<string[]>([]);
   const [eraseText, setEraseText] = useState('');
   const [sheetUrl, setSheetUrl] = useState('');
   const [importMsg, setImportMsg] = useState('');
+  const [pendingImport, setPendingImport] = useState<{
+    name: string;
+    data: AppData | null;
+    validation: ImportValidation;
+    imported?: boolean;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const openFile = (ext: string) =>
@@ -93,34 +106,57 @@ export default function Settings() {
     setMsg(`Restored from ${f.name}. You're all set.`);
   };
 
-  /** Import a spreadsheet laid out like the original SLP planner Google Sheet. */
+  /** Validate a spreadsheet laid out like the original SLP planner Google Sheet and show a review before replacing data. */
   const importSheet = async (name: string, bytes: ArrayBuffer) => {
-    let result: { data: AppData; report: string[] };
+    setImportMsg('');
+    let result: { data: AppData; report: string[]; validation: ImportValidation };
     try {
       // Code-split: SheetJS is large and only needed when importing, so keep it out of the startup bundle.
       const { importFromXlsx } = await import('../lib/importXlsx');
       result = importFromXlsx(bytes, s);
     } catch (e) {
-      setImportMsg(`Could not read ${name}: ${e}`);
+      setPendingImport({
+        name,
+        data: null,
+        validation: {
+          ok: false,
+          errors: [`Could not open ${name} as an Excel (.xlsx) workbook: ${String(e)}`],
+          warnings: [],
+          notes: [],
+          counts: [],
+          tabsFound: [],
+          tabsMissing: [],
+        },
+      });
       taskEnd('import', 'error_unreadable');
       return;
     }
-    setReport(result.report);
+    if (!result.validation.ok) {
+      setPendingImport({ name, data: null, validation: result.validation });
+      taskEnd('import', 'error_invalid');
+      return;
+    }
+    setPendingImport({ name, data: result.data, validation: result.validation });
+  };
+
+  const confirmPendingImport = async () => {
+    if (!pendingImport?.data) return;
+    const hasExisting = data.students.length > 0 || data.sessionLogs.length > 0;
     if (
+      hasExisting &&
       !(await confirm({
-        title: `Import from ${name}?`,
-        message: `${result.report.join('\n')}\n\nThis replaces ALL current data.`,
-        confirmLabel: 'Import',
+        title: `Replace current data with ${pendingImport.name}?`,
+        message: 'Your current caseload, sessions, goals, and paperwork will be replaced by this spreadsheet.',
+        confirmLabel: 'Replace and import',
         danger: true,
       }))
     ) {
-      setImportMsg('Import cancelled.');
-      taskEnd('import', 'cancel');
       return;
     }
-    await replaceAll(result.data);
+    await replaceAll(pendingImport.data);
     taskEnd('import', 'done');
-    setImportMsg(`Imported ${name}. Your caseload is ready.`);
+    setImportMsg(`Imported ${pendingImport.name}. Your caseload is ready.`);
+    setPendingImport({ ...pendingImport, data: null, imported: true });
   };
 
   const importXlsx = async () => {
@@ -151,7 +187,7 @@ export default function Settings() {
   const erase = async () => {
     await replaceAll(emptyData());
     setEraseText('');
-    setReport([]);
+    setPendingImport(null);
     setMsg('All data erased. You have a fresh start.');
   };
 
@@ -170,6 +206,19 @@ export default function Settings() {
             />
           </label>
           <p className="muted">Pip uses it to say hello on the Dashboard. It stays on this computer.</p>
+        </Card>
+        <Card title="Getting started">
+          <p className="muted">Replay the first-run tour or follow the Dashboard checklist at your own pace.</p>
+          <div className="settings-actions">
+            {[true, false].map((tour) => (
+              <button key={String(tour)} type="button" className="btn" onClick={() => {
+                setSettings((st) => ({ ...st, gettingStarted: { calendarReviewed: !!st.gettingStarted?.calendarReviewed, hidden: false } }));
+                go('dashboard', tour ? { tour: 'intro' } : undefined);
+              }}>
+                {tour ? 'Replay welcome tour' : 'Open setup guide'}
+              </button>
+            ))}
+          </div>
         </Card>
 
         <Card title="Backup">
@@ -219,17 +268,119 @@ export default function Settings() {
             </div>
           )}
           <div className="settings-actions">
-            <button type="button" className="btn" onClick={importXlsx}>
+            <button ref={importButtonRef} type="button" className="btn" onClick={importXlsx}>
               Import .xlsx file…
             </button>
+            {params.setup === 'import' && (
+              <button type="button" className="btn btn-quiet" onClick={() => go('dashboard')}>Back to setup guide</button>
+            )}
           </div>
-          {importMsg && <p>{importMsg}</p>}
-          {report.length > 0 && (
-            <ul className="import-report">
-              {report.map((r, i) => (
-                <li key={i}>{r}</li>
-              ))}
-            </ul>
+          {importMsg && <p className="import-msg">{importMsg}</p>}
+          {pendingImport && (
+            <div
+              className={`import-validation${!pendingImport.validation.ok ? ' is-error' : pendingImport.validation.warnings.length > 0 ? ' is-warn' : ' is-ok'}`}
+              role="status"
+            >
+              <div className="import-val-head">
+                {!pendingImport.validation.ok ? (
+                  <>
+                    <CircleAlert size={18} strokeWidth={2.3} className="tone-danger" aria-hidden />
+                    <strong>Couldn’t import {pendingImport.name}</strong>
+                  </>
+                ) : pendingImport.imported ? (
+                  <>
+                    <CheckCircle2 size={18} strokeWidth={2.3} className="tone-success" aria-hidden />
+                    <strong>Imported {pendingImport.name}</strong>
+                  </>
+                ) : pendingImport.validation.warnings.length > 0 ? (
+                  <>
+                    <AlertTriangle size={18} strokeWidth={2.3} className="tone-warning" aria-hidden />
+                    <strong>
+                      Ready to import {pendingImport.name} ({pendingImport.validation.warnings.length}{' '}
+                      {pendingImport.validation.warnings.length === 1 ? 'warning' : 'warnings'})
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={18} strokeWidth={2.3} className="tone-success" aria-hidden />
+                    <strong>Ready to import {pendingImport.name}</strong>
+                  </>
+                )}
+              </div>
+
+              {pendingImport.validation.errors.length > 0 && (
+                <ul className="import-val-list is-errors">
+                  {pendingImport.validation.errors.map((err, i) => (
+                    <li key={i}>{err}</li>
+                  ))}
+                </ul>
+              )}
+
+              {pendingImport.validation.counts.some((c) => c.count > 0) && (
+                <ul className="import-val-counts">
+                  {pendingImport.validation.counts
+                    .filter((c) => c.count > 0)
+                    .map((c) => (
+                      <li key={c.label}>
+                        <b>{c.count}</b> {c.label}
+                      </li>
+                    ))}
+                </ul>
+              )}
+
+              {pendingImport.validation.warnings.length > 0 && (
+                <div className="import-val-group">
+                  <p className="import-val-label tone-warning">Warnings to review</p>
+                  <ul className="import-val-list">
+                    {pendingImport.validation.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {pendingImport.validation.notes.length > 0 && (
+                <div className="import-val-group">
+                  <p className="import-val-label muted">Notes</p>
+                  <ul className="import-val-list muted">
+                    {pendingImport.validation.notes.map((n, i) => (
+                      <li key={i}>{n}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="import-val-actions">
+                {pendingImport.validation.ok && !pendingImport.imported && (
+                  <>
+                    <button type="button" className="btn btn-primary" onClick={() => void confirmPendingImport()}>
+                      Import spreadsheet
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-subtle"
+                      onClick={() => {
+                        setPendingImport(null);
+                        setImportMsg('Import cancelled.');
+                        taskEnd('import', 'cancel');
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+                {pendingImport.imported && (
+                  <button type="button" className="btn btn-primary" onClick={() => go('dashboard')}>
+                    Open Dashboard
+                  </button>
+                )}
+                {!pendingImport.validation.ok && (
+                  <button type="button" className="btn btn-subtle" onClick={() => setPendingImport(null)}>
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
           )}
         </Card>
 

@@ -67,7 +67,14 @@ interface Props<T extends { id: string }> {
   emptyText?: string;
   /** Extra controls rendered left of the search box. */
   toolbar?: ReactNode;
+  /** Names a row for screen-reader labels and the delete confirm (e.g. the student's name). */
+  rowLabel?: (row: T) => string;
+  /** What one row is, for the delete confirm: "Delete Ana's re-eval?". */
+  rowNoun?: string;
 }
+
+/** Plain-text column name for labels ('' when the header isn't text). */
+const headerText = <T,>(c: Column<T>) => (typeof c.header === 'string' ? c.header.replace(/\s+/g, ' ').trim() : '');
 
 const valueOf = <T,>(c: Column<T>, row: T): unknown =>
   c.get ? c.get(row) : (row as Record<string, unknown>)[c.key];
@@ -85,6 +92,8 @@ export function DataTable<T extends { id: string }>({
   searchable = true,
   emptyText = 'Nothing here yet.',
   toolbar,
+  rowLabel,
+  rowNoun = 'row',
 }: Props<T>) {
   const { confirm } = useDialogs();
   const [sort, setSort] = useState(defaultSort ?? null);
@@ -148,37 +157,74 @@ export function DataTable<T extends { id: string }>({
     // Only at first render.
   }, []);
 
-  const groups = useMemo(() => {
-    if (!columns.some((c) => c.group)) return null;
-    const out: { label: string; span: number }[] = [];
-    for (const c of columns) {
-      const label = c.group ?? '';
-      const last = out[out.length - 1];
-      if (last && last.label === label) last.span++;
-      else out.push({ label, span: 1 });
-    }
-    return out;
-  }, [columns]);
+  // Header bands: grouped columns get a band label above them; ungrouped columns span both header rows,
+  // so the header is only as tall as it needs to be.
+  const stickyCount = columns.reduce((n, c, i) => (c.sticky ? i + 1 : n), 0);
+  const grouped = columns.some((c) => c.group);
 
   const clickHeader = (key: string) =>
     setSort((s) => (s?.key === key ? (s.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 }));
 
   // Columns up to the last `sticky` one freeze together; their left offsets are measured after layout.
-  const stickyCount = columns.reduce((n, c, i) => (c.sticky ? i + 1 : n), 0);
-  const headRow = useRef<HTMLTableRowElement>(null);
+  const head = useRef<HTMLTableSectionElement>(null);
   const [lefts, setLefts] = useState<number[]>([]);
   useLayoutEffect(() => {
-    const ths = headRow.current?.children;
+    const ths = head.current?.querySelectorAll<HTMLElement>('th[data-col]');
     if (!ths || !stickyCount) return setLefts((prev) => (prev.length ? [] : prev));
+    const widths: number[] = [];
+    ths.forEach((th) => (widths[Number(th.dataset.col)] = th.offsetWidth));
     const next: number[] = [];
     let x = 0;
     for (let i = 0; i < stickyCount; i++) {
       next.push(x);
-      x += (ths[i] as HTMLElement).offsetWidth;
+      x += widths[i] ?? 0;
     }
     setLefts((prev) => (prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next));
   });
   const stickyStyle = (i: number) => (i < stickyCount ? { left: lefts[i] ?? 0 } : undefined);
+  const stickyClass = (i: number) => (i >= stickyCount ? '' : i === stickyCount - 1 ? 'sticky sticky-edge' : 'sticky');
+
+  const headerCell = (c: Column<T>, i: number, rowSpan?: number) => (
+    <th
+      key={c.key}
+      data-col={i}
+      rowSpan={rowSpan}
+      style={{ minWidth: c.width, width: c.width, ...stickyStyle(i) }}
+      className={stickyClass(i) || undefined}
+      aria-sort={sort?.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : c.header ? 'none' : undefined}
+    >
+      {c.header ? (
+        <button
+          type="button"
+          className="th-sort"
+          onClick={() => {
+            clickHeader(c.key);
+            track('feature', 'table_sort', page, c.key);
+          }}
+        >
+          {c.header}
+          {sort?.key === c.key && (
+            <span className="sort-ind" aria-hidden>
+              {sort.dir === 1 ? ' ▲' : ' ▼'}
+            </span>
+          )}
+        </button>
+      ) : null}
+    </th>
+  );
+
+  // First header row when grouped: ungrouped columns (rowSpan 2) and one band per run of grouped columns.
+  const bandRow = useMemo(() => {
+    if (!grouped) return null;
+    const out: ({ col: number } | { label: string; start: number; span: number })[] = [];
+    columns.forEach((c, i) => {
+      const last = out[out.length - 1];
+      if (!c.group) out.push({ col: i });
+      else if (last && 'label' in last && last.label === c.group && i !== stickyCount) last.span++;
+      else out.push({ label: c.group, start: i, span: 1 });
+    });
+    return out;
+  }, [columns, grouped, stickyCount]);
 
   return (
     <div className="table-wrap" data-area="table">
@@ -198,34 +244,34 @@ export function DataTable<T extends { id: string }>({
       )}
       <div className="table-scroll">
         <table className="grid">
-          <thead>
-            {groups && (
-              <tr className="group-row">
-                {groups.map((g, i) => (
-                  <th key={i} colSpan={g.span} className={g.label ? 'group-label' : ''}>
-                    {g.label}
-                  </th>
-                ))}
-                {onDelete && <th />}
+          <thead ref={head}>
+            {bandRow ? (
+              <>
+                <tr className="group-row">
+                  {bandRow.map((b) =>
+                    'col' in b ? (
+                      headerCell(columns[b.col], b.col, 2)
+                    ) : (
+                      <th
+                        key={`band-${b.start}`}
+                        colSpan={b.span}
+                        style={stickyStyle(b.start)}
+                        className={['group-label', b.start < stickyCount ? stickyClass(b.start + b.span - 1) : ''].join(' ')}
+                      >
+                        {b.label}
+                      </th>
+                    ),
+                  )}
+                  {onDelete && <th rowSpan={2} style={{ width: 32 }} />}
+                </tr>
+                <tr>{columns.map((c, i) => c.group && headerCell(c, i))}</tr>
+              </>
+            ) : (
+              <tr>
+                {columns.map((c, i) => headerCell(c, i))}
+                {onDelete && <th style={{ width: 32 }} />}
               </tr>
             )}
-            <tr ref={headRow}>
-              {columns.map((c, i) => (
-                <th
-                  key={c.key}
-                  style={{ minWidth: c.width, width: c.width, ...stickyStyle(i) }}
-                  className={i < stickyCount ? 'sticky' : undefined}
-                  onClick={() => {
-                    clickHeader(c.key);
-                    track('feature', 'table_sort', page, c.key);
-                  }}
-                >
-                  {c.header}
-                  {sort?.key === c.key && <span className="sort-ind">{sort.dir === 1 ? ' ▲' : ' ▼'}</span>}
-                </th>
-              ))}
-              {onDelete && <th style={{ width: 32 }} />}
-            </tr>
           </thead>
           <tbody>
             {shown.map((row) => (
@@ -234,9 +280,9 @@ export function DataTable<T extends { id: string }>({
                   <td
                     key={c.key}
                     style={stickyStyle(i)}
-                    className={[i < stickyCount ? 'sticky' : '', `k-${c.kind}`, c.cellClass?.(row) ?? ''].join(' ')}
+                    className={[stickyClass(i), `k-${c.kind}`, c.cellClass?.(row) ?? ''].join(' ')}
                   >
-                    <Cell col={c} row={row} onPatch={onPatch} />
+                    <Cell col={c} row={row} onPatch={onPatch} label={[headerText(c) || c.key, rowLabel?.(row)].filter(Boolean).join(' for ')} />
                   </td>
                 ))}
                 {onDelete && (
@@ -244,8 +290,15 @@ export function DataTable<T extends { id: string }>({
                     <button
                       type="button"
                       className="icon-btn del"
-                      title="Delete row"
-                      onClick={async () => (await confirm({ title: 'Delete this row?', confirmLabel: 'Delete', danger: true })) && onDelete(row)}
+                      title={`Delete ${rowNoun}`}
+                      aria-label={rowLabel?.(row) ? `Delete ${rowLabel(row)}'s ${rowNoun}` : `Delete ${rowNoun}`}
+                      onClick={async () =>
+                        (await confirm({
+                          title: rowLabel?.(row) ? `Delete ${rowLabel(row)}'s ${rowNoun}?` : `Delete this ${rowNoun}?`,
+                          confirmLabel: 'Delete',
+                          danger: true,
+                        })) && onDelete(row)
+                      }
                     >
                       <X size={16} strokeWidth={2.2} />
                     </button>
@@ -279,10 +332,13 @@ function Cell<T extends { id: string }>({
   col,
   row,
   onPatch,
+  label,
 }: {
   col: Column<T>;
   row: T;
   onPatch: (id: string, patch: Partial<T>) => void;
+  /** Accessible name: "{header} for {row label}". */
+  label: string;
 }) {
   const v = valueOf(col, row);
   const commit = (value: unknown) =>
@@ -291,26 +347,26 @@ function Cell<T extends { id: string }>({
     case 'computed':
       return <>{col.render ? col.render(row) : String(v ?? '')}</>;
     case 'text':
-      return <TextInput value={String(v ?? '')} onCommit={commit} />;
+      return <TextInput value={String(v ?? '')} onCommit={commit} ariaLabel={label} />;
     case 'email':
-      return <TextInput value={String(v ?? '')} onCommit={commit} type="email" />;
+      return <TextInput value={String(v ?? '')} onCommit={commit} type="email" ariaLabel={label} />;
     case 'phone':
-      return <TextInput value={String(v ?? '')} onCommit={commit} type="tel" />;
+      return <TextInput value={String(v ?? '')} onCommit={commit} type="tel" ariaLabel={label} />;
     case 'longtext':
-      return <TextArea value={String(v ?? '')} onCommit={commit} />;
+      return <TextArea value={String(v ?? '')} onCommit={commit} ariaLabel={label} />;
     case 'link':
-      return <LinkInput value={String(v ?? '')} onCommit={commit} />;
+      return <LinkInput value={String(v ?? '')} onCommit={commit} ariaLabel={label} />;
     case 'number':
-      return <NumberInput value={(v as number | null) ?? null} onCommit={commit} />;
+      return <NumberInput value={(v as number | null) ?? null} onCommit={commit} ariaLabel={label} />;
     case 'date':
-      return <DateInput value={String(v ?? '')} onCommit={commit} />;
+      return <DateInput value={String(v ?? '')} onCommit={commit} ariaLabel={label} />;
     case 'check':
-      return <Check value={Boolean(v)} onCommit={commit} />;
+      return <Check value={Boolean(v)} onCommit={commit} ariaLabel={label} />;
     case 'select': {
       const opts = typeof col.options === 'function' ? col.options(row) : (col.options ?? []);
-      return <Select value={String(v ?? '')} options={opts} onCommit={commit} />;
+      return <Select value={String(v ?? '')} options={opts} onCommit={commit} ariaLabel={label} />;
     }
     case 'multi':
-      return <MultiSelect value={(v as string[]) ?? []} options={col.multiOptions ?? []} onCommit={commit} />;
+      return <MultiSelect value={(v as string[]) ?? []} options={col.multiOptions ?? []} onCommit={commit} ariaLabel={label} />;
   }
 }

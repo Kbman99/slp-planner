@@ -27,6 +27,21 @@ colors:
   night-ink: "#ecebf3"
   night-muted: "#a7a2b9"
   night-hairline: "#2f2a3b"
+  primary-fill: "#6f53df"
+  scrim-ink: "#120f18"
+  accent-ocean: "#2F7BC8"
+  accent-berry: "#C2408A"
+  accent-coral: "#C9603E"
+  accent-plum: "#8E44AD"
+  accent-slate: "#56677F"
+  category-slate: "#7a879e"
+  category-cyan: "#2ea3bd"
+  category-blue: "#4c8fd6"
+  category-pink: "#e0679f"
+  category-taupe: "#a5876d"
+  category-plum: "#b35cc2"
+  category-navy: "#3d5f95"
+  category-mauve: "#9c6b84"
 typography:
   headline:
     fontFamily: "Nunito, Segoe UI, system-ui, -apple-system, sans-serif"
@@ -87,7 +102,7 @@ spacing:
   gutter: "40px"
 components:
   button-primary:
-    backgroundColor: "{colors.violet-accent}"
+    backgroundColor: "{colors.primary-fill}"
     textColor: "{colors.white-ground}"
     rounded: "{rounded.m}"
     padding: "8px 16px"
@@ -152,6 +167,8 @@ Rules:
 - The One Voice Rule. Violet is the only accent.
 - The Status Means Status Rule. Green means done, amber means owed, red means danger.
 - The Mix-From-Accent Rule. Accent tints are always `color-mix` of the live accent with the ground, never hard-coded, because the user can change the accent.
+- The Words-Plus-Color Rule. Urgency is always written, then tinted: "Overdue · 11/9" or "Overdue · Sun 11/29 · 10 days late" in danger ink, "Due Sat 12/19 · in 10 days" in amber ink when within 14 days, plain "Due Mon 2/8" otherwise.
+- The Accents-Are-Not-Statuses Rule. Neither an accent preset nor a category hue may be green, amber or red.
 - The Heavy Numbers Rule. Counts and values are set at 800 in ink inside muted 600 sentences ("14 of 22 logged"), always with tabular figures (set globally on the root).
 - The One Family Rule. Nunito only.
 - The Sunk-Not-Stacked Rule. Separate regions by tone and hairlines, not by shadowed cards.
@@ -166,13 +183,10 @@ Don't:
 - Don't put shadows on cards or tiles at rest; Pop is for floating layers only.
 - Don't use emoji as icons; use lucide-react line icons.
 - Don't open a working surface on a grid of colored stat cards or a log table; the day and the checklist come first.
-Do:
-- Do keep one filled violet button per view and express every other accent use as a line, tint or accent-ink text.
-- Do derive accent tints with `color-mix` from the live accent so a customized palette stays coherent.
-- Do set counts at 800 in ink inside muted 600 sentences, with tabular figures.
-- Do separate regions with the lavender sunken tone and 1px hairlines before reaching for a card or a shadow.
-- Do round by size: 8px controls, 12px buttons and rows, 16px cards and tiles, circles for checks.
-- Do reserve motion for state change and completion, ease-out at 0.15s for states, and honor reduced motion.
-- Do keep Pip (the speech-bubble mascot, `components/Mascot.tsx`) to moments: the Dashboard greeting, week complete, no-school weeks, empty states and done quarters; never as decoration on working rows.
-- (+1 more)
+- Don't use a category hue outside Availability, or at full strength.
+- Don't use bounce or elastic easing; ease out.
+- Don't celebrate a routine action with confetti.
+Map: src/lib/defaults.ts
+Map: src/components/AvailabilityBrushes.tsx
+Map: src/lib/evals.ts
 Full: .impeccable/design-full.md (read a section when you need its detail)

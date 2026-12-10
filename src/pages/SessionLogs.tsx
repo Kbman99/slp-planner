@@ -1,14 +1,30 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, CalendarDays, History, Pencil, Plus, RotateCcw, Users, UsersRound, X } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CalendarDays,
+  Flame,
+  History,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Users,
+  UsersRound,
+  X,
+} from 'lucide-react';
+import { useNav } from '../lib/nav';
 import { DataTable, type Column } from '../components/DataTable';
+import { BirthdayCake } from '../components/BirthdayCake';
 import { IconChip, Page, Stat } from '../components/Page';
 import { useLogSession } from '../components/LogSession';
 import { Select, toOpts, type Opt } from '../components/cells';
 import { Confetti } from '../components/Confetti';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { emptyGoalScore, newSessionLog } from '../lib/defaults';
-import { MONTH_NAMES, addDays, addDaysISO, fmtDowMD, fmtMD, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
-import { fullName, personName, studentOptions } from '../lib/people';
+import { MONTH_NAMES, addDays, addDaysISO, fmtDowMD, fmtMD, isBirthday, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
+import { birthdaysOn, fullName, personName, studentOptions } from '../lib/people';
 import { computeTracker, weekStreak, type TrackerResult } from '../lib/tracker';
 import { streakLine } from '../lib/pip';
 import { useStore } from '../lib/store';
@@ -22,8 +38,10 @@ import {
   SUPPORT_OPTIONS,
   type AppData,
   type GoalScore,
+  type PlannedSession,
   type SessionLog,
 } from '../lib/types';
+import { conflictLines, fmtRange, planConflicts, plansOn, weekdayOf } from '../lib/schedule';
 
 const SLOTS = ['A', 'B', 'C'] as const;
 
@@ -78,7 +96,7 @@ function slotColumns(data: AppData, slot: number): Column<SessionLog>[] {
   return [
     {
       key: `g${slot}-goal`,
-      header: 'Goal',
+      header: `Goal ${SLOTS[slot]}`,
       kind: 'select',
       group,
       width: 190,
@@ -90,7 +108,7 @@ function slotColumns(data: AppData, slot: number): Column<SessionLog>[] {
     },
     {
       key: `g${slot}-score`,
-      header: '%',
+      header: 'Score',
       kind: 'text',
       group,
       width: 70,
@@ -98,8 +116,8 @@ function slotColumns(data: AppData, slot: number): Column<SessionLog>[] {
       set: (v: string, r) => setSlot(r, slot, { score: v }),
     },
     field('level', 'Level', LEVEL_OPTIONS, 110),
-    field('rating', 'Rating', RATING_OPTIONS, 120),
-    field('support', 'Support', SUPPORT_OPTIONS, 100),
+    field('support', 'Support', SUPPORT_OPTIONS, 110),
+    field('rating', 'Rating', RATING_OPTIONS, 130),
   ];
 }
 
@@ -111,6 +129,7 @@ function columns(data: AppData, edit: (id: string) => void): Column<SessionLog>[
       header: '',
       kind: 'computed',
       width: 70,
+      cellClass: () => 'sl-edit',
       render: (r) => (
         <button type="button" className="btn btn-small" title="Open in the session form" onClick={() => edit(r.id)}>
           <Pencil size={14} strokeWidth={2.4} aria-hidden /> Edit
@@ -123,7 +142,7 @@ function columns(data: AppData, edit: (id: string) => void): Column<SessionLog>[
       key: 'studentId',
       header: 'Student',
       kind: 'select',
-      width: 170,
+      width: 200,
       sticky: true,
       options: studentOpts(data),
       sortValue: name,
@@ -141,8 +160,8 @@ function columns(data: AppData, edit: (id: string) => void): Column<SessionLog>[
       },
       sortValue: (r) => r.groupId,
     },
-    { key: 'attendance', header: 'Attendance', kind: 'select', width: 140, options: toOpts(ATTENDANCE_OPTIONS) },
-    { key: 'setting', header: 'Setting', kind: 'select', width: 110, options: toOpts(SETTING_OPTIONS) },
+    { key: 'attendance', header: 'Attendance', kind: 'select', width: 180, options: toOpts(ATTENDANCE_OPTIONS) },
+    { key: 'setting', header: 'Setting', kind: 'select', width: 150, options: toOpts(SETTING_OPTIONS) },
     { key: 'minutes', header: 'Minutes', kind: 'number' },
     ...slotColumns(data, 0),
     ...slotColumns(data, 1),
@@ -197,11 +216,46 @@ function weekLabel(monday: Date): string {
 /** Logs that count as a session the student received (sheet: billable attendance). */
 const counts = (l: SessionLog) => !!l.studentId && (l.attendance === 'Present' || l.attendance === 'Makeup' || l.setting === 'Evaluation');
 
+/** Students seen and absent in a set of logs: the one unit the day tiles, month cells and day headings count in. */
+interface Tally {
+  seen: number;
+  absent: number;
+}
+function tally(logs: SessionLog[]): Tally {
+  const out = { seen: 0, absent: 0 };
+  for (const l of logs) {
+    if (!l.studentId) continue;
+    if (counts(l)) out.seen++;
+    else out.absent++;
+  }
+  return out;
+}
+/** "2 seen · 1 absent". */
+const tallyText = ({ seen, absent }: Tally) => [seen ? `${seen} seen` : '', absent ? `${absent} absent` : ''].filter(Boolean).join(' · ');
+
+/** The school day a session shows under on the calendars: Saturday and Sunday fold into that week's Friday. */
+function schoolDay(iso: string): string {
+  const dow = parseISO(iso)?.getDay();
+  return dow === 6 ? addDaysISO(iso, -1) : dow === 0 ? addDaysISO(iso, -2) : iso;
+}
+/** "Sat" / "Sun" for weekend dates, otherwise ''. */
+function weekendTag(iso: string): string {
+  const dow = parseISO(iso)?.getDay();
+  return dow === 6 ? 'Sat' : dow === 0 ? 'Sun' : '';
+}
+
+/** Fields a group session shares: editing one in the table edits the whole group. */
+const GROUP_FIELDS = ['date', 'setting', 'minutes'] as const;
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
+
 export default function SessionLogs() {
-  const { data, add, patch, remove } = useStore();
+  const { data, add, patch, remove, setData } = useStore();
   const logSession = useLogSession();
+  const nav = useNav();
   const [view, setView] = useState<View>('week');
-  const [who, setWho] = useState('');
+  const [who, setWho] = useState(nav.params.studentId ?? '');
+  const [picked, setPicked] = useState<string[]>(() => (nav.params.studentId ? [nav.params.studentId] : []));
   const opts = studentOpts(data);
 
   const now = today();
@@ -212,59 +266,79 @@ export default function SessionLogs() {
   const owed = t.rows.reduce((n, r) => n + Math.max(r.owed, 0), 0);
   const unbilled = data.sessionLogs.filter((l) => !l.billed && counts(l)).length;
   const weekNote = t.weekType && t.weekType !== 'Direct' ? ` · ${t.weekType} week` : '';
+  const streak = useMemo(() => weekStreak(data, today()), [data]);
+  const toSeeIds = new Set(t.toSee.map((s) => s.studentId));
+  const pickedNow = picked.filter((id) => toSeeIds.has(id));
+  /** Students are ticked: the pick bar's button is the page's one primary. */
+  const picking = view === 'week' && pickedNow.length > 0;
+
+  /** Table edits; date, setting and minutes on a group row apply to every log of the group. */
+  const patchLog = (id: string, p: Partial<SessionLog>) => {
+    const row = data.sessionLogs.find((l) => l.id === id);
+    const shared = GROUP_FIELDS.filter((k) => k in p);
+    if (!row?.groupId || !shared.length) return patch('sessionLogs', id, p);
+    const groupPatch: Partial<SessionLog> = {};
+    for (const k of shared) Object.assign(groupPatch, { [k]: p[k] });
+    setData((d) => ({
+      ...d,
+      sessionLogs: d.sessionLogs.map((l) => (l.id === id ? { ...l, ...p } : l.groupId === row.groupId ? { ...l, ...groupPatch } : l)),
+    }));
+  };
 
   // The week's milestone: the last student still to see gets logged while the page is open. Plays once.
   const toSeeCount = t.toSee.length;
   const prevToSee = useRef(toSeeCount);
   const [milestone, setMilestone] = useState<'none' | 'playing' | 'done'>('none');
   useEffect(() => {
-    const finished = prevToSee.current > 0 && toSeeCount === 0 && (t.weekType === 'Direct' || t.weekType === 'Indirect');
+    const finished = prevToSee.current > 0 && toSeeCount === 0 && weekExpected > 0 && (t.weekType === 'Direct' || t.weekType === 'Indirect');
     prevToSee.current = toSeeCount;
     if (finished && milestone === 'none') setMilestone('playing');
   }, [toSeeCount]);
+  const viewButton = (v: View, label: string) => (
+    <button
+      type="button"
+      aria-pressed={view === v}
+      className={view === v ? 'on' : ''}
+      onClick={() => (setView(v), track('feature', 'view', 'sessions', v))}
+    >
+      {label}
+    </button>
+  );
   return (
     <Page
       title="Sessions"
       subtitle={`${weekLabel(monday)} · Today is ${DOW_LONG[now.getDay()]}, ${MONTH_SHORT[now.getMonth()]} ${now.getDate()}${weekNote}`}
       stats={
         <>
-          {weekExpected > 0 && <Stat value={`${weekLogged} of ${weekExpected}`} label="sessions logged this week" />}
+          {weekExpected > 0 && <Stat value={`${weekLogged} of ${weekExpected}`} label="logged this week" />}
+          {streak >= 2 && (
+            <span className="stat stat-streak" title="Weeks in a row with everyone seen">
+              <span className="stat-value">
+                <Flame size={15} strokeWidth={2.4} aria-hidden />
+                {streak}
+              </span>
+              <span className="stat-label">weeks in a row</span>
+            </span>
+          )}
           <Stat value={owed} label={owed === 1 ? 'makeup owed' : 'makeups owed'} tone={owed ? 'warning' : undefined} />
-          <Stat value={unbilled} label="not billed" />
+          <Stat value={unbilled} label="not billed" onClick={() => nav.go('billing')} />
         </>
       }
       actions={
         <>
-          <div className="seg" role="tablist" aria-label="View">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'week'}
-              className={view === 'week' ? 'on' : ''}
-              onClick={() => (setView('week'), track('feature', 'view', 'sessions', 'week'))}
-            >
-              This week
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'month'}
-              className={view === 'month' ? 'on' : ''}
-              onClick={() => (setView('month'), track('feature', 'view', 'sessions', 'month'))}
-            >
-              Month
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'table'}
-              className={view === 'table' ? 'on' : ''}
-              onClick={() => (setView('table'), track('feature', 'view', 'sessions', 'table'))}
-            >
-              Table
-            </button>
+          <div className="seg" role="group" aria-label="View">
+            {viewButton('week', 'This week')}
+            {viewButton('month', 'Month')}
+            {viewButton('table', 'Table')}
           </div>
-          <button type="button" className="btn btn-primary" onClick={() => logSession({ studentIds: who ? [who] : [] })}>
+          <button
+            type="button"
+            data-tour-anchor="log-session"
+            className={picking ? 'btn' : 'btn btn-primary'}
+            title={`Log session (${IS_MAC ? 'Cmd' : 'Ctrl'}+L)`}
+            aria-keyshortcuts={IS_MAC ? 'Meta+L' : 'Control+L'}
+            onClick={() => logSession({ studentIds: [] })}
+          >
             <Plus size={18} strokeWidth={2.6} aria-hidden /> Log session
           </button>
         </>
@@ -272,14 +346,23 @@ export default function SessionLogs() {
     >
       {milestone === 'playing' && <Confetti onDone={() => setMilestone('done')} />}
       {view === 'week' ? (
-        <WeekView t={t} who={who} setWho={setWho} celebrating={milestone !== 'none'} />
+        <WeekView
+          t={t}
+          who={who}
+          setWho={setWho}
+          celebrating={milestone !== 'none'}
+          streak={streak}
+          weekExpected={weekExpected}
+          pickedNow={pickedNow}
+          setPicked={setPicked}
+        />
       ) : view === 'month' ? (
         <MonthView t={t} who={who} setWho={setWho} />
       ) : (
         <DataTable
           rows={who ? data.sessionLogs.filter((l) => l.studentId === who) : data.sessionLogs}
           columns={columns(data, (logId) => logSession({ logId }))}
-          onPatch={(id, p) => patch('sessionLogs', id, p)}
+          onPatch={patchLog}
           onAdd={() => add('sessionLogs', { ...newSessionLog(), studentId: who })}
           addLabel="Blank row"
           addPlain
@@ -344,60 +427,144 @@ function useFreshKeys(keys: string[], scope = ''): Set<string> {
   return fresh;
 }
 
-function WeekView({ t, who, setWho, celebrating }: { t: TrackerResult; who: string; setWho: (id: string) => void; celebrating: boolean }) {
+function WeekView({
+  t,
+  who,
+  setWho,
+  celebrating,
+  streak,
+  weekExpected,
+  pickedNow,
+  setPicked,
+}: {
+  t: TrackerResult;
+  who: string;
+  setWho: (id: string) => void;
+  celebrating: boolean;
+  /** Direct weeks in a row with everyone seen (weekStreak). */
+  streak: number;
+  /** Sessions the week expects across the caseload; 0 when no weekly frequencies apply. */
+  weekExpected: number;
+  /** Ticked students still to see. */
+  pickedNow: string[];
+  setPicked: (fn: (p: string[]) => string[]) => void;
+}) {
   const { data } = useStore();
   const logSession = useLogSession();
-  const [picked, setPicked] = useState<string[]>([]);
+  const nav = useNav();
   const td = todayISO();
+  const thisMonday = toISO(mondayOf(today()));
+  /** Weeks before (negative) or after (positive) this one; the arrows and Left / Right keys step through them. */
+  const [offset, setOffset] = useState(0);
   const [day, setDay] = useState(td);
+  const monday = addDaysISO(thisMonday, offset * 7);
+  const isThisWeek = offset === 0;
+  const isPast = offset < 0;
+  const navigated = useRef(false);
+  const goWeek = (n: number) => {
+    setOffset(n);
+    setDay(n === 0 ? td : addDaysISO(thisMonday, n * 7));
+    setPicked(() => []);
+    if (!navigated.current) {
+      navigated.current = true;
+      track('feature', 'week_nav');
+    }
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      // Arrows keep their meaning in fields, and while a panel or dialog is open.
+      if ((e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable="true"]')) return;
+      if (document.querySelector('dialog[open], .ls-panel[role="dialog"]')) return;
+      e.preventDefault();
+      goWeek(offset + (e.key === 'ArrowLeft' ? -1 : 1));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
-  const weekCount = new Map(t.rows.map((r) => [r.studentId, r.weekExpected]));
-  const toSeeIds = new Set(t.toSee.map((s) => s.studentId));
-  const pickedNow = picked.filter((id) => toSeeIds.has(id));
+  /** The tracker as of the viewed week's Friday, so its to-see list is that week's. */
+  const wt = useMemo(() => (isThisWeek ? t : computeTracker(data, parseISO(addDaysISO(monday, 4))!)), [isThisWeek, t, data, monday]);
+  const viewExpected = isThisWeek ? weekExpected : wt.rows.reduce((n, r) => n + r.weekExpected, 0);
+
+  const weekCount = new Map(wt.rows.map((r) => [r.studentId, r.weekExpected]));
   const togglePick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const logPicked = () => {
     logSession({ studentIds: pickedNow });
-    setPicked([]);
+    setPicked(() => []);
   };
 
-  const monday = toISO(mondayOf(today()));
   const week = useMemo(() => Array.from({ length: 5 }, (_, i) => addDaysISO(monday, i)), [monday]);
+  /** The week's sessions, Saturday and Sunday included (they show under Friday). */
   const weekItems = useMemo(
-    () => toItems(data.sessionLogs.filter((l) => l.date >= week[0] && l.date <= week[4])),
+    () => toItems(data.sessionLogs.filter((l) => l.date >= week[0] && l.date <= addDaysISO(week[0], 6))),
     [data.sessionLogs, week],
   );
-  const dayItems = weekItems.filter((it) => it.date === day);
+  const dayItems = weekItems.filter((it) => schoolDay(it.date) === day);
+  const bdayIds = useMemo(() => new Set(birthdaysOn(data, day).map((s) => s.id)), [data, day]);
   const fresh = useFreshKeys(weekItems.map((it) => it.key));
   const freshStudents = new Set(weekItems.filter((it) => fresh.has(it.key)).flatMap((it) => it.logs.map((l) => l.studentId)));
 
   const dayTitle = day === td ? 'Today' : DOW_LONG[parseISO(day)!.getDay()];
-  const weekDone = t.weekType !== 'No School' && t.toSee.length === 0;
-  const streak = useMemo(() => (weekDone ? weekStreak(data, today()) : 0), [weekDone, data]);
-  const sessionsLeft = t.toSee.reduce((n, s) => n + s.left, 0);
+  const noSchool = wt.weekType === 'No School';
+  const hasSchedule = wt.rows.some((r) => r.weekExpected > 0 || r.sessions);
+  // Only a week that expected sessions can be finished, and a week still ahead can't be.
+  const weekDone = !noSchool && viewExpected > 0 && wt.toSee.length === 0 && !(offset > 0);
+  const sessionsLeft = wt.toSee.reduce((n, s) => n + s.left, 0);
+  const relWeek = isThisWeek ? 'This week' : offset === -1 ? 'Last week' : offset === 1 ? 'Next week' : weekLabel(parseISO(monday)!);
+  const span = weekLabel(parseISO(monday)!).replace('Week of ', '');
+  const toSeeTitle = isThisWeek ? 'Still to see this week' : isPast ? 'Not logged that week' : 'Expected that week';
 
   return (
     <div className="tf">
-      <ol className="tf-days" aria-label="This week">
+      <div className="tf-weeknav" data-area="week_nav">
+        <button type="button" className="icon-btn" aria-label="Previous week" title="Previous week (Left arrow)" onClick={() => goWeek(offset - 1)}>
+          <ChevronLeft size={18} strokeWidth={2.4} aria-hidden />
+        </button>
+        <span className="tf-weeknav-label" aria-live="polite">
+          {relWeek}
+          {relWeek !== weekLabel(parseISO(monday)!) && <span className="tf-weeknav-span">{span}</span>}
+        </span>
+        <button type="button" className="icon-btn" aria-label="Next week" title="Next week (Right arrow)" onClick={() => goWeek(offset + 1)}>
+          <ChevronRight size={18} strokeWidth={2.4} aria-hidden />
+        </button>
+        {!isThisWeek && (
+          <button type="button" className="link-btn tf-weeknav-back" onClick={() => goWeek(0)}>
+            Back to this week
+          </button>
+        )}
+      </div>
+      <ol className="tf-days" aria-label={relWeek}>
         {week.map((iso) => {
           const d = parseISO(iso)!;
-          const n = weekItems.filter((it) => it.date === iso).reduce((sum, it) => sum + it.logs.filter((l) => l.studentId).length, 0);
+          const tileItems = weekItems.filter((it) => schoolDay(it.date) === iso);
+          const n = tally(tileItems.flatMap((it) => it.logs));
+          const any = n.seen + n.absent > 0;
+          const wknd = ['Sat', 'Sun'].filter((tag) => tileItems.some((it) => weekendTag(it.date) === tag));
+          const planned = weekdayOf(iso) ? plansOn(data, iso).filter((p) => !planLogged(data, p, iso)).length : 0;
           return (
             <li key={iso}>
               <button
                 type="button"
-                className={`tf-day${iso === day ? ' on' : ''}${iso === td ? ' today' : ''}${n ? ' has' : ''}${weekDone && n ? ' complete' : ''}`}
+                className={`tf-day${iso === day ? ' on' : ''}${iso === td ? ' today' : ''}${any ? ' has' : ''}${weekDone && n.seen ? ' complete' : ''}`}
                 aria-pressed={iso === day}
                 onClick={() => setDay(iso)}
               >
                 <span className="tf-day-name">
                   {DOW_SHORT[d.getDay()]} <span className="tf-day-date">{fmtMD(iso)}</span>
+                  {wknd.length > 0 && (
+                    <span className="tf-wknd" title={`Includes ${wknd.join(' and ')} sessions`}>
+                      +{wknd.join('/')}
+                    </span>
+                  )}
                 </span>
                 <span className="tf-day-meta">
                   {iso === td ? 'Today · ' : ''}
-                  {n ? `${n} session${n === 1 ? '' : 's'}` : iso > td ? 'Coming up' : 'None logged'}
+                  {any ? tallyText(n) : iso > td ? 'Coming up' : 'None logged'}
+                  {planned > 0 && ` · ${planned} planned`}
                 </span>
                 <span className="tf-day-mark" aria-hidden>
-                  {weekDone && n > 0 && <Check size={14} strokeWidth={3.2} />}
+                  {weekDone && n.seen > 0 && <Check size={14} strokeWidth={3.2} />}
                 </span>
               </button>
             </li>
@@ -413,6 +580,7 @@ function WeekView({ t, who, setWho, celebrating }: { t: TrackerResult; who: stri
               {dayTitle}
               <span className="tf-h2-note">{fmtDowMD(day)}</span>
             </h2>
+            <PlannedList iso={day} hasFrequencies={hasSchedule} />
             {dayItems.length ? (
               <ul className="tf-done-list">
                 {dayItems.map((it) => (
@@ -421,9 +589,9 @@ function WeekView({ t, who, setWho, celebrating }: { t: TrackerResult; who: stri
                   </li>
                 ))}
               </ul>
-            ) : day === td && weekItems.length === 0 && t.toSee.length > 0 ? (
+            ) : day === td && weekItems.length === 0 && wt.toSee.length > 0 ? (
               <EmptyState title="Nothing logged yet this week.">
-                Tick a student under Still to see, or press Log session, and it shows up here.
+                Press Log beside a student under Still to see, or Log session, and it shows up here.
               </EmptyState>
             ) : (
               <p className="tf-empty">
@@ -435,36 +603,74 @@ function WeekView({ t, who, setWho, celebrating }: { t: TrackerResult; who: stri
           <section className="tf-section" aria-labelledby="tf-tosee-title" data-area="to_see">
             <h2 id="tf-tosee-title" className="tf-h2">
               <IconChip icon={UsersRound} tone={weekDone ? 'success' : undefined} />
-              Still to see this week
-              {t.toSee.length > 0 && (
+              {toSeeTitle}
+              {wt.toSee.length > 0 && (
                 <span className="tf-h2-note">
-                  {sessionsLeft} {sessionsLeft === 1 ? 'session' : 'sessions'} · {t.toSee.length} {t.toSee.length === 1 ? 'student' : 'students'}
+                  {wt.toSee.length} {wt.toSee.length === 1 ? 'student' : 'students'} · {sessionsLeft} {sessionsLeft === 1 ? 'session' : 'sessions'}{' '}
+                  {isThisWeek ? 'left' : isPast ? 'not logged' : 'planned'}
                 </span>
               )}
             </h2>
-            {t.weekType === 'No School' ? (
-              <EmptyState pose="sleep" title="No school this week.">
-                Enjoy the break. Sessions pick up again next week.
+            {noSchool ? (
+              <EmptyState pose="sleep" title={isThisWeek ? 'No school this week.' : 'No school that week.'}>
+                {isThisWeek ? 'Enjoy the break. Sessions pick up again next week.' : 'Nobody was expected that week.'}
               </EmptyState>
-            ) : t.toSee.length ? (
+            ) : viewExpected === 0 && !hasSchedule ? (
+              <EmptyState title="No weekly schedule yet.">
+                <p className="tf-setup-text">Set how often each student is seen in Caseload, and this list shows who is still to see each week.</p>
+                <button type="button" className="btn" onClick={() => nav.go('caseload')}>
+                  Open Caseload
+                </button>
+              </EmptyState>
+            ) : viewExpected === 0 ? (
+              <p className="tf-empty">{isThisWeek ? 'No sessions are expected this week.' : 'No sessions were expected that week.'}</p>
+            ) : wt.toSee.length && !isThisWeek ? (
+              <ul className="tf-tosee">
+                {wt.toSee.map((s) => {
+                  const total = weekCount.get(s.studentId) || s.left;
+                  return (
+                    <li key={s.studentId}>
+                      <span className="tf-pick">
+                        <span className="tf-name">{s.name}</span>
+                        {bdayIds.has(s.studentId) && <BirthdayCake />}
+                        <span className="tf-left">{isPast ? `${s.left} of ${total} not logged` : `${total} planned`}</span>
+                      </span>
+                      {isPast && (
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-small tf-log"
+                          title={`Log a session for ${s.name} on ${fmtDowMD(day)}`}
+                          onClick={() => logSession({ studentIds: [s.studentId], date: day })}
+                        >
+                          Log
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : wt.toSee.length ? (
               <>
                 <ul className="tf-tosee">
-                  {t.toSee.map((s) => {
+                  {wt.toSee.map((s) => {
                     const on = pickedNow.includes(s.studentId);
                     const total = weekCount.get(s.studentId) || s.left;
+                    const isFresh = freshStudents.has(s.studentId);
                     return (
-                      <li key={s.studentId} className={`${on ? 'on' : ''}${freshStudents.has(s.studentId) ? ' fresh' : ''}`}>
+                      <li key={s.studentId} className={`${on ? 'on' : ''}${isFresh ? ' fresh' : ''}`}>
                         <label className="tf-pick">
                           <span className="tf-check-wrap">
                             <input
                               type="checkbox"
                               className="tf-check"
-                              checked={on || freshStudents.has(s.studentId)}
+                              checked={on || isFresh}
                               onChange={() => togglePick(s.studentId)}
+                              aria-label={`Pick ${s.name} for a group session`}
                             />
-                            {freshStudents.has(s.studentId) && <Burst />}
+                            {isFresh && <Burst />}
                           </span>
                           <span className="tf-name">{s.name}</span>
+                          {bdayIds.has(s.studentId) && <BirthdayCake />}
                           <span className="tf-left">
                             {s.left} of {total} left
                           </span>
@@ -479,19 +685,19 @@ function WeekView({ t, who, setWho, celebrating }: { t: TrackerResult; who: stri
                 {pickedNow.length ? (
                   <div className="tf-pickbar" aria-live="polite">
                     <span className="tf-pickbar-text">{pickedNow.length === 1 ? '1 student picked' : `${pickedNow.length} students picked`}</span>
-                    <button type="button" className="btn btn-quiet btn-small" onClick={() => setPicked([])}>
+                    <button type="button" className="btn btn-quiet btn-small" onClick={() => setPicked(() => [])}>
                       <X size={15} strokeWidth={2.6} aria-hidden /> Clear
                     </button>
                     <button type="button" className="btn btn-primary" onClick={logPicked}>
                       {pickedNow.length > 1 && <Users size={17} strokeWidth={2.4} aria-hidden />}
-                      {pickedNow.length > 1 ? 'Log group session' : 'Log session'}
+                      {pickedNow.length > 1 ? `Log group of ${pickedNow.length}` : 'Log picked student'}
                     </button>
                   </div>
                 ) : (
-                  <p className="tf-hint">Tick two or more students to log a group session.</p>
+                  <p className="tf-hint">Press Log to see one student. For a group session, tick the boxes of two or more students.</p>
                 )}
               </>
-            ) : (
+            ) : isThisWeek ? (
               <div className={`tf-allseen${celebrating ? ' is-fresh' : ''}`} role="status">
                 <Mascot pose="celebrate" size={88} />
                 <p>
@@ -499,6 +705,8 @@ function WeekView({ t, who, setWho, celebrating }: { t: TrackerResult; who: stri
                   <span className="muted">{streak >= 2 ? streakLine(streak) : 'Great week. Nice work.'}</span>
                 </p>
               </div>
+            ) : (
+              <p className="tf-empty">Every session was logged that week.</p>
             )}
           </section>
         </div>
@@ -509,27 +717,34 @@ function WeekView({ t, who, setWho, celebrating }: { t: TrackerResult; who: stri
   );
 }
 
+/** Makeups listed before "Show all"; recent sessions listed per "Show more". */
+const OWED_SHOWN = 5;
+const RECENT_STEP = 8;
+
 /** The right column beside the week and month views: makeups owed and recently logged sessions. */
 function SideColumn({ t, who, setWho }: { t: TrackerResult; who: string; setWho: (id: string) => void }) {
   const { data } = useStore();
   const logSession = useLogSession();
   const [range, setRange] = useState<Range>('2weeks');
   const owed = t.rows.filter((r) => r.owed > 0).sort((a, b) => b.owed - a.owed);
+  const [allOwed, setAllOwed] = useState(false);
 
   const recent = useMemo(() => {
     const from = rangeStart(range);
     const inRange = from ? data.sessionLogs.filter((l) => l.date >= from) : data.sessionLogs;
     return toItems(inRange).filter((it) => !who || it.logs.some((l) => l.studentId === who));
   }, [data.sessionLogs, range, who]);
+  const [recentLimit, setRecentLimit] = useState(RECENT_STEP);
+  useEffect(() => setRecentLimit(RECENT_STEP), [range, who]);
   const recentDays = useMemo(() => {
     const out: { date: string; items: SessionItem[] }[] = [];
-    for (const it of recent) {
+    for (const it of recent.slice(0, recentLimit)) {
       const last = out[out.length - 1];
       if (last && last.date === it.date) last.items.push(it);
       else out.push({ date: it.date, items: [it] });
     }
     return out;
-  }, [recent]);
+  }, [recent, recentLimit]);
 
   return (
     <aside className="tf-side">
@@ -539,17 +754,24 @@ function SideColumn({ t, who, setWho }: { t: TrackerResult; who: string; setWho:
           Makeups owed {owed.length > 0 && <span className="tf-count">{owed.reduce((n, r) => n + r.owed, 0)}</span>}
         </h2>
         {owed.length ? (
-          <ul className="tf-plain">
-            {owed.map((r) => (
-              <li key={r.studentId}>
-                <span className="tf-name">{r.name}</span>
-                <span className="muted">{r.owed} owed</span>
-                <button type="button" className="btn btn-quiet btn-small tf-log" onClick={() => logSession({ studentIds: [r.studentId], attendance: 'Makeup' })}>
-                  Log makeup
-                </button>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="tf-plain">
+              {(allOwed ? owed : owed.slice(0, OWED_SHOWN)).map((r) => (
+                <li key={r.studentId}>
+                  <span className="tf-name">{r.name}</span>
+                  <span className="muted">{r.owed} owed</span>
+                  <button type="button" className="btn btn-quiet btn-small tf-log" onClick={() => logSession({ studentIds: [r.studentId], attendance: 'Makeup' })}>
+                    Log makeup
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {owed.length > OWED_SHOWN && (
+              <button type="button" className="btn btn-quiet btn-small tf-more" aria-expanded={allOwed} onClick={() => setAllOwed((v) => !v)}>
+                {allOwed ? 'Show fewer' : `Show all (${owed.length})`}
+              </button>
+            )}
+          </>
         ) : (
           <p className="tf-empty small">Nobody is owed a makeup. All caught up.</p>
         )}
@@ -577,17 +799,24 @@ function SideColumn({ t, who, setWho }: { t: TrackerResult; who: string; setWho:
             ))}
           </div>
         ))}
+        {recent.length > recentLimit && (
+          <button type="button" className="btn btn-quiet btn-small tf-more" onClick={() => setRecentLimit((n) => n + RECENT_STEP)}>
+            Show more ({recent.length - recentLimit})
+          </button>
+        )}
       </section>
     </aside>
   );
 }
 
-/** A day in the month grid: sessions received (named) and missed, from that day's logs. */
+/** A school day in the month grid: students seen (named) and absent, from that day's logs (weekend logs fold into Friday). */
 interface MonthDay {
   iso: string;
-  logged: number;
-  missed: number;
+  seen: number;
+  absent: number;
   names: string[];
+  /** "Sat" / "Sun" when weekend sessions are folded into this Friday. */
+  weekend: string[];
 }
 
 const NAMES_SHOWN = 3;
@@ -609,19 +838,26 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
     setMonth(m);
     setDay(m.getTime() === thisMonth.getTime() ? todayPick : '');
   };
+  const daySection = useRef<HTMLElement>(null);
+  /** Pick a day and bring its sessions into view under the grid. */
+  const pickDay = (iso: string) => {
+    setDay(iso);
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    requestAnimationFrame(() => daySection.current?.scrollIntoView({ behavior: reduce ? 'instant' : 'smooth', block: 'start' }));
+  };
 
   /** Mondays of every week that has a weekday in the month. */
   const mondays = useMemo(() => {
     const last = new Date(month.getFullYear(), month.getMonth() + 1, 0);
     const out: string[] = [];
     for (let d = mondayOf(month); d <= last; d = addDays(d, 7)) {
-      // A month starting on a weekend: skip the week before it.
-      if (addDays(d, 4) >= month) out.push(toISO(d));
+      // Keep a week whose Saturday or Sunday falls in the month: its weekend sessions show on that Friday.
+      if (addDays(d, 6) >= month) out.push(toISO(d));
     }
     return out;
   }, [month]);
   const from = mondays[0];
-  const to = addDaysISO(mondays[mondays.length - 1], 4);
+  const to = addDaysISO(mondays[mondays.length - 1], 6);
 
   const items = useMemo(
     () => toItems(data.sessionLogs.filter((l) => l.date >= from && l.date <= to)),
@@ -634,20 +870,24 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
     for (const it of items) {
       for (const l of it.logs) {
         if (!l.studentId) continue;
-        const d = out.get(l.date) ?? { iso: l.date, logged: 0, missed: 0, names: [] };
+        const key = schoolDay(l.date);
+        const d = out.get(key) ?? { iso: key, seen: 0, absent: 0, names: [], weekend: [] };
         if (counts(l)) {
-          d.logged++;
+          d.seen++;
           const name = short.get(l.studentId);
           if (name && !d.names.includes(name)) d.names.push(name);
-        } else d.missed++;
-        out.set(l.date, d);
+        } else d.absent++;
+        const wk = weekendTag(l.date);
+        if (wk && !d.weekend.includes(wk)) d.weekend = ['Sat', 'Sun'].filter((x) => x === wk || d.weekend.includes(x));
+        out.set(key, d);
       }
     }
     return out;
   }, [items, data.students]);
   const weekType = useMemo(() => new Map(t.weeks.map((w) => [w.monday, w.type])), [t.weeks]);
+  const hasFrequencies = t.rows.some((r) => r.weekExpected > 0 || r.sessions);
 
-  const dayItems = day ? items.filter((it) => it.date === day) : [];
+  const dayItems = day ? items.filter((it) => schoolDay(it.date) === day) : [];
   const picked = day ? days.get(day) : undefined;
   const title = `${MONTH_NAMES[month.getMonth()]} ${month.getFullYear()}`;
 
@@ -706,8 +946,8 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
                       const extra = d ? d.names.length - NAMES_SHOWN : 0;
                       const label = [
                         fmtDowMD(iso),
-                        d?.logged ? `${d.logged} session${d.logged === 1 ? '' : 's'}` : '',
-                        d?.missed ? `${d.missed} missed` : '',
+                        d ? tallyText(d) : '',
+                        d?.weekend.length ? `includes ${d.weekend.join(' and ')}` : '',
                         quiet && i === 0 ? `${type} week` : '',
                       ]
                         .filter(Boolean)
@@ -720,17 +960,14 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
                           aria-selected={iso === day}
                           aria-label={label}
                           className={`mv-day${out ? ' out' : ''}${iso === td ? ' today' : ''}${iso === day ? ' on' : ''}`}
-                          onClick={() => setDay(iso)}
+                          onClick={() => pickDay(iso)}
                         >
                           <span className="mv-day-top">
                             <span className="mv-num">{date.getDate()}</span>
                             {quiet && i === 0 && <span className="mv-tag">{type === 'No School' ? 'No school' : 'Indirect'}</span>}
+                            {d && d.weekend.length > 0 && <span className="mv-tag mv-wknd">+{d.weekend.join('/')}</span>}
                           </span>
-                          {d && d.logged > 0 && (
-                            <span className="mv-count">
-                              {d.logged} session{d.logged === 1 ? '' : 's'}
-                            </span>
-                          )}
+                          {d && d.seen > 0 && <span className="mv-count">{d.seen} seen</span>}
                           {d && d.names.length > 0 && (
                             <span className="mv-names">
                               {d.names.slice(0, NAMES_SHOWN).map((n) => (
@@ -739,7 +976,7 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
                               {extra > 0 && <span className="mv-more">+{extra}</span>}
                             </span>
                           )}
-                          {d && d.missed > 0 && <span className="mv-missed">{d.missed} missed</span>}
+                          {d && d.absent > 0 && <span className="mv-missed">{d.absent} absent</span>}
                         </button>
                       );
                     })}
@@ -749,21 +986,17 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
             </div>
           </section>
 
-          <section className="tf-section" aria-labelledby="mv-day-title" data-area="day">
+          <section ref={daySection} className="tf-section mv-day-section" aria-labelledby="mv-day-title" data-area="day">
             {day ? (
               <>
                 <h2 id="mv-day-title" className="tf-h2">
+                  <IconChip icon={CalendarDays} />
                   {day === td ? 'Today' : DOW_LONG[parseISO(day)!.getDay()]}
                   <span className="tf-h2-note">
-                    {[
-                      fmtDowMD(day),
-                      picked?.logged ? `${picked.logged} session${picked.logged === 1 ? '' : 's'}` : '',
-                      picked?.missed ? `${picked.missed} missed` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
+                    {[fmtDowMD(day), picked ? tallyText(picked) : ''].filter(Boolean).join(' · ')}
                   </span>
                 </h2>
+                <PlannedList iso={day} hasFrequencies={hasFrequencies} />
                 {dayItems.length ? (
                   <ul className="tf-done-list">
                     {dayItems.map((it) => (
@@ -778,7 +1011,7 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
                 <button
                   type="button"
                   className="btn btn-quiet btn-small mv-log"
-                  onClick={() => logSession({ studentIds: who ? [who] : [], date: day })}
+                  onClick={() => logSession({ studentIds: [], date: day })}
                 >
                   <Plus size={16} strokeWidth={2.6} aria-hidden /> Log a session on {fmtDowMD(day)}
                 </button>
@@ -808,13 +1041,95 @@ function useWho(item: SessionItem) {
   return { group, short, names: item.logs.map((l) => short(l.studentId)).join(', ') };
 }
 
+/** True when every student in the plan already has a log on `iso`. */
+function planLogged(data: AppData, plan: PlannedSession, iso: string): boolean {
+  return plan.studentIds.length > 0 && plan.studentIds.every((id) => data.sessionLogs.some((l) => l.studentId === id && l.date === iso));
+}
+
+/** "Maya L., Theo N." for a plan's students. */
+function planNames(data: AppData, plan: PlannedSession): string {
+  return (
+    plan.studentIds
+      .map((id) => data.students.find((s) => s.id === id))
+      .filter((s) => !!s)
+      .map((s) => `${s.firstName} ${s.lastName.charAt(0)}.`.trim())
+      .join(', ') || '(no students)'
+  );
+}
+
+/**
+ * The day's planned sessions above its logged ones: Log prefills the students and date; a plan whose students all
+ * have a log that day reads as done. Schedule clashes show as amber notes and never block logging.
+ */
+function PlannedList({ iso, hasFrequencies }: { iso: string; hasFrequencies: boolean }) {
+  const { data } = useStore();
+  const logSession = useLogSession();
+  const nav = useNav();
+  const wd = weekdayOf(iso);
+  const plans = wd ? plansOn(data, iso) : [];
+  if (!plans.length) {
+    if (!wd || data.plannedSessions.length || !hasFrequencies) return null;
+    return (
+      <p className="tf-plan-empty" data-area="planned">
+        <button type="button" className="link-btn" onClick={() => nav.go('availability')}>
+          Plan sessions in Availability
+        </button>
+      </p>
+    );
+  }
+  return (
+    <div className="tf-planned" data-area="planned">
+      <h3 className="tf-planned-h">Planned</h3>
+      <ul className="tf-plan-list">
+        {plans.map((p) => {
+          const done = planLogged(data, p, iso);
+          const names = planNames(data, p);
+          const warn = done ? [] : conflictLines(data, planConflicts(data, p, wd!, iso));
+          return (
+            <li key={p.id} className={`tf-plan${done ? ' done' : ''}`}>
+              <span className="tf-plan-time">{fmtRange(p.start, p.minutes)}</span>
+              <span className="tf-plan-who">{names}</span>
+              {p.setting && <span className="tf-plan-meta">{p.setting}</span>}
+              {done ? (
+                <span className="tf-plan-done">
+                  <Check size={15} strokeWidth={3} aria-hidden /> Logged
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-small tf-log"
+                  title={`Log ${names} on ${fmtDowMD(iso)}`}
+                  onClick={() => logSession({ studentIds: p.studentIds, date: iso })}
+                >
+                  Log
+                </button>
+              )}
+              {warn.length > 0 && (
+                <p className="tf-plan-warn">
+                  <AlertTriangle size={14} strokeWidth={2.4} aria-hidden />
+                  <span>{warn.join(' · ')}</span>
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /** A logged session in the day list: checked off and quiet; opens the session form. */
 function DoneRow({ item, fresh, onOpen }: { item: SessionItem; fresh: boolean; onOpen: () => void }) {
-  const { group, names } = useWho(item);
+  const { data } = useStore();
+  const { group, short } = useWho(item);
   const first = item.logs[0];
   const missed = item.logs.every((l) => !counts(l));
+  const { absent } = tally(item.logs);
+  const wknd = weekendTag(item.date);
   const meta = [
+    wknd ? `${wknd} ${fmtMD(item.date)}` : '',
     group ? `Group of ${item.logs.length}` : first.attendance !== 'Present' ? first.attendance : '',
+    group && absent > 0 && !missed ? `${absent} absent` : '',
     first.setting && !(group && first.setting === 'Group') ? first.setting : '',
     first.minutes !== null ? `${first.minutes} min` : '',
   ]
@@ -826,7 +1141,22 @@ function DoneRow({ item, fresh, onOpen }: { item: SessionItem; fresh: boolean; o
         {missed ? <X size={15} strokeWidth={3} /> : <Check size={16} strokeWidth={3.2} />}
         {fresh && <Burst />}
       </span>
-      <span className="tf-done-who">{names}</span>
+      <span className="tf-done-who">
+        {item.logs.map((l, i) => (
+          <Fragment key={l.id}>
+            {i > 0 && ', '}
+            {group && !missed && !counts(l) ? (
+              <span className="tf-done-absent">
+                {short(l.studentId)}
+                <span className="tf-sr"> ({l.attendance || 'absent'})</span>
+              </span>
+            ) : (
+              short(l.studentId)
+            )}
+            {isBirthday(data.students.find((s) => s.id === l.studentId)?.dob ?? '', item.date) && <BirthdayCake />}
+          </Fragment>
+        ))}
+      </span>
       <span className="tf-done-meta">{meta}</span>
     </button>
   );

@@ -1,0 +1,89 @@
+import { addDaysISO, fmtDate, mondayOf, parseISO, toISO } from './dates';
+import { caseloadEvalIepDue, evalDone, iepMeetingDue, initialEvalDue } from './evals';
+import type { AppData, IepMeeting } from './types';
+
+/**
+ * A student with an open re-eval has two IEP dates: the re-eval's (consent + N calendar days) and the
+ * triennial on their record. Returns a note naming both so the difference is explained, or ''.
+ */
+export function reevalDueNote(data: AppData, person: string): string {
+  const ev = data.caseloadEvals.find((e) => e.studentId === person && e.consentDate && !evalDone(e));
+  if (!ev) return '';
+  const triennial = data.students.find((s) => s.id === person)?.triennialDue;
+  return `Re-eval due ${fmtDate(caseloadEvalIepDue(ev, data.settings))} (${data.settings.caseloadEvalDays} calendar days after consent)${
+    triennial ? ` · triennial due ${fmtDate(triennial)}` : ''
+  }`;
+}
+
+export type SchedulingNeed = { person: string; meetingType: string; due: string; draft?: IepMeeting };
+type MeetingFlag = { meeting: IepMeeting; due: string; past: boolean; late: boolean };
+
+export function buildIepAgenda(data: AppData, today: string) {
+  const soon = addDaysISO(today, 14);
+  const scheduling: SchedulingNeed[] = [];
+  const attention: MeetingFlag[] = [];
+  const completed: IepMeeting[] = [];
+  const upcoming = new Map<string, IepMeeting[]>();
+  const undated = new Map<string, IepMeeting>();
+  const countedDrafts = new Set<string>();
+  const latestDated = new Map<string, string>();
+  const added = new Map(data.initialEvals.map((e) => [e.id, e.addedStudentId]));
+  const keyOf = (person: string, type: string) =>
+    `${added.get(person) || person}:${type}`;
+
+  const ordered = [...data.iepMeetings].sort((a, b) => a.date.localeCompare(b.date));
+  for (const m of ordered) {
+    const key = keyOf(m.person, m.meetingType);
+    const date = parseISO(m.date);
+    if (date) latestDated.set(key, m.date);
+    else if (!m.done && !undated.has(key)) undated.set(key, m);
+
+    if (m.done) {
+      completed.push(m);
+    } else if (date) {
+      const due = iepMeetingDue(data, m);
+      const past = m.date < today;
+      const late = Boolean(due && m.date > due);
+      if (past || late) attention.push({ meeting: m, due, past, late });
+      else {
+        const week = toISO(mondayOf(date));
+        const group = upcoming.get(week);
+        if (group) group.push(m);
+        else upcoming.set(week, [m]);
+      }
+    }
+  }
+
+  const addNeed = (person: string, meetingType: string, due: string, cycleStart: string) => {
+    if (!parseISO(due) || due > soon) return;
+    const key = keyOf(person, meetingType);
+    const latest = latestDated.get(key);
+    if (latest && latest > cycleStart) return;
+    const draft = undated.get(key);
+    if (draft) countedDrafts.add(draft.id);
+    scheduling.push({ person, meetingType, due, draft });
+  };
+  const dismissed = new Set<string>();
+  for (const s of data.students) {
+    if (s.dismissed) {
+      dismissed.add(s.id);
+      continue;
+    }
+    // Historical meetings from a previous cycle do not satisfy the current deadline.
+    addNeed(s.id, 'Annual', s.annualDue, addDaysISO(s.annualDue, -365));
+    addNeed(s.id, 'Triennial', s.triennialDue, addDaysISO(s.triennialDue, -365));
+  }
+  for (const e of data.initialEvals) {
+    // Not on this caseload: someone else holds that ARD.
+    if (dismissed.has(e.addedStudentId) || e.qualifies === 'Yes - not mine') continue;
+    const due = addDaysISO(initialEvalDue(e, data.settings), data.settings.initialIepDays);
+    addNeed(e.addedStudentId || e.id, 'Initial', due, e.consentDate);
+  }
+  for (const m of ordered) {
+    if (!m.done && !parseISO(m.date) && !countedDrafts.has(m.id)) {
+      scheduling.push({ person: m.person, meetingType: m.meetingType, due: iepMeetingDue(data, m), draft: m });
+    }
+  }
+  scheduling.sort((a, b) => a.due && b.due ? a.due.localeCompare(b.due) : Number(Boolean(b.due)) - Number(Boolean(a.due)));
+  return { scheduling, attention, upcoming, completed: completed.reverse() };
+}

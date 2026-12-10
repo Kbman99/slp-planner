@@ -13,21 +13,28 @@ import {
   FileText,
   GraduationCap,
   ListTodo,
+  Plus,
   UsersRound,
 } from 'lucide-react';
+import { BirthdayCake } from '../components/BirthdayCake';
+import { GettingStarted } from '../components/GettingStarted';
+import { useLogSession } from '../components/LogSession';
 import { IconChip, Page, Stat } from '../components/Page';
 import { CalendarExportDialog } from '../components/CalendarExportDialog';
 import { Mascot } from '../components/Mascot';
 import { useStore } from '../lib/store';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
-import { MONTH_NAMES, fmtDowMD, fmtMD, today } from '../lib/dates';
+import { MONTH_NAMES, fmtDowMD, fmtMD, toISO, today } from '../lib/dates';
 import { computeDashboard, type ComingItem, type DashEntry } from '../lib/dashboard';
-import { pipGreeting } from '../lib/pip';
+import { birthdaysOn, fullName } from '../lib/people';
+import { birthdayLine, pipGreeting } from '../lib/pip';
 
 const fmtNum = (n: number) => (Number.isInteger(n) ? n.toLocaleString() : n.toFixed(1));
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 /** How many names a list shows before "and n more". */
 const TOP = 5;
+/** How many urgent items Needs attention shows before expanding. */
+const ATTENTION_CAP = 5;
 
 /** "Good morning, Sarah" ("Good morning" without a name). */
 function greeting(now: Date, name: string): string {
@@ -70,11 +77,14 @@ function EntryRow({ en, go }: { en: DashEntry; go: (p: PageId, params?: NavParam
 }
 
 /** A name row with a value at the right (still to see, makeups owed). */
-function NameRow({ name, value, onClick }: { name: string; value: ReactNode; onClick: () => void }) {
+function NameRow({ name, value, birthday, onClick }: { name: string; value: ReactNode; birthday?: boolean; onClick: () => void }) {
   return (
     <li>
       <button type="button" className="dash-name" onClick={onClick}>
-        <span className="dash-name-text">{name}</span>
+        <span className="dash-name-text">
+          {name}
+          {birthday && <BirthdayCake />}
+        </span>
         {value}
         <Chev />
       </button>
@@ -126,24 +136,42 @@ function Bar({ value, max }: { value: number; max: number }) {
 export default function Dashboard() {
   const { data } = useStore();
   const [exporting, setExporting] = useState(false);
+  const [showAllAttention, setShowAllAttention] = useState(false);
   const { go } = useNav();
+  const logSession = useLogSession();
   const now = today();
   const d = useMemo(() => computeDashboard(data, today()), [data]);
   const monthName = MONTH_NAMES[now.getMonth()];
   const overdue = d.attention.filter((it) => it.tone === 'past').length;
   const dueSoon = d.attention.length - overdue;
-  const toSessions = () => go('sessionLogs');
+  const toSessions = (studentId?: string) => go('sessionLogs', studentId ? { studentId } : undefined);
+  const firstUnscheduled = d.unscheduledStudents[0];
+  const openFrequencySetup = () =>
+    firstUnscheduled
+      ? go('caseload', { studentId: firstUnscheduled.studentId, edit: '1', setup: 'frequency' })
+      : go('caseload');
+  const guide = data.settings.gettingStarted;
+  const guideVisible = !(guide?.hidden || (!guide && (data.students.length > 0 || data.sessionLogs.length > 0)));
+  const visibleAttention = showAllAttention ? d.attention : d.attention.slice(0, ATTENTION_CAP);
+  const hiddenAttention = d.attention.length - visibleAttention.length;
+  const evalOverflow = d.evalsDue.slice(4);
+  const moreReevals = evalOverflow.filter((en) => en.page === 'caseloadEvals').length;
+  const moreInitials = evalOverflow.filter((en) => en.page === 'initialEvals').length;
   const pip = pipGreeting(d, data.settings.tracker.sessionDays, new Date());
+  const bdays = useMemo(() => birthdaysOn(data, toISO(today())), [data]);
+  const bdayIds = new Set(bdays.map((s) => s.id));
+  const bdayLine = birthdayLine(bdays.map((s) => s.firstName || fullName(s)));
 
   // The greeting moment is the page header: Pip and its line for the week, the date, the caseload line.
   return (
     <Page
       title={greeting(new Date(), data.settings.userName.trim())}
-      art={<Mascot pose={pip.pose} size={96} className="dash-pip" />}
+      art={<Mascot pose={bdayLine ? 'celebrate' : pip.pose} size={96} className="dash-pip" />}
       subtitle={
         <>
           {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
           <span className={`pip-says is-${pip.pose}`}>{pip.line}</span>
+          {bdayLine && <span className="pip-says pip-bday">{bdayLine}</span>}
         </>
       }
       stats={
@@ -155,12 +183,33 @@ export default function Dashboard() {
         </>
       }
       actions={
-        <button type="button" className="btn" onClick={() => setExporting(true)}>
-          <CalendarDays size={17} strokeWidth={2.2} aria-hidden />
-          Export to calendar
-        </button>
+        <>
+          <button type="button" className="btn" onClick={() => setExporting(true)}>
+            <CalendarDays size={17} strokeWidth={2.2} aria-hidden />
+            Export to calendar
+          </button>
+          {d.caseloadSize > 0 && d.scheduledCount === 0 ? (
+            <button
+              type="button"
+              className={guideVisible ? 'btn' : 'btn btn-primary'}
+              onClick={openFrequencySetup}
+            >
+              Set session frequency
+            </button>
+          ) : d.caseloadSize > 0 ? (
+            <button
+              type="button"
+              className={guideVisible ? 'btn' : 'btn btn-primary'}
+              onClick={() => logSession({ studentIds: [] })}
+            >
+              <Plus size={17} strokeWidth={2.5} aria-hidden />
+              Log session
+            </button>
+          ) : null}
+        </>
       }
     >
+      <GettingStarted />
       <div className="dash">
         <div className="dash-main">
           {d.attention.length > 0 && (
@@ -179,10 +228,20 @@ export default function Dashboard() {
                 </span>
               </h2>
               <ul className="dash-list">
-                {d.attention.map((it, i) => (
+                {visibleAttention.map((it, i) => (
                   <DeadlineRow key={i} it={it} go={go} />
                 ))}
               </ul>
+              {d.attention.length > ATTENTION_CAP && (
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-small dash-more"
+                  aria-expanded={showAllAttention}
+                  onClick={() => setShowAllAttention((v) => !v)}
+                >
+                  {showAllAttention ? 'Show fewer' : `Show ${hiddenAttention} more`}
+                </button>
+              )}
             </section>
           )}
 
@@ -204,7 +263,33 @@ export default function Dashboard() {
                   {d.toSee > 0 && <span className="dash-h3-count">{d.toSee}</span>}
                 </h3>
                 {d.weekExpected === 0 ? (
-                  <p className="dash-empty">No sessions expected this week.</p>
+                  d.caseloadSize === 0 ? (
+                    <p className="dash-empty">
+                      <span>
+                        Add a student in Caseload to track weekly sessions.{' '}
+                        <button type="button" className="link-btn" onClick={() => go('caseload')}>
+                          Open Caseload
+                        </button>
+                      </span>
+                    </p>
+                  ) : d.scheduledCount === 0 ? (
+                    <p className="dash-empty">
+                      <span>
+                        No session frequencies set yet.{' '}
+                        <button type="button" className="link-btn" onClick={openFrequencySetup}>
+                          {d.unscheduledStudents.length === 1 && firstUnscheduled
+                            ? `Set frequency for ${firstUnscheduled.name}`
+                            : 'Set session frequencies'}
+                        </button>
+                      </span>
+                    </p>
+                  ) : d.weekType === 'No School' ? (
+                    <p className="dash-empty">No school this week.</p>
+                  ) : d.weekType === '' ? (
+                    <p className="dash-empty">Outside the school year.</p>
+                  ) : (
+                    <p className="dash-empty">No sessions expected this week.</p>
+                  )
                 ) : d.toSee === 0 ? (
                   <p className="dash-empty tone-success">
                     <Check size={18} strokeWidth={2.6} aria-hidden />
@@ -218,11 +303,12 @@ export default function Dashboard() {
                           key={s.studentId}
                           name={s.name}
                           value={<span className="dash-name-note">{s.left} left</span>}
-                          onClick={toSessions}
+                          birthday={bdayIds.has(s.studentId)}
+                          onClick={() => toSessions(s.studentId)}
                         />
                       ))}
                     </ul>
-                    <More n={d.toSeeList.length - TOP} label="to see" onClick={toSessions} />
+                    <More n={d.toSeeList.length - TOP} label="to see" onClick={() => toSessions()} />
                   </>
                 )}
               </div>
@@ -239,11 +325,12 @@ export default function Dashboard() {
                           key={r.studentId}
                           name={r.name}
                           value={<span className="dash-name-note">{r.owed} owed</span>}
-                          onClick={toSessions}
+                          birthday={bdayIds.has(r.studentId)}
+                          onClick={() => toSessions(r.studentId)}
                         />
                       ))}
                     </ul>
-                    <More n={d.owedList.length - TOP} label="owed" onClick={toSessions} />
+                    <More n={d.owedList.length - TOP} label="owed" onClick={() => toSessions()} />
                   </>
                 ) : (
                   <p className="dash-empty">Nobody is owed a makeup.</p>
@@ -308,11 +395,24 @@ export default function Dashboard() {
                       <EntryRow key={en.key} en={en} go={go} />
                     ))}
                   </ul>
-                  <More
-                    n={d.evalsDue.length - 4}
-                    label={plural(d.evalsDue.length - 4, 'eval')}
-                    onClick={() => go('caseloadEvals')}
-                  />
+                  {(moreReevals > 0 || moreInitials > 0) && (
+                    <div className="dash-more-row">
+                      {moreReevals > 0 && (
+                        <More
+                          n={moreReevals}
+                          label={plural(moreReevals, 're-eval')}
+                          onClick={() => go('caseloadEvals')}
+                        />
+                      )}
+                      {moreInitials > 0 && (
+                        <More
+                          n={moreInitials}
+                          label={plural(moreInitials, 'initial eval')}
+                          onClick={() => go('initialEvals')}
+                        />
+                      )}
+                    </div>
+                  )}
                 </>
               ) : (
                 <p className="dash-empty">No evals due in the next 60 days.</p>
@@ -461,9 +561,10 @@ export default function Dashboard() {
               Evaluations this year
             </h3>
             <ul className="dash-facts">
-              <Fact label="Completed" value={d.evals.completed} />
-              <Fact label="In progress" value={d.evals.inProgress} />
-              <Fact label="Not started" value={d.evals.notStarted} />
+              <Fact label="Done" value={d.evals.done} />
+              <Fact label="Decision needed" value={d.evals.decision} />
+              <Fact label="In progress" value={d.evals.active} />
+              <Fact label="Waiting on consent" value={d.evals.consent} />
             </ul>
           </section>
         </aside>

@@ -1,11 +1,15 @@
 import { Check } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useDialogs } from '../components/Dialog';
 import { DataTable, type Column } from '../components/DataTable';
+import { useLogSession } from '../components/LogSession';
+import { EmptyState } from '../components/Mascot';
 import { Page, Stat } from '../components/Page';
 import { CopyButton, Select, type Opt } from '../components/cells';
 import { billingRows, monthOptions, WHOLE_YEAR, type BillingRow } from '../lib/billing';
 import { fmtDate, today } from '../lib/dates';
+import { useNav } from '../lib/nav';
+import { studentOptions } from '../lib/people';
 import { useStore } from '../lib/store';
 
 const SHOW_OPTS: Opt[] = [
@@ -13,96 +17,167 @@ const SHOW_OPTS: Opt[] = [
   { value: 'all', label: 'All sessions' },
 ];
 
-const COLUMNS: Column<BillingRow>[] = [
-  { key: 'date', header: 'Date', kind: 'computed', width: 90, get: (r) => r.log.date, render: (r) => fmtDate(r.log.date) },
-  { key: 'student', header: 'Student', kind: 'computed', width: 150, render: (r) => r.student },
-  { key: 'idNumber', header: 'ID #', kind: 'computed', render: (r) => r.idNumber },
-  { key: 'grade', header: 'Grade', kind: 'computed', render: (r) => r.grade },
-  { key: 'attendance', header: 'Attendance', kind: 'computed', get: (r) => r.log.attendance, render: (r) => r.log.attendance },
-  { key: 'setting', header: 'Setting', kind: 'computed', get: (r) => r.log.setting, render: (r) => r.log.setting },
-  { key: 'minutes', header: 'Minutes', kind: 'computed', get: (r) => r.log.minutes, render: (r) => r.log.minutes ?? '' },
-  {
-    key: 'note',
-    header: 'Progress note',
-    kind: 'computed',
-    width: 480,
-    render: (r) => (
-      <div className="billing-note">
-        <span>{r.note}</span>
-        <CopyButton text={r.note} />
-      </div>
-    ),
-  },
-  { key: 'billed', header: 'Billed', kind: 'check' },
-];
-
 export default function Billing() {
   const { data, setData } = useStore();
   const { confirm } = useDialogs();
+  const { go } = useNav();
+  const logSession = useLogSession();
   const td = today();
   const months = monthOptions(td);
   const [month, setMonth] = useState(WHOLE_YEAR);
   const [show, setShow] = useState('not');
-  const rows = billingRows(data, month, show === 'not', td);
+  const [who, setWho] = useState('');
+
+  const allForPeriod = billingRows(data, month, show === 'not', td);
+  const rows = who ? allForPeriod.filter((r) => r.log.studentId === who) : allForPeriod;
+  const studentOpts = useMemo(() => studentOptions(data), [data]);
 
   const minutes = rows.reduce((a, r) => a + (r.log.minutes ?? 0), 0);
   const notBilled = rows.filter((r) => !r.log.billed).length;
 
-  const markBilled = (ids: Set<string>, billed: boolean) =>
-    setData((d) => ({
-      ...d,
-      sessionLogs: d.sessionLogs.map((l) => (ids.has(l.id) && l.billed !== billed ? { ...l, billed } : l)),
-    }));
+  const markBilled = (ids: Set<string>, billed: boolean, undoLabel?: string) =>
+    setData(
+      (d) => ({
+        ...d,
+        sessionLogs: d.sessionLogs.map((l) => (ids.has(l.id) && l.billed !== billed ? { ...l, billed } : l)),
+      }),
+      undoLabel,
+    );
+
+  const columns = useMemo(
+    (): Column<BillingRow>[] => [
+      {
+        key: 'date',
+        header: 'Date',
+        kind: 'computed',
+        width: 96,
+        get: (r) => r.log.date,
+        render: (r) => (
+          <button type="button" className="link-btn" title="Open session" onClick={() => logSession({ logId: r.id })}>
+            {fmtDate(r.log.date)}
+          </button>
+        ),
+      },
+      {
+        key: 'student',
+        header: 'Student',
+        kind: 'computed',
+        width: 150,
+        sortValue: (r) => r.student,
+        searchText: (r) => r.student,
+        render: (r) =>
+          r.log.studentId ? (
+            <button type="button" className="link-btn" onClick={() => go('caseload', { studentId: r.log.studentId })}>
+              {r.student}
+            </button>
+          ) : (
+            r.student
+          ),
+      },
+      { key: 'idNumber', header: 'ID #', kind: 'computed', render: (r) => r.idNumber },
+      { key: 'grade', header: 'Grade', kind: 'computed', render: (r) => r.grade },
+      { key: 'attendance', header: 'Attendance', kind: 'computed', get: (r) => r.log.attendance, render: (r) => r.log.attendance },
+      { key: 'setting', header: 'Setting', kind: 'computed', get: (r) => r.log.setting, render: (r) => r.log.setting },
+      { key: 'minutes', header: 'Minutes', kind: 'computed', get: (r) => r.log.minutes, render: (r) => r.log.minutes ?? '' },
+      {
+        key: 'note',
+        header: 'Progress note',
+        kind: 'computed',
+        width: 480,
+        render: (r) => (
+          <div className="billing-note">
+            <span>{r.note}</span>
+            <CopyButton text={r.note} />
+          </div>
+        ),
+      },
+      { key: 'billed', header: 'Billed', kind: 'check' },
+    ],
+    [go, logSession],
+  );
 
   const allNotes = rows.map((r) => `${fmtDate(r.log.date)} – ${r.student}: ${r.note}`).join('\n\n');
+  const allCaughtUp = rows.length === 0 && show === 'not' && data.sessionLogs.length > 0;
 
   return (
     <Page
       title="Billing Log"
       stats={
         <>
-          <Stat label="sessions" value={rows.length} />
+          <Stat label={rows.length === 1 ? 'session' : 'sessions'} value={rows.length} />
           <Stat label="minutes" value={minutes} />
           <Stat label="not billed" value={notBilled} tone={notBilled ? 'warning' : undefined} />
         </>
       }
       actions={
         <>
+          {rows.length > 0 && <CopyButton text={allNotes} label="Copy all notes" className="btn" />}
           <button
             type="button"
             className="btn btn-primary"
             disabled={notBilled === 0}
-            onClick={async () =>
-              (await confirm({ title: `Mark ${notBilled} session(s) as billed?`, confirmLabel: 'Mark billed' })) &&
-              markBilled(new Set(rows.map((r) => r.id)), true)
-            }
+            onClick={async () => {
+              const ok = await confirm({
+                title: `Mark ${notBilled} ${notBilled === 1 ? 'session' : 'sessions'} as billed?`,
+                confirmLabel: 'Mark billed',
+              });
+              if (ok) {
+                markBilled(
+                  new Set(rows.filter((r) => !r.log.billed).map((r) => r.id)),
+                  true,
+                  `Marked ${notBilled} ${notBilled === 1 ? 'session' : 'sessions'} as billed`,
+                );
+              }
+            }}
           >
-            <Check size={16} strokeWidth={2.2} /> Mark all shown as billed
+            <Check size={16} strokeWidth={2.2} aria-hidden /> Mark all shown as billed
           </button>
-          <CopyButton text={allNotes} label="Copy all notes" className="btn" />
         </>
       }
     >
-      <DataTable
-        rows={rows}
-        columns={COLUMNS}
-        onPatch={(id, p) => {
-          if (p.billed !== undefined) markBilled(new Set([id]), p.billed);
-        }}
-        toolbar={
-          <>
-            <label className="billing-filter">
-              Month
-              <Select value={month} options={months} onCommit={setMonth} className="filter" placeholder="Whole school year" />
-            </label>
-            <label className="billing-filter">
-              Show
-              <Select value={show} options={SHOW_OPTS} onCommit={(v) => setShow(v || 'not')} className="filter" />
-            </label>
-          </>
-        }
-        emptyText="Nothing to bill for this selection. Sessions you log show up here."
-      />
+      {allCaughtUp && !who && month === WHOLE_YEAR ? (
+        <div className="billing-caught-up">
+          <EmptyState pose="celebrate" title="Every session is billed.">
+            Switch to{' '}
+            <button type="button" className="link-btn" onClick={() => setShow('all')}>
+              All sessions
+            </button>{' '}
+            to review or copy notes from billed sessions.
+          </EmptyState>
+        </div>
+      ) : (
+        <DataTable
+          rows={rows}
+          columns={columns}
+          onPatch={(id, p) => {
+            if (p.billed !== undefined) {
+              const row = rows.find((r) => r.id === id);
+              markBilled(
+                new Set([id]),
+                p.billed,
+                `${p.billed ? 'Marked billed' : 'Marked unbilled'}${row ? `: ${row.student}` : ''}`,
+              );
+            }
+          }}
+          toolbar={
+            <>
+              <label className="billing-filter">
+                Month
+                <Select value={month} options={months} onCommit={setMonth} className="filter" placeholder="Whole school year" />
+              </label>
+              <label className="billing-filter">
+                Student
+                <Select value={who} options={studentOpts} onCommit={setWho} className="filter" placeholder="All students" />
+              </label>
+              <label className="billing-filter">
+                Show
+                <Select value={show} options={SHOW_OPTS} onCommit={(v) => setShow(v || 'not')} className="filter" />
+              </label>
+            </>
+          }
+          emptyText="Nothing to bill for this selection. Sessions you log show up here."
+        />
+      )}
     </Page>
   );
 }

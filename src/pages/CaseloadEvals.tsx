@@ -1,105 +1,367 @@
-import { useMemo } from 'react';
+import { Check, ChevronRight, Plus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Page, Stat } from '../components/Page';
 import { DataTable, type Column } from '../components/DataTable';
-import { toOpts } from '../components/cells';
+import { CaseloadEvalForm } from '../components/CaseloadEvalForm';
+import { useDialogs } from '../components/Dialog';
+import { EmptyState } from '../components/Mascot';
 import { useStore } from '../lib/store';
+import { useNav } from '../lib/nav';
+import { track } from '../lib/telemetry';
 import { deletedLabel } from '../lib/undo';
 import { newCaseloadEval } from '../lib/defaults';
-import { ageString, fmtDate, today } from '../lib/dates';
-import { personName, studentOptions } from '../lib/people';
-import { CASELOAD_EVAL_CHECKLIST_ITEMS, caseloadEvalIepDue, dueWithin, peerReviewDueCount, statusCounts } from '../lib/evals';
-import { checklistColumns, progressColumn } from '../lib/evalColumns';
-import type { CaseloadEval, CaseloadEvalChecklist } from '../lib/types';
+import { fmtMD, toISO, today } from '../lib/dates';
+import { personName } from '../lib/people';
+import {
+  CASELOAD_EVAL_CHECKLIST_ITEMS,
+  caseloadEvalIepDue,
+  caseloadEvalStage,
+  checklistCount,
+  nextChecklistItem,
+} from '../lib/evals';
+import { checklistColumns } from '../lib/evalColumns';
+import {
+  RE_EVAL_LEAD_DAYS,
+  RE_EVAL_SOON_DAYS,
+  buildCaseloadEvalAgenda,
+  dueWords,
+  reEvalDraft,
+  toneClass,
+  type ReEvalAgenda,
+  type ReEvalItem,
+  type ReEvalSection,
+} from '../lib/caseloadEvalAgenda';
+import type { AppData, CaseloadEval, CaseloadEvalChecklist, Student } from '../lib/types';
+
+type View = 'agenda' | 'table';
 
 export default function CaseloadEvals() {
   const { data, add, patch, remove } = useStore();
-  const lists = data.settings.lists;
-  const counts = statusCounts(data.caseloadEvals);
-  const peerDue = peerReviewDueCount(data.caseloadEvals, today());
+  const { confirm } = useDialogs();
+  const nav = useNav();
+  const [view, setView] = useState<View>('agenda');
+  const [editor, setEditor] = useState<{ ev: CaseloadEval; editing: boolean; source: string } | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [doneOpen, setDoneOpen] = useState(false);
+  const iso = toISO(today());
+  const agenda = useMemo(() => buildCaseloadEvalAgenda(data, iso), [data, iso]);
+  const name = (ev: CaseloadEval) => personName(data, ev.studentId);
 
-  const columns = useMemo((): Column<CaseloadEval>[] => {
-    const studentsById = new Map(data.students.map((s) => [s.id, s]));
-    const studentOf = (r: CaseloadEval) => studentsById.get(r.studentId);
-    const now = today();
-    const warn = (date: string) => (dueWithin(date, now, 30) ? 'warn-30' : undefined);
-    const fromStudent = (key: 'dob' | 'annualDue' | 'triennialDue', header: string, flag: boolean): Column<CaseloadEval> => ({
-      key,
-      header,
-      kind: 'computed',
-      width: 100,
-      render: (r) => fmtDate(studentOf(r)?.[key] ?? ''),
-      sortValue: (r) => studentOf(r)?.[key] ?? '',
-      cellClass: flag ? (r) => warn(studentOf(r)?.[key] ?? '') : undefined,
+  const edit = (ev: CaseloadEval, source: string = view) => setEditor({ ev, editing: true, source });
+  const create = (student?: Student) => {
+    setEditor({ ev: student ? reEvalDraft(student, data.settings) : newCaseloadEval(), editing: false, source: student ? 'needs' : 'header' });
+    if (student) track('feature', 'caseload_eval', 'start_from_triennial');
+  };
+
+  // Deep link (e.g. from a Dashboard alert): open that re-eval's drawer.
+  const linked = useRef('');
+  useEffect(() => {
+    const id = nav.params.evalId;
+    if (!id || linked.current === id) return;
+    linked.current = id;
+    const ev = data.caseloadEvals.find((e) => e.id === id);
+    if (ev) edit(ev, 'link');
+  }, [nav.params.evalId, data.caseloadEvals]);
+
+  // The just-finished row's check pops once, then settles.
+  useEffect(() => {
+    if (!fresh) return;
+    const t = window.setTimeout(() => setFresh(null), 1600);
+    return () => window.clearTimeout(t);
+  }, [fresh]);
+
+  const switchView = (v: View) => {
+    setView(v);
+    track('feature', 'view', 'caseloadEvals', v);
+  };
+
+  const jump = (section: ReEvalSection) => {
+    track('feature', 'stat_jump', 'caseloadEvals', section);
+    if (section === 'done') setDoneOpen(true);
+    setView('agenda');
+    // Wait for the agenda to render (it may be coming back from the table) before scrolling to the section.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = document.getElementById(`ce-${section}`);
+      el?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      el?.focus({ preventScroll: true });
+    }));
+  };
+
+  const save = (ev: CaseloadEval) => {
+    if (!editor) return;
+    const wasDone = editor.editing && caseloadEvalStage(editor.ev) === 'done';
+    if (editor.editing) patch('caseloadEvals', ev.id, ev);
+    else add('caseloadEvals', ev);
+    track('feature', 'caseload_eval', editor.editing ? 'edit' : 'add', editor.source);
+    if (!wasDone && caseloadEvalStage(ev) === 'done') {
+      track('feature', 'caseload_eval', 'done');
+      setFresh(ev.id);
+      setDoneOpen(true);
+    }
+    setEditor(null);
+  };
+
+  const deleteEval = async (ev: CaseloadEval) => {
+    const who = name(ev);
+    const ok = await confirm({
+      title: who ? `Delete ${who}'s re-evaluation?` : 'Delete this re-evaluation?',
+      message: 'You can undo this right after.',
+      confirmLabel: 'Delete re-eval',
+      danger: true,
     });
-    return [
-      {
-        key: 'studentId',
-        header: 'Student',
-        kind: 'select',
-        width: 190,
-        sticky: true,
-        options: studentOptions(data),
-        sortValue: (r) => personName(data, r.studentId),
-        searchText: (r) => personName(data, r.studentId),
-      },
-      { key: 'status', header: 'Status', kind: 'select', width: 120, options: toOpts(lists.evalStatus) },
-      { key: 'reasons', header: 'Reason(s) for evaluation', kind: 'multi', width: 170, multiOptions: lists.caseloadEvalReason },
-      fromStudent('dob', 'DOB', false),
-      { key: 'areasOfConcern', header: 'Area(s) of concern', kind: 'multi', width: 170, multiOptions: lists.areasOfConcern },
-      fromStudent('annualDue', 'Annual IEP due', true),
-      fromStudent('triennialDue', 'Triennial IEP due', true),
-      { key: 'consentDate', header: 'Date consent received', kind: 'date', width: 130 },
-      {
-        key: 'iepDue',
-        header: `IEP due date (${data.settings.caseloadEvalDays} days after consent)`,
-        kind: 'computed',
-        width: 120,
-        render: (r) => fmtDate(caseloadEvalIepDue(r, data.settings)),
-        sortValue: (r) => caseloadEvalIepDue(r, data.settings),
-        cellClass: (r) => warn(caseloadEvalIepDue(r, data.settings)),
-      },
-      {
-        key: 'peerReviewBy',
-        header: 'Send to peer review by',
-        kind: 'date',
-        width: 130,
-        cellClass: (r) => warn(r.peerReviewBy),
-      },
-      { key: 'assessmentDate', header: 'Date assessment administered', kind: 'date', width: 130 },
-      {
-        key: 'age',
-        header: 'Age at assessment',
-        kind: 'computed',
-        width: 110,
-        render: (r) => ageString(studentOf(r)?.dob ?? '', r.assessmentDate),
-      },
-      progressColumn<CaseloadEvalChecklist, CaseloadEval>(),
-      ...checklistColumns<CaseloadEvalChecklist, CaseloadEval>('Evaluation checklist', CASELOAD_EVAL_CHECKLIST_ITEMS),
-      { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
-    ];
-  }, [data, lists]);
+    if (!ok) return;
+    remove('caseloadEvals', ev.id, deletedLabel('re-evaluation', who));
+    track('feature', 'caseload_eval', 'delete');
+    setEditor(null);
+  };
+
+  const overdue = agenda.overdue.length;
+  const soon = agenda.soon.length;
+  const waiting = agenda.consent.length;
+  const done = agenda.done.length;
 
   return (
     <Page
       title="Caseload Evals"
+      actions={
+        <>
+          <div className="seg" role="group" aria-label="Re-eval view">
+            <button type="button" className={view === 'agenda' ? 'on' : ''} aria-pressed={view === 'agenda'} onClick={() => switchView('agenda')}>Agenda</button>
+            <button type="button" className={view === 'table' ? 'on' : ''} aria-pressed={view === 'table'} onClick={() => switchView('table')}>Table</button>
+          </div>
+          <button type="button" className="btn btn-primary" onClick={() => create()}>
+            <Plus size={16} strokeWidth={2.2} aria-hidden /> Add re-eval
+          </button>
+        </>
+      }
       stats={
         <>
-          <Stat label="peer review due within 60 days" value={peerDue} tone={peerDue ? 'danger' : undefined} />
-          <Stat label="evals in progress" value={counts.inProgress} />
-          <Stat label="evals completed" value={counts.completed} />
-          <Stat label="evals not started" value={counts.notStarted} />
+          <Stat label="overdue" value={overdue} tone={overdue ? 'danger' : undefined} onClick={overdue ? () => jump('overdue') : undefined} />
+          <Stat label={`due in ${RE_EVAL_SOON_DAYS} days`} value={soon} onClick={soon ? () => jump('soon') : undefined} />
+          <Stat label="waiting on consent" value={waiting} onClick={waiting ? () => jump('consent') : undefined} />
+          <Stat label="done" value={done} onClick={done ? () => jump('done') : undefined} />
         </>
       }
     >
-      <DataTable
-        rows={data.caseloadEvals}
-        columns={columns}
-        onPatch={(id, p) => patch('caseloadEvals', id, p)}
-        onAdd={() => add('caseloadEvals', newCaseloadEval())}
-        onDelete={(r) => remove('caseloadEvals', r.id, deletedLabel('re-evaluation', personName(data, r.studentId)))}
-        addLabel="Add eval"
-        emptyText="No caseload evals yet. Use Add eval when a re-evaluation comes up."
-      />
+      {view === 'agenda' ? (
+        <ReEvalAgendaView agenda={agenda} iso={iso} fresh={fresh} doneOpen={doneOpen} onDoneToggle={setDoneOpen}
+          onEdit={(ev) => edit(ev, 'agenda')} onStart={create} hasEvals={data.caseloadEvals.length > 0} />
+      ) : (
+        <ReEvalTable data={data} iso={iso} onEdit={(ev) => edit(ev, 'table')}
+          onPatch={(id, p) => patch('caseloadEvals', id, p)}
+          onDelete={(r) => remove('caseloadEvals', r.id, deletedLabel('re-evaluation', name(r)))} />
+      )}
+      {editor && (
+        <CaseloadEvalForm data={data} initial={editor.ev} editing={editor.editing} onSave={save}
+          onDelete={editor.editing ? () => deleteEval(editor.ev) : undefined} onCancel={() => setEditor(null)} />
+      )}
     </Page>
+  );
+}
+
+function ReEvalAgendaView({ agenda, iso, fresh, doneOpen, onDoneToggle, onEdit, onStart, hasEvals }: {
+  agenda: ReEvalAgenda;
+  iso: string;
+  fresh: string | null;
+  doneOpen: boolean;
+  onDoneToggle: (open: boolean) => void;
+  onEdit: (ev: CaseloadEval) => void;
+  onStart: (student: Student) => void;
+  hasEvals: boolean;
+}) {
+  const row = ({ ev, name, due }: ReEvalItem) => {
+    const isDone = caseloadEvalStage(ev) === 'done';
+    const { done, total } = checklistCount(ev.checklist);
+    const next = nextChecklistItem(ev.checklist, CASELOAD_EVAL_CHECKLIST_ITEMS);
+    const words = isDone ? { text: due ? `IEP due ${fmtMD(due)}` : 'Done', tone: '' as const } : dueWords(due, iso);
+    const peer = !isDone && ev.peerReviewBy ? dueWords(ev.peerReviewBy, iso, 7) : null;
+    return (
+      <li key={ev.id} className={fresh === ev.id ? 'is-fresh' : undefined}>
+        <button type="button" className="iep-row ce-row" onClick={() => onEdit(ev)}>
+          <span className={`ce-row-date ${toneClass(words.tone)}`}>
+            {isDone && <span className="ce-done-check" aria-hidden><Check size={13} strokeWidth={3} /></span>}
+            {words.text || <span className="ce-faint">No consent date</span>}
+          </span>
+          <span>
+            <strong>{name}</strong>
+            <span className="iep-row-detail">
+              {ev.reasons.join(', ') || 'Re-eval'}
+              {' · '}
+              {isDone ? 'Done' : <><b className="ce-num">{done}</b> of {total}{next && ` · Next: ${next}`}</>}
+              {peer && (
+                <span className={toneClass(peer.tone)}>
+                  {' · '}Peer review {peer.tone === 'overdue' ? `overdue (${fmtMD(ev.peerReviewBy)})` : `by ${fmtMD(ev.peerReviewBy)}`}
+                </span>
+              )}
+            </span>
+          </span>
+          {ev.ready && !isDone ? <span className="ce-ready-tag">Ready for the IEP meeting</span> : <span />}
+          <ChevronRight className="iep-row-arrow" size={16} aria-hidden />
+        </button>
+      </li>
+    );
+  };
+
+  const section = (id: ReEvalSection, title: string, items: ReEvalItem[], area: string) =>
+    items.length > 0 && (
+      <section aria-labelledby={`ce-${id}`} data-area={area}>
+        <h2 id={`ce-${id}`} tabIndex={-1}>{title} <span className="ce-h-count">{items.length}</span></h2>
+        <ul className="iep-list">{items.map(row)}</ul>
+      </section>
+    );
+
+  const allClear = agenda.open === 0 && agenda.needs.length === 0;
+  return (
+    <div className="iep-agenda ce-agenda">
+      {allClear && (
+        hasEvals ? (
+          <div className={`ce-all-done-state${fresh ? ' is-fresh' : ''}`} data-area="all-re-evals-done">
+            <EmptyState title="All re-evals done" pose="celebrate">
+              Nothing is left open. Students whose triennial is within {RE_EVAL_LEAD_DAYS} days will show up here.
+            </EmptyState>
+          </div>
+        ) : (
+          <EmptyState title="No re-evals yet.">
+            Use Add re-eval when one comes up. Students whose triennial is within {RE_EVAL_LEAD_DAYS} days show up here on their own.
+          </EmptyState>
+        )
+      )}
+      {section('overdue', 'Overdue', agenda.overdue, 'overdue-re-evals')}
+      {section('soon', 'Due soon', agenda.soon, 'due-soon-re-evals')}
+      {agenda.needs.length > 0 && (
+        <section aria-labelledby="ce-needs" data-area="needs-re-eval">
+          <h2 id="ce-needs" tabIndex={-1}>Needs a re-eval <span className="ce-h-count">{agenda.needs.length}</span></h2>
+          <p className="ce-section-note">Triennial due within {RE_EVAL_LEAD_DAYS} days and no re-eval started.</p>
+          <ul className="iep-list">
+            {agenda.needs.map(({ student, due }) => {
+              const words = dueWords(due, iso);
+              return (
+                <li key={student.id}>
+                  <button type="button" className="iep-row ce-row" onClick={() => onStart(student)}>
+                    <span className={`ce-row-date ${toneClass(words.tone)}`}>{words.text}</span>
+                    <span>
+                      <strong>{student.firstName} {student.lastName}</strong>
+                      <span className="iep-row-detail">Triennial IEP{student.meetingType && student.meetingType !== 'Triennial' ? ` · Meeting type: ${student.meetingType}` : ''}</span>
+                    </span>
+                    <span className="iep-schedule-action">Start re-eval</span>
+                    <ChevronRight className="iep-row-arrow" size={16} aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      {section('consent', 'Waiting on consent', agenda.consent, 'waiting-on-consent')}
+      {section('active', 'In progress', agenda.active, 'in-progress-re-evals')}
+      {agenda.done.length > 0 && (
+        <details className="iep-completed" data-area="done-re-evals" open={doneOpen} onToggle={(e) => onDoneToggle(e.currentTarget.open)}>
+          <summary id="ce-done" tabIndex={-1}>Done <span className="muted">{agenda.done.length}</span></summary>
+          <ul className="iep-list">{agenda.done.map(row)}</ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function ReEvalTable({ data, iso, onEdit, onPatch, onDelete }: {
+  data: AppData;
+  iso: string;
+  onEdit: (ev: CaseloadEval) => void;
+  onPatch: (id: string, p: Partial<CaseloadEval>) => void;
+  onDelete: (ev: CaseloadEval) => void;
+}) {
+  const lists = data.settings.lists;
+  const columns = useMemo((): Column<CaseloadEval>[] => {
+    const name = (r: CaseloadEval) => personName(data, r.studentId);
+    const isDone = (r: CaseloadEval) => caseloadEvalStage(r) === 'done';
+    const due = (r: CaseloadEval) => caseloadEvalIepDue(r, data.settings);
+    // Checklist columns follow the work; consent stays in step with the consent date.
+    const checks = checklistColumns<CaseloadEvalChecklist, CaseloadEval>('Checklist', CASELOAD_EVAL_CHECKLIST_ITEMS, 'Ready for the IEP meeting').map(
+      (c): Column<CaseloadEval> => c.key !== 'cl_consent' ? c : {
+        ...c,
+        set: ((v: boolean, r: CaseloadEval) => ({
+          consentDate: v ? r.consentDate || iso : '',
+          checklist: { ...r.checklist, consent: v },
+        })) as Column<CaseloadEval>['set'],
+      },
+    );
+    return [
+      {
+        key: 'studentId',
+        header: 'Student',
+        kind: 'computed',
+        width: 190,
+        sticky: true,
+        render: (r) => (
+          <button type="button" className="link-btn ce-name" title={name(r) || undefined} onClick={() => onEdit(r)}>
+            {name(r) || 'No student picked'}
+          </button>
+        ),
+        sortValue: (r) => name(r),
+        searchText: (r) => name(r),
+      },
+      {
+        key: 'iepDue',
+        header: 'IEP due',
+        kind: 'computed',
+        width: 170,
+        render: (r) => {
+          const d = due(r);
+          if (!d) return <span className="ce-faint">—</span>;
+          return isDone(r) ? fmtMD(d) : dueWords(d, iso).text;
+        },
+        // Open re-evals first by due date; done ones last.
+        sortValue: (r) => `${isDone(r) ? 1 : 0}|${due(r) || '9999-12-31'}`,
+        cellClass: (r) => (isDone(r) ? undefined : toneClass(dueWords(due(r), iso).tone) || undefined),
+      },
+      {
+        key: 'progress',
+        header: 'Progress',
+        kind: 'computed',
+        width: 220,
+        render: (r) => {
+          const { done, total } = checklistCount(r.checklist);
+          const next = nextChecklistItem(r.checklist, CASELOAD_EVAL_CHECKLIST_ITEMS);
+          return (
+            <span className="ce-progress">
+              <b className="ce-num">{done}</b> of {total}
+              {next ? <span className="muted"> · Next: {next}</span> : <span className="tone-success"> · Done</span>}
+            </span>
+          );
+        },
+        sortValue: (r) => {
+          const { done, total } = checklistCount(r.checklist);
+          return done / total;
+        },
+      },
+      {
+        key: 'consentDate',
+        header: 'Consent date',
+        kind: 'date',
+        width: 140,
+        set: ((v: string, r: CaseloadEval) => ({ consentDate: v, checklist: { ...r.checklist, consent: !!v } })) as Column<CaseloadEval>['set'],
+      },
+      { key: 'assessmentDate', header: 'Testing date', kind: 'date', width: 140 },
+      { key: 'peerReviewBy', header: 'Peer review by', kind: 'date', width: 140 },
+      ...checks,
+      { key: 'reasons', header: 'Reasons', kind: 'multi', width: 170, multiOptions: lists.caseloadEvalReason },
+      { key: 'areasOfConcern', header: 'Areas of concern', kind: 'multi', width: 170, multiOptions: lists.areasOfConcern },
+      { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
+    ];
+  }, [data, lists, iso, onEdit]);
+
+  return (
+    <DataTable
+      rows={data.caseloadEvals}
+      columns={columns}
+      onPatch={onPatch}
+      onDelete={onDelete}
+      rowLabel={(r) => personName(data, r.studentId)}
+      rowNoun="re-evaluation"
+      rowClass={(r) => (caseloadEvalStage(r) === 'done' ? 'row-grey' : undefined)}
+      defaultSort={{ key: 'iepDue', dir: 1 }}
+      emptyText="No re-evals yet. Use Add re-eval when one comes up."
+    />
   );
 }

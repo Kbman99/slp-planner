@@ -57,7 +57,7 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
         ))}
       </div>
       {GROUPS.map((g) => {
-        const isOpen = open.includes(g.id);
+        const isOpen = Boolean(nav.params.tour) || open.includes(g.id);
         return (
           <div key={g.id} className="nav-section">
             <button

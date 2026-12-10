@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { addDays, mondayOf, parseISO, toISO } from '../lib/dates';
 
 /**
  * Pip, the SLP Planner mascot: a chatty speech bubble whose sound-wave crest rises and falls with the week.
@@ -6,6 +7,8 @@ import type { ReactNode } from 'react';
  * accent and status tokens, and each pose can carry a small idle motion (see "Pip" in styles.css).
  */
 export type MascotPose = 'hello' | 'celebrate' | 'calm' | 'worried' | 'sleep';
+/** What Pip wears for the school calendar: first week, last week, or a late night in the dark theme. */
+export type PipAccessory = 'backpack' | 'partyHat' | 'nightcap';
 
 const INK = '#2b2838';
 const WHITE = '#ffffff';
@@ -63,13 +66,52 @@ const sparkle = (x: number, y: number, r: number) => {
   return `M${x} ${y - r}Q${x + q} ${y - q} ${x + r} ${y}Q${x + q} ${y + q} ${x} ${y + r}Q${x - q} ${y + q} ${x - r} ${y}Q${x - q} ${y - q} ${x} ${y - r}Z`;
 };
 
-function Body({ pose }: { pose: MascotPose }) {
+/** Accessory parts drawn behind Pip's body (the backpack peeking out at the sides). */
+function AccessoryBack({ a }: { a: PipAccessory | null }) {
+  if (a !== 'backpack') return null;
+  return (
+    <g className="pip-acc">
+      <rect x="13" y="42" width="94" height="36" rx="10" fill="var(--accent)" stroke={INK} />
+      <path d="M13 56h9M98 56h9" stroke={INK} />
+    </g>
+  );
+}
+
+/** Accessory parts drawn over Pip's body: backpack straps, a party hat or a nightcap, all clear of the crest. */
+function AccessoryFront({ a }: { a: PipAccessory | null }) {
+  switch (a) {
+    case 'backpack':
+      return <path className="pip-acc" d="M32 34Q29.5 56 33 79M88 34Q90.5 56 87 79" stroke="var(--accent)" strokeWidth="4.5" />;
+    case 'partyHat':
+      return (
+        <g className="pip-acc" transform="translate(38 28.5) rotate(-22)">
+          <path d="M-9 0L0-21L9 0Z" fill="var(--accent)" stroke={INK} />
+          <path d="M-4.5-7.5l7.5 3.5M-2-14.5l4.5 2.2" stroke={WHITE} strokeWidth="2" />
+          <circle cx="0" cy="-22.5" r="3.5" fill={CHEEK} stroke={INK} />
+        </g>
+      );
+    case 'nightcap':
+      return (
+        <g className="pip-acc">
+          <path d="M25 41C22 34 17 29 12 23C16 12 30 5 40 9C46 12 49 18 49 25Z" fill="color-mix(in srgb, var(--accent) 45%, #ffffff)" stroke={INK} />
+          <path d="M25 41Q33 29 49 25" stroke={INK} strokeWidth="8" />
+          <path d="M25 41Q33 29 49 25" stroke={WHITE} strokeWidth="3.5" />
+          <circle cx="12" cy="22" r="4.5" fill={WHITE} stroke={INK} />
+        </g>
+      );
+    default:
+      return null;
+  }
+}
+
+function Body({ pose, acc }: { pose: MascotPose; acc: PipAccessory | null }) {
   switch (pose) {
     case 'hello':
       return (
         <>
           <Shadow />
           <g className="pip-float">
+            <AccessoryBack a={acc} />
             <Crest heights={[9, 15, 9]} fill="var(--accent)" />
             <Arm d="M25 66Q16 70 16 80" hand={[16, 80]} />
             <Arm className="pip-wave" d="M95 56Q106 50 106 36" hand={[106, 36]} />
@@ -77,6 +119,7 @@ function Body({ pose }: { pose: MascotPose }) {
             <Eyes />
             <Cheeks />
             <path d="M53 63h14q-1 8-7 8t-7-8z" fill={INK} stroke={INK} />
+            <AccessoryFront a={acc} />
             <path className="pip-wave-lines" d="M113 28q3 5 1 10M98 26q3-5 9-5" stroke="var(--accent)" opacity=".55" />
           </g>
         </>
@@ -93,6 +136,7 @@ function Body({ pose }: { pose: MascotPose }) {
             <path d={sparkle(106, 98, 5.5)} fill="var(--accent)" />
           </g>
           <g className="pip-hop">
+            <AccessoryBack a={acc} />
             <Crest heights={[14, 22, 14]} fill="var(--success)" />
             <Arm className="pip-cheer-l" d="M26 54Q14 46 14 32" hand={[14, 32]} />
             <Arm className="pip-cheer-r" d="M94 54Q106 46 106 32" hand={[106, 32]} />
@@ -101,6 +145,7 @@ function Body({ pose }: { pose: MascotPose }) {
             <path d="M46 56q4-6 8 0M66 56q4-6 8 0" stroke={INK} />
             <path d="M52 62h16q0 11-8 11t-8-11z" fill={INK} stroke={INK} />
             <ellipse cx="60" cy="70" rx="4" ry="2" fill={CHEEK} />
+            <AccessoryFront a={acc} />
           </g>
         </>
       );
@@ -109,12 +154,14 @@ function Body({ pose }: { pose: MascotPose }) {
         <>
           <Shadow />
           <g className="pip-float">
+            <AccessoryBack a={acc} />
             <Crest heights={[7, 11, 7]} fill="var(--accent)" />
             <ArmsDown />
             <Bubble />
             <Eyes />
             <Cheeks />
             <path d="M54 64q6 5 12 0" stroke={INK} />
+            <AccessoryFront a={acc} />
           </g>
         </>
       );
@@ -123,6 +170,7 @@ function Body({ pose }: { pose: MascotPose }) {
         <>
           <Shadow />
           <g className="pip-fidget">
+            <AccessoryBack a={acc} />
             <Crest heights={[6, 9, 6]} fill="var(--warning)" />
             <Arm d="M25 64Q16 68 22 78" hand={[22, 78]} />
             <Arm d="M95 64Q104 68 98 78" hand={[98, 78]} />
@@ -134,6 +182,7 @@ function Body({ pose }: { pose: MascotPose }) {
               <ellipse cx="70" cy="54" rx="3" ry="3.6" />
             </g>
             <path d="M51 67q2.25-3 4.5 0t4.5 0t4.5 0t4.5 0" stroke={INK} />
+            <AccessoryFront a={acc} />
           </g>
         </>
       );
@@ -145,12 +194,14 @@ function Body({ pose }: { pose: MascotPose }) {
           <path className="pip-z pip-z2" d="M103 10h5l-5 6h5" stroke="var(--accent-ink)" />
           <g transform="rotate(-7 60 100)">
             <g className="pip-breathe">
+              <AccessoryBack a={acc} />
               <Crest heights={[3, 3, 3]} fill="color-mix(in srgb, var(--accent) 50%, #ffffff)" />
               <ArmsDown />
               <Bubble />
               <Cheeks />
               <path d="M46 55q4 3.5 8 0M66 55q4 3.5 8 0" stroke={INK} />
               <ellipse cx="60" cy="66" rx="2.5" ry="2" fill={INK} />
+              <AccessoryFront a={acc} />
             </g>
           </g>
         </>
@@ -158,8 +209,60 @@ function Body({ pose }: { pose: MascotPose }) {
   }
 }
 
-/** Pip in one pose. Decorative by default; pass `label` when Pip carries meaning on its own. */
-export function Mascot({ pose, size = 96, label, className }: { pose: MascotPose; size?: number; label?: string; className?: string }) {
+/** Today's accessory, set by PipDressProvider; null outside it. */
+const PipDressCtx = createContext<PipAccessory | null>(null);
+
+/** The accessory for this moment: the first or last school week (Mon–Fri), else a nightcap on dark evenings (7pm–6am). */
+function dressFor(now: Date, firstMonday: string, lastDay: string, dark: boolean): PipAccessory | null {
+  const day = toISO(now);
+  const inWeek = (iso: string) => {
+    const d = parseISO(iso);
+    if (!d) return false;
+    const mon = mondayOf(d);
+    return day >= toISO(mon) && day <= toISO(addDays(mon, 4));
+  };
+  if (inWeek(firstMonday)) return 'backpack';
+  if (inWeek(lastDay)) return 'partyHat';
+  const h = now.getHours();
+  return dark && (h >= 19 || h < 6) ? 'nightcap' : null;
+}
+
+/** Dresses every Pip below it for the school calendar; re-checks once a minute while the window is visible. */
+export function PipDressProvider({ firstMonday, lastDay, dark, children }: { firstMonday: string; lastDay: string; dark: boolean; children: ReactNode }) {
+  const [dress, setDress] = useState(() => dressFor(new Date(), firstMonday, lastDay, dark));
+  useEffect(() => {
+    const update = () => setDress(dressFor(new Date(), firstMonday, lastDay, dark));
+    update();
+    const timer = window.setInterval(() => !document.hidden && update(), 60_000);
+    const onVisible = () => !document.hidden && update();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [firstMonday, lastDay, dark]);
+  return <PipDressCtx.Provider value={dress}>{children}</PipDressCtx.Provider>;
+}
+
+/**
+ * Pip in one pose. Decorative by default; pass `label` when Pip carries meaning on its own.
+ * `accessory` overrides the calendar's (null for none); left out, Pip wears what PipDressProvider picks.
+ */
+export function Mascot({
+  pose,
+  size = 96,
+  label,
+  className,
+  accessory,
+}: {
+  pose: MascotPose;
+  size?: number;
+  label?: string;
+  className?: string;
+  accessory?: PipAccessory | null;
+}) {
+  const dress = useContext(PipDressCtx);
+  const acc = accessory === undefined ? dress : accessory;
   return (
     <svg
       className={`pip pip-${pose}${className ? ` ${className}` : ''}`}
@@ -175,7 +278,7 @@ export function Mascot({ pose, size = 96, label, className }: { pose: MascotPose
       aria-hidden={label ? undefined : true}
       focusable="false"
     >
-      <Body pose={pose} />
+      <Body pose={pose} acc={acc} />
     </svg>
   );
 }

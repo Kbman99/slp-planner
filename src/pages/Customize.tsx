@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronUp, Monitor, Moon, Sun, X } from 'lucide-react';
+import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { Check, ChevronDown, ChevronUp, Monitor, Moon, Sun, X } from 'lucide-react';
 import { Card, Page } from '../components/Page';
 import { NumberInput, TextInput } from '../components/cells';
-import { defaultSettings, effectivePalette } from '../lib/defaults';
+import { ACCENT_PRESETS, defaultSettings, effectivePalette } from '../lib/defaults';
 import { useStore } from '../lib/store';
+import { track } from '../lib/telemetry';
 import type { DropdownLists, Palette, Settings as SettingsT } from '../lib/types';
 
 const PALETTE_LABELS: [keyof Palette, string][] = [
@@ -32,7 +33,6 @@ const LIST_GROUPS: { tab: string; lists: [keyof DropdownLists, string][] }[] = [
   {
     tab: 'Caseload evals tab',
     lists: [
-      ['evalStatus', 'Status'],
       ['caseloadEvalReason', 'Reason for eval'],
       ['areasOfConcern', 'Areas of concern'],
     ],
@@ -105,6 +105,71 @@ function ListEditor({ items, onChange }: { items: string[]; onChange: (v: string
   );
 }
 
+const ARROW_STEP: Record<string, number | undefined> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
+/** The accent choices as round swatches (a radio group), with a small preview of what they color. */
+function AccentPicker({ value, onPick }: { value: string; onPick: (color: string) => void }) {
+  const checked = ACCENT_PRESETS.findIndex((p) => p.color.toUpperCase() === value.toUpperCase());
+  const [focus, setFocus] = useState(Math.max(checked, 0));
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const pick = (i: number) => {
+    const p = ACCENT_PRESETS[i];
+    setFocus(i);
+    if (i === checked) return;
+    onPick(p.color);
+    track('feature', 'accent', p.name);
+  };
+  const onKey = (e: KeyboardEvent, i: number) => {
+    const step = ARROW_STEP[e.key];
+    const n = ACCENT_PRESETS.length;
+    let next: number | undefined;
+    if (step) next = (i + step + n) % n;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = n - 1;
+    if (next === undefined) return;
+    e.preventDefault();
+    setFocus(next);
+    refs.current[next]?.focus();
+  };
+
+  return (
+    <div className="cz-accent">
+      <div className="cz-accent-swatches" role="radiogroup" aria-label="Accent color">
+        {ACCENT_PRESETS.map((p, i) => (
+          <button
+            key={p.name}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={i === checked}
+            tabIndex={i === focus ? 0 : -1}
+            className="cz-accent-swatch"
+            style={{ '--swatch': p.color } as CSSProperties}
+            onClick={() => pick(i)}
+            onKeyDown={(e) => onKey(e, i)}
+            onFocus={() => setFocus(i)}
+          >
+            <span className="cz-accent-dot" aria-hidden>
+              {i === checked && <Check size={18} strokeWidth={3} />}
+            </span>
+            <span className="cz-accent-name">{p.name}</span>
+          </button>
+        ))}
+      </div>
+      <div className="cz-accent-preview" aria-hidden>
+        <span className="btn btn-primary btn-small">Log session</span>
+        <span className="cz-accent-chip">
+          <Check size={14} strokeWidth={2.6} />
+          Selected
+        </span>
+        <span className="cz-accent-link">See this week</span>
+      </div>
+    </div>
+  );
+}
+
 /** Look and planner rules: colors, day counts and the dropdown lists. */
 export default function Customize() {
   const { data, setSettings } = useStore();
@@ -146,25 +211,29 @@ export default function Customize() {
             </button>
           }
         >
-          <p className="muted cz-note">
-            These colors are used for charts and availability categories. The first one, purple, is also the app's
-            accent color for buttons, selection and today.
-          </p>
-          <div className="cz-palette">
-            {PALETTE_LABELS.map(([k, label]) => (
-              <label className="cz-swatch" key={k}>
-                <input
-                  type="color"
-                  value={palette[k]}
-                  onChange={(e) => set('palette', { ...palette, [k]: e.target.value })}
-                />
-                <span>
-                  {label}
-                  <small>{palette[k].toUpperCase()}</small>
-                </span>
-              </label>
-            ))}
-          </div>
+          <AccentPicker value={palette.purple} onPick={(color) => set('palette', { ...palette, purple: color })} />
+          <details className="cz-advanced">
+            <summary>Advanced colors</summary>
+            <p className="muted cz-note">
+              These colors are used for charts and availability categories. The first one, purple, is also the app's
+              accent color for buttons, selection and today.
+            </p>
+            <div className="cz-palette">
+              {PALETTE_LABELS.map(([k, label]) => (
+                <label className="cz-swatch" key={k}>
+                  <input
+                    type="color"
+                    value={palette[k]}
+                    onChange={(e) => set('palette', { ...palette, [k]: e.target.value })}
+                  />
+                  <span>
+                    {label}
+                    <small>{palette[k].toUpperCase()}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </details>
         </Card>
 
         <Card title="Day counts">

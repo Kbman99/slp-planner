@@ -1,50 +1,120 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Card, Page, Stat } from '../components/Page';
 import { DateInput, NumberInput, Select, toOpts } from '../components/cells';
 import { useNav } from '../lib/nav';
-import { fmtDate, fmtMD, mondayOf, toISO, today } from '../lib/dates';
+import { fmtDate, fmtMD, mondayOf, parseISO, toISO, today } from '../lib/dates';
 import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow, type WeekType } from '../lib/tracker';
+import { SCHEDULE_SLOTS, SCHEDULE_START, SLOT_MIN } from '../lib/schedule';
 import type { TrackerSettings } from '../lib/types';
 
 type Row = TrackerRow & { id: string };
 
 const WEEK_TYPES: WeekType[] = ['Direct', 'Indirect', 'No School'];
 
-const COLUMNS: Column<Row>[] = [
-  { key: 'name', header: 'Student', kind: 'computed', sticky: true, width: 170, render: (r) => r.name },
-  { key: 'sessions', header: 'Sessions', kind: 'computed', render: (r) => r.sessions ?? '' },
-  { key: 'perPeriod', header: 'Per period', kind: 'computed', render: (r) => r.perPeriod },
-  { key: 'expected', header: 'Sessions expected', kind: 'computed', render: (r) => r.expected },
-  { key: 'done', header: 'Sessions done', kind: 'computed', render: (r) => r.done },
-  {
-    key: 'pctDone',
-    header: '% done',
-    kind: 'computed',
-    render: (r) => (r.pctDone === null ? '' : `${Math.round(r.pctDone * 100)}%`),
-    cellClass: (r) => (r.pctDone !== null && r.pctDone < 0.8 ? 'warn-60' : undefined),
-  },
-  { key: 'excused', header: 'Excused misses', kind: 'computed', render: (r) => r.excused },
-  { key: 'makeupsDone', header: 'Makeups done', kind: 'computed', render: (r) => r.makeupsDone },
-  {
-    key: 'owed',
-    header: 'Makeups still owed',
-    kind: 'computed',
-    render: (r) => r.owed,
-    cellClass: (r) => (r.owed > 0 ? 'warn-30' : undefined),
-  },
-];
+/** The school day fits the Availability grid: 7:00 to 16:00. */
+const DAY_MIN = SCHEDULE_START;
+const DAY_MAX = SCHEDULE_START + SCHEDULE_SLOTS * SLOT_MIN;
+
+/** Minutes after midnight as "HH:MM" for a time input. */
+const toClock = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+/** "HH:MM" from a time input as minutes after midnight; null when cleared. */
+function fromClock(v: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})/.exec(v);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** A 15-minute time input that saves on blur or Enter, so typing an hour digit by digit isn't clamped midway. */
+function TimeField({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit: (min: number) => void }) {
+  const [draft, setDraft] = useState(toClock(value));
+  useEffect(() => setDraft(toClock(value)), [value]);
+  const commit = () => {
+    const v = fromClock(draft);
+    if (v === null || v === value) setDraft(toClock(value));
+    else onCommit(v);
+  };
+  return (
+    <label className="field">
+      {label}
+      <input
+        type="time"
+        step={900}
+        min={toClock(min)}
+        max={toClock(max)}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && commit()}
+      />
+    </label>
+  );
+}
+
+function buildColumns(openStudent: (studentId: string) => void): Column<Row>[] {
+  return [
+    {
+      key: 'name',
+      header: 'Student',
+      kind: 'computed',
+      sticky: true,
+      width: 170,
+      sortValue: (r) => r.name,
+      searchText: (r) => r.name,
+      render: (r) => (
+        <button type="button" className="link-btn" onClick={() => openStudent(r.studentId)}>
+          {r.name}
+        </button>
+      ),
+    },
+    { key: 'sessions', header: 'Sessions', kind: 'computed', render: (r) => r.sessions ?? '' },
+    { key: 'perPeriod', header: 'Per period', kind: 'computed', render: (r) => r.perPeriod },
+    { key: 'expected', header: 'Sessions expected', kind: 'computed', render: (r) => r.expected },
+    { key: 'done', header: 'Sessions done', kind: 'computed', render: (r) => r.done },
+    {
+      key: 'pctDone',
+      header: '% done',
+      kind: 'computed',
+      render: (r) => (r.pctDone === null ? '' : `${Math.round(r.pctDone * 100)}%`),
+      cellClass: (r) => (r.pctDone !== null && r.pctDone < 0.8 ? 'warn-60' : undefined),
+    },
+    { key: 'excused', header: 'Excused misses', kind: 'computed', render: (r) => r.excused },
+    { key: 'makeupsDone', header: 'Makeups done', kind: 'computed', render: (r) => r.makeupsDone },
+    {
+      key: 'owed',
+      header: 'Makeups still owed',
+      kind: 'computed',
+      render: (r) => r.owed,
+      cellClass: (r) => (r.owed > 0 ? 'warn-30' : undefined),
+    },
+  ];
+}
 
 export default function SessionTracker() {
   const { data, setSettings } = useStore();
-  const { go } = useNav();
+  const { go, params } = useNav();
+  const [filter, setFilter] = useState<'all' | 'owed' | 'behind'>('all');
+  const currentWeekRef = useRef<HTMLTableRowElement>(null);
   const td = today();
   const t = computeTracker(data, td);
   const cfg = data.settings.tracker;
+  const reviewingCalendar = params.setup === 'calendar';
+  const start = parseISO(cfg.firstMonday);
+  const end = parseISO(cfg.lastDay);
+  const calendarValid = start?.getDay() === 1 && !!end && end >= start;
+  const finishCalendar = () => {
+    setSettings((s) => ({ ...s, gettingStarted: { calendarReviewed: true, hidden: false } }));
+    go('dashboard');
+  };
   const cm = toISO(mondayOf(td));
-  const rows: Row[] = t.rows.map((r) => ({ ...r, id: r.studentId }));
+  const allRows: Row[] = t.rows.map((r) => ({ ...r, id: r.studentId }));
+  const rows = allRows.filter((r) =>
+    filter === 'owed' ? r.owed > 0 : filter === 'behind' ? r.pctDone !== null && r.pctDone < 0.8 : true,
+  );
+  const columns = useMemo(() => buildColumns((studentId) => go('caseload', { studentId })), [go]);
   const goSessions = () => go('sessionLogs');
   const totalOwed = t.rows.reduce((a, r) => a + r.owed, 0);
+  const hasCurrentWeek = t.weeks.some((w) => w.monday === cm);
 
   const setCfg = (p: Partial<TrackerSettings>) => setSettings((s) => ({ ...s, tracker: { ...s.tracker, ...p } }));
   const setWeekType = (monday: string, type: string) =>
@@ -55,6 +125,19 @@ export default function SessionTracker() {
       if (type === 'Indirect') indirect.push(monday);
       if (type === 'No School') noSchool.push(monday);
       return { ...s, tracker: { ...tr, indirectWeeks: indirect.sort(), noSchoolWeeks: noSchool.sort() } };
+    });
+
+  const day = data.settings.schoolDay;
+  /** Start or end of the school day, snapped to 15 minutes and kept inside the 7:00–16:00 grid, end after start. */
+  const setDay = (edge: 'start' | 'end', min: number) =>
+    setSettings((s) => {
+      const cur = s.schoolDay;
+      const v = Math.round(min / SLOT_MIN) * SLOT_MIN;
+      const next =
+        edge === 'start'
+          ? { ...cur, start: Math.min(Math.max(v, DAY_MIN), cur.end - SLOT_MIN) }
+          : { ...cur, end: Math.max(Math.min(v, DAY_MAX), cur.start + SLOT_MIN) };
+      return next.start === cur.start && next.end === cur.end ? s : { ...s, schoolDay: next };
     });
 
   return (
@@ -79,7 +162,7 @@ export default function SessionTracker() {
       }
     >
       <div className="cards tracker-cards">
-        <Card title="School year">
+        <Card title="School year" tourAnchor="school-calendar">
           <div className="row">
             <label className="field">
               First Monday
@@ -98,21 +181,72 @@ export default function SessionTracker() {
             </label>
           </div>
           <p className="muted tracker-note">
-            {t.weeks.length} weeks · {t.weeks.filter((w) => w.type === 'Direct').length} direct ·{' '}
-            {t.weeks.filter((w) => w.type === 'Indirect').length} indirect ·{' '}
-            {t.weeks.filter((w) => w.type === 'No School').length} no school
+            <b>{t.weeks.length}</b> weeks · <b>{t.weeks.filter((w) => w.type === 'Direct').length}</b> direct ·{' '}
+            <b>{t.weeks.filter((w) => w.type === 'Indirect').length}</b> indirect ·{' '}
+            <b>{t.weeks.filter((w) => w.type === 'No School').length}</b> no school
           </p>
+          {!calendarValid && (
+            <p className="tone-warning tracker-warn">
+              Choose a Monday for First Monday and a Last day on or after it so weekly counts stay accurate.
+            </p>
+          )}
+          {reviewingCalendar && (
+            <>
+              {calendarValid && <p className="muted">Mark school breaks and indirect weeks in the Weeks list below.</p>}
+              <button type="button" className="btn btn-primary" disabled={!calendarValid} onClick={finishCalendar}>
+                Use these dates
+              </button>
+            </>
+          )}
+        </Card>
+        <Card title="School day">
+          <div className="row">
+            <TimeField label="Starts" value={day.start} min={DAY_MIN} max={day.end - SLOT_MIN} onCommit={(v) => setDay('start', v)} />
+            <TimeField label="Ends" value={day.end} min={day.start + SLOT_MIN} max={DAY_MAX} onCommit={(v) => setDay('end', v)} />
+          </div>
+          <p className="muted tracker-note">The Availability grid shows this span.</p>
         </Card>
       </div>
 
       <div className="tracker-layout">
         <DataTable
           rows={rows}
-          columns={COLUMNS}
+          columns={columns}
           onPatch={() => undefined}
-          emptyText="No active students yet. Add students on the Caseload page and they show up here."
+          toolbar={
+            <div className="seg" role="group" aria-label="Filter tracked students">
+              <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
+                All ({allRows.length})
+              </button>
+              <button type="button" aria-pressed={filter === 'owed'} className={filter === 'owed' ? 'on' : ''} onClick={() => setFilter('owed')}>
+                Makeups owed
+              </button>
+              <button type="button" aria-pressed={filter === 'behind'} className={filter === 'behind' ? 'on' : ''} onClick={() => setFilter('behind')}>
+                Under 80%
+              </button>
+            </div>
+          }
+          emptyText={
+            filter === 'all'
+              ? 'No active students yet. Add students on the Caseload page and they show up here.'
+              : 'No students match this filter.'
+          }
         />
-        <Card title="Weeks" className="tracker-weeks">
+        <Card
+          title="Weeks"
+          className="tracker-weeks"
+          actions={
+            hasCurrentWeek && (
+              <button
+                type="button"
+                className="btn btn-small btn-quiet"
+                onClick={() => currentWeekRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })}
+              >
+                This week
+              </button>
+            )
+          }
+        >
           {t.weeks.length === 0 && <p className="muted">Set the first Monday and last day.</p>}
           <table className="grid">
             <thead>
@@ -122,18 +256,24 @@ export default function SessionTracker() {
               </tr>
             </thead>
             <tbody>
-              {t.weeks.map((w) => (
-                <tr key={w.monday} className={w.monday === cm ? 'current-week' : undefined}>
-                  <td>{fmtDate(w.monday)}</td>
-                  <td>
-                    <Select
-                      value={w.type}
-                      options={toOpts(WEEK_TYPES)}
-                      onCommit={(v) => setWeekType(w.monday, v || 'Direct')}
-                    />
-                  </td>
-                </tr>
-              ))}
+              {t.weeks.map((w) => {
+                const isCurrent = w.monday === cm;
+                return (
+                  <tr key={w.monday} ref={isCurrent ? currentWeekRef : undefined} className={isCurrent ? 'current-week' : undefined}>
+                    <td>
+                      {fmtDate(w.monday)}
+                      {isCurrent && <span className="tracker-now">This week</span>}
+                    </td>
+                    <td>
+                      <Select
+                        value={w.type}
+                        options={toOpts(WEEK_TYPES)}
+                        onCommit={(v) => setWeekType(w.monday, v || 'Direct')}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </Card>

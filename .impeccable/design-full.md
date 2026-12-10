@@ -27,6 +27,21 @@ colors:
   night-ink: "#ecebf3"
   night-muted: "#a7a2b9"
   night-hairline: "#2f2a3b"
+  primary-fill: "#6f53df"
+  scrim-ink: "#120f18"
+  accent-ocean: "#2F7BC8"
+  accent-berry: "#C2408A"
+  accent-coral: "#C9603E"
+  accent-plum: "#8E44AD"
+  accent-slate: "#56677F"
+  category-slate: "#7a879e"
+  category-cyan: "#2ea3bd"
+  category-blue: "#4c8fd6"
+  category-pink: "#e0679f"
+  category-taupe: "#a5876d"
+  category-plum: "#b35cc2"
+  category-navy: "#3d5f95"
+  category-mauve: "#9c6b84"
 typography:
   headline:
     fontFamily: "Nunito, Segoe UI, system-ui, -apple-system, sans-serif"
@@ -87,7 +102,7 @@ spacing:
   gutter: "40px"
 components:
   button-primary:
-    backgroundColor: "{colors.violet-accent}"
+    backgroundColor: "{colors.primary-fill}"
     textColor: "{colors.white-ground}"
     rounded: "{rounded.m}"
     padding: "8px 16px"
@@ -163,7 +178,12 @@ Both themes are first-class. Dark mode is a set of overrides on the same semanti
 A near-monochrome lavender-gray world with a single saturated violet and three semantic status hues, each shipped as a solid, a soft tint and a readable ink.
 
 ### Primary
-- **Violet Accent** (`violet-accent`): the one filled button per screen, the active page tab underline, today's day name, the selected day tile, ticked checklist circles, focus rings and text links. Derived tints: accent-soft (9% into the ground; 18% in dark) for selected rows and tiles and the input focus halo; accent-line (28%; 40% in dark) for hover borders and text selection; accent-ink (82% toward black; 55% toward white in dark) for accent-colored text so it stays legible.
+- **Violet Accent** (`violet-accent`): the active page tab underline, today's day name, the selected day tile, ticked checklist circles, focus rings and text links. Derived tints: accent-soft (9% into the ground; 18% in dark) for selected rows and tiles and the input focus halo; accent-line (28%; 40% in dark) for hover borders and text selection; accent-ink (82% toward black; 55% toward white in dark) for accent-colored text so it stays legible.
+- **Primary Fill** (`primary-fill`, `--primary`): the one filled button per view. Always `color-mix(in srgb, var(--accent) 88%, var(--scrim-ink))`, the live accent a touch deeper so white text clears 4.5:1 whatever accent the user picked; hover goes another 12% toward scrim-ink. `#6f53df` is its value for the default violet.
+- **Accent presets** (`ACCENT_PRESETS` in `src/lib/defaults.ts`): Violet (default), Ocean `accent-ocean`, Berry `accent-berry`, Coral `accent-coral`, Plum `accent-plum`, Slate `accent-slate`; Settings also takes a custom color. A preset is never a green, amber or red, so the accent can never be mistaken for a status.
+
+### Categorical (Availability only)
+- **Category hues** (`category-*`, `CATEGORY_HUES` in `src/components/AvailabilityBrushes.tsx`): Slate, Cyan, Blue, Pink, Taupe, Plum, Navy, Mauve. The one secondary palette, used only to tell availability categories apart (brush swatches, painted grid cells, their legend). They carry no status: no greens, ambers or reds, and they keep clear of the default violet. They are never drawn at full strength: cells mix the hue into the surface (`color-mix(in srgb, var(--cat) var(--av-mix), var(--surface))`, 40% / soft 20% in light, 62% / soft 32% in dark) with a 1px inset edge of the hue mixed 55% toward ink, and labels on them use the hue 25% into ink. The old planner-sheet pastels in saved files are shown as the nearest curated hue. A new category takes the next unused hue.
 
 ### Secondary
 - **Done Green** (`done-green`, soft `done-green-soft`, ink `done-green-ink`): completed sessions, the done mark on a full day tile, the "everyone's seen" mark. Never used for buttons or emphasis.
@@ -178,6 +198,7 @@ A near-monochrome lavender-gray world with a single saturated violet and three s
 - **Ink** (`ink`): body text and headings. **Muted Ink** (`muted-ink`): secondary lines, field labels, inactive tabs, nav icons. **Faint Ink** (`faint-ink`): placeholders and the dot separators in summary lines.
 - **Hairline** (`hairline`): card borders, row dividers, the page-tab baseline. **Hairline Strong** (`hairline-strong`): control borders and unticked check circles.
 - **Night set** (`night-ground`, `night-sunken`, `night-surface`, `night-ink`, `night-muted`, `night-hairline`): the dark-theme overrides of the same roles; status softs darken (#16302a, #36290f, #3b1c25) and inks lighten (#72d7a5, #f2c062, #ff9aad).
+- **Scrim** (`scrim-ink`, `--scrim` = scrim-ink at 48%): the backdrop behind dialogs and drawers. Always dark, in both themes, so the floating layer reads as lifted rather than washed out.
 
 ### Named Rules
 **The One Voice Rule.** Violet is the only accent. One filled primary button per view; every other accent use is a thin line, a tint or accent-ink text.
@@ -185,6 +206,10 @@ A near-monochrome lavender-gray world with a single saturated violet and three s
 **The Status Means Status Rule.** Green means done, amber means owed, red means danger. None of them is ever used to decorate, categorize or brighten a screen.
 
 **The Mix-From-Accent Rule.** Accent tints are always `color-mix` of the live accent with the ground, never hard-coded, because the user can change the accent.
+
+**The Words-Plus-Color Rule.** Urgency is always written, then tinted: "Overdue · 11/9" or "Overdue · Sun 11/29 · 10 days late" in danger ink, "Due Sat 12/19 · in 10 days" in amber ink when within 14 days, plain "Due Mon 2/8" otherwise. Never color alone, and done items are never toned: once finished, a date reads plain.
+
+**The Accents-Are-Not-Statuses Rule.** Neither an accent preset nor a category hue may be green, amber or red.
 
 ## Typography
 
@@ -211,7 +236,13 @@ A near-monochrome lavender-gray world with a single saturated violet and three s
 
 A fixed 236px sunken sidebar and a scrolling main column. Pages open with page tabs (54px tall band, 40px side padding, 28px between tabs, hairline baseline), then a page header (28px top, 40px sides) that wraps titles and summary on the left and actions pushed right. Content runs full width inside the 40px gutter; there is no centered max-width container.
 
-The Sessions working surface is a five-column day strip (12px gaps, 32px below) over a two-column body: a fluid main checklist and a 340px side column (40px gap) for makeups and recent logs, separated by a hairline. Below 1180px the side column drops under the main column and loses its divider. Card grids use auto-fit columns of at least 280px with 20px gaps; the dashboard collapses to one column below 960px.
+The Sessions working surface is a five-column day strip (12px gaps, 32px below) over a two-column body: a fluid main checklist and a 340px side column (40px gap) for makeups and recent logs, separated by a hairline. Week arrows (previous / this week / next) step the whole surface by week. Below 1180px the side column drops under the main column and loses its divider. Card grids use auto-fit columns of at least 280px with 20px gaps; the dashboard collapses to one column below 960px.
+
+**Agenda + drawer pages** (IEP Meetings, Caseload Evals, Initial Evals): the page header carries an Agenda | Table segmented switch (`.seg`). Agenda is the default: hairline-divided rows grouped by when they are due, each with the student, the written due line and a checklist count. Opening a row or "New" slides a right-side drawer (`FormDrawer`) over a scrim instead of navigating away; the drawer holds the full form with its own Save as the one primary. Table is the dense, sortable fallback (`DataTable`).
+
+**Goals progress view:** a fluid list of students' goals with progress bars and the side column (same 340px pattern) for what needs attention; a goal opens in `GoalDrawer`.
+
+**Availability:** one grid of times × days drawn in three layers, each overriding the one below: the grade's schedule, then a student's own exceptions, then the planned sessions on top. A brush bar above the grid (category swatches, a Reset brush that clears back to the layer below, add category) sets what a click or drag paints.
 
 Spacing is a loose 4px-based rhythm: 4/8/12/16/20/24 inside components, 32–36px between sections, 40px for the page gutter and column gap.
 
@@ -268,6 +299,23 @@ Five equal tiles (16px radius, hairline border, 12px 16px padding): day name at 
 ### Checklist Row (signature)
 Large 28px round check (2px hairline-strong ring, accent fill and white tick when checked), name at 700 16px, a muted "sessions left" note, and a quiet Log action revealed on row hover or focus. Rows are separated by hairlines, 12px-rounded on hover, accent-soft when picked. With two or more picked, a pick bar rises in (16px radius, accent-line border) carrying the group action. Logging a row moves it to the done list with a green check that pops (scale 0.6 → 1.12 → 1, 0.5s) and a four-dot burst (green, accent, amber; 0.7s). When everyone is seen, the list becomes a single 40px green check and one quiet sentence.
 
+### Derived status
+Evals have no hand-kept status field. Stage is worked out from the record (`src/lib/evals.ts`): Waiting on consent, In progress, Decision needed, Done, and "done" is shown by the checklist count and the date line, never a dropdown the user has to keep in step.
+
+### Moments
+Celebration scales with consequence and inversely with frequency: things done many times a day get a beat, rare milestones get the confetti and Pip.
+- **Check-off** (many a day): the check pops (scale 0.6 → 1.12 → 1, 0.5s) with a four-dot burst.
+- **Logo wave on save** (every session log): the sidebar logo's sound-wave bars hop once, staggered.
+- **Add to caseload** (a few times a year): when a qualifying initial eval is put on the caseload, one pass of confetti from that row and Pip celebrating.
+- **Goal mastered** (rare): one pass of confetti, a mastered sticker pop and a short Pip status moment ("Nice work, both of you.").
+- **Re-eval done**: the checklist count completes and the row leaves the agenda; the last one turns the empty state into Pip celebrating "All re-evals done".
+- **Week complete** (weekly): one pass of confetti from "Still to see", Pip in the celebrate pose, the list becomes one green check and a sentence. A streak line ("3 weeks in a row with everyone seen") joins Pip's line from two weeks up.
+- **Quarter done** (Progress Reports): Pip celebrating with "<quarter> done".
+- **Birthdays**: a lucide cake by the student's name and Pip celebrating on the Dashboard greeting.
+- **Pip outfits by school calendar** (`dressFor` in `Mascot.tsx`): backpack in the first school week, party hat in the last, nightcap on dark-theme evenings (7pm–6am); worn wherever Pip appears, never on working rows.
+- **Loading**: the app icon, the name and one rotating tip; the tip fades in (ease-out) only if loading passes 0.4s. No looping spinner or dots.
+Everything else (saves, adds, edits) gets a toast or the row settling, no confetti. All of it runs once, eases out, and with reduced motion drops to the end state (confetti and the logo hop skipped; Pip's pose still carries the moment).
+
 ## Do's and Don'ts
 
 ### Do:
@@ -278,6 +326,9 @@ Large 28px round check (2px hairline-strong ring, accent fill and white tick whe
 - **Do** round by size: 8px controls, 12px buttons and rows, 16px cards and tiles, circles for checks.
 - **Do** reserve motion for state change and completion, ease-out at 0.15s for states, and honor reduced motion.
 - **Do** define every new color as a light value plus a dark-theme override on the same token.
+- **Do** write urgency in words with the date, then tint it; leave done items plain.
+- **Do** derive status from the record instead of adding a status field.
+- **Do** edit records in the right-side drawer from an agenda; keep the Table one switch away.
 
 ### Don't:
 - **Don't** use green, amber or red for anything but done, owed and danger.
@@ -285,3 +336,6 @@ Large 28px round check (2px hairline-strong ring, accent fill and white tick whe
 - **Don't** put shadows on cards or tiles at rest; Pop is for floating layers only.
 - **Don't** use emoji as icons; use lucide-react line icons.
 - **Don't** open a working surface on a grid of colored stat cards or a log table; the day and the checklist come first.
+- **Don't** use a category hue outside Availability, or at full strength.
+- **Don't** use bounce or elastic easing; ease out.
+- **Don't** celebrate a routine action with confetti.

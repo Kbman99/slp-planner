@@ -1,21 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check } from 'lucide-react';
-import { Page } from '../components/Page';
-import { Mascot } from '../components/Mascot';
+import { Check, ChevronRight, ExternalLink } from 'lucide-react';
+import { Page, Stat } from '../components/Page';
+import { EmptyState, Mascot } from '../components/Mascot';
 import { DataTable, type Column } from '../components/DataTable';
-import { DateInput, ProgressBar } from '../components/cells';
+import { DateInput } from '../components/cells';
 import { useStore } from '../lib/store';
 import { useNav } from '../lib/nav';
-import { fmtDate } from '../lib/dates';
-import { sortStudents } from '../lib/people';
+import { daysUntil, fmtDate, fmtDowMD, toISO, today } from '../lib/dates';
+import { fullName, sortStudents } from '../lib/people';
 import { quarterSummary, reportNotExpected, type QuarterSummary } from '../lib/evals';
 import { QUARTERS, type ProgressReportMark, type Quarter, type Student } from '../lib/types';
 
-const QUARTER_INFO: Record<Quarter, { label: string; short: string; color: string }> = {
-  q1: { label: '1st quarter due', short: 'Q1', color: 'var(--yellow)' },
-  q2: { label: '2nd quarter due', short: 'Q2', color: 'var(--red)' },
-  q3: { label: '3rd quarter due', short: 'Q3', color: 'var(--purple)' },
-  q4: { label: '4th quarter due', short: 'Q4', color: 'var(--pink)' },
+const QUARTER_INFO: Record<Quarter, { label: string; short: string }> = {
+  q1: { label: '1st quarter', short: 'Q1' },
+  q2: { label: '2nd quarter', short: 'Q2' },
+  q3: { label: '3rd quarter', short: 'Q3' },
+  q4: { label: '4th quarter', short: 'Q4' },
 };
 
 const EMPTY_MARK: ProgressReportMark = { written: false, sent: false, notes: '' };
@@ -27,10 +27,39 @@ interface Row {
   marks: Partial<Record<Quarter, ProgressReportMark>>;
 }
 
+function defaultQuarter(due: Record<Quarter, string>): Quarter {
+  const t = toISO(today());
+  return QUARTERS.find((q) => due[q] && due[q] >= t) ?? 'q4';
+}
+
+function NoteInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const save = () => {
+    if (draft !== value) onCommit(draft);
+  };
+  return (
+    <input
+      type="text"
+      className="pr-note-input"
+      placeholder="Add note…"
+      aria-label="Progress report note"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget.blur(), save())}
+    />
+  );
+}
+
 export default function ProgressReports() {
   const { data, setData, setSettings, patch } = useStore();
   const nav = useNav();
   const due = data.settings.progressDue;
+  const [activeQ, setActiveQ] = useState<Quarter>(() => defaultQuarter(due));
+  const [view, setView] = useState<'checklist' | 'table'>('checklist');
+  const [filter, setFilter] = useState<'all' | 'write' | 'send' | 'done'>('all');
+  const [query, setQuery] = useState('');
 
   // A quarter is done when every expected report is written and sent. Pip pops in when that happens on this page.
   const summaries = useMemo(() => QUARTERS.map((q) => quarterSummary(data, q)), [data]);
@@ -53,6 +82,20 @@ export default function ProgressReports() {
       })),
     [data.students, data.progressReports],
   );
+
+  const updateMark = (studentId: string, q: Quarter, patchMark: Partial<ProgressReportMark>) => {
+    setData((d) => {
+      const prevStudent = d.progressReports[studentId] ?? {};
+      const prev = prevStudent[q] ?? EMPTY_MARK;
+      return {
+        ...d,
+        progressReports: {
+          ...d.progressReports,
+          [studentId]: { ...prevStudent, [q]: { ...prev, ...patchMark } },
+        },
+      };
+    });
+  };
 
   const columns = useMemo((): Column<Row>[] => {
     const quarterCols = (q: Quarter): Column<Row>[] => {
@@ -132,66 +175,252 @@ export default function ProgressReports() {
     }
   };
 
+  const activeIdx = QUARTERS.indexOf(activeQ);
+  const activeSummary = summaries[activeIdx];
+  const activeDone = isDone(activeSummary);
+  const activeDue = due[activeQ];
+  const activeDays = daysUntil(activeDue);
+
+  const needle = query.trim().toLowerCase();
+  const expectedRows = rows.filter((r) => !r.student.dismissed && !reportNotExpected(r.student, activeDue));
+  const filteredRows = expectedRows.filter((r) => {
+    if (needle && !fullName(r.student).toLowerCase().includes(needle) && !r.student.grade.toLowerCase().includes(needle)) {
+      return false;
+    }
+    const m = r.marks[activeQ] ?? EMPTY_MARK;
+    if (filter === 'write') return !m.written;
+    if (filter === 'send') return m.written && !m.sent;
+    if (filter === 'done') return m.written && m.sent;
+    return true;
+  });
+
   return (
     <Page
       title="Progress Reports"
+      stats={
+        activeSummary.expected > 0 ? (
+          <>
+            <Stat value={`${activeSummary.written} of ${activeSummary.expected}`} label={`written in ${QUARTER_INFO[activeQ].short}`} />
+            <Stat
+              value={activeSummary.sent}
+              label="sent to caregivers"
+              tone={activeDone ? 'success' : activeDays !== null && activeDays <= 5 ? 'warning' : undefined}
+            />
+          </>
+        ) : undefined
+      }
       actions={
-        <button type="button" className="btn" onClick={() => nav.go('caseload')}>
-          Caseload
-        </button>
+        <>
+          <div className="seg" role="group" aria-label="View">
+            <button type="button" aria-pressed={view === 'checklist'} className={view === 'checklist' ? 'on' : ''} onClick={() => setView('checklist')}>
+              Checklist
+            </button>
+            <button type="button" aria-pressed={view === 'table'} className={view === 'table' ? 'on' : ''} onClick={() => setView('table')}>
+              All quarters
+            </button>
+          </div>
+          <button type="button" className="btn" onClick={() => nav.go('caseload')}>
+            Caseload
+          </button>
+        </>
       }
     >
-      <div className="pr-tiles">
+      <div className="pr-strip" role="tablist" aria-label="Quarters">
         {QUARTERS.map((q, i) => {
           const s = summaries[i];
           const info = QUARTER_INFO[q];
           const done = isDone(s);
+          const selected = q === activeQ;
+          const pct = s.expected ? Math.min(100, (s.written / s.expected) * 100) : 0;
+          const dLeft = daysUntil(due[q]);
+          const dueTone = !done && dLeft !== null && dLeft < 0 ? 'tone-danger' : !done && dLeft !== null && dLeft <= 7 ? 'tone-warning' : 'muted';
           return (
-            <div key={q} className={`pr-tile${done ? ' is-done' : ''}${fresh.includes(q) ? ' is-fresh' : ''}`}>
-              <div className="pr-tile-head">
-                {info.label}
-              </div>
-              <DateInput
-                className="pr-due"
-                value={due[q]}
-                onCommit={(v) => setSettings((st) => ({ ...st, progressDue: { ...st.progressDue, [q]: v } }))}
-              />
-              {done ? (
-                <Mascot pose="celebrate" size={110} className="pr-img" label={`${info.short} done`} />
-              ) : (
-                <img className="pr-img" src={s.image} alt={`${info.short} progress stage ${s.stage}`} />
-              )}
-              <div className="pr-pct">
-                {done ? `${info.short} is done` : `${Math.round(s.pct * 100)}% written`}
-              </div>
-              <div className="muted pr-sub">
-                {s.written} of {s.expected} written
-              </div>
-              <ProgressBar value={s.sent} max={s.expected} color={done ? 'var(--success)' : 'var(--accent)'} />
-              <div className={`pr-sub ${done ? 'pr-done-note' : 'muted'}`}>
+            <div
+              key={q}
+              role="tab"
+              aria-selected={selected}
+              tabIndex={0}
+              className={`pr-qtile${selected ? ' is-selected' : ''}${done ? ' is-done' : ''}${fresh.includes(q) ? ' is-fresh' : ''}`}
+              onClick={() => setActiveQ(q)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setActiveQ(q);
+                }
+              }}
+            >
+              <div className="pr-qtile-top">
+                <span className="pr-qtile-name">{info.label}</span>
                 {done ? (
-                  <>
-                    <Check size={15} strokeWidth={3} aria-hidden /> Every report sent to caregivers
-                  </>
+                  <span className="pr-qtile-check" aria-label={`${info.short} complete`}>
+                    <Check size={14} strokeWidth={3} aria-hidden />
+                  </span>
                 ) : (
-                  `${s.sent} of ${s.expected} sent to caregivers`
+                  <span className={`pr-qtile-due ${dueTone}`}>{due[q] ? `Due ${fmtDowMD(due[q])}` : 'No date'}</span>
                 )}
+              </div>
+              <div className="pr-qtile-meta muted">
+                <b>{s.written}</b> of <b>{s.expected}</b> written · <b>{s.sent}</b> sent
+              </div>
+              <div className={`dash-bar pr-qtile-bar${done ? ' done' : ''}`} role="presentation">
+                <span style={{ width: `${pct}%` }} />
+              </div>
+              <div
+                className="pr-qtile-date"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                <label className="pr-date-label">
+                  <span>Due date</span>
+                  <DateInput
+                    className="pr-due"
+                    value={due[q]}
+                    onCommit={(v) => setSettings((st) => ({ ...st, progressDue: { ...st.progressDue, [q]: v } }))}
+                  />
+                </label>
               </div>
             </div>
           );
         })}
       </div>
-      <p className="muted pr-hint">
-        Students are listed automatically from the caseload, sorted by last name. Shaded cells: the student joined after that
-        quarter's due date, so no report is expected.
-      </p>
-      <DataTable
-        rows={rows}
-        columns={columns}
-        onPatch={onPatch}
-        rowClass={(r) => (r.student.dismissed ? 'row-grey' : undefined)}
-        emptyText="No students yet. Add students on the Caseload page and they show up here."
-      />
+
+      {view === 'checklist' ? (
+        <section className="pr-checklist" aria-label={`${QUARTER_INFO[activeQ].label} checklist`}>
+          {activeDone && (
+            <div className={`pr-done-banner${fresh.includes(activeQ) ? ' is-fresh' : ''}`}>
+              <Mascot pose="celebrate" size={64} label={`${QUARTER_INFO[activeQ].short} done`} />
+              <div>
+                <h2>{QUARTER_INFO[activeQ].short} done</h2>
+                <p className="muted">
+                  All <b>{activeSummary.expected}</b> progress reports are written and sent to caregivers.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {expectedRows.length === 0 ? (
+            <EmptyState title="No progress reports expected yet.">
+              Add students on Caseload and they’ll appear here for each quarter.
+            </EmptyState>
+          ) : (
+            <>
+              <div className="pr-toolbar">
+                <div className="seg" role="group" aria-label="Filter reports">
+                  <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
+                    All ({expectedRows.length})
+                  </button>
+                  <button type="button" aria-pressed={filter === 'write'} className={filter === 'write' ? 'on' : ''} onClick={() => setFilter('write')}>
+                    To write
+                  </button>
+                  <button type="button" aria-pressed={filter === 'send'} className={filter === 'send' ? 'on' : ''} onClick={() => setFilter('send')}>
+                    To send
+                  </button>
+                  <button type="button" aria-pressed={filter === 'done'} className={filter === 'done' ? 'on' : ''} onClick={() => setFilter('done')}>
+                    Done
+                  </button>
+                </div>
+                <div className="spacer" />
+                <input
+                  type="search"
+                  className="search"
+                  placeholder="Filter student…"
+                  aria-label="Filter student"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+
+              {filteredRows.length === 0 ? (
+                <p className="muted pr-empty">
+                  No students match this filter.{' '}
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setFilter('all');
+                      setQuery('');
+                    }}
+                  >
+                    Show all
+                  </button>
+                </p>
+              ) : (
+                <ul className="pr-list">
+                  {filteredRows.map((r) => {
+                    const m = r.marks[activeQ] ?? EMPTY_MARK;
+                    const rowDone = m.written && m.sent;
+                    return (
+                      <li key={r.id} className={`pr-row${rowDone ? ' is-done' : ''}`}>
+                        <div className="pr-row-student">
+                          <button
+                            type="button"
+                            className="pr-student-btn"
+                            title={`Open ${fullName(r.student)}'s ${QUARTER_INFO[activeQ].short} report`}
+                            onClick={() => nav.go('caseload', { studentId: r.id, period: activeQ })}
+                          >
+                            <span className="pr-student-name">{fullName(r.student)}</span>
+                            {r.student.grade && <span className="muted">Grade {r.student.grade}</span>}
+                            <ChevronRight size={15} strokeWidth={2.2} className="pr-chev" aria-hidden />
+                          </button>
+                          {r.student.dataLink && (
+                            <a
+                              className="icon-btn pr-ext"
+                              href={r.student.dataLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="Open data link"
+                              aria-label={`Open data link for ${fullName(r.student)}`}
+                            >
+                              <ExternalLink size={15} strokeWidth={2.2} aria-hidden />
+                            </a>
+                          )}
+                        </div>
+
+                        <label className="pr-check">
+                          <input
+                            type="checkbox"
+                            checked={m.written}
+                            onChange={(e) => updateMark(r.id, activeQ, { written: e.target.checked })}
+                          />
+                          <span>Written</span>
+                        </label>
+
+                        <label className="pr-check">
+                          <input
+                            type="checkbox"
+                            checked={m.sent}
+                            onChange={(e) => updateMark(r.id, activeQ, { sent: e.target.checked })}
+                          />
+                          <span>Sent</span>
+                        </label>
+
+                        <NoteInput
+                          value={m.notes}
+                          onCommit={(notes) => updateMark(r.id, activeQ, { notes })}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
+          )}
+        </section>
+      ) : (
+        <>
+          <p className="muted pr-hint">
+            Students are listed automatically from the caseload, sorted by last name. Shaded cells mean the student joined after that
+            quarter’s due date, so no report is expected.
+          </p>
+          <DataTable
+            rows={rows}
+            columns={columns}
+            onPatch={onPatch}
+            rowClass={(r) => (r.student.dismissed ? 'row-grey' : undefined)}
+            emptyText="No students yet. Add students on the Caseload page and they show up here."
+          />
+        </>
+      )}
     </Page>
   );
 }
