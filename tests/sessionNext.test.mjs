@@ -1,15 +1,14 @@
 // Who "Save & next" opens, and on which day.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
-let server, lib, defaults;
+let loader, lib, defaults;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  lib = await server.ssrLoadModule('/src/lib/sessionNext.ts');
-  defaults = await server.ssrLoadModule('/src/lib/defaults.ts');
+  loader = await createTestLoader();
+  [lib, defaults] = await Promise.all([loader.loadLib('sessionNext'), loader.loadLib('defaults')]);
 });
-after(() => server.close());
+after(() => loader.close());
 
 const see = (...ids) => ids.map((studentId) => ({ studentId, name: studentId, left: 1 }));
 const draft = (...ids) => ({ date: '2026-12-07', entries: ids.map((studentId) => ({ studentId })) });

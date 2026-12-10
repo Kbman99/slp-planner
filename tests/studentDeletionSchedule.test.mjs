@@ -1,25 +1,19 @@
 // Student deletion cleanup (availability, planned sessions, drafts, undo) and dangling-ID robustness in scheduling.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
-let server, defaults, people, schedule, undo;
+let loader, defaults, people, schedule, undo;
 before(async () => {
-  server = await createServer({
-    configFile: false,
-    logLevel: 'error',
-    server: { middlewareMode: true, hmr: false, ws: false },
-    appType: 'custom',
-  });
-  const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
+  loader = await createTestLoader();
   [defaults, people, schedule, undo] = await Promise.all([
-    load('defaults'),
-    load('people'),
-    load('schedule'),
-    load('undo'),
+    loader.loadLib('defaults'),
+    loader.loadLib('people'),
+    loader.loadLib('schedule'),
+    loader.loadLib('undo'),
   ]);
 });
-after(() => server.close());
+after(() => loader.close());
 
 const ALL_COLLECTIONS = [
   'students',

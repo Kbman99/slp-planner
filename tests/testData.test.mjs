@@ -1,20 +1,19 @@
 // The made-up caseload builds at any time of year, hangs together, and still shows the cases it is there for.
 import assert from 'node:assert/strict';
 import { after, before, mock, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 import { buildTestData } from '../scripts/testData.mjs';
 
-let server, mods;
+let loader, mods;
 const cache = new Map();
 
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
+  loader = await createTestLoader();
   const names = ['defaults', 'dates', 'schoolDays', 'schedule', 'tracker', 'initialEvalAgenda', 'caseloadEvalAgenda', 'iepAgenda', 'goalProgress'];
-  mods = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await load(n)])));
+  mods = await loader.loadLibs(names);
 });
 
-after(() => server.close());
+after(() => loader.close());
 
 function datasetFor(when) {
   if (cache.has(when)) return cache.get(when);

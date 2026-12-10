@@ -2,37 +2,28 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
-import reactPlugin from '@vitejs/plugin-react';
+import { createTestLoader } from './viteLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-let server, dataTableMod, dialogMod, navMod, defaults, peopleMod, cellsMod, typesMod;
+let loader, dataTableMod, dialogMod, navMod, defaults, peopleMod, cellsMod, typesMod;
 
 before(async () => {
-  server = await createServer({
-    configFile: false,
-    plugins: [reactPlugin()],
-    logLevel: 'error',
-    server: { middlewareMode: true, hmr: false, ws: false },
-    appType: 'custom',
-  });
+  loader = await createTestLoader({ react: true });
   [dataTableMod, dialogMod, navMod, defaults, peopleMod, cellsMod, typesMod] = await Promise.all([
-    server.ssrLoadModule('/src/components/DataTable.tsx'),
-    server.ssrLoadModule('/src/components/Dialog.tsx'),
-    server.ssrLoadModule('/src/lib/nav.tsx'),
-    server.ssrLoadModule('/src/lib/defaults.ts'),
-    server.ssrLoadModule('/src/lib/people.ts'),
-    server.ssrLoadModule('/src/components/cells.tsx'),
-    server.ssrLoadModule('/src/lib/types.ts'),
+    loader.load('/src/components/DataTable.tsx'),
+    loader.load('/src/components/Dialog.tsx'),
+    loader.load('/src/lib/nav.tsx'),
+    loader.loadLib('defaults'),
+    loader.loadLib('people'),
+    loader.load('/src/components/cells.tsx'),
+    loader.loadLib('types'),
   ]);
 });
 
-after(async () => {
-  await server.close();
-});
+after(() => loader.close());
 
 function renderTable(props) {
   const { DataTable } = dataTableMod;

@@ -1,18 +1,17 @@
 // Shared calendar events, ICS export privacy/date semantics, and Availability Calendar week schedule.
 import assert from 'node:assert/strict';
 import { after, before, mock, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 import { buildTestData } from '../scripts/testData.mjs';
 
-let server, calendarEvents, ics, defaults, mods;
+let loader, calendarEvents, ics, defaults, mods;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
+  loader = await createTestLoader();
   const names = ['defaults', 'dates', 'schoolDays', 'schedule', 'tracker', 'initialEvalAgenda', 'caseloadEvalAgenda', 'iepAgenda', 'goalProgress'];
-  mods = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await load(n)])));
-  [calendarEvents, ics, defaults] = [await load('calendarEvents'), await load('ics'), mods.defaults];
+  mods = await loader.loadLibs(names);
+  [calendarEvents, ics, defaults] = [await loader.loadLib('calendarEvents'), await loader.loadLib('ics'), mods.defaults];
 });
-after(() => server.close());
+after(() => loader.close());
 
 const day = (y, m, d) => new Date(y, m - 1, d);
 

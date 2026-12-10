@@ -1,19 +1,18 @@
 // Session start recommendations and clinician-wide disjoint conflict visibility.
 import assert from 'node:assert/strict';
 import { after, before, mock, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 import { buildTestData } from '../scripts/testData.mjs';
 
-let server, schedule, defaults, mods;
+let loader, schedule, defaults, mods;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
+  loader = await createTestLoader();
   const names = ['defaults', 'dates', 'schoolDays', 'schedule', 'tracker', 'initialEvalAgenda', 'caseloadEvalAgenda', 'iepAgenda', 'goalProgress'];
-  mods = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await load(n)])));
+  mods = await loader.loadLibs(names);
   schedule = mods.schedule;
   defaults = mods.defaults;
 });
-after(() => server.close());
+after(() => loader.close());
 
 const paint = (row, from, to, value, day) => {
   const slots = day ? (row.days[day] ??= schedule.blankSlots()) : row.slots;

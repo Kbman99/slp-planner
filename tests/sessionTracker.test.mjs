@@ -2,22 +2,20 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
-import reactPlugin from '@vitejs/plugin-react';
+import { createTestLoader } from './viteLoader.mjs';
 import { buildTestData } from '../scripts/testData.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-let server, tracker, defaults, dates, schoolDays, schedule, navMod, dialogMod, pageMod;
+let loader, tracker, defaults, dates, schoolDays, schedule, navMod, dialogMod, pageMod;
 
 before(async () => {
   globalThis.__TEST_TRACKER_STORE__ = { data: null, setSettings: () => {} };
-  server = await createServer({
-    configFile: false,
+  loader = await createTestLoader({
+    react: true,
     plugins: [
-      reactPlugin(),
       {
         name: 'test-mock-store',
         enforce: 'pre',
@@ -33,25 +31,22 @@ before(async () => {
         },
       },
     ],
-    logLevel: 'error',
-    server: { middlewareMode: true, hmr: false, ws: false },
-    appType: 'custom',
   });
   [tracker, defaults, dates, schoolDays, schedule, navMod, dialogMod, pageMod] = await Promise.all([
-    server.ssrLoadModule('/src/lib/tracker.ts'),
-    server.ssrLoadModule('/src/lib/defaults.ts'),
-    server.ssrLoadModule('/src/lib/dates.ts'),
-    server.ssrLoadModule('/src/lib/schoolDays.ts'),
-    server.ssrLoadModule('/src/lib/schedule.ts'),
-    server.ssrLoadModule('/src/lib/nav.tsx'),
-    server.ssrLoadModule('/src/components/Dialog.tsx'),
-    server.ssrLoadModule('/src/pages/SessionTracker.tsx'),
+    loader.loadLib('tracker'),
+    loader.loadLib('defaults'),
+    loader.loadLib('dates'),
+    loader.loadLib('schoolDays'),
+    loader.loadLib('schedule'),
+    loader.load('/src/lib/nav.tsx'),
+    loader.load('/src/components/Dialog.tsx'),
+    loader.load('/src/pages/SessionTracker.tsx'),
   ]);
 });
 
 after(async () => {
   delete globalThis.__TEST_TRACKER_STORE__;
-  await server.close();
+  await loader.close();
 });
 
 test('deriveTrackerRows preserves caseload order, filter semantics, and totalOwed across edge cases', () => {

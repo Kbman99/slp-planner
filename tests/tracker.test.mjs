@@ -1,23 +1,22 @@
 // Regression and parity tests for src/lib/tracker.ts (trackerWeeks, computeTracker, weekStreak).
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 import { buildTestData } from '../scripts/testData.mjs';
 
-let server, tracker, defaults, dates, people, schoolDays, schedule;
+let loader, tracker, defaults, dates, people, schoolDays, schedule;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
+  loader = await createTestLoader();
   [tracker, defaults, dates, people, schoolDays, schedule] = await Promise.all([
-    load('tracker'),
-    load('defaults'),
-    load('dates'),
-    load('people'),
-    load('schoolDays'),
-    load('schedule'),
+    loader.loadLib('tracker'),
+    loader.loadLib('defaults'),
+    loader.loadLib('dates'),
+    loader.loadLib('people'),
+    loader.loadLib('schoolDays'),
+    loader.loadLib('schedule'),
   ]);
 });
-after(() => server.close());
+after(() => loader.close());
 
 const day = (y, m, d) => new Date(y, m - 1, d);
 const log = (id, studentId, date, attendance = 'Present') => ({

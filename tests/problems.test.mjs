@@ -2,17 +2,19 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
 const { scrub } = createRequire(import.meta.url)('../electron/scrub.cjs');
-let server, problems, blur, defaults;
+let loader, problems, blur, defaults;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  problems = await server.ssrLoadModule('/src/lib/problems.ts');
-  blur = await server.ssrLoadModule('/src/lib/piiBlur.ts');
-  defaults = await server.ssrLoadModule('/src/lib/defaults.ts');
+  loader = await createTestLoader();
+  [problems, blur, defaults] = await Promise.all([
+    loader.loadLib('problems'),
+    loader.loadLib('piiBlur'),
+    loader.loadLib('defaults'),
+  ]);
 });
-after(() => server.close());
+after(() => loader.close());
 
 test('a JSON error loses the piece of the record it quotes', () => {
   for (const text of ['{"firstName":"Ana","notes":"cried today"x}', 'Ana cried', '{"a":1} Ana\nReyes']) {

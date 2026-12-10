@@ -1,15 +1,21 @@
 // A student who hasn't enrolled yet isn't expected at sessions, in plans or in progress reports.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
-let server, tracker, schedule, evals, dashboard, defaults, people;
+let loader, tracker, schedule, evals, dashboard, defaults, people;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
-  [tracker, schedule, evals, dashboard, defaults, people] = [await load('tracker'), await load('schedule'), await load('evals'), await load('dashboard'), await load('defaults'), await load('people')];
+  loader = await createTestLoader();
+  [tracker, schedule, evals, dashboard, defaults, people] = await Promise.all([
+    loader.loadLib('tracker'),
+    loader.loadLib('schedule'),
+    loader.loadLib('evals'),
+    loader.loadLib('dashboard'),
+    loader.loadLib('defaults'),
+    loader.loadLib('people'),
+  ]);
 });
-after(() => server.close());
+after(() => loader.close());
 
 const day = (m, d, y = 2026) => new Date(y, m - 1, d);
 function sample(over = {}) {

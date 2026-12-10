@@ -1,24 +1,18 @@
 // Student Snapshot actionable analytics: progress-report workflow, goal measurement coverage, and service delivery.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
-let server, defaults, snapshot, progressReports;
+let loader, defaults, snapshot, progressReports;
 before(async () => {
-  server = await createServer({
-    configFile: false,
-    logLevel: 'error',
-    server: { middlewareMode: true, hmr: false, ws: false },
-    appType: 'custom',
-  });
-  const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
-  [defaults, snapshot, progressReports] = [
-    await load('defaults'),
-    await load('snapshot'),
-    await load('progressReports'),
-  ];
+  loader = await createTestLoader();
+  [defaults, snapshot, progressReports] = await Promise.all([
+    loader.loadLib('defaults'),
+    loader.loadLib('snapshot'),
+    loader.loadLib('progressReports'),
+  ]);
 });
-after(() => server.close());
+after(() => loader.close());
 
 const day = (m, d, y = 2026) => new Date(y, m - 1, d);
 

@@ -2,37 +2,28 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
-import reactPlugin from '@vitejs/plugin-react';
+import { createTestLoader } from './viteLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-let server, defaults, evals, agenda, snapshot, navMod, dialogMod, formMod;
+let loader, defaults, evals, agenda, snapshot, navMod, dialogMod, formMod;
 
 before(async () => {
-  server = await createServer({
-    configFile: false,
-    plugins: [reactPlugin()],
-    logLevel: 'error',
-    server: { middlewareMode: true, hmr: false, ws: false },
-    appType: 'custom',
-  });
+  loader = await createTestLoader({ react: true });
   [defaults, evals, agenda, snapshot, navMod, dialogMod, formMod] = await Promise.all([
-    server.ssrLoadModule('/src/lib/defaults.ts'),
-    server.ssrLoadModule('/src/lib/evals.ts'),
-    server.ssrLoadModule('/src/lib/initialEvalAgenda.ts'),
-    server.ssrLoadModule('/src/lib/snapshot.ts'),
-    server.ssrLoadModule('/src/lib/nav.tsx'),
-    server.ssrLoadModule('/src/components/Dialog.tsx'),
-    server.ssrLoadModule('/src/components/InitialEvalForm.tsx'),
+    loader.loadLib('defaults'),
+    loader.loadLib('evals'),
+    loader.loadLib('initialEvalAgenda'),
+    loader.loadLib('snapshot'),
+    loader.load('/src/lib/nav.tsx'),
+    loader.load('/src/components/Dialog.tsx'),
+    loader.load('/src/components/InitialEvalForm.tsx'),
   ]);
 });
 
-after(async () => {
-  await server.close();
-});
+after(() => loader.close());
 
 function baseData() {
   const d = defaults.emptyData();

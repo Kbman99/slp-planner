@@ -2,18 +2,17 @@
 // first Monday 8/17/2026, last day 5/27/2027, off 11/23-27, 12/21-1/1, Labor Day, MLK Day, 3/15-19.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
-let server, rules, days, evals, agenda, iepAgenda, dashboard, dates, defaults;
+let loader, rules, days, evals, agenda, iepAgenda, dashboard, dates, defaults;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
+  loader = await createTestLoader();
   [rules, days, evals, agenda, iepAgenda, dashboard, dates, defaults] = await Promise.all([
-    load('texasRules'), load('schoolDays'), load('evals'), load('caseloadEvalAgenda'),
-    load('iepAgenda'), load('dashboard'), load('dates'), load('defaults'),
+    loader.loadLib('texasRules'), loader.loadLib('schoolDays'), loader.loadLib('evals'), loader.loadLib('caseloadEvalAgenda'),
+    loader.loadLib('iepAgenda'), loader.loadLib('dashboard'), loader.loadLib('dates'), loader.loadLib('defaults'),
   ]);
 });
-after(() => server.close());
+after(() => loader.close());
 
 const cal = (over = {}) => ({
   firstMonday: '2026-08-17', lastDay: '2027-05-27', sessionDays: 4, indirectWeeks: [],

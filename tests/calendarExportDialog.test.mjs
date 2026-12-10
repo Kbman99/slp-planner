@@ -1,21 +1,16 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
-let server;
+let loader;
 let saveCalendarIcs;
 
 before(async () => {
-  server = await createServer({
-    configFile: false,
-    logLevel: 'error',
-    server: { middlewareMode: true, hmr: false, ws: false },
-    appType: 'custom',
-  });
-  ({ saveCalendarIcs } = await server.ssrLoadModule('/src/components/CalendarExportDialog.tsx'));
+  loader = await createTestLoader();
+  ({ saveCalendarIcs } = await loader.load('/src/components/CalendarExportDialog.tsx'));
 });
 
-after(() => server.close());
+after(() => loader.close());
 
 test('saveCalendarIcs returns saved when desktop saveFile succeeds', async () => {
   const calls = [];

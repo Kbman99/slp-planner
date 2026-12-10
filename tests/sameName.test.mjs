@@ -1,14 +1,14 @@
 // Students who share a name are told apart wherever people are listed or picked.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
-let server, people, defaults, tracker;
+let loader, people, defaults, tracker;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  [people, defaults, tracker] = await Promise.all(['people', 'defaults', 'tracker'].map((f) => server.ssrLoadModule(`/src/lib/${f}.ts`)));
+  loader = await createTestLoader();
+  [people, defaults, tracker] = await Promise.all(['people', 'defaults', 'tracker'].map(loader.loadLib));
 });
-after(() => server.close());
+after(() => loader.close());
 
 const build = (...students) => ({ ...defaults.emptyData(), students: students.map((s, i) => ({ ...defaults.newStudent(), id: `s${i}`, firstName: 'Emma', lastName: 'Garcia', ...s })) });
 const labels = (d) => d.students.map((s) => people.listName(d, s));

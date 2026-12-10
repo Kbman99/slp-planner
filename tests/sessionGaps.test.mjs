@@ -1,14 +1,14 @@
 // What the session logger points out as still blank, and what it leaves alone.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
-let server, lib;
+let loader, lib;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  lib = await server.ssrLoadModule('/src/lib/sessionGaps.ts');
+  loader = await createTestLoader();
+  lib = await loader.loadLib('sessionGaps');
 });
-after(() => server.close());
+after(() => loader.close());
 
 const obj = (id, status = 'Active') => ({ id, text: id, notes: '', status });
 const goals = new Map([

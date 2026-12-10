@@ -1,15 +1,14 @@
 // Reports and spreadsheet export: who and what is included, what initials mode hides, and safe CSV.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createServer } from 'vite';
+import { createTestLoader } from './viteLoader.mjs';
 
-let server, reports, defaults;
+let loader, reports, defaults;
 before(async () => {
-  server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
-  reports = await server.ssrLoadModule('/src/lib/reports.ts');
-  defaults = await server.ssrLoadModule('/src/lib/defaults.ts');
+  loader = await createTestLoader();
+  [reports, defaults] = await Promise.all([loader.loadLib('reports'), loader.loadLib('defaults')]);
 });
-after(() => server.close());
+after(() => loader.close());
 
 const NOW = new Date(2026, 11, 10);
 function sample() {
