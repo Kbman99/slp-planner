@@ -1,5 +1,5 @@
 import { fmtDate, isBirthday } from './dates';
-import type { AppData, InitialEval, Student } from './types';
+import type { AppData, InitialEval, PlannedSession, SessionDraft, Student } from './types';
 
 export const fullName = (p: { firstName: string; lastName: string }) => `${p.firstName} ${p.lastName}`.trim();
 
@@ -179,4 +179,108 @@ export function parseScore(raw: string | number | null | undefined): number | nu
 export function scoreLabel(raw: string): string {
   const v = parseScore(raw);
   return v === null || raw.includes('/') ? raw : `${Math.round(v)}%`;
+}
+
+/**
+ * Remove a student and all references to them from `data`, preserving unrelated records and group members.
+ * Untouched records keep their original object references so incremental saves and `applyUndo` stay exact.
+ */
+export function deleteStudentData(data: AppData, studentId: string): AppData {
+  const deletedLogIds = new Set(data.sessionLogs.filter((l) => l.studentId === studentId).map((l) => l.id));
+
+  let progressReports = data.progressReports;
+  if (Object.prototype.hasOwnProperty.call(data.progressReports, studentId)) {
+    const { [studentId]: _gone, ...rest } = data.progressReports;
+    progressReports = rest;
+  }
+
+  let initialEvalsChanged = false;
+  const nextInitialEvals = data.initialEvals.map((e) => {
+    if (e.addedStudentId !== studentId) return e;
+    initialEvalsChanged = true;
+    return { ...e, addedStudentId: '' };
+  });
+
+  const nextAvailability = data.availability.filter((r) => !(r.kind === 'student' && r.studentId === studentId));
+
+  let plannedChanged = false;
+  const nextPlannedSessions: PlannedSession[] = [];
+  for (const p of data.plannedSessions) {
+    if (!p.studentIds.includes(studentId)) {
+      nextPlannedSessions.push(p);
+      continue;
+    }
+    plannedChanged = true;
+    const studentIds = p.studentIds.filter((id) => id !== studentId);
+    if (studentIds.length > 0) nextPlannedSessions.push({ ...p, studentIds });
+  }
+
+  let draftsChanged = false;
+  const skipPrefix = `${studentId}-`;
+  const nextSessionDrafts: SessionDraft[] = [];
+  for (const sd of data.sessionDrafts) {
+    const { draft } = sd;
+    const hasEntry = draft.entries.some((e) => e.studentId === studentId);
+    const hasRemoved = sd.removed.some((r) => r.entry.studentId === studentId);
+    const entryLogIds = new Set(
+      draft.entries.filter((e) => e.studentId === studentId && e.logId).map((e) => e.logId!),
+    );
+    const hasOriginalId = draft.originalIds.some((id) => deletedLogIds.has(id) || entryLogIds.has(id));
+    const hasSkippedGoal = sd.skippedGoals.some((k) => k.startsWith(skipPrefix));
+    const hasSkippedObj = sd.skippedObjectives.some((k) => k.startsWith(skipPrefix));
+
+    if (!hasEntry && !hasRemoved && !hasOriginalId && !hasSkippedGoal && !hasSkippedObj) {
+      nextSessionDrafts.push(sd);
+      continue;
+    }
+    draftsChanged = true;
+
+    const entries = hasEntry ? draft.entries.filter((e) => e.studentId !== studentId) : draft.entries;
+    if (entries.length === 0) continue;
+
+    const removedBefore = hasEntry
+      ? draft.entries.slice(0, Math.min(sd.activeIdx, draft.entries.length)).filter((e) => e.studentId === studentId).length
+      : 0;
+    const activeIdx = Math.max(0, Math.min(sd.activeIdx - removedBefore, entries.length - 1));
+    const originalIds = hasOriginalId
+      ? draft.originalIds.filter((id) => !deletedLogIds.has(id) && !entryLogIds.has(id))
+      : draft.originalIds;
+    const removed = hasRemoved
+      ? sd.removed.filter((r) => r.entry.studentId !== studentId)
+      : sd.removed;
+    const skippedGoals = hasSkippedGoal
+      ? sd.skippedGoals.filter((k) => !k.startsWith(skipPrefix))
+      : sd.skippedGoals;
+    const skippedObjectives = hasSkippedObj
+      ? sd.skippedObjectives.filter((k) => !k.startsWith(skipPrefix))
+      : sd.skippedObjectives;
+
+    nextSessionDrafts.push({
+      ...sd,
+      activeIdx,
+      draft:
+        entries === draft.entries && originalIds === draft.originalIds
+          ? draft
+          : { ...draft, entries, originalIds },
+      skippedGoals,
+      skippedObjectives,
+      removed,
+    });
+  }
+
+  return {
+    ...data,
+    students: data.students.filter((x) => x.id !== studentId),
+    sessionLogs: data.sessionLogs.filter((l) => l.studentId !== studentId),
+    goals: data.goals.filter((g) => g.studentId !== studentId),
+    iepMeetings: data.iepMeetings.filter((m) => m.person !== studentId),
+    caseloadEvals: data.caseloadEvals.filter((e) => e.studentId !== studentId),
+    caregiverContacts: data.caregiverContacts.filter((c) => c.person !== studentId),
+    dismissals: data.dismissals.filter((x) => x.studentId !== studentId),
+    initialEvals: initialEvalsChanged ? nextInitialEvals : data.initialEvals,
+    progressReports,
+    availability: nextAvailability.length === data.availability.length ? data.availability : nextAvailability,
+    plannedSessions: plannedChanged ? nextPlannedSessions : data.plannedSessions,
+    sessionDrafts: draftsChanged ? nextSessionDrafts : data.sessionDrafts,
+  };
 }

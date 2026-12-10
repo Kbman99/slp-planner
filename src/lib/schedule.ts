@@ -143,26 +143,32 @@ export function occursOn(p: PlannedSession, iso: string, noSchoolWeeks: string[]
 }
 
 /**
- * Plans with a session on `iso`, by start time, listing only the students who are enrolled by then.
- * A plan whose students all start later isn't included.
+ * Plans with a session on `iso`, by start time, listing only known students who are enrolled by then.
+ * A plan with no eligible students (unenrolled or dangling IDs from older data) isn't included.
  */
 export function plansOn(data: AppData, iso: string): PlannedSession[] {
   const t = data.settings.tracker;
-  const waiting = new Set(data.students.filter((s) => !canHaveSessions(s, iso)).map((s) => s.id));
+  const eligible = new Set(data.students.filter((s) => canHaveSessions(s, iso)).map((s) => s.id));
   return data.plannedSessions
     .filter((p) => occursOn(p, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays))
     .flatMap((p) => {
-      const studentIds = p.studentIds.filter((id) => !waiting.has(id));
-      if (studentIds.length === p.studentIds.length) return [p];
-      return studentIds.length ? [{ ...p, studentIds }] : [];
+      const studentIds = p.studentIds.filter((id) => eligible.has(id));
+      if (!studentIds.length) return [];
+      return [studentIds.length === p.studentIds.length ? p : { ...p, studentIds }];
     })
     .sort((a, b) => a.start - b.start);
 }
 
-/** Plans that can fall on `day` (one-offs only when `iso` is their date). */
+/** Plans that can fall on `day` (one-offs only when `iso` is their date), excluding dangling student IDs. */
 export function plansForWeekday(data: AppData, day: Weekday, iso = ''): PlannedSession[] {
+  const known = new Set(data.students.map((s) => s.id));
   return data.plannedSessions
     .filter((p) => (p.everyWeeks === 0 ? !!iso && p.date === iso : planDays(p).includes(day)))
+    .flatMap((p) => {
+      const studentIds = p.studentIds.filter((id) => known.has(id));
+      if (!studentIds.length) return [];
+      return [studentIds.length === p.studentIds.length ? p : { ...p, studentIds }];
+    })
     .sort((a, b) => a.start - b.start);
 }
 
@@ -187,15 +193,22 @@ export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday,
   const out: Conflict[] = [];
   const from = slotOf(plan.start);
   const to = slotOf(plan.start + plan.minutes - 1) + 1;
+  const known = iso ? null : new Set(data.students.map((s) => s.id));
   const others = (
     iso
       ? plansOn(data, iso)
-      : data.plannedSessions.filter(
-          (o) =>
-            planDays(o).includes(day) &&
-            (!o.until || !plan.date || o.until >= plan.date) &&
-            (!plan.until || !o.date || o.date <= plan.until),
-        )
+      : data.plannedSessions
+          .filter(
+            (o) =>
+              planDays(o).includes(day) &&
+              (!o.until || !plan.date || o.until >= plan.date) &&
+              (!plan.until || !o.date || o.date <= plan.until),
+          )
+          .flatMap((o) => {
+            const studentIds = o.studentIds.filter((id) => known!.has(id));
+            if (!studentIds.length) return [];
+            return [studentIds.length === o.studentIds.length ? o : { ...o, studentIds }];
+          })
   ).filter(
     (o) =>
       o.id !== plan.id &&
@@ -243,7 +256,13 @@ export function conflictLines(data: AppData, conflicts: Conflict[]): string[] {
   return conflicts.map((c) => {
     if (c.clinician) {
       const other = c.planId ? data.plannedSessions.find((p) => p.id === c.planId) : undefined;
-      const who = other?.studentIds.length ? other.studentIds.map(short).join(', ') : '';
+      const who = other
+        ? other.studentIds
+            .map((id) => data.students.find((x) => x.id === id))
+            .filter((s): s is Student => s !== undefined)
+            .map((s) => listShortName(data, s))
+            .join(', ')
+        : '';
       return `Clinician booked${who ? ` (${who})` : ''}: ${fmtClock(c.start)}–${fmtClock(c.end)}`;
     }
     const what = c.categoryId ? cats.get(c.categoryId) || 'Busy' : 'Another planned session';

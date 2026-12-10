@@ -19,7 +19,7 @@ import { useNav } from '../lib/nav';
 import { ageNow, daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, today, todayISO } from '../lib/dates';
 import { isTransfer, transferIepDue } from '../lib/evals';
 import { stampMastered } from '../lib/goalProgress';
-import { listName, pendingEnrollment, scoreLabel, sortStudents, studentOptions } from '../lib/people';
+import { deleteStudentData, listName, pendingEnrollment, scoreLabel, sortStudents, studentOptions } from '../lib/people';
 import { newGoal, uid } from '../lib/defaults';
 import { ATTENDANCE_OPTIONS, GOAL_NUMBERS, type AppData, type Goal, type SessionLog, type Student } from '../lib/types';
 import {
@@ -775,27 +775,16 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     const ok = await confirm({
       title: `Delete ${s.firstName || 'this student'} ${s.lastName}?`.trim(),
       message:
-        'This permanently removes the student and their sessions, goals, IEP meetings, re-evals, contacts, dismissal and progress-report marks.\n\nTo keep their history, use Dismiss instead.',
+        'This permanently removes the student and their sessions, goals, availability, planned sessions, unfinished drafts, IEP meetings, re-evals, contacts, dismissal and progress-report marks.\n\nTo keep their history, use Dismiss instead.',
       confirmLabel: 'Delete everything',
       danger: true,
     });
     if (!ok) return;
     setEditing(false);
-    setData((d) => {
-      const { [studentId]: _gone, ...progressReports } = d.progressReports;
-      return {
-        ...d,
-        students: d.students.filter((x) => x.id !== studentId),
-        sessionLogs: d.sessionLogs.filter((l) => l.studentId !== studentId),
-        goals: d.goals.filter((g) => g.studentId !== studentId),
-        iepMeetings: d.iepMeetings.filter((m) => m.person !== studentId),
-        caseloadEvals: d.caseloadEvals.filter((e) => e.studentId !== studentId),
-        caregiverContacts: d.caregiverContacts.filter((c) => c.person !== studentId),
-        dismissals: d.dismissals.filter((x) => x.studentId !== studentId),
-        initialEvals: d.initialEvals.map((e) => (e.addedStudentId === studentId ? { ...e, addedStudentId: '' } : e)),
-        progressReports,
-      };
-    }, `Deleted ${`${s.firstName} ${s.lastName}`.trim() || 'student'} and their records`);
+    setData(
+      (d) => deleteStudentData(d, studentId),
+      `Deleted ${`${s.firstName} ${s.lastName}`.trim() || 'student'} and their records`,
+    );
     go('caseload');
   };
 
