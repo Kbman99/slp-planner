@@ -1,10 +1,11 @@
-import { Plus, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Plus, X } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, DateInput, LinkInput, MultiSelect, NumberInput, Select, TextArea, TextInput, type Opt } from './cells';
 import { useDialogs } from './Dialog';
 import { EmptyState } from './Mascot';
 import { NavCtx } from '../lib/nav';
 import { track } from '../lib/telemetry';
+import './DataTable.css';
 
 /**
  * Spreadsheet-style editable table.
@@ -72,6 +73,73 @@ interface Props<T extends { id: string }> {
   /** What one row is, for the delete confirm: "Delete Ana's re-eval?". */
   rowNoun?: string;
   deleteMessage?: string;
+  /** Opt-in client-side pagination size (rows per page). Omitted = render all rows. */
+  pageSize?: number;
+  /** Optional choices for the rows-per-page selector when `pageSize` is set. */
+  pageSizeOptions?: readonly number[];
+  /** Changing this key (e.g. an external filter) resets pagination to page 1. */
+  resetPageKey?: string | number;
+}
+
+export interface PaginationState {
+  enabled: boolean;
+  pageSize: number;
+  totalRows: number;
+  pageCount: number;
+  /** 0-based clamped page index. */
+  pageIndex: number;
+  /** 0-based inclusive slice start. */
+  startIndex: number;
+  /** 0-based exclusive slice end. */
+  endIndex: number;
+  /** 1-based first visible row number (0 when empty). */
+  from: number;
+  /** 1-based last visible row number (0 when empty). */
+  to: number;
+}
+
+export function computePagination(totalRows: number, pageIndex: number, pageSize?: number): PaginationState {
+  const safeTotal = Math.max(0, Math.floor(totalRows));
+  if (!pageSize || !Number.isFinite(pageSize) || pageSize <= 0) {
+    return {
+      enabled: false,
+      pageSize: safeTotal,
+      totalRows: safeTotal,
+      pageCount: 1,
+      pageIndex: 0,
+      startIndex: 0,
+      endIndex: safeTotal,
+      from: safeTotal === 0 ? 0 : 1,
+      to: safeTotal,
+    };
+  }
+  const size = Math.max(1, Math.floor(pageSize));
+  const pageCount = Math.max(1, Math.ceil(safeTotal / size));
+  const clampedIndex = Math.max(0, Math.min(Math.floor(pageIndex), pageCount - 1));
+  const startIndex = clampedIndex * size;
+  const endIndex = Math.min(safeTotal, startIndex + size);
+  return {
+    enabled: true,
+    pageSize: size,
+    totalRows: safeTotal,
+    pageCount,
+    pageIndex: clampedIndex,
+    startIndex,
+    endIndex,
+    from: safeTotal === 0 ? 0 : startIndex + 1,
+    to: endIndex,
+  };
+}
+
+export function resolvePageSizeOptions(pageSize?: number, pageSizeOptions?: readonly number[]): number[] {
+  if (!pageSize || !Number.isFinite(pageSize) || pageSize <= 0) return [];
+  const normalized = new Set<number>([Math.max(1, Math.floor(pageSize))]);
+  if (pageSizeOptions) {
+    for (const opt of pageSizeOptions) {
+      if (Number.isFinite(opt) && opt > 0) normalized.add(Math.floor(opt));
+    }
+  }
+  return [...normalized].sort((a, b) => a - b);
 }
 
 /** Plain-text column name for labels ('' when the header isn't text). */
@@ -96,14 +164,42 @@ export function DataTable<T extends { id: string }>({
   rowLabel,
   rowNoun = 'row',
   deleteMessage,
+  pageSize,
+  pageSizeOptions,
+  resetPageKey,
 }: Props<T>) {
   const { confirm } = useDialogs();
   const [sort, setSort] = useState(defaultSort ?? null);
   const [q, setQ] = useState('');
+  const [pageIndex, setPageIndex] = useState(0);
+  const [activePageSize, setActivePageSize] = useState<number | undefined>(pageSize);
   const page = useContext(NavCtx)?.page ?? 'other';
   const searched = useRef(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const tbodyRef = useRef<HTMLTableSectionElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const prevBtnRef = useRef<HTMLButtonElement>(null);
+  const nextBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingNavFocus = useRef<'prev' | 'next' | null>(null);
+  const pendingDeleteFocus = useRef<number | null>(null);
+
+  useEffect(() => {
+    setActivePageSize(pageSize);
+    setPageIndex(0);
+  }, [pageSize]);
+
+  const prevResetKey = useRef(resetPageKey);
+  useEffect(() => {
+    if (prevResetKey.current !== resetPageKey) {
+      prevResetKey.current = resetPageKey;
+      setPageIndex(0);
+      scrollRef.current?.scrollTo({ top: 0 });
+    }
+  }, [resetPageKey]);
+
   const search = (v: string) => {
     setQ(v);
+    setPageIndex(0);
     if (v && !searched.current) {
       searched.current = true;
       track('feature', 'table_search', page);
@@ -145,6 +241,71 @@ export function DataTable<T extends { id: string }>({
     return list;
   }, [rows, columns, q, sort]);
 
+  const pagination = useMemo(
+    () => computePagination(shown.length, pageIndex, activePageSize),
+    [shown.length, pageIndex, activePageSize],
+  );
+  const visibleRows = useMemo(
+    () => (pagination.enabled ? shown.slice(pagination.startIndex, pagination.endIndex) : shown),
+    [pagination.enabled, pagination.startIndex, pagination.endIndex, shown],
+  );
+  const sizeOptions = useMemo(
+    () => resolvePageSizeOptions(pageSize, pageSizeOptions),
+    [pageSize, pageSizeOptions],
+  );
+  const minPageSize = sizeOptions.length > 0 ? sizeOptions[0] : (activePageSize ?? 0);
+  const showPager =
+    pagination.enabled &&
+    shown.length > 0 &&
+    (rows.length > minPageSize || pagination.pageCount > 1);
+
+  useEffect(() => {
+    if (pagination.enabled && pageIndex !== pagination.pageIndex) {
+      setPageIndex(pagination.pageIndex);
+    }
+  }, [pagination.enabled, pagination.pageIndex, pageIndex]);
+
+  useEffect(() => {
+    const dir = pendingNavFocus.current;
+    if (!dir) return;
+    pendingNavFocus.current = null;
+    if (dir === 'prev' && pagination.pageIndex === 0) {
+      nextBtnRef.current?.focus();
+    } else if (dir === 'next' && pagination.pageIndex >= pagination.pageCount - 1) {
+      prevBtnRef.current?.focus();
+    }
+  }, [pagination.pageIndex, pagination.pageCount]);
+
+  useEffect(() => {
+    const idx = pendingDeleteFocus.current;
+    if (idx === null) return;
+    pendingDeleteFocus.current = null;
+    const delButtons = tbodyRef.current?.querySelectorAll<HTMLButtonElement>('button.del');
+    if (delButtons && delButtons.length > 0) {
+      delButtons[Math.min(idx, delButtons.length - 1)]?.focus();
+    } else if (searchInputRef.current) {
+      searchInputRef.current.focus();
+    } else {
+      scrollRef.current?.focus();
+    }
+  }, [rows]);
+
+  const goToPage = (target: number, navDir?: 'prev' | 'next') => {
+    const clamped = Math.max(0, Math.min(target, pagination.pageCount - 1));
+    if (clamped === pagination.pageIndex) return;
+    if (navDir) pendingNavFocus.current = navDir;
+    setPageIndex(clamped);
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
+
+  const changePageSize = (nextSize: number) => {
+    if (!Number.isFinite(nextSize) || nextSize <= 0) return;
+    const nextPage = Math.floor(pagination.startIndex / nextSize);
+    setActivePageSize(nextSize);
+    setPageIndex(nextPage);
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
+
   // A search that finds nothing (counted once per search; the search text is never sent).
   const noResults = q.trim() !== '' && shown.length === 0;
   const reportedNoResults = useRef(false);
@@ -164,8 +325,10 @@ export function DataTable<T extends { id: string }>({
   const stickyCount = columns.reduce((n, c, i) => (c.sticky ? i + 1 : n), 0);
   const grouped = columns.some((c) => c.group);
 
-  const clickHeader = (key: string) =>
+  const clickHeader = (key: string) => {
+    setPageIndex(0);
     setSort((s) => (s?.key === key ? (s.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 }));
+  };
 
   // Columns up to the last `sticky` one freeze together; their left offsets are measured after layout.
   const head = useRef<HTMLTableSectionElement>(null);
@@ -233,18 +396,28 @@ export function DataTable<T extends { id: string }>({
       {(searchable || onAdd || toolbar) && (
         <div className="table-toolbar">
           {onAdd && (
-            <button type="button" className={`btn${addPlain ? '' : ' btn-primary'}`} onClick={onAdd}>
+            <button
+              type="button"
+              className={`btn${addPlain ? '' : ' btn-primary'}`}
+              onClick={() => {
+                if (pagination.enabled) {
+                  setPageIndex(0);
+                  scrollRef.current?.scrollTo({ top: 0 });
+                }
+                onAdd();
+              }}
+            >
               <Plus size={17} strokeWidth={2.6} aria-hidden /> {addLabel}
             </button>
           )}
           {toolbar}
           <div className="spacer" />
           {searchable && (
-            <input className="search" placeholder="Search…" value={q} onChange={(e) => search(e.target.value)} />
+            <input ref={searchInputRef} className="search" placeholder="Search…" value={q} onChange={(e) => search(e.target.value)} />
           )}
         </div>
       )}
-      <div className="table-scroll">
+      <div className="table-scroll" ref={scrollRef} tabIndex={-1}>
         <table className="grid">
           <thead ref={head}>
             {bandRow ? (
@@ -275,8 +448,8 @@ export function DataTable<T extends { id: string }>({
               </tr>
             )}
           </thead>
-          <tbody>
-            {shown.map((row) => (
+          <tbody ref={tbodyRef}>
+            {visibleRows.map((row, rowIdx) => (
               <tr key={row.id} className={rowClass?.(row)}>
                 {columns.map((c, i) => (
                   <td
@@ -294,14 +467,18 @@ export function DataTable<T extends { id: string }>({
                       className="icon-btn del"
                       title={`Delete ${rowNoun}`}
                       aria-label={rowLabel?.(row) ? `Delete ${rowLabel(row)}'s ${rowNoun}` : `Delete ${rowNoun}`}
-                      onClick={async () =>
-                        (await confirm({
+                      onClick={async () => {
+                        const ok = await confirm({
                           title: rowLabel?.(row) ? `Delete ${rowLabel(row)}'s ${rowNoun}?` : `Delete this ${rowNoun}?`,
                           message: deleteMessage,
                           confirmLabel: 'Delete',
                           danger: true,
-                        })) && onDelete(row)
-                      }
+                        });
+                        if (ok) {
+                          pendingDeleteFocus.current = rowIdx;
+                          onDelete(row);
+                        }
+                      }}
                     >
                       <X size={16} strokeWidth={2.2} />
                     </button>
@@ -327,6 +504,83 @@ export function DataTable<T extends { id: string }>({
           </tbody>
         </table>
       </div>
+      {showPager && (
+        <nav className="table-pager no-print" aria-label="Table pagination">
+          <span className="table-pager-summary" role="status" aria-live="polite" aria-atomic="true">
+            Showing {pagination.from.toLocaleString()}–{pagination.to.toLocaleString()} of {pagination.totalRows.toLocaleString()}
+            {q.trim() !== '' && shown.length < rows.length && (
+              <span className="table-pager-filtered"> (filtered from {rows.length.toLocaleString()})</span>
+            )}
+          </span>
+          <div className="table-pager-controls">
+            {sizeOptions.length > 1 && (
+              <label className="table-pager-size">
+                <span>Rows per page</span>
+                <select
+                  aria-label="Rows per page"
+                  value={pagination.pageSize}
+                  onChange={(e) => changePageSize(Number(e.target.value))}
+                >
+                  {sizeOptions.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="table-pager-nav">
+              <button
+                type="button"
+                className="table-pager-btn"
+                aria-label="First page"
+                title="First page"
+                disabled={pagination.pageIndex === 0}
+                onClick={() => goToPage(0, 'prev')}
+              >
+                <ChevronsLeft size={16} strokeWidth={2.2} aria-hidden />
+              </button>
+              <button
+                ref={prevBtnRef}
+                type="button"
+                className="table-pager-btn"
+                aria-label="Previous page"
+                title="Previous page"
+                disabled={pagination.pageIndex === 0}
+                onClick={() => goToPage(pagination.pageIndex - 1, 'prev')}
+              >
+                <ChevronLeft size={16} strokeWidth={2.2} aria-hidden />
+                <span>Prev</span>
+              </button>
+              <span className="table-pager-page">
+                Page {pagination.pageIndex + 1} of {pagination.pageCount}
+              </span>
+              <button
+                ref={nextBtnRef}
+                type="button"
+                className="table-pager-btn"
+                aria-label="Next page"
+                title="Next page"
+                disabled={pagination.pageIndex >= pagination.pageCount - 1}
+                onClick={() => goToPage(pagination.pageIndex + 1, 'next')}
+              >
+                <span>Next</span>
+                <ChevronRight size={16} strokeWidth={2.2} aria-hidden />
+              </button>
+              <button
+                type="button"
+                className="table-pager-btn"
+                aria-label="Last page"
+                title="Last page"
+                disabled={pagination.pageIndex >= pagination.pageCount - 1}
+                onClick={() => goToPage(pagination.pageCount - 1, 'next')}
+              >
+                <ChevronsRight size={16} strokeWidth={2.2} aria-hidden />
+              </button>
+            </div>
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

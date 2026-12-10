@@ -449,6 +449,9 @@ export default function SessionLogs() {
           addPlain
           onDelete={(r) => remove('sessionLogs', r.id, deletedLabel('session', personName(data, r.studentId)))}
           defaultSort={{ key: 'date', dir: -1 }}
+          pageSize={50}
+          pageSizeOptions={[50, 100, 200]}
+          resetPageKey={who}
           toolbar={<Select value={who} options={opts} onCommit={setWho} className="filter" placeholder="All students" />}
           emptyText="No sessions logged yet. Use Log session to add the first one."
         />
