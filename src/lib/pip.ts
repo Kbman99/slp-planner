@@ -20,6 +20,25 @@ export function birthdayLine(names: string[]): string {
   return `${countWord(names.length)} birthdays today.`;
 }
 
+/** The day Needs attention last had something in it, so emptying it can be noticed later that same day. */
+const ATTENTION_KEY = 'slp-attention-day';
+export function noteAttention(day: string) {
+  try {
+    localStorage.setItem(ATTENTION_KEY, day);
+  } catch {
+    // Storage can be blocked; Pip just doesn't mention it.
+  }
+}
+/** Pip's line for the rest of the day Needs attention was emptied; '' otherwise. */
+export function clearedLine(d: DashboardSummary, day: string): string {
+  if (d.attention.length > 0 || d.caseloadSize === 0) return '';
+  try {
+    return localStorage.getItem(ATTENTION_KEY) === day ? 'Needs attention is all clear.' : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Pip's pose and one line for the Dashboard greeting, from how the week is going.
  * Behind = fewer sessions logged than an even pace over the week's session days would have by now.

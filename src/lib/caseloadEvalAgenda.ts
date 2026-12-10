@@ -2,6 +2,7 @@
 // triennial is coming up without a re-eval, and finished ones. Pure functions of AppData + today.
 import { addDaysISO, fmtDowMD, fmtMD, relDays } from './dates';
 import { caseloadEvalIepDue, caseloadEvalStage, dueTone } from './evals';
+import { reedBy } from './texasRules';
 import { activeStudents, personName } from './people';
 import { newCaseloadEval } from './defaults';
 import type { AppData, CaseloadEval, Settings, Student } from './types';
@@ -22,6 +23,8 @@ export interface ReEvalItem {
 export interface ReEvalNeed {
   student: Student;
   due: string;
+  /** Finish the review of existing data by this date (45 school days before the triennial). */
+  reedBy: string;
 }
 
 export interface ReEvalAgenda {
@@ -43,7 +46,7 @@ export function buildCaseloadEvalAgenda(data: AppData, todayISO: string): ReEval
   const out: ReEvalAgenda = { overdue: [], soon: [], consent: [], active: [], done: [], needs: [], open: 0 };
   const soon = addDaysISO(todayISO, RE_EVAL_SOON_DAYS);
   for (const ev of data.caseloadEvals) {
-    const item = { ev, name: personName(data, ev.studentId) || 'No student picked', due: caseloadEvalIepDue(ev, data.settings) };
+    const item = { ev, name: personName(data, ev.studentId) || 'No student picked', due: caseloadEvalIepDue(ev, data, todayISO) };
     const stage = caseloadEvalStage(ev);
     if (stage === 'done') {
       out.done.push(item);
@@ -68,7 +71,7 @@ export function buildCaseloadEvalAgenda(data: AppData, todayISO: string): ReEval
     const covered = data.caseloadEvals.some(
       (ev) => ev.studentId === student.id && (caseloadEvalStage(ev) !== 'done' || !ev.consentDate || ev.consentDate >= cycleStart),
     );
-    if (!covered) out.needs.push({ student, due });
+    if (!covered) out.needs.push({ student, due, reedBy: reedBy(data.settings.tracker, due) });
   }
   out.needs.sort((a, b) => a.due.localeCompare(b.due));
   return out;
@@ -95,12 +98,11 @@ export function reEvalDraft(student: Student, settings: Settings): CaseloadEval 
  * A deadline in words, so urgency never rests on color alone:
  * "Overdue · 11/14", "Due Sat 12/19 · in 10 days", "Due Mon 2/8".
  */
-export function dueWords(date: string, todayISO: string, soonDays = RE_EVAL_SOON_DAYS): { text: string; tone: 'overdue' | 'soon' | '' } {
+export function dueWords(date: string, todayISO: string, soonDays = RE_EVAL_SOON_DAYS): { text: string; sub: string; tone: 'overdue' | 'soon' | '' } {
   const tone = dueTone(date, todayISO, soonDays);
-  if (!date) return { text: '', tone };
-  if (tone === 'overdue') return { text: `Overdue · ${fmtMD(date)}`, tone };
-  if (tone === 'soon') return { text: `Due ${fmtDowMD(date)} · ${relDays(date)}`, tone };
-  return { text: `Due ${fmtDowMD(date)}`, tone };
+  if (!date) return { text: '', sub: '', tone };
+  if (tone === 'overdue') return { text: `Overdue · ${fmtMD(date)}`, sub: '', tone };
+  return { text: `Due ${fmtDowMD(date)}`, sub: tone === 'soon' ? relDays(date) : '', tone };
 }
 
 export const toneClass = (tone: 'overdue' | 'soon' | '') =>

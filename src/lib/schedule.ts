@@ -2,7 +2,7 @@
 // grade schedule (every day, with day changes) → a student's own exceptions → planned sessions on top.
 
 import { addDays, diffDays, mondayOf, parseISO, toISO, weekdayMon0 } from './dates';
-import { fullName } from './people';
+import { canHaveSessions, fullName, listShortName } from './people';
 import { WEEKDAYS, type AppData, type AvailabilityRow, type PlannedSession, type Student, type Weekday } from './types';
 
 /** The stored grid: 15-minute slots from 7:00 to 4:00. The school day shown is a window of it (settings.schoolDay). */
@@ -124,8 +124,8 @@ export function planDays(p: PlannedSession): Weekday[] {
   return p.weekdays.length ? p.weekdays : first ? [first] : [];
 }
 
-/** True when the plan has a session on date `iso` (No School weeks skipped; `lastDay` ends open-ended plans). */
-export function occursOn(p: PlannedSession, iso: string, noSchoolWeeks: string[] = [], lastDay = ''): boolean {
+/** True when the plan has a session on date `iso` (No School weeks and days skipped; `lastDay` ends open-ended plans). */
+export function occursOn(p: PlannedSession, iso: string, noSchoolWeeks: string[] = [], lastDay = '', noSchoolDays: string[] = []): boolean {
   if (!p.date || !iso || iso < p.date) return false;
   if (p.everyWeeks === 0) return iso === p.date;
   const end = p.until || lastDay;
@@ -134,16 +134,25 @@ export function occursOn(p: PlannedSession, iso: string, noSchoolWeeks: string[]
   if (!wd || !planDays(p).includes(wd)) return false;
   const d = parseISO(iso)!;
   const monday = toISO(mondayOf(d));
-  if (noSchoolWeeks.includes(monday)) return false;
+  if (noSchoolWeeks.includes(monday) || noSchoolDays.includes(iso)) return false;
   const weeks = Math.round(diffDays(mondayOf(parseISO(p.date)!), mondayOf(d)) / 7);
   return weeks % p.everyWeeks === 0;
 }
 
-/** Plans with a session on `iso`, by start time. */
+/**
+ * Plans with a session on `iso`, by start time, listing only the students who are enrolled by then.
+ * A plan whose students all start later isn't included.
+ */
 export function plansOn(data: AppData, iso: string): PlannedSession[] {
   const t = data.settings.tracker;
+  const waiting = new Set(data.students.filter((s) => !canHaveSessions(s, iso)).map((s) => s.id));
   return data.plannedSessions
-    .filter((p) => occursOn(p, iso, t.noSchoolWeeks, t.lastDay))
+    .filter((p) => occursOn(p, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays))
+    .flatMap((p) => {
+      const studentIds = p.studentIds.filter((id) => !waiting.has(id));
+      if (studentIds.length === p.studentIds.length) return [p];
+      return studentIds.length ? [{ ...p, studentIds }] : [];
+    })
     .sort((a, b) => a.start - b.start);
 }
 
@@ -177,7 +186,7 @@ export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday,
   const others = data.plannedSessions.filter(
     (o) =>
       o.id !== plan.id &&
-      (iso ? occursOn(o, iso, t.noSchoolWeeks, t.lastDay) : planDays(o).includes(day)) &&
+      (iso ? occursOn(o, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays) : planDays(o).includes(day)) &&
       o.start < plan.start + plan.minutes &&
       plan.start < o.start + o.minutes,
   );
@@ -205,7 +214,7 @@ export function conflictLines(data: AppData, conflicts: Conflict[]): string[] {
   const cats = new Map(data.availabilityCategories.map((c) => [c.id, c.name]));
   const short = (id: string) => {
     const s = data.students.find((x) => x.id === id);
-    return s ? `${s.firstName} ${s.lastName.charAt(0)}.`.trim() : 'Unknown student';
+    return s ? listShortName(data, s) : 'Unknown student';
   };
   return conflicts.map((c) => {
     const what = c.categoryId ? cats.get(c.categoryId) || 'Busy' : 'Another planned session';
@@ -220,7 +229,7 @@ export function occurrences(data: AppData, p: PlannedSession, from: string, to: 
   const end = parseISO(to);
   for (let d = parseISO(from); d && end && d <= end; d = addDays(d, 1)) {
     const iso = toISO(d);
-    if (occursOn(p, iso, t.noSchoolWeeks, t.lastDay)) out.push(iso);
+    if (occursOn(p, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays)) out.push(iso);
   }
   return out;
 }

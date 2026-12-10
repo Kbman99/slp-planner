@@ -1,0 +1,434 @@
+// A made-up caseload: mostly students on track, plus one or two of every deadline, status and awkward case.
+// Dates are worked out from today, so "due in 9 days" stays true whenever it is built.
+// `npm run app:test` opens it in its own data folder; `npm run test-data` writes it as a backup file to restore.
+
+/** Every person, school and phone number here is invented. */
+export function buildTestData({ defaults, dates, schoolDays, schedule, tracker }) {
+  const { addDaysISO, mondayOf, parseISO, toISO, todayISO, weekdayMon0 } = dates;
+  const now = todayISO();
+  const inDays = (n) => addDaysISO(now, n);
+  /** The same, moved off a weekend (earlier for past dates, later for coming ones). */
+  const weekday = (n) => {
+    let d = inDays(n);
+    while (weekdayMon0(parseISO(d)) > 4) d = addDaysISO(d, n < 0 ? -1 : 1);
+    return d;
+  };
+  const thisMonday = toISO(mondayOf(parseISO(now)));
+  /** Born `y` years ago, with the birthday `offset` days from today. */
+  const born = (y, offset = 0) => {
+    const d = parseISO(inDays(offset));
+    return toISO(new Date(d.getFullYear() - y, d.getMonth(), d.getDate()));
+  };
+  // Repeatable "random" so two builds on the same day match.
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+  const data = defaults.emptyData();
+  const { settings } = data;
+
+  // ----- School year: breaks, single days off and an indirect week every fifth week -----
+  const t = settings.tracker;
+  const y = Number(t.firstMonday.slice(0, 4));
+  const mondayISO = (year, month, day) => toISO(mondayOf(new Date(year, month - 1, day)));
+  const nthMonday = (year, month, nth) => {
+    const d = new Date(year, month - 1, 1);
+    while (d.getDay() !== 1) d.setDate(d.getDate() + 1);
+    d.setDate(d.getDate() + 7 * (nth - 1));
+    return toISO(d);
+  };
+  t.sessionDays = 5;
+  t.noSchoolWeeks = [mondayISO(y, 11, 26), mondayISO(y, 12, 24), mondayISO(y, 12, 31), mondayISO(y + 1, 3, 17)];
+  t.noSchoolDays = [nthMonday(y, 9, 1), nthMonday(y, 10, 2), nthMonday(y + 1, 1, 3), nthMonday(y + 1, 2, 3)];
+  t.indirectWeeks = tracker
+    .trackerWeeks(data)
+    .filter((w, i) => i % 5 === 4 && w.type !== 'No School')
+    .map((w) => w.monday);
+  settings.userName = 'Sam Rowe';
+  settings.reportHeader = 'Juniper Creek Elementary · Sample ISD';
+  settings.tutorialSeen = true;
+  settings.gettingStarted = { calendarReviewed: true, hidden: true };
+  const school = (from, n) => schoolDays.addSchoolDays(t, from, n);
+
+  // ----- Staff: complete, partly filled in, and name only -----
+  data.staff = [
+    { id: 'staff-ortiz', name: 'Marisol Ortiz', position: 'Special education teacher', room: '14', ext: '114', email: 'marisol.ortiz@example.com', phone: '(555) 010-0114', building: 'Main' },
+    { id: 'staff-finch', name: 'Harper Finch', position: 'Diagnostician', room: 'Office B', ext: '120', email: 'harper.finch@example.com', phone: '', building: 'Annex' },
+    { id: 'staff-vance', name: 'Dr. Leona Vance-Whitfield', position: 'Principal', room: '1', ext: '101', email: 'leona.vance-whitfield@example.com' },
+    { id: 'staff-ng', name: 'Robin Ng', position: 'Occupational therapist', room: '', ext: '', email: 'robin.ng@example.com' },
+    { id: 'staff-sub', name: 'Substitute, room 9', position: '', room: '', ext: '', email: '' },
+  ];
+  data.staffContacts = [
+    { staffId: 'staff-ortiz', date: weekday(-2), contactType: 'In-Person', notes: 'Agreed on push-in time during centers.' },
+    { staffId: 'staff-finch', date: weekday(-9), contactType: 'Email', notes: 'Asked for the latest cognitive scores before the triennial.' },
+    { staffId: 'staff-vance', date: weekday(-30), contactType: 'Google chat', notes: '' },
+    { staffId: 'staff-ng', date: weekday(-45), contactType: 'Phone', notes: 'Co-treating on Thursdays.\nBring the sensory bin.\nCheck back after the break.' },
+  ].map((c, i) => ({ id: `staffcontact-${i + 1}`, ...c }));
+
+  // ----- Students -----
+  const adult = (name, phone = '', email = '') => ({ name, phone, email });
+  const student = (id, firstName, lastName, over) =>
+    data.students.push({
+      ...defaults.newStudent(), id, firstName, lastName, idNumber: String(400100 + data.students.length * 37),
+      grade: '2nd', teacher: 'Ms. Alder', dob: born(8, -100), meetingType: 'Annual', annualDue: inDays(150), triennialDue: inDays(520),
+      serviceMinutes: 30, perPeriod: 'Weekly', sessionsPerPeriod: 1, primaryEligibility: 'SI', speechOnly: true,
+      caseManager: 'Sam Rowe', services: 'Speech therapy', goalAreas: ['Artic/Phono'], howAdded: 'Returning',
+      caregiver1: adult(`Parent of ${firstName}`, '(555) 010-0199', 'family@example.com'), ...over,
+    });
+  const managedBy = (staffId) => ({
+    speechOnly: false, services: 'Speech and special education',
+    caseManager: data.staff.find((s) => s.id === staffId).name, caseManagerStaffId: staffId,
+  });
+
+  // Everyday students: seen every week, nothing urgent.
+  const everyday = [
+    ['aiden', 'Aiden', 'Foster', 'K', 'Ms. Bloom', 5, 'Artic/Phono', 'final consonants', 0],
+    ['bella', 'Bella', 'Nguyen', '1st', 'Mr. Ruiz', 6, 'Language', 'answering yes/no questions', 1],
+    ['carter', 'Carter', 'Hughes', '1st', 'Mr. Ruiz', 7, 'Artic/Phono', '/f/ in words', 2],
+    ['delilah', 'Delilah', 'Simmons', '2nd', 'Ms. Alder', 8, 'Language', 'using pronouns', 3],
+    ['ezra', 'Ezra', 'Goldberg', '2nd', 'Ms. Alder', 7, 'Artic/Phono', '/l/ blends', 0],
+    ['farah', 'Farah', 'Aziz', '3rd', 'Mrs. Okoye', 9, 'Pragmatics', 'starting a conversation', 1],
+    ['gabriel', 'Gabriel', 'Santos', '3rd', 'Mrs. Okoye', 8, 'Language', 'sequencing a story', 2],
+    ['harlow', 'Harlow', 'Jensen', '4th', 'Mr. Tran', 10, 'Artic/Phono', '/r/ in words', 3],
+    ['ibrahim', 'Ibrahim', 'Yusuf', '5th', 'Mr. Tran', 10, 'Language', 'context clues', 0],
+    ['june', 'June', 'Holloway', '5th', 'Mr. Tran', 11, 'Fluency', 'using a slow rate', 2],
+  ];
+  everyday.forEach(([id, first, last, grade, teacher, age, area], i) =>
+    student(id, first, last, { grade, teacher, dob: born(age, -35 - i * 23), goalAreas: [area], annualDue: inDays(70 + i * 24), triennialDue: inDays(260 + i * 70) }),
+  );
+
+  // One of each special case.
+  student('ana', 'Ana', 'Reyes', {
+    annualDue: inDays(9), homeLanguage: 'Spanish', interpreter: true, caregiver1: adult('Rosa Reyes', '(555) 010-0101', 'rosa.reyes@example.com'),
+    caregiver2: adult('Luis Reyes', '(555) 010-0102'), goalAreas: ['Artic/Phono', 'Language'], notes: 'Annual is close and no meeting is booked.',
+  });
+  student('marcus', 'Marcus', 'Bell', { ...managedBy('staff-ortiz'), grade: '4th', teacher: 'Mr. Tran', dob: born(10, -40), annualDue: inDays(-2), primaryEligibility: 'SLD', secondaryEligibility: 'SI', goalAreas: ['Language'], notes: 'Annual just went overdue. The case manager sends the notice, not the SLP.' });
+  student('priya', 'Priya', 'Raman', { grade: '3rd', teacher: 'Mrs. Okoye', dob: born(9, -60), meetingType: 'Triennial', annualDue: inDays(75), triennialDue: inDays(75), homeLanguage: 'Tamil', goalAreas: ['Fluency'], notes: 'Triennial coming up with no re-eval started.' });
+  student('jose', 'José', "O'Neil", { grade: '1st', teacher: 'Mr. Ruiz', dob: born(7, 90), meetingType: 'Triennial', annualDue: inDays(16), triennialDue: inDays(16), primaryEligibility: 'DD', homeLanguage: 'Spanish', goalAreas: ['Language', 'Pragmatics'] });
+  student('zoe', 'Zoë', 'Lindqvist', { ...managedBy('staff-finch'), grade: '5th', teacher: 'Mr. Tran', dob: born(11, -12), meetingType: 'Triennial', annualDue: inDays(60), triennialDue: inDays(-4), primaryEligibility: 'OHI', goalAreas: ['Pragmatics'] });
+  student('theo', 'Theo', 'Nakamura', { grade: 'K', teacher: 'Ms. Bloom', dob: born(5, -200), triennialDue: inDays(100), goalAreas: ['Artic/Phono', 'Voice'] });
+  student('lila', 'Lila', 'Haddad', { grade: '3rd', teacher: 'Mrs. Okoye', dob: born(9, -30), meetingType: 'Triennial', annualDue: inDays(361), triennialDue: inDays(1080), homeLanguage: 'Arabic', interpreter: true, goalAreas: ['Language'] });
+  student('devon', 'Devon', 'Carter', { howAdded: 'Transfer - Out of District', dateAdded: weekday(-24), transferVerified: school(now, -15), transferAbsences: 4, annualDue: inDays(45), grade: '4th', teacher: 'Mr. Tran', dob: born(10, -30), goalAreas: ['Language'], notes: 'Transfer IEP still open, with 4 absences extending it.' });
+  student('wren', 'Wren', 'Kowalski', { howAdded: 'Transfer - In District', dateAdded: weekday(-55), transferVerified: weekday(-50), transferIepDone: weekday(-35), annualDue: inDays(330), grade: '1st', teacher: 'Mr. Ruiz', dob: born(7, -10), homeLanguage: 'Polish' });
+  student('max', 'Maximiliano', 'Álvarez-Quintanilla de la Cruz', {
+    perPeriod: '3:1 Model', sessionsPerPeriod: 2, grade: '5th', teacher: 'Mrs. Montgomery-Fitzsimmons', dob: born(11, -90), annualDue: inDays(28), homeLanguage: 'Spanish',
+    goalAreas: ['Artic/Phono', 'Language', 'Pragmatics', 'Fluency'], caregiver1: adult('Guadalupe Álvarez-Quintanilla', '(555) 010-0145 ext. 22', 'guadalupe.alvarez.quintanilla.family@example.com'),
+    notes: 'Long names and long notes, to check wrapping.\n\nPrefers to start with the game board. Works best before lunch. Bring the visual schedule, and give a two-minute warning before switching activities. Glasses stay on during articulation work so the mirror is useful.',
+  });
+  student('grace', 'Grace', 'Okafor', { ...managedBy('staff-ortiz'), perPeriod: 'Monthly', sessionsPerPeriod: 2, serviceMinutes: 60, grade: 'Preschool', teacher: 'Ms. Bloom', dob: born(4, -20), primaryEligibility: 'AU', secondaryEligibility: 'ID', goalAreas: ['AAC'], homeLanguage: 'Igbo' });
+  student('isaiah', 'Isaiah', 'Brooks', { perPeriod: 'Yearly', sessionsPerPeriod: 10, serviceMinutes: 300, grade: '5th', teacher: 'Mr. Tran', dob: born(10, -170), goalAreas: ['Hearing'], primaryEligibility: 'HI' });
+  student('nora', 'Nora', 'Fitzgerald', { perPeriod: 'Consult only', sessionsPerPeriod: null, serviceMinutes: 15, grade: '4th', teacher: 'Mr. Tran', dob: born(10, -120), goalAreas: ['Voice'] });
+  student('owen', 'Owen', 'Park', { perPeriod: '', sessionsPerPeriod: null, serviceMinutes: null, dob: born(8, -60), notes: 'Session schedule not set up.' });
+  student('sofia', 'Sofia', 'Marchetti', { enrolled: false, grade: 'Preschool', teacher: '', dob: born(3, -25), howAdded: 'My Initial Eval', dateAdded: weekday(-25), notes: 'Qualified, waiting to enroll. No date yet.' });
+  student('caleb', 'Caleb', 'Dunn', { enrolledDate: weekday(12), grade: 'K', teacher: 'Ms. Bloom', dob: born(5, -20), howAdded: 'Other Evaluator', dateAdded: weekday(-8), notes: 'Enrollment date is in the future.' });
+  student('amara', 'Amara', 'Diallo', { enrolledDate: weekday(-30), howAdded: 'My Initial Eval', dateAdded: weekday(-32), grade: '1st', teacher: 'Mr. Ruiz', dob: born(6, -80), annualDue: inDays(330), triennialDue: inDays(1060), homeLanguage: 'French', caregiver1: adult('Fatou Diallo', '(555) 010-0117', 'fatou.diallo@example.com') });
+  student('emma2', 'Emma', 'Garcia', { dob: born(8, -30), sessionsPerPeriod: 2, notes: 'Same name as a 5th grader.' });
+  student('emma5', 'Emma', 'Garcia', { grade: '5th', teacher: 'Mr. Tran', dob: born(11, -45), goalAreas: ['Fluency'], notes: 'Same name as a 2nd grader.' });
+  student('jonah', 'Jonah', 'Weiss', { grade: '3rd', teacher: 'Mrs. Okoye', dob: born(9, -150), sessionsPerPeriod: 2, goalAreas: ['Language'], notes: 'The one student who is well behind.' });
+  student('hana', 'Hana', 'Suzuki', { dob: born(8), goalAreas: ['Language'], homeLanguage: 'Japanese', notes: 'Birthday is today. Absent often.' });
+  student('eli', 'Eli', 'Thompson', { grade: '4th', teacher: 'Mr. Tran', dob: born(10, 3), annualDue: inDays(21), notes: 'Goals all mastered; being considered for dismissal.' });
+  student('dante', 'Dante', 'Rossi', { ...managedBy('staff-ng'), grade: '7th', teacher: 'Coach Pell', dob: born(13, -70), goalAreas: ['Fluency'], annualDue: inDays(3) });
+  // Only a first name, as when a student is added in a hurry.
+  student('kai', 'Kai', '', { idNumber: '', dob: '', teacher: '', grade: '', meetingType: '', annualDue: '', triennialDue: '', serviceMinutes: null, perPeriod: '', sessionsPerPeriod: null, primaryEligibility: '', speechOnly: false, caseManager: '', services: '', goalAreas: [], howAdded: '', caregiver1: adult('') });
+  student('ruby', 'Ruby', 'Castillo', { dismissed: true, dob: born(9, -15), grade: '3rd', teacher: 'Mrs. Okoye' });
+  student('felix', 'Felix', 'Moreau', { dismissed: true, dob: born(7, -120), grade: '1st', teacher: 'Mr. Ruiz' });
+  student('ivy', 'Ivy', 'Chen', { dismissed: true, dob: born(10, -18), grade: '4th', teacher: 'Mr. Tran', notes: 'Dismissed, but not logged on the Dismissals page.' });
+  data.dismissals = [
+    { id: 'dismissal-1', studentId: 'ruby', date: weekday(-40), reason: 'Dismissed from Speech', notes: 'Met all goals.' },
+    { id: 'dismissal-2', studentId: 'felix', date: weekday(-70), reason: 'Moved / Withdrew', notes: 'Moved out of district. Records sent.' },
+  ];
+  const find = (id) => data.students.find((s) => s.id === id);
+
+  // ----- Evals -----
+  const ticked = (blank, keys) => Object.fromEntries(Object.keys(blank).map((k) => [k, keys === 'all' || keys.includes(k)]));
+  const initial = (id, firstName, lastName, { done = [], ...over }) => {
+    const blank = defaults.newInitialEval();
+    data.initialEvals.push({
+      ...blank, id, firstName, lastName, reason: 'CST Request', grade: '1st', teacher: 'Mr. Ruiz', dob: born(6, -50), referrer: 'Teacher',
+      areasOfConcern: ['Artic/Phono'], caregiver1: adult(`Parent of ${firstName}`, '(555) 010-0188'), ...over, checklist: ticked(blank.checklist, done),
+    });
+  };
+  const STARTED = ['consent', 'caseHistory', 'sendCaregiverInput', 'sendTeacherInput'];
+  const TESTED = [...STARTED, 'caregiverInput', 'teacherInput', 'observation', 'testing'];
+  initial('ie-consent', 'Milo', 'Ferrari', { referralDate: weekday(-6), reason: 'Caregiver Request', referrer: 'Parent', notes: 'Waiting on consent.' });
+  initial('ie-active', 'Saanvi', 'Patel', { referralDate: weekday(-18), consentDate: weekday(-10), assessmentDate: weekday(6), peerReviewBy: weekday(13), done: STARTED, areasOfConcern: ['Language', 'Pragmatics'], notes: 'In progress, on time.' });
+  initial('ie-target', 'Beckett', 'Lowe', { referralDate: weekday(-52), consentDate: weekday(-43), assessmentDate: weekday(-12), done: TESTED, notes: 'Past the district target but inside the legal limit.' });
+  initial('ie-overdue', 'Juno', 'Abernathy', { referralDate: weekday(-95), consentDate: weekday(-88), assessmentDate: weekday(-30), peerReviewBy: weekday(-15), done: TESTED, notes: 'Past the legal limit.' });
+  initial('ie-absent', 'Rafael', 'Mendes', { referralDate: weekday(-60), consentDate: weekday(-50), absences: 6, done: STARTED, notes: '6 absences extend the deadline.' });
+  initial('ie-notenrolled', 'Poppy', 'Hale', { grade: 'Preschool', teacher: '', dob: born(3, -40), referralDate: weekday(-30), consentDate: weekday(-20), absences: 6, notEnrolled: true, done: STARTED, notes: 'Not enrolled, so absences change nothing.' });
+  initial('ie-override', 'Nico', 'Baptiste', { referralDate: weekday(-25), consentDate: weekday(-15), evalDue: weekday(4), done: ['consent'], notes: 'Due date typed in by hand.' });
+  initial('ie-report', 'Tessa', 'Lindgren', { referralDate: weekday(-60), consentDate: weekday(-48), assessmentDate: weekday(-20), reportDate: weekday(-5), done: [...TESTED, 'report'], notes: 'Report finished; the parent still needs a copy before the ARD.' });
+  initial('ie-decide', 'Gus', 'Whitaker', { referralDate: weekday(-70), consentDate: weekday(-60), assessmentDate: weekday(-25), reportDate: weekday(-10), reportSentDate: weekday(-9), ready: true, done: 'all', notes: 'Everything is done except the decision.' });
+  initial('ie-add', 'Imani', 'Wells', { referralDate: weekday(-80), consentDate: weekday(-65), reportDate: weekday(-14), reportSentDate: weekday(-13), done: 'all', qualifies: 'Yes - my caseload', notes: 'Qualified but not on the caseload yet.' });
+  initial('ie-added', 'Amara', 'Diallo', { referralDate: weekday(-100), consentDate: weekday(-85), reportDate: weekday(-45), reportSentDate: weekday(-43), done: 'all', qualifies: 'Yes - my caseload', addedStudentId: 'amara' });
+  initial('ie-other', 'Silas', 'Grant', { referralDate: weekday(-95), consentDate: weekday(-80), reportDate: weekday(-35), reportSentDate: weekday(-34), done: 'all', qualifies: 'Yes - not mine', areasOfConcern: ['Hearing'] });
+  initial('ie-no', 'Clara', 'Novak', { referralDate: weekday(-90), consentDate: weekday(-78), reportDate: weekday(-38), reportSentDate: weekday(-36), done: 'all', qualifies: 'No' });
+  initial('ie-blank', 'Rory', '', { reason: '', grade: '', teacher: '', dob: '', referrer: '', areasOfConcern: [], caregiver1: adult('') });
+
+  const reeval = (id, studentId, { done = [], ...over }) => {
+    const blank = defaults.newCaseloadEval();
+    data.caseloadEvals.push({ ...blank, id, studentId, reasons: ['Triennial'], areasOfConcern: [...find(studentId).goalAreas], ...over, checklist: ticked(blank.checklist, done) });
+  };
+  reeval('re-soon', 'jose', { reedDate: weekday(-60), consentDate: weekday(-44), peerReviewBy: weekday(5), assessmentDate: weekday(-9), done: TESTED });
+  reeval('re-overdue', 'zoe', { reedDate: weekday(-90), consentDate: weekday(-72), peerReviewBy: weekday(-14), assessmentDate: weekday(-25), done: ['consent', 'sendTeacherInput', 'testing'], notes: 'Waiting on the diagnostician.' });
+  reeval('re-consent', 'theo', { reasons: ['Triennial', 'Caregiver Request'] });
+  reeval('re-active', 'eli', { reasons: ['Dismissal'], consentDate: weekday(-7), assessmentDate: weekday(8), done: ['consent', 'sendCaregiverInput'] });
+  reeval('re-done', 'lila', { reedDate: weekday(-80), consentDate: weekday(-60), assessmentDate: weekday(-30), reportDate: weekday(-18), ready: true, done: 'all' });
+  reeval('re-early', 'grace', { reasons: ['Caregiver Request'], consentDate: weekday(-3), done: ['consent'] });
+
+  // ----- IEP meetings -----
+  const meeting = (person, meetingType, date, { prep = [], ...over } = {}) => {
+    const blank = defaults.newIepMeeting();
+    data.iepMeetings.push({ ...blank, id: `meeting-${data.iepMeetings.length + 1}`, person, meetingType, date, status: 'Confirmed', ...over, checklist: ticked(blank.checklist, prep) });
+  };
+  const SENT = ['sentNotice', 'sendCaregiverInput', 'sendTeacherInput'];
+  meeting('dante', 'Annual', now, { prep: 'all', ready: true, notes: 'Meeting is today.' });
+  meeting('jose', 'Triennial', weekday(1), { prep: [...SENT, 'caregiverInput'], notes: 'Meeting at 2:30.' });
+  meeting('ie-report', 'Initial', school(now, 6), { prep: ['sentNotice'] });
+  meeting('eli', 'Annual', school(now, 7), { status: 'Tentative', prep: ['sendCaregiverInput'], notes: 'Notice still has to go out.' });
+  meeting('max', 'Annual', weekday(40), { status: 'Tentative', notes: 'Booked after the due date.' });
+  meeting('marcus', 'Annual', weekday(-3), { prep: SENT, notes: 'Date has passed but it was never marked done.' });
+  meeting('theo', 'Revision', '', { status: '', notes: 'No date picked yet.' });
+  meeting('lila', 'Triennial', weekday(-4), { done: true, ready: true, prep: 'all', finalizedDate: weekday(-2), notes: 'The parent still needs the finished IEP.' });
+  meeting('amara', 'Initial', weekday(-35), { done: true, ready: true, prep: 'all', finalizedDate: weekday(-34), iepSentDate: weekday(-33), iepSentHow: 'Parent portal' });
+  meeting('wren', 'Revision', weekday(-35), { done: true, ready: true, prep: 'all', finalizedDate: weekday(-34), iepSentDate: weekday(-31), iepSentHow: 'Sent home with student' });
+  meeting('june', 'Revision', weekday(-60), { done: true, prep: SENT });
+  meeting('ie-no', 'Initial', weekday(-20), { done: true, prep: 'all' });
+  meeting('ruby', 'REED', weekday(-40), { done: true, prep: 'all' });
+
+  // ----- Goals. `plan` says how the scores move; it is only used here, to write the sessions. -----
+  const plans = [];
+  const goal = (studentId, n, nickname, plan, over = {}) => {
+    const rec = {
+      ...defaults.newGoal(), id: `goal-${studentId}-${n}`, studentId, goal: `Goal ${n}`, nickname, sessionWording: nickname, createdAt: t.firstMonday,
+      start: addDaysISO(t.firstMonday, -60), end: find(studentId).annualDue,
+      fullGoal: `By the next annual review, ${find(studentId).firstName} will work on ${nickname} with 80% accuracy across 3 consecutive sessions.`, ...over,
+    };
+    data.goals.push(rec);
+    plans.push({ rec, plan });
+  };
+  const part = (id, text, over = {}) => ({ id, text, notes: '', status: 'Active', createdAt: t.firstMonday, ...over });
+  everyday.forEach(([id, , , , , , , nickname], i) => goal(id, 1, nickname, i % 3 === 1 ? 'steady' : 'climbing'));
+  goal('ezra', 2, 'following two-step directions', 'steady');
+  goal('harlow', 2, 'retelling a story', 'climbing');
+  goal('ana', 1, '/s/ in words', 'climbing', {
+    objectives: [part('obj-ana-1', '/s/ at the start of words', { status: 'Mastered' }), part('obj-ana-2', '/s/ at the end of words', { timeframe: 'By the end of Q3' }), part('obj-ana-3', '/s/ blends', { notes: 'Start with "st" and "sp".' })],
+  });
+  goal('ana', 2, 'WH questions', 'steady');
+  goal('marcus', 1, 'main idea of a story', 'dipping', { notes: 'The goal ended with the overdue annual.' });
+  goal('marcus', 2, 'multi-step directions', 'climbing', { end: inDays(200) });
+  goal('priya', 1, 'easy onset in conversation', 'atTarget');
+  goal('jose', 1, 'two-word phrases', 'climbing');
+  goal('jose', 2, 'taking turns', 'early', { start: inDays(-20) });
+  goal('zoe', 1, 'staying on topic', 'steady');
+  goal('zoe', 2, 'reading facial expressions', 'stale');
+  goal('theo', 1, '/k/ and /g/', 'steady', { objectives: [part('obj-theo-1', '/k/ in syllables'), part('obj-theo-2', '/g/ in syllables', { status: 'Discontinued' })] });
+  goal('lila', 1, 'past tense verbs', 'climbing');
+  goal('devon', 1, 'describing objects', 'early');
+  goal('wren', 1, '/l/ in phrases', 'climbing');
+  ['/r/ in sentences', 'figurative language', 'asking for help', 'slow speech rate', 'retelling events'].forEach((g, i) => goal('max', i + 1, g, ['climbing', 'steady', 'dipping', 'atTarget', 'unscored'][i]));
+  goal('grace', 1, 'requesting on the AAC device', 'steady', { fullGoal: 'Grace will make 5 requests per session on the AAC device.', notes: 'No percentage in this goal.' });
+  goal('isaiah', 1, 'self-advocacy with hearing aids', 'steady');
+  goal('amara', 1, 'plural endings', 'climbing', { start: weekday(-30) });
+  goal('emma2', 1, '/th/ in words', 'climbing');
+  goal('emma5', 1, 'smooth speech while reading', 'steady');
+  goal('jonah', 1, 'comparing and contrasting', 'dipping');
+  goal('jonah', 2, '', 'unscored', { sessionWording: '', fullGoal: 'Jonah will define grade-level vocabulary words using category and function with 75% accuracy.' });
+  goal('hana', 1, 'answering "why" questions', 'steady');
+  goal('eli', 1, '/sh/ in conversation', 'atTarget', { status: 'Mastered', masteredOn: weekday(-25) });
+  goal('eli', 2, '/ch/ in conversation', 'atTarget', { status: 'Mastered', masteredOn: weekday(-12) });
+  goal('eli', 3, '/j/ in conversation', 'stale', { status: 'Discontinued' });
+  goal('dante', 1, 'pausing and phrasing', 'climbing');
+  goal('caleb', 1, 'final consonants', 'unscored', { start: weekday(12) });
+
+  // ----- Session logs -----
+  const weeks = tracker.trackerWeeks(data).filter((w) => w.monday <= thisMonday && w.type !== 'No School');
+  const total = Math.max(1, weeks.length);
+  const percent = (plan, i) => {
+    const at = i / total;
+    const base = { climbing: 45 + 33 * at, dipping: 82 - 34 * at, atTarget: 80 + 12 * at, early: 55, stale: 60 }[plan] ?? 66;
+    return Math.min(100, Math.max(5, Math.round(base + rnd() * 8 - 4)));
+  };
+  // Scores get typed many ways; all of them have to read the same.
+  let typed = 0;
+  const scoreText = (p) => [`${p}%`, `${Math.round(p / 10)}/10`, String(p), (p / 100).toFixed(2)][typed++ % 4];
+  const LEVELS = ['Syllable', 'Word', 'Phrase', 'Sentence', 'Structured Conversation', 'Conversation'];
+  const scored = ({ rec, plan }, i) => {
+    const p = percent(plan, i);
+    const parts = (rec.objectives ?? []).filter((o) => o.status === 'Active');
+    return {
+      goalId: rec.id, score: scoreText(p), level: LEVELS[Math.min(5, Math.floor((i / total) * 4) + 1)],
+      rating: p >= 80 ? 'Nearly Mastered' : p >= 55 ? 'Progressing' : 'Emerging',
+      support: p >= 80 ? 'Independent' : p >= 65 ? 'Minimal' : p >= 50 ? 'Moderate' : 'Maximal',
+      ...(i % 6 === 2 ? { notes: 'Needed a model for the first few.' } : {}),
+      ...(parts.length && i % 2 ? { objectives: parts.map((o) => ({ objectiveId: o.id, score: scoreText(Math.max(5, p - 5)), notes: '' })) } : {}),
+    };
+  };
+  const goalsFor = (studentId, date, i) =>
+    plans
+      .filter(({ rec, plan }) => {
+        if (rec.studentId !== studentId || plan === 'unscored' || date < rec.start || date > rec.end) return false;
+        if (plan === 'stale' && date > inDays(-35)) return false;
+        if (plan === 'early' && date < inDays(-14)) return false;
+        return !(rec.masteredOn && date > rec.masteredOn);
+      })
+      .map((p) => scored(p, i));
+  const log = (studentId, date, attendance, over = {}) =>
+    data.sessionLogs.push({ ...defaults.newSessionLog(), id: `log-${data.sessionLogs.length + 1}`, date, studentId, attendance, billed: date < inDays(-21), ...over });
+
+  /**
+   * A student's weekly sessions up to yesterday. `days`: 0 = Monday. `misses`: attendance by how many school weeks
+   * ago, 0 being this week; 'skip' leaves no log at all.
+   */
+  const sees = (studentId, days, { setting = 'Individual', minutes = 30, every = 1, misses = {} } = {}) => {
+    const s = find(studentId);
+    const start = s.enrolledDate || s.dateAdded;
+    weeks.forEach((w, i) => {
+      const back = weeks.length - 1 - i;
+      if (back % every || (s.perPeriod === '3:1 Model' && w.type === 'Indirect')) return;
+      days.forEach((day, nth) => {
+        let date = addDaysISO(w.monday, day);
+        // A holiday moves that week's session to the next day.
+        if (t.noSchoolDays.includes(date)) date = addDaysISO(date, 1);
+        // Today and later this week stay open, so there is someone left to see.
+        if (date >= now || date < start || !schoolDays.isSchoolDay(t, date)) return;
+        const missed = nth === 0 ? misses[back] : undefined;
+        if (missed === 'skip') return;
+        if (missed && missed !== 'Makeup') log(studentId, date, missed, { notes: missed.startsWith('SLP') ? 'Needs a makeup.' : '' });
+        else log(studentId, date, missed ?? 'Present', { setting, minutes, goals: goalsFor(studentId, date, i), notes: (i + day) % 4 === 1 ? 'Stayed focused the whole time.' : '' });
+      });
+    });
+  };
+  // Nearly everyone is caught up; an ordinary absence here and there.
+  const usual = [{}, { 3: 'Student Absent' }, {}, { 6: 'School Event' }, {}, {}, { 2: 'Student Absent' }, {}, { 5: 'Makeup' }, {}];
+  everyday.forEach(([id, , , , , , , , day], i) => sees(id, [day], { misses: usual[i], setting: i % 4 === 3 ? 'Push-In' : 'Individual' }));
+  sees('marcus', [1], { misses: { 2: 'Student Testing', 5: 'Student Absent' } });
+  sees('priya', [2], { setting: 'Push-In', minutes: 20, misses: { 3: 'School Event' } });
+  sees('jose', [0], { misses: { 1: 'SLP Absent' } });
+  sees('zoe', [3], { misses: { 3: 'SLP Unavailable', 5: 'skip' } });
+  sees('theo', [0], { minutes: 15, misses: { 6: 'Early Release' } });
+  sees('lila', [2], { misses: { 3: 'Student Unavailable' } });
+  sees('devon', [1]);
+  sees('wren', [0]);
+  sees('max', [1, 2], { misses: { 2: 'School Event' } });
+  sees('grace', [2], { every: 2, setting: 'Push-In', minutes: 60 });
+  sees('isaiah', [2], { every: 3 });
+  sees('amara', [1]);
+  sees('emma5', [0], { misses: { 2: 'Student Absent' } });
+  sees('jonah', [0, 2], { misses: { 1: 'SLP Absent', 2: 'skip', 4: 'SLP Unavailable', 5: 'skip', 7: 'skip' } });
+  sees('hana', [1], { misses: { 1: 'Student Absent', 2: 'Student Absent', 4: 'Student Unavailable', 6: 'Early Release', 8: 'Student Absent' } });
+  sees('eli', [2]);
+  sees('dante', [0], { setting: 'Push-In', minutes: 45 });
+
+  // Ana and one Emma are seen together every Tuesday; Emma has a second session of her own.
+  weeks.forEach((w, i) => {
+    const date = addDaysISO(w.monday, 1);
+    if (date < now && schoolDays.isSchoolDay(t, date)) {
+      const group = { groupId: `group-${i + 1}`, setting: 'Group', minutes: 30, groupNotes: 'Board game with the group; each turn needed a target word.' };
+      log('ana', date, 'Present', { ...group, goals: goalsFor('ana', date, i), notes: i % 3 === 0 ? 'Worked hard today, ready for sentences next.' : '' });
+      if (i % 7 === 3) log('emma2', date, 'Student Absent', { ...group, minutes: null });
+      else log('emma2', date, 'Present', { ...group, goals: goalsFor('emma2', date, i) });
+    }
+    const second = addDaysISO(w.monday, 2);
+    if (second < now && schoolDays.isSchoolDay(t, second)) log('emma2', second, 'Present', { setting: 'Individual', minutes: 20, goals: goalsFor('emma2', second, i) });
+  });
+  // One-offs: evaluation sessions, a score whose goal was never picked, a score in words, and a row left blank.
+  log('ie-target', weekday(-12), 'Present', { setting: 'Evaluation', minutes: 75, notes: 'Finished the articulation test.' });
+  log('jose', weekday(-9), 'Present', { setting: 'Evaluation', minutes: 60 });
+  log('ana', weekday(-16), 'Makeup', { setting: 'Individual', minutes: 25, goals: [{ ...defaults.emptyGoalScore(), score: '80%', level: 'Word' }] });
+  log('grace', weekday(-5), 'Makeup', { setting: 'Individual', minutes: 30, goals: [{ ...defaults.emptyGoalScore('goal-grace-1'), score: '4 requests, 1 prompt', support: 'Moderate' }], notes: 'Device battery died halfway through, so we used the paper board. Pressed "more" & laughed.' });
+  log('', weekday(-1), '');
+  data.sessionLogs.sort((a, b) => a.date.localeCompare(b.date));
+
+  // ----- Unfinished sessions -----
+  const entry = (studentId) => ({
+    logId: null, billed: false, studentId, attendance: 'Present', notes: '',
+    goals: data.goals.filter((g) => g.studentId === studentId && g.status === 'Active' && g.start <= now && g.end >= now).map((g) => defaults.emptyGoalScore(g.id)),
+  });
+  const draft = (id, body, removed = []) =>
+    data.sessionDrafts.push({ id, activeIdx: 0, skippedGoals: [], skippedObjectives: [], removed, draft: { groupId: '', date: now, setting: '', minutes: null, groupNotes: '', originalIds: [], ...body } });
+  const half = entry('ana');
+  half.goals[0] = { ...half.goals[0], score: '7/10', level: 'Word' };
+  draft('draft-group', { groupId: 'group-draft', setting: 'Group', groupNotes: 'Picture cards.', entries: [half, entry('emma2')] }, [{ entry: entry('hana'), index: 2, name: 'Hana Suzuki' }]);
+  draft('draft-solo', { minutes: 30, entries: [entry('wren')] });
+
+  // ----- Planned sessions -----
+  const plan = (id, studentIds, start, over = {}) => data.plannedSessions.push({ ...defaults.newPlannedSession(), id, studentIds, start, date: t.firstMonday, ...over });
+  const DAY = ['mon', 'tue', 'wed', 'thu', 'fri'];
+  everyday.forEach(([id, , , , , , , , day], i) => plan(`plan-${id}`, [id], 9 * 60 + 30 + (i % 2) * 30, { weekdays: [DAY[day]], setting: i % 4 === 3 ? 'Push-In' : 'Individual' }));
+  plan('plan-group', ['ana', 'emma2'], 9 * 60, { weekdays: ['tue'], setting: 'Group', notes: 'Meet at the library table.' });
+  plan('plan-twice', ['max'], 12 * 60 + 45, { weekdays: ['tue', 'wed'], setting: 'Individual' });
+  plan('plan-biweekly', ['grace'], 10 * 60, { weekdays: ['wed'], everyWeeks: 2, minutes: 60, setting: 'Push-In' });
+  plan('plan-lunch', ['jonah'], 11 * 60 + 45, { weekdays: ['mon', 'wed'], notes: 'Runs into lunch.' });
+  plan('plan-overlap', ['jonah', 'lila'], 12 * 60, { weekdays: ['wed'], setting: 'Group', notes: "Overlaps Jonah's other session." });
+  plan('plan-today', ['jose', 'theo'], 14 * 60 + 15, { date: weekday(0), everyWeeks: 0, minutes: 20, setting: 'Group', notes: 'One time only.' });
+  plan('plan-starts-later', ['caleb', 'wren'], 14 * 60, { weekdays: ['mon'], setting: 'Group', notes: 'Caleb joins once enrolled.' });
+  plan('plan-ended', ['emma5'], 9 * 60 + 45, { weekdays: ['fri'], until: weekday(-14) });
+
+  // ----- Availability: grade schedules, a day that differs, student exceptions and a leftover name -----
+  const paint = (row, from, to, value, day) => {
+    const slots = day ? (row.days[day] ??= schedule.blankSlots()) : row.slots;
+    for (let i = schedule.slotOf(from); i < schedule.slotOf(to); i++) slots[i] = value;
+  };
+  data.availability.forEach((row, i) => {
+    const lunch = 10 * 60 + 45 + i * 15;
+    paint(row, 8 * 60, 8 * 60 + 45, 'essential');
+    paint(row, lunch, lunch + 30, 'lunch');
+    paint(row, lunch + 30, lunch + 60, 'recess');
+    if (i < 2) paint(row, 13 * 60, 14 * 60, 'nap');
+  });
+  paint(data.availability.find((r) => r.grade === '3rd'), 14 * 60, 14 * 60 + 45, 'intervention', 'fri');
+  const exception = (studentId, studentName) => {
+    const row = { id: `avail-${studentId || 'leftover'}`, kind: 'student', grade: '', studentId, slots: schedule.blankSlots(), days: {}, ...(studentName ? { studentName } : {}) };
+    data.availability.push(row);
+    return row;
+  };
+  paint(exception('ana'), 13 * 60, 13 * 60 + 45, 'intervention');
+  paint(exception('emma2'), 8 * 60, 8 * 60 + 30, schedule.FREE_SLOT);
+  paint(exception('max'), 9 * 60, 9 * 60 + 30, 'intervention', 'thu');
+  paint(exception('', 'Old Student'), 9 * 60, 10 * 60, 'lunch');
+
+  // ----- Progress reports: past quarters finished (one never sent), this one part way -----
+  const quarters = ['q1', 'q2', 'q3', 'q4'];
+  const current = Math.max(0, quarters.findIndex((q) => settings.progressDue[q] >= now));
+  data.students
+    .filter((s) => !s.dismissed && s.enrolled !== false && s.lastName)
+    .forEach((s, i) => {
+      const marks = {};
+      quarters.slice(0, current).forEach((q) => {
+        if (s.dateAdded <= settings.progressDue[q]) marks[q] = { written: true, sent: s.id !== 'jonah', notes: s.id === 'jonah' ? 'Written but never sent.' : '' };
+      });
+      if (i % 3 !== 2) marks[quarters[current]] = { written: i % 3 === 0, sent: i % 6 === 0, notes: i === 1 ? 'Waiting on one more session of data.' : '' };
+      data.progressReports[s.id] = marks;
+    });
+
+  // ----- Caregiver contacts: one of every kind, a long one, one for an eval; a few students have none -----
+  const contact = (person, date, contactType, notes = '') => data.caregiverContacts.push({ id: `contact-${data.caregiverContacts.length + 1}`, person, date, contactType, notes });
+  const KINDS = settings.lists.contactType;
+  [...everyday.map(([id]) => id), 'ana', 'marcus', 'jose', 'lila', 'amara', 'emma2', 'wren', 'zoe', 'dante', 'eli'].forEach((id, i) =>
+    contact(id, weekday(-2 - i * 2), KINDS[i % KINDS.length], i % 5 === 3 ? '' : ['Shared how therapy is going.', 'Sent home practice words.', 'Confirmed the session time.', 'Answered a question about goals.'][i % 4]),
+  );
+  contact('ana', weekday(-60), 'Phone', 'Talked through the new goals. Rosa will practice /s/ words at dinner.');
+  contact('max', weekday(-25), 'In-Person', 'Long talk after school.\n\n1. Wants more practice at home.\n2. Asked about summer services.\n3. Will send the outside evaluation.\n\nFollow up once the report arrives, and bring a copy of the last progress report to the annual.');
+  contact('ie-active', weekday(-9), 'Email', 'Sent the case history form.');
+  contact('ruby', weekday(-40), 'In-Person', 'Celebrated dismissal.');
+
+  data.ageCalc = [
+    { id: 'age-1', dob: born(6, -50), evalDate: weekday(6) },
+    { id: 'age-2', dob: `${y - 4 - (y % 4)}-02-29`, evalDate: now },
+    { id: 'age-3', dob: '', evalDate: now },
+  ];
+  return data;
+}
+
+/** Load the app's own code and build the data with it, so it always matches the current shape. */
+export async function loadTestData(use = (data) => data) {
+  const { createServer } = await import('vite');
+  const server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
+  try {
+    const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
+    const [defaults, dates, schoolDays, schedule, tracker] = await Promise.all(['defaults', 'dates', 'schoolDays', 'schedule', 'tracker'].map(load));
+    return await use(buildTestData({ defaults, dates, schoolDays, schedule, tracker }), load);
+  } finally {
+    await server.close();
+  }
+}

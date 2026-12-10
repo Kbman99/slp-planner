@@ -14,7 +14,7 @@ import { fmtMD, todayISO } from '../lib/dates';
 import { newGoal } from '../lib/defaults';
 import { goalProgress, goalTitle, isClosedGoal, stampMastered, type GoalProgress } from '../lib/goalProgress';
 import { useNav } from '../lib/nav';
-import { activeStudents, firstNameOf, fullName, nameMatches, personName, studentOptions } from '../lib/people';
+import { activeStudents, canHaveSessions, firstNameOf, fullName, listName, nameMatches, personName, studentOptions } from '../lib/people';
 import { useStore } from '../lib/store';
 import { taskEnd, track } from '../lib/telemetry';
 import { deletedLabel } from '../lib/undo';
@@ -292,7 +292,7 @@ const byNumber = (a: Goal, b: Goal) => a.goal.localeCompare(b.goal) || a.nicknam
 /** Students on the caseload with their goals; goals whose student is gone or dismissed still show under their name. */
 function groupGoals(data: AppData, keep: (studentId: string) => boolean): { groups: Group[]; noGoals: { id: string; name: string }[] } {
   const groups = new Map<string, Group>();
-  for (const s of activeStudents(data)) groups.set(s.id, { id: s.id, name: fullName(s), active: [], closed: [] });
+  for (const s of activeStudents(data)) groups.set(s.id, { id: s.id, name: listName(data, s), active: [], closed: [] });
   for (const g of data.goals) {
     let group = groups.get(g.studentId);
     if (!group) {
@@ -385,7 +385,7 @@ function GoalBoard({ data, keep, query, progress, fresh, onEdit, onAdd, onMaster
                           </span>
                         )}
                       </span>
-                      {g.sessionWording && <span className="goal-row-detail">{g.sessionWording}</span>}
+                      {g.sessionWording && g.sessionWording.trim().toLowerCase() !== g.nickname.trim().toLowerCase() && <span className="goal-row-detail">{g.sessionWording}</span>}
                     </button>
                     <GoalSpark values={p.points.map((x) => x.value)} target={p.target} height={30} />
                     <div className="goal-row-stat">
@@ -458,8 +458,10 @@ function GoalSide({ data, keep, progress, fresh, onEdit, onMastered }: {
   const logSession = useLogSession();
   const mine = [...progress.values()].filter((p) => keep(p.goal.studentId));
   const ready = mine.filter((p) => p.trend === 'atTarget');
+  // Goals can't be worked on before the student enrolls, so those waiting aren't overdue for a look.
+  const waiting = new Set(data.students.filter((s) => !canHaveSessions(s, todayISO())).map((s) => s.id));
   const look = mine
-    .filter((p) => p.trend === 'stale' || p.trend === 'dipping')
+    .filter((p) => (p.trend === 'stale' || p.trend === 'dipping') && !waiting.has(p.goal.studentId))
     .sort((a, b) => (a.trend === b.trend ? a.lastWorked.localeCompare(b.lastWorked) : a.trend === 'stale' ? -1 : 1));
   const recent = data.goals
     .filter((g) => g.status === 'Mastered' && g.masteredOn && keep(g.studentId))

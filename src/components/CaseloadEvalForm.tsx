@@ -3,10 +3,11 @@ import { AlertTriangle, Check } from 'lucide-react';
 import { FormDrawer } from './FormDrawer';
 import { useDialogs } from './Dialog';
 import { useNav } from '../lib/nav';
-import { ageNow, ageString, fmtDate, fmtMD, todayISO } from '../lib/dates';
-import { CASELOAD_EVAL_CHECKLIST_ITEMS, caseloadEvalIepDue, checklistCount, hasConsent, nextChecklistItem } from '../lib/evals';
+import { addDaysISO, ageNow, ageString, fmtDate, fmtMD, todayISO } from '../lib/dates';
+import { CASELOAD_EVAL_CHECKLIST_ITEMS, caseloadEvalIepDue, checklistCount, hasConsent, nextChecklistItem, reevalTriennial } from '../lib/evals';
+import { reedBy } from '../lib/texasRules';
 import { defaultReasons } from '../lib/caseloadEvalAgenda';
-import { activeStudents, fullName, personName } from '../lib/people';
+import { activeStudents, listName, personName } from '../lib/people';
 import type { AppData, CaseloadEval, CaseloadEvalChecklist } from '../lib/types';
 
 /** Add or edit one re-eval: who, why, the dates in the order of the work, and the checklist. */
@@ -27,7 +28,11 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
   const students = activeStudents(data);
   const student = data.students.find((s) => s.id === ev.studentId);
   const dismissedCurrent = student && !students.includes(student) ? student : undefined;
-  const due = caseloadEvalIepDue(ev, settings);
+  const due = caseloadEvalIepDue(ev, data);
+  const triennial = reevalTriennial(data, ev);
+  const target = addDaysISO(ev.consentDate, settings.caseloadEvalDays);
+  const byTriennial = Boolean(triennial) && due === triennial;
+  const reed = reedBy(settings.tracker, triennial);
   const days = settings.caseloadEvalDays;
   const next = nextChecklistItem(ev.checklist, CASELOAD_EVAL_CHECKLIST_ITEMS);
   const count = checklistCount(ev.checklist);
@@ -35,8 +40,10 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
 
   // One truth for consent: the date drives the "Consent to eval" item.
   const setConsentDate = (consentDate: string) => set({ consentDate, checklist: { ...ev.checklist, consent: !!consentDate } });
+  const setReportDate = (reportDate: string) => set({ reportDate, checklist: { ...ev.checklist, report: !!reportDate } });
   const tick = (key: keyof CaseloadEvalChecklist, on: boolean) => {
     if (key === 'consent') setConsentDate(on ? ev.consentDate || todayISO() : '');
+    else if (key === 'report') setReportDate(on ? ev.reportDate || todayISO() : '');
     else set({ checklist: { ...ev.checklist, [key]: on } });
   };
 
@@ -89,17 +96,17 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
             Student
             <select required data-initial-focus={!initial.studentId ? '' : undefined} value={ev.studentId} onChange={(e) => pickStudent(e.target.value)}>
               <option value="">Choose a student</option>
-              {dismissedCurrent && <option value={dismissedCurrent.id}>{fullName(dismissedCurrent)} (dismissed)</option>}
-              {students.map((s) => <option key={s.id} value={s.id}>{fullName(s)}</option>)}
+              {dismissedCurrent && <option value={dismissedCurrent.id}>{listName(data, dismissedCurrent, 'dismissed')}</option>}
+              {students.map((s) => <option key={s.id} value={s.id}>{listName(data, s)}</option>)}
             </select>
           </label>
         )}
         {context && <p className="ce-form-context">{context}</p>}
-        {student?.triennialDue && due && student.triennialDue !== due && (
+        {triennial && (
           <p className="ce-form-note">
-            Two dates: this re-eval's IEP is due {fmtDate(due)}, {days} calendar days after consent. The triennial date
-            ({fmtDate(student.triennialDue)}) is from {student.firstName || 'the student'}'s record and is the one IEP Meetings
-            schedules by. Plan around the earlier one.
+            The triennial date, {fmtDate(triennial)}, is the legal limit and can't be extended.
+            {target && target < triennial && ` ${fmtDate(target)} is your district's target, ${days} calendar days after consent.`}
+            {target && target > triennial && ` It comes before your district's ${days}-day target (${fmtDate(target)}), so work to the triennial.`}
           </p>
         )}
 
@@ -116,11 +123,30 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
             <p className="ce-due">
               {due ? <strong>{fmtDate(due)}</strong> : <span className="ce-faint">Set the consent date</span>}
               <span className="ce-due-rule">
-                {days} calendar days after consent ·{' '}
-                <button type="button" className="link-btn" onClick={openSettings}>Change in Settings</button>
+                {byTriennial ? 'The triennial date' : (
+                  <>
+                    District target: {days} calendar days after consent ·{' '}
+                    <button type="button" className="link-btn" onClick={openSettings}>Change in Settings</button>
+                  </>
+                )}
               </span>
             </p>
           </div>
+        </div>
+        <div className="drawer-field-pair">
+          <label className="field">
+            REED finished
+            <input type="date" value={ev.reedDate ?? ''} onChange={(e) => set({ reedDate: e.target.value })} />
+            {reed && !ev.reedDate && !ev.consentDate && reed < todayISO() && <Hint>Best finished by {fmtMD(reed)}.</Hint>}
+            <span className="field-hint">
+              {reed && !ev.reedDate ? `Aim for ${fmtDate(reed)}, 45 school days before the triennial.` : 'The review of existing data.'}
+            </span>
+          </label>
+          <label className="field">
+            Report finished
+            <input type="date" value={ev.reportDate ?? ''} onChange={(e) => setReportDate(e.target.value)} />
+            <span className="field-hint">If the REED shows no new testing is needed, leave this blank; the three years restart from the REED.</span>
+          </label>
         </div>
         <div className="drawer-field-pair">
           <label className="field">

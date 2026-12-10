@@ -12,6 +12,9 @@ import {
   CASELOAD_EVAL_CHECKLIST_ITEMS,
   EVAL_STAGE_LABEL,
   IEP_CHECKLIST_ITEMS,
+  iepChecklistProgress,
+  nextIepDates,
+  slpSendsIepNotice,
   caseloadEvalIepDue,
   caseloadEvalStage,
   checklistProgress,
@@ -21,6 +24,7 @@ import {
 } from '../lib/evals';
 import { DISMISSAL_REASONS, QUARTERS, type CaseloadEval, type IepMeeting, type Quarter, type Student } from '../lib/types';
 import { Card } from './Page';
+import { MeetingFollowUp } from './MeetingFollowUp';
 import { MultiSelect, ProgressBar } from './cells';
 
 /**
@@ -90,8 +94,9 @@ export function PaperworkCard({ student }: { student: Student }) {
       </h3>
       {meetings.length === 0 && <p className="muted">No IEP meetings yet.</p>}
       {meetings.map((m) => {
-        const p = checklistProgress(m.checklist);
+        const p = iepChecklistProgress(data, m);
         const due = iepMeetingDue(data, m);
+        const next = nextIepDates(data, m);
         const set = (x: Partial<IepMeeting>) => patch('iepMeetings', m.id, x);
         return (
           <div key={m.id} className={`pw-item${m.done ? ' pw-done' : ''}`}>
@@ -126,7 +131,7 @@ export function PaperworkCard({ student }: { student: Student }) {
                   </Field>
                 </div>
                 <div className="pw-chips">
-                  {IEP_CHECKLIST_ITEMS.map(([k, label]) => (
+                  {IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice' || slpSendsIepNotice(data, m.person)).map(([k, label]) => (
                     <Chip key={k} on={m.checklist[k]} onClick={() => set({ checklist: { ...m.checklist, [k]: !m.checklist[k] } })}>
                       {label}
                     </Chip>
@@ -135,6 +140,18 @@ export function PaperworkCard({ student }: { student: Student }) {
                     I'm ready
                   </Chip>
                 </div>
+                {m.done && (
+                  <MeetingFollowUp data={data} meeting={m} onChange={set}>
+                    {next && (
+                      <p className="field-hint iep-after-note">
+                        After this meeting: {[next.dates.annualDue && `annual ${fmtDate(next.dates.annualDue)}`, next.dates.triennialDue && `triennial ${fmtDate(next.dates.triennialDue)}`, next.dates.transferIepDone && 'transfer IEP done'].filter(Boolean).join(', ')}.{' '}
+                        <button type="button" className="link-btn" onClick={() => patch('students', next.studentId, next.dates)}>
+                          Update {student.firstName || 'the student'}’s dates
+                        </button>
+                      </p>
+                    )}
+                  </MeetingFollowUp>
+                )}
                 <Notes value={m.notes} onChange={(notes) => set({ notes })} />
                 <div className="pw-actions">
                   <button
@@ -161,7 +178,7 @@ export function PaperworkCard({ student }: { student: Student }) {
       {evals.map((ev) => {
         const p = checklistProgress(ev.checklist);
         const stage = caseloadEvalStage(ev);
-        const iepDue = caseloadEvalIepDue(ev, data.settings);
+        const iepDue = caseloadEvalIepDue(ev, data);
         const set = (x: Partial<CaseloadEval>) => patch('caseloadEvals', ev.id, x);
         // Consent has one truth: the date drives the "Consent" item (and ticking it fills today's date).
         const toggleItem = (k: keyof CaseloadEval['checklist']) => {
@@ -267,7 +284,7 @@ export function PaperworkCard({ student }: { student: Student }) {
                 <span className="muted">{due ? `due ${fmtDate(due)}` : 'no due date'}</span>
               </div>
               {notExpected ? (
-                <span className="muted">Not expected (added after due date)</span>
+                <span className="muted">{student.enrolled === false ? 'Not expected until enrolled' : 'Not expected (joined after due date)'}</span>
               ) : (
                 <>
                   <label className="pw-check">

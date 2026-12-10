@@ -1,5 +1,6 @@
 import { addDaysISO, fmtDate, mondayOf, parseISO, toISO } from './dates';
-import { caseloadEvalIepDue, evalDone, iepMeetingDue, initialEvalDue } from './evals';
+import { caseloadEvalIepDue, evalDone, iepCopyOwed, iepMeetingDue, initialArdDue, reevalTriennial, transferIepDue } from './evals';
+import { reedBy } from './texasRules';
 import type { AppData, IepMeeting } from './types';
 
 /**
@@ -10,19 +11,30 @@ export function reevalDueNote(data: AppData, person: string): string {
   const ev = data.caseloadEvals.find((e) => e.studentId === person && e.consentDate && !evalDone(e));
   if (!ev) return '';
   const triennial = data.students.find((s) => s.id === person)?.triennialDue;
-  return `Re-eval due ${fmtDate(caseloadEvalIepDue(ev, data.settings))} (${data.settings.caseloadEvalDays} calendar days after consent)${
+  const due = caseloadEvalIepDue(ev, data);
+  if (due === triennial) return `Re-eval due ${fmtDate(due)}, the triennial date`;
+  return `Re-eval due ${fmtDate(due)} (${data.settings.caseloadEvalDays} calendar days after consent)${
     triennial ? ` · triennial due ${fmtDate(triennial)}` : ''
   }`;
 }
 
-export type SchedulingNeed = { person: string; meetingType: string; due: string; draft?: IepMeeting };
+/** The REED date for a student with an open re-eval whose review of existing data isn't done, or ''. */
+export function openReedBy(data: AppData, person: string): string {
+  const ev = data.caseloadEvals.find((e) => e.studentId === person && !evalDone(e));
+  return ev && !ev.reedDate && !ev.consentDate ? reedBy(data.settings.tracker, reevalTriennial(data, ev)) : '';
+}
+
+export type SchedulingNeed = { person: string; meetingType: string; due: string; draft?: IepMeeting; note?: string };
 type MeetingFlag = { meeting: IepMeeting; due: string; past: boolean; late: boolean };
+/** A finished IEP whose copy hasn't gone to the parent; `due` is '' when no day count applies yet. */
+export type CopyOwed = { meeting: IepMeeting; due: string };
 
 export function buildIepAgenda(data: AppData, today: string) {
   const soon = addDaysISO(today, 14);
   const scheduling: SchedulingNeed[] = [];
   const attention: MeetingFlag[] = [];
   const completed: IepMeeting[] = [];
+  const copies: CopyOwed[] = [];
   const upcoming = new Map<string, IepMeeting[]>();
   const undated = new Map<string, IepMeeting>();
   const countedDrafts = new Set<string>();
@@ -40,6 +52,8 @@ export function buildIepAgenda(data: AppData, today: string) {
 
     if (m.done) {
       completed.push(m);
+      const owed = iepCopyOwed(data, m);
+      if (owed) copies.push({ meeting: m, due: owed.due });
     } else if (date) {
       const due = iepMeetingDue(data, m);
       const past = m.date < today;
@@ -73,10 +87,16 @@ export function buildIepAgenda(data: AppData, today: string) {
     addNeed(s.id, 'Annual', s.annualDue, addDaysISO(s.annualDue, -365));
     addNeed(s.id, 'Triennial', s.triennialDue, addDaysISO(s.triennialDue, -365));
   }
+  for (const s of data.students) {
+    // The 20 days are short, so a transfer shows here from the day eligibility is verified.
+    const due = s.dismissed ? '' : transferIepDue(s, data.settings);
+    const planned = data.iepMeetings.some((m) => m.person === s.id && m.date >= (s.transferVerified ?? '') && m.date <= due);
+    if (due && !planned) scheduling.push({ person: s.id, meetingType: '', due, note: 'Transfer IEP · 20 school days from verified eligibility' });
+  }
   for (const e of data.initialEvals) {
     // Not on this caseload: someone else holds that ARD.
     if (dismissed.has(e.addedStudentId) || e.qualifies === 'Yes - not mine') continue;
-    const due = addDaysISO(initialEvalDue(e, data.settings), data.settings.initialIepDays);
+    const due = initialArdDue(e, data.settings, today);
     addNeed(e.addedStudentId || e.id, 'Initial', due, e.consentDate);
   }
   for (const m of ordered) {
@@ -85,5 +105,5 @@ export function buildIepAgenda(data: AppData, today: string) {
     }
   }
   scheduling.sort((a, b) => a.due && b.due ? a.due.localeCompare(b.due) : Number(Boolean(b.due)) - Number(Boolean(a.due)));
-  return { scheduling, attention, upcoming, completed: completed.reverse() };
+  return { scheduling, attention, upcoming, copies, completed: completed.reverse() };
 }

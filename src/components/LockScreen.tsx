@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Mascot } from './Mascot';
 
 /** Password screen shown at start (and after auto-lock) when the app lock is on. */
 export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
@@ -33,7 +34,8 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
           void submit();
         }}
       >
-        <img src="./icon.png" alt="" className="lock-icon" />
+        {/* Asleep until someone starts typing, grumpy at a wrong password until they try again. */}
+        <Mascot pose={pw ? 'calm' : error ? 'grumpy' : 'sleep'} size={128} className="lock-pip" />
         <h1>SLP Planner</h1>
         <p className="muted">Locked to protect student information</p>
         <input

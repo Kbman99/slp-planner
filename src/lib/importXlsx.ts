@@ -789,6 +789,8 @@ export function importFromXlsx(
       const name = textOf(t.at(r, c.student));
       const g = {
         ...newGoal(),
+        // The import day isn't when the goal was written; leave it unknown.
+        createdAt: undefined,
         goal: textOf(t.at(r, c.goal)),
         nickname: textOf(t.at(r, c.nickname)),
         start: dateOf(t.at(r, c.start)),

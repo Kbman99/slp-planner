@@ -1,191 +1,631 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-09T23:20:27.696085+00:00",
+  "generatedAt": "2026-12-10T07:15:19.218785+00:00",
   "title": "Design System: SLP Planner",
   "extensions": {
     "colorMeta": {
       "violet-accent": {
         "role": "primary",
         "displayName": "Violet Accent",
+        "canonical": "#7c5cfa",
         "tonalRamp": [
-          "oklch(15% 0.067 285)",
-          "oklch(25% 0.100 285)",
-          "oklch(35% 0.133 285)",
-          "oklch(48% 0.177 285)",
-          "oklch(60% 0.183 285)",
-          "oklch(72% 0.143 285)",
-          "oklch(85% 0.100 285)",
-          "oklch(95% 0.067 285)"
+          "oklch(15% 0.099 287)",
+          "oklch(25% 0.149 287)",
+          "oklch(35% 0.202 287)",
+          "oklch(48% 0.224 287)",
+          "oklch(60% 0.224 287)",
+          "oklch(72% 0.152 287)",
+          "oklch(85% 0.077 287)",
+          "oklch(95% 0.024 287)"
         ],
         "note": "User-customizable (Settings > Customize); set inline on .app as --purple; old default #8683CB maps to #7C5CFA via effectivePalette."
       },
       "done-green": {
         "role": "secondary",
         "displayName": "Done Green",
+        "canonical": "#2fa36b",
         "tonalRamp": [
-          "oklch(15% 0.043 155)",
-          "oklch(25% 0.065 155)",
-          "oklch(35% 0.087 155)",
-          "oklch(48% 0.115 155)",
-          "oklch(60% 0.119 155)",
-          "oklch(72% 0.093 155)",
-          "oklch(85% 0.065 155)",
-          "oklch(95% 0.043 155)"
+          "oklch(15% 0.046 158)",
+          "oklch(25% 0.061 158)",
+          "oklch(35% 0.084 158)",
+          "oklch(48% 0.113 158)",
+          "oklch(60% 0.133 158)",
+          "oklch(72% 0.113 158)",
+          "oklch(85% 0.073 158)",
+          "oklch(95% 0.033 158)"
+        ]
+      },
+      "done-green-soft": {
+        "role": "secondary",
+        "displayName": "Done Green Soft",
+        "canonical": "#e7f6ee",
+        "tonalRamp": [
+          "oklch(15% 0.009 163)",
+          "oklch(25% 0.013 163)",
+          "oklch(35% 0.017 163)",
+          "oklch(48% 0.019 163)",
+          "oklch(60% 0.019 163)",
+          "oklch(72% 0.016 163)",
+          "oklch(85% 0.010 163)",
+          "oklch(95% 0.005 163)"
+        ]
+      },
+      "done-green-ink": {
+        "role": "secondary",
+        "displayName": "Done Green Ink",
+        "canonical": "#1f7a4e",
+        "tonalRamp": [
+          "oklch(15% 0.045 157)",
+          "oklch(25% 0.062 157)",
+          "oklch(35% 0.084 157)",
+          "oklch(48% 0.109 157)",
+          "oklch(60% 0.109 157)",
+          "oklch(72% 0.093 157)",
+          "oklch(85% 0.060 157)",
+          "oklch(95% 0.027 157)"
         ]
       },
       "makeup-amber": {
         "role": "tertiary",
         "displayName": "Makeup Amber",
+        "canonical": "#e59a1a",
         "tonalRamp": [
-          "oklch(15% 0.050 70)",
-          "oklch(25% 0.075 70)",
-          "oklch(35% 0.100 70)",
-          "oklch(48% 0.132 70)",
-          "oklch(60% 0.137 70)",
-          "oklch(72% 0.107 70)",
-          "oklch(85% 0.075 70)",
-          "oklch(95% 0.050 70)"
+          "oklch(15% 0.049 73)",
+          "oklch(25% 0.057 73)",
+          "oklch(35% 0.075 73)",
+          "oklch(48% 0.103 73)",
+          "oklch(60% 0.129 73)",
+          "oklch(72% 0.130 73)",
+          "oklch(85% 0.084 73)",
+          "oklch(95% 0.038 73)"
+        ]
+      },
+      "makeup-amber-soft": {
+        "role": "tertiary",
+        "displayName": "Makeup Amber Soft",
+        "canonical": "#fdf3e1",
+        "tonalRamp": [
+          "oklch(15% 0.012 82)",
+          "oklch(25% 0.018 82)",
+          "oklch(35% 0.023 82)",
+          "oklch(48% 0.026 82)",
+          "oklch(60% 0.026 82)",
+          "oklch(72% 0.022 82)",
+          "oklch(85% 0.014 82)",
+          "oklch(95% 0.007 82)"
+        ]
+      },
+      "makeup-amber-ink": {
+        "role": "tertiary",
+        "displayName": "Makeup Amber Ink",
+        "canonical": "#8f5600",
+        "tonalRamp": [
+          "oklch(15% 0.050 67)",
+          "oklch(25% 0.061 67)",
+          "oklch(35% 0.079 67)",
+          "oklch(48% 0.106 67)",
+          "oklch(60% 0.112 67)",
+          "oklch(72% 0.095 67)",
+          "oklch(85% 0.062 67)",
+          "oklch(95% 0.028 67)"
         ]
       },
       "danger-red": {
         "role": "tertiary",
         "displayName": "Danger Red",
+        "canonical": "#d9435b",
         "tonalRamp": [
-          "oklch(15% 0.060 15)",
-          "oklch(25% 0.090 15)",
-          "oklch(35% 0.120 15)",
-          "oklch(48% 0.159 15)",
-          "oklch(60% 0.165 15)",
-          "oklch(72% 0.129 15)",
-          "oklch(85% 0.090 15)",
-          "oklch(95% 0.060 15)"
+          "oklch(15% 0.074 16)",
+          "oklch(25% 0.104 16)",
+          "oklch(35% 0.141 16)",
+          "oklch(48% 0.186 16)",
+          "oklch(60% 0.186 16)",
+          "oklch(72% 0.158 16)",
+          "oklch(85% 0.082 16)",
+          "oklch(95% 0.024 16)"
         ]
+      },
+      "danger-red-soft": {
+        "role": "tertiary",
+        "displayName": "Danger Red Soft",
+        "canonical": "#fce9ed",
+        "tonalRamp": [
+          "oklch(15% 0.010 3)",
+          "oklch(25% 0.015 3)",
+          "oklch(35% 0.019 3)",
+          "oklch(48% 0.021 3)",
+          "oklch(60% 0.021 3)",
+          "oklch(72% 0.018 3)",
+          "oklch(85% 0.012 3)",
+          "oklch(95% 0.005 3)"
+        ]
+      },
+      "danger-red-ink": {
+        "role": "tertiary",
+        "displayName": "Danger Red Ink",
+        "canonical": "#b02a42",
+        "tonalRamp": [
+          "oklch(15% 0.074 16)",
+          "oklch(25% 0.105 16)",
+          "oklch(35% 0.142 16)",
+          "oklch(48% 0.169 16)",
+          "oklch(60% 0.169 16)",
+          "oklch(72% 0.144 16)",
+          "oklch(85% 0.081 16)",
+          "oklch(95% 0.024 16)"
+        ]
+      },
+      "white-ground": {
+        "role": "neutral",
+        "displayName": "White Ground",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 0)",
+          "oklch(25% 0.000 0)",
+          "oklch(35% 0.000 0)",
+          "oklch(48% 0.000 0)",
+          "oklch(60% 0.000 0)",
+          "oklch(72% 0.000 0)",
+          "oklch(85% 0.000 0)",
+          "oklch(95% 0.000 0)"
+        ]
+      },
+      "warm-ground": {
+        "role": "neutral",
+        "displayName": "Warm Ground",
+        "canonical": "#fffcfa",
+        "tonalRamp": [
+          "oklch(15% 0.002 56)",
+          "oklch(25% 0.003 56)",
+          "oklch(35% 0.004 56)",
+          "oklch(48% 0.004 56)",
+          "oklch(60% 0.004 56)",
+          "oklch(72% 0.004 56)",
+          "oklch(85% 0.002 56)",
+          "oklch(95% 0.001 56)"
+        ],
+        "note": "--bg: the page ground behind white surfaces (light theme)."
       },
       "lavender-sunken": {
         "role": "neutral",
         "displayName": "Lavender Sunken",
+        "canonical": "#f8f3f9",
         "tonalRamp": [
-          "oklch(15% 0.005 295)",
-          "oklch(25% 0.007 295)",
-          "oklch(35% 0.010 295)",
-          "oklch(48% 0.013 295)",
-          "oklch(60% 0.014 295)",
-          "oklch(72% 0.011 295)",
-          "oklch(85% 0.007 295)",
-          "oklch(95% 0.005 295)"
+          "oklch(15% 0.004 321)",
+          "oklch(25% 0.007 321)",
+          "oklch(35% 0.009 321)",
+          "oklch(48% 0.010 321)",
+          "oklch(60% 0.010 321)",
+          "oklch(72% 0.008 321)",
+          "oklch(85% 0.005 321)",
+          "oklch(95% 0.002 321)"
+        ],
+        "note": "--sunken. The sidebar draws --wash over it: a soft accent-to-brand-pink gradient that fades into this tone."
+      },
+      "hover-wash": {
+        "role": "neutral",
+        "displayName": "Hover Wash",
+        "canonical": "#faf5fa",
+        "tonalRamp": [
+          "oklch(15% 0.004 326)",
+          "oklch(25% 0.006 326)",
+          "oklch(35% 0.008 326)",
+          "oklch(48% 0.008 326)",
+          "oklch(60% 0.008 326)",
+          "oklch(72% 0.007 326)",
+          "oklch(85% 0.005 326)",
+          "oklch(95% 0.002 326)"
         ]
       },
       "ink": {
         "role": "neutral",
         "displayName": "Ink",
+        "canonical": "#2b2838",
         "tonalRamp": [
-          "oklch(15% 0.010 295)",
-          "oklch(25% 0.015 295)",
-          "oklch(35% 0.020 295)",
-          "oklch(48% 0.026 295)",
-          "oklch(60% 0.027 295)",
-          "oklch(72% 0.021 295)",
-          "oklch(85% 0.015 295)",
-          "oklch(95% 0.010 295)"
+          "oklch(15% 0.013 293)",
+          "oklch(25% 0.020 293)",
+          "oklch(35% 0.026 293)",
+          "oklch(48% 0.029 293)",
+          "oklch(60% 0.029 293)",
+          "oklch(72% 0.025 293)",
+          "oklch(85% 0.016 293)",
+          "oklch(95% 0.007 293)"
         ]
-      },
-      "white-ground": {
-        "role": "neutral",
-        "displayName": "White Ground"
-      },
-      "hover-wash": {
-        "role": "neutral",
-        "displayName": "Hover Wash"
       },
       "muted-ink": {
         "role": "neutral",
-        "displayName": "Muted Ink"
+        "displayName": "Muted Ink",
+        "canonical": "#6e6a7c",
+        "tonalRamp": [
+          "oklch(15% 0.013 296)",
+          "oklch(25% 0.020 296)",
+          "oklch(35% 0.025 296)",
+          "oklch(48% 0.028 296)",
+          "oklch(60% 0.028 296)",
+          "oklch(72% 0.024 296)",
+          "oklch(85% 0.016 296)",
+          "oklch(95% 0.007 296)"
+        ]
       },
       "faint-ink": {
         "role": "neutral",
-        "displayName": "Faint Ink"
+        "displayName": "Faint Ink",
+        "canonical": "#a7a3b6",
+        "tonalRamp": [
+          "oklch(15% 0.012 295)",
+          "oklch(25% 0.019 295)",
+          "oklch(35% 0.025 295)",
+          "oklch(48% 0.028 295)",
+          "oklch(60% 0.028 295)",
+          "oklch(72% 0.023 295)",
+          "oklch(85% 0.015 295)",
+          "oklch(95% 0.007 295)"
+        ]
       },
       "hairline": {
         "role": "neutral",
-        "displayName": "Hairline"
+        "displayName": "Hairline",
+        "canonical": "#efe9f3",
+        "tonalRamp": [
+          "oklch(15% 0.007 312)",
+          "oklch(25% 0.010 312)",
+          "oklch(35% 0.013 312)",
+          "oklch(48% 0.015 312)",
+          "oklch(60% 0.015 312)",
+          "oklch(72% 0.013 312)",
+          "oklch(85% 0.008 312)",
+          "oklch(95% 0.004 312)"
+        ]
       },
       "hairline-strong": {
         "role": "neutral",
-        "displayName": "Hairline Strong"
+        "displayName": "Hairline Strong",
+        "canonical": "#e0d8e8",
+        "tonalRamp": [
+          "oklch(15% 0.010 308)",
+          "oklch(25% 0.016 308)",
+          "oklch(35% 0.021 308)",
+          "oklch(48% 0.023 308)",
+          "oklch(60% 0.023 308)",
+          "oklch(72% 0.020 308)",
+          "oklch(85% 0.013 308)",
+          "oklch(95% 0.006 308)"
+        ]
+      },
+      "night-ground": {
+        "role": "neutral",
+        "displayName": "Night Ground",
+        "canonical": "#19151f",
+        "tonalRamp": [
+          "oklch(15% 0.009 303)",
+          "oklch(25% 0.014 303)",
+          "oklch(35% 0.018 303)",
+          "oklch(48% 0.020 303)",
+          "oklch(60% 0.020 303)",
+          "oklch(72% 0.017 303)",
+          "oklch(85% 0.011 303)",
+          "oklch(95% 0.005 303)"
+        ],
+        "note": "Dark-theme override, set on .app[data-theme=\"dark\"]."
+      },
+      "night-sunken": {
+        "role": "neutral",
+        "displayName": "Night Sunken",
+        "canonical": "#201b28",
+        "tonalRamp": [
+          "oklch(15% 0.012 302)",
+          "oklch(25% 0.018 302)",
+          "oklch(35% 0.023 302)",
+          "oklch(48% 0.026 302)",
+          "oklch(60% 0.026 302)",
+          "oklch(72% 0.022 302)",
+          "oklch(85% 0.014 302)",
+          "oklch(95% 0.006 302)"
+        ],
+        "note": "Dark-theme override, set on .app[data-theme=\"dark\"]."
+      },
+      "night-surface": {
+        "role": "neutral",
+        "displayName": "Night Surface",
+        "canonical": "#221d2b",
+        "tonalRamp": [
+          "oklch(15% 0.012 301)",
+          "oklch(25% 0.019 301)",
+          "oklch(35% 0.024 301)",
+          "oklch(48% 0.027 301)",
+          "oklch(60% 0.027 301)",
+          "oklch(72% 0.023 301)",
+          "oklch(85% 0.015 301)",
+          "oklch(95% 0.007 301)"
+        ],
+        "note": "Dark-theme override, set on .app[data-theme=\"dark\"]."
+      },
+      "night-ink": {
+        "role": "neutral",
+        "displayName": "Night Ink",
+        "canonical": "#ecebf3",
+        "tonalRamp": [
+          "oklch(15% 0.005 292)",
+          "oklch(25% 0.008 292)",
+          "oklch(35% 0.010 292)",
+          "oklch(48% 0.011 292)",
+          "oklch(60% 0.011 292)",
+          "oklch(72% 0.009 292)",
+          "oklch(85% 0.006 292)",
+          "oklch(95% 0.003 292)"
+        ],
+        "note": "Dark-theme override, set on .app[data-theme=\"dark\"]."
+      },
+      "night-muted": {
+        "role": "neutral",
+        "displayName": "Night Muted",
+        "canonical": "#a7a2b9",
+        "tonalRamp": [
+          "oklch(15% 0.015 296)",
+          "oklch(25% 0.023 296)",
+          "oklch(35% 0.030 296)",
+          "oklch(48% 0.033 296)",
+          "oklch(60% 0.033 296)",
+          "oklch(72% 0.028 296)",
+          "oklch(85% 0.018 296)",
+          "oklch(95% 0.008 296)"
+        ],
+        "note": "Dark-theme override, set on .app[data-theme=\"dark\"]."
+      },
+      "night-hairline": {
+        "role": "neutral",
+        "displayName": "Night Hairline",
+        "canonical": "#2f2a3b",
+        "tonalRamp": [
+          "oklch(15% 0.014 298)",
+          "oklch(25% 0.022 298)",
+          "oklch(35% 0.028 298)",
+          "oklch(48% 0.031 298)",
+          "oklch(60% 0.031 298)",
+          "oklch(72% 0.026 298)",
+          "oklch(85% 0.017 298)",
+          "oklch(95% 0.008 298)"
+        ],
+        "note": "Dark-theme override, set on .app[data-theme=\"dark\"]."
       },
       "primary-fill": {
         "role": "primary",
         "displayName": "Primary Fill",
+        "canonical": "#6f53df",
+        "tonalRamp": [
+          "oklch(15% 0.091 287)",
+          "oklch(25% 0.142 287)",
+          "oklch(35% 0.183 287)",
+          "oklch(48% 0.203 287)",
+          "oklch(60% 0.203 287)",
+          "oklch(72% 0.153 287)",
+          "oklch(85% 0.078 287)",
+          "oklch(95% 0.025 287)"
+        ],
         "note": "--primary = color-mix(in srgb, var(--accent) 88%, var(--scrim-ink)); the live accent deepened so white text clears 4.5:1. Hex is the default-violet value."
       },
       "scrim-ink": {
         "role": "neutral",
         "displayName": "Scrim Ink",
+        "canonical": "#120f18",
+        "tonalRamp": [
+          "oklch(15% 0.008 300)",
+          "oklch(25% 0.013 300)",
+          "oklch(35% 0.017 300)",
+          "oklch(48% 0.019 300)",
+          "oklch(60% 0.019 300)",
+          "oklch(72% 0.016 300)",
+          "oklch(85% 0.010 300)",
+          "oklch(95% 0.005 300)"
+        ],
         "note": "Always-dark backdrop; --scrim is scrim-ink at 48% behind dialogs and drawers in both themes."
       },
       "accent-ocean": {
         "role": "primary",
         "displayName": "Ocean (accent preset)",
+        "canonical": "#2F7BC8",
+        "tonalRamp": [
+          "oklch(15% 0.063 252)",
+          "oklch(25% 0.080 252)",
+          "oklch(35% 0.106 252)",
+          "oklch(48% 0.140 252)",
+          "oklch(60% 0.140 252)",
+          "oklch(72% 0.119 252)",
+          "oklch(85% 0.075 252)",
+          "oklch(95% 0.023 252)"
+        ],
         "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
       },
       "accent-berry": {
         "role": "primary",
         "displayName": "Berry (accent preset)",
+        "canonical": "#C2408A",
+        "tonalRamp": [
+          "oklch(15% 0.079 349)",
+          "oklch(25% 0.111 349)",
+          "oklch(35% 0.149 349)",
+          "oklch(48% 0.181 349)",
+          "oklch(60% 0.181 349)",
+          "oklch(72% 0.154 349)",
+          "oklch(85% 0.098 349)",
+          "oklch(95% 0.029 349)"
+        ],
         "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
       },
       "accent-coral": {
         "role": "primary",
         "displayName": "Coral (accent preset)",
+        "canonical": "#C9603E",
+        "tonalRamp": [
+          "oklch(15% 0.064 38)",
+          "oklch(25% 0.088 38)",
+          "oklch(35% 0.116 38)",
+          "oklch(48% 0.143 38)",
+          "oklch(60% 0.143 38)",
+          "oklch(72% 0.121 38)",
+          "oklch(85% 0.078 38)",
+          "oklch(95% 0.026 38)"
+        ],
         "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
       },
       "accent-plum": {
         "role": "primary",
         "displayName": "Plum (accent preset)",
+        "canonical": "#8E44AD",
+        "tonalRamp": [
+          "oklch(15% 0.077 315)",
+          "oklch(25% 0.119 315)",
+          "oklch(35% 0.153 315)",
+          "oklch(48% 0.170 315)",
+          "oklch(60% 0.170 315)",
+          "oklch(72% 0.145 315)",
+          "oklch(85% 0.094 315)",
+          "oklch(95% 0.035 315)"
+        ],
         "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
       },
       "accent-slate": {
         "role": "primary",
         "displayName": "Slate (accent preset)",
+        "canonical": "#56677F",
+        "tonalRamp": [
+          "oklch(15% 0.020 257)",
+          "oklch(25% 0.031 257)",
+          "oklch(35% 0.039 257)",
+          "oklch(48% 0.044 257)",
+          "oklch(60% 0.044 257)",
+          "oklch(72% 0.037 257)",
+          "oklch(85% 0.024 257)",
+          "oklch(95% 0.011 257)"
+        ],
         "note": "ACCENT_PRESETS in src/lib/defaults.ts; a user-selectable replacement for violet-accent, never green/amber/red."
       },
       "category-slate": {
         "role": "categorical",
         "displayName": "Slate (availability category)",
+        "canonical": "#7a879e",
+        "tonalRamp": [
+          "oklch(15% 0.017 262)",
+          "oklch(25% 0.027 262)",
+          "oklch(35% 0.034 262)",
+          "oklch(48% 0.038 262)",
+          "oklch(60% 0.038 262)",
+          "oklch(72% 0.032 262)",
+          "oklch(85% 0.021 262)",
+          "oklch(95% 0.010 262)"
+        ],
         "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
       },
       "category-cyan": {
         "role": "categorical",
         "displayName": "Cyan (availability category)",
+        "canonical": "#2ea3bd",
+        "tonalRamp": [
+          "oklch(15% 0.034 216)",
+          "oklch(25% 0.046 216)",
+          "oklch(35% 0.064 216)",
+          "oklch(48% 0.086 216)",
+          "oklch(60% 0.106 216)",
+          "oklch(72% 0.090 216)",
+          "oklch(85% 0.058 216)",
+          "oklch(95% 0.027 216)"
+        ],
         "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
       },
       "category-blue": {
         "role": "categorical",
         "displayName": "Blue (availability category)",
+        "canonical": "#4c8fd6",
+        "tonalRamp": [
+          "oklch(15% 0.057 252)",
+          "oklch(25% 0.079 252)",
+          "oklch(35% 0.107 252)",
+          "oklch(48% 0.127 252)",
+          "oklch(60% 0.127 252)",
+          "oklch(72% 0.108 252)",
+          "oklch(85% 0.070 252)",
+          "oklch(95% 0.024 252)"
+        ],
         "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
       },
       "category-pink": {
         "role": "categorical",
         "displayName": "Pink (availability category)",
+        "canonical": "#e0679f",
+        "tonalRamp": [
+          "oklch(15% 0.073 353)",
+          "oklch(25% 0.107 353)",
+          "oklch(35% 0.146 353)",
+          "oklch(48% 0.162 353)",
+          "oklch(60% 0.162 353)",
+          "oklch(72% 0.138 353)",
+          "oklch(85% 0.089 353)",
+          "oklch(95% 0.028 353)"
+        ],
         "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
       },
       "category-taupe": {
         "role": "categorical",
         "displayName": "Taupe (availability category)",
+        "canonical": "#a5876d",
+        "tonalRamp": [
+          "oklch(15% 0.023 63)",
+          "oklch(25% 0.037 63)",
+          "oklch(35% 0.047 63)",
+          "oklch(48% 0.052 63)",
+          "oklch(60% 0.052 63)",
+          "oklch(72% 0.044 63)",
+          "oklch(85% 0.029 63)",
+          "oklch(95% 0.013 63)"
+        ],
         "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
       },
       "category-plum": {
         "role": "categorical",
         "displayName": "Plum (availability category)",
+        "canonical": "#b35cc2",
+        "tonalRamp": [
+          "oklch(15% 0.077 322)",
+          "oklch(25% 0.120 322)",
+          "oklch(35% 0.155 322)",
+          "oklch(48% 0.172 322)",
+          "oklch(60% 0.172 322)",
+          "oklch(72% 0.146 322)",
+          "oklch(85% 0.095 322)",
+          "oklch(95% 0.039 322)"
+        ],
         "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
       },
       "category-navy": {
         "role": "categorical",
         "displayName": "Navy (availability category)",
+        "canonical": "#3d5f95",
+        "tonalRamp": [
+          "oklch(15% 0.043 259)",
+          "oklch(25% 0.067 259)",
+          "oklch(35% 0.086 259)",
+          "oklch(48% 0.096 259)",
+          "oklch(60% 0.096 259)",
+          "oklch(72% 0.082 259)",
+          "oklch(85% 0.053 259)",
+          "oklch(95% 0.022 259)"
+        ],
         "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
       },
       "category-mauve": {
         "role": "categorical",
         "displayName": "Mauve (availability category)",
+        "canonical": "#9c6b84",
+        "tonalRamp": [
+          "oklch(15% 0.032 348)",
+          "oklch(25% 0.050 348)",
+          "oklch(35% 0.064 348)",
+          "oklch(48% 0.071 348)",
+          "oklch(60% 0.071 348)",
+          "oklch(72% 0.060 348)",
+          "oklch(85% 0.039 348)",
+          "oklch(95% 0.018 348)"
+        ],
         "note": "CATEGORY_HUES in src/components/AvailabilityBrushes.tsx; Availability only, never a status; drawn mixed into the surface (40%/20% light, 62%/32% dark)."
       }
     },
@@ -223,55 +663,84 @@
       {
         "name": "lift",
         "value": "0 1px 2px rgba(43, 40, 56, 0.06)",
-        "purpose": "Active nav item and on-segment sitting on a sunken track (light theme only)."
+        "purpose": "Active nav item; 0.08 opacity on the segmented switch. The nav drops it in dark, where selection uses accent-soft."
       },
       {
         "name": "accent-glow",
         "value": "0 4px 12px color-mix(in srgb, var(--accent) 24%, transparent)",
-        "purpose": "Primary button only."
+        "purpose": "Primary button only; removed when disabled."
       },
       {
         "name": "focus-halo",
         "value": "0 0 0 3px var(--accent-soft)",
-        "purpose": "Focused inputs."
+        "purpose": "Focused inputs, with an accent border."
       },
       {
         "name": "pop",
         "value": "0 12px 32px rgba(43, 40, 56, 0.14), 0 2px 6px rgba(43, 40, 56, 0.06)",
-        "purpose": "Dialogs, menus, toasts. Dark: 0 12px 32px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.3)."
+        "purpose": "--shadow-pop: dialogs, menus, toasts and the pick bar. Dark: 0 12px 32px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.3)."
       }
     ],
     "motion": [
       {
         "name": "ease-out",
         "value": "cubic-bezier(0.22, 1, 0.36, 1)",
-        "purpose": "All state transitions, 0.15s (press 0.1s)."
+        "purpose": "--ease-out. State transitions at 0.15s; button press 0.1s."
       },
       {
         "name": "tf-pop",
-        "value": "scale 0.6 → 1.12 → 1, 0.5s ease-out",
-        "purpose": "Check mark appearing on a logged row or completed day."
+        "value": "scale 0.6 → 1.18 → 0.96 → 1, 0.45–0.55s ease-out",
+        "purpose": "Check or done mark appearing."
+      },
+      {
+        "name": "tf-ring",
+        "value": "box-shadow ring 0 → 12px fading out, 0.6s ease-out",
+        "purpose": "Accent ring around a box as it is ticked (green tf-ring-ok, 0.7s, when logged)."
+      },
+      {
+        "name": "tf-draw",
+        "value": "clip-path wipe, 0.3s ease-out, 0.1s delay",
+        "purpose": "The tick drawing itself."
       },
       {
         "name": "tf-burst",
-        "value": "4 dots translate to --dx/--dy and fade, 0.7s ease-out",
+        "value": "8 pieces translate to --dx/--dy and fade, 0.75s ease-out, 0.08s delay",
         "purpose": "Completion burst on a freshly logged row."
       },
       {
         "name": "tf-rise",
-        "value": "translateY(6px) + fade in, 0.2s",
+        "value": "translateY(6px) + fade in, 0.2s ease-out",
         "purpose": "Pick bar entering."
       },
       {
+        "name": "dlg-rise",
+        "value": "translateY(6px) scale(0.99) + fade in, 0.18s ease-out",
+        "purpose": "Dialogs; the scrim fades in over 0.14s."
+      },
+      {
+        "name": "undo-in",
+        "value": "translateY(12px) + fade in, 0.2s ease-out",
+        "purpose": "Undo toast."
+      },
+      {
+        "name": "brand-bar-hop",
+        "value": "290ms ease-out, bars staggered 40ms",
+        "purpose": "Logo sound bars hop once after a session is saved."
+      },
+      {
         "name": "reduced-motion",
-        "value": "@media (prefers-reduced-motion: reduce) durations 0.01ms",
-        "purpose": "All motion collapses."
+        "value": "@media (prefers-reduced-motion: reduce)",
+        "purpose": "Motion collapses to the end state."
       }
     ],
     "breakpoints": [
       {
         "name": "sessions-stack",
         "value": "1180px"
+      },
+      {
+        "name": "forms-compact",
+        "value": "1080px"
       },
       {
         "name": "dashboard-stack",
@@ -289,8 +758,8 @@
       "kind": "button",
       "refersTo": "button-primary",
       "description": "The one filled action per view (e.g. Log session).",
-      "html": "<button class=\"ds-btn ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\"><path d=\"M5 12h14M12 5v14\"/></svg>Log session</button>",
-      "css": ".ds-btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line-strong,#ddd8e8);background:var(--surface,#fff);color:var(--text,#2b2838);border-radius:12px;padding:8px 16px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;font-weight:700;cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1),border-color .15s cubic-bezier(.22,1,.36,1),transform .1s cubic-bezier(.22,1,.36,1)}.ds-btn:active{transform:translateY(1px)}.ds-btn:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}.ds-btn-primary{background:var(--accent,#7c5cfa);border-color:var(--accent,#7c5cfa);color:#fff;font-weight:800;box-shadow:0 4px 12px color-mix(in srgb,var(--accent,#7c5cfa) 24%,transparent)}.ds-btn-primary:hover{background:color-mix(in srgb,var(--accent,#7c5cfa) 88%,#000);border-color:color-mix(in srgb,var(--accent,#7c5cfa) 88%,#000)}"
+      "html": "<button class=\"ds-btn\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\"><path d=\"M5 12h14M12 5v14\"/></svg>Log session</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;border:1px solid var(--primary,#6f53df);background:var(--primary,#6f53df);color:#fff;border-radius:12px;padding:8px 16px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.5;font-weight:800;cursor:pointer;box-shadow:0 4px 12px color-mix(in srgb,var(--accent,#7c5cfa) 24%,transparent);transition:background-color .15s cubic-bezier(.22,1,.36,1),border-color .15s cubic-bezier(.22,1,.36,1),transform .1s cubic-bezier(.22,1,.36,1)}.ds-btn:hover{background:color-mix(in srgb,var(--primary,#6f53df) 88%,var(--scrim-ink,#120f18));border-color:color-mix(in srgb,var(--primary,#6f53df) 88%,var(--scrim-ink,#120f18))}.ds-btn:active:not(:disabled){transform:translateY(1px)}.ds-btn:disabled{opacity:.5;box-shadow:none;cursor:default}.ds-btn:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
     },
     {
       "name": "Secondary Button",
@@ -298,7 +767,7 @@
       "refersTo": "button-secondary",
       "description": "Default button: white surface, strong hairline.",
       "html": "<button class=\"ds-btn2\">Export</button>",
-      "css": ".ds-btn2{border:1px solid var(--line-strong,#ddd8e8);background:var(--surface,#fff);color:var(--text,#2b2838);border-radius:12px;padding:8px 16px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;font-weight:700;cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1),border-color .15s cubic-bezier(.22,1,.36,1)}.ds-btn2:hover{background:var(--hover,#f8f6fc);border-color:color-mix(in srgb,var(--accent,#7c5cfa) 28%,#fff)}.ds-btn2:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
+      "css": ".ds-btn2{display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;border:1px solid var(--line-strong,#e0d8e8);background:var(--surface,#fff);color:var(--text,#2b2838);border-radius:12px;padding:8px 16px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.5;font-weight:700;cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1),border-color .15s cubic-bezier(.22,1,.36,1),transform .1s cubic-bezier(.22,1,.36,1)}.ds-btn2:hover{background:var(--hover,#faf5fa);border-color:var(--accent-line,color-mix(in srgb,#7c5cfa 28%,#fffcfa))}.ds-btn2:active:not(:disabled){transform:translateY(1px)}.ds-btn2:disabled{opacity:.5;cursor:default}.ds-btn2:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
     },
     {
       "name": "Text Field",
@@ -306,7 +775,7 @@
       "refersTo": "input-field",
       "description": "Labelled field; accent border and soft halo on focus.",
       "html": "<label class=\"ds-field\">Student<input class=\"ds-input\" placeholder=\"Search students\"></label>",
-      "css": ".ds-field{display:flex;flex-direction:column;gap:5px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:13px;font-weight:700;color:var(--muted,#6e6a7c)}.ds-input{font:inherit;font-size:14.5px;font-weight:500;color:var(--text,#2b2838);border:1px solid var(--line-strong,#ddd8e8);border-radius:8px;padding:7px 11px;background:var(--surface,#fff);transition:border-color .15s,box-shadow .15s}.ds-input::placeholder{color:var(--faint,#a7a3b6)}.ds-input:hover{border-color:color-mix(in srgb,var(--accent,#7c5cfa) 28%,#fff)}.ds-input:focus{outline:none;border-color:var(--accent,#7c5cfa);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent,#7c5cfa) 9%,#fff)}"
+      "css": ".ds-field{display:flex;flex-direction:column;gap:5px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:13px;line-height:1.5;font-weight:700;color:var(--muted,#6e6a7c)}.ds-input{font:inherit;font-size:14.5px;font-weight:500;color:var(--text,#2b2838);border:1px solid var(--line-strong,#e0d8e8);border-radius:8px;padding:7px 11px;background:var(--surface,#fff);transition:border-color .15s cubic-bezier(.22,1,.36,1),box-shadow .15s cubic-bezier(.22,1,.36,1)}.ds-input::placeholder{color:var(--faint,#a7a3b6)}.ds-input:hover{border-color:var(--accent-line,color-mix(in srgb,#7c5cfa 28%,#fffcfa))}.ds-input:focus{outline:none;border-color:var(--accent,#7c5cfa);box-shadow:0 0 0 3px var(--accent-soft,color-mix(in srgb,#7c5cfa 9%,#fffcfa))}"
     },
     {
       "name": "Segmented Switch",
@@ -314,15 +783,15 @@
       "refersTo": "segmented-switch",
       "description": "View switch (This week / Table) on a sunken track.",
       "html": "<div class=\"ds-seg\"><button class=\"on\">This week</button><button>Table</button></div>",
-      "css": ".ds-seg{display:inline-flex;background:var(--sunken,#f6f4fb);border-radius:12px;padding:3px;gap:2px;font-family:Nunito,'Segoe UI',system-ui,sans-serif}.ds-seg button{border:0;background:none;padding:6px 14px;border-radius:10px;font:inherit;font-size:15px;font-weight:700;color:var(--muted,#6e6a7c);cursor:pointer}.ds-seg button:hover{color:var(--text,#2b2838)}.ds-seg button.on{background:var(--surface,#fff);color:var(--text,#2b2838);box-shadow:0 1px 2px rgba(43,40,56,.08)}.ds-seg button:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
+      "css": ".ds-seg{display:inline-flex;background:var(--sunken,#f8f3f9);border-radius:12px;padding:3px;gap:2px;font-family:Nunito,'Segoe UI',system-ui,sans-serif}.ds-seg button{border:0;background:none;padding:6px 14px;border-radius:10px;font:inherit;font-size:15px;line-height:1.5;font-weight:700;color:var(--muted,#6e6a7c);cursor:pointer}.ds-seg button:hover{color:var(--text,#2b2838)}.ds-seg button.on{background:var(--surface,#fff);color:var(--text,#2b2838);box-shadow:0 1px 2px rgba(43,40,56,.08)}.ds-seg button:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
     },
     {
       "name": "Sidebar Nav",
       "kind": "nav",
       "refersTo": "nav-item",
-      "description": "Sunken sidebar; active item returns to the white surface.",
+      "description": "Washed sidebar; the active item returns to the white surface.",
       "html": "<nav class=\"ds-side\"><button class=\"ds-nav\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><path d=\"M3 10l9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z\"/></svg>Dashboard</button><button class=\"ds-nav active\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\"/><path d=\"M8 12h8\"/></svg>Sessions</button></nav>",
-      "css": ".ds-side{width:236px;background:var(--sunken,#f6f4fb);padding:12px;font-family:Nunito,'Segoe UI',system-ui,sans-serif}.ds-nav{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;padding:8px 12px;margin-bottom:2px;border-radius:12px;font:inherit;font-size:15px;font-weight:650;color:var(--text,#2b2838);cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1)}.ds-nav svg{color:var(--muted,#6e6a7c)}.ds-nav:hover{background:color-mix(in srgb,#fff 60%,transparent)}.ds-nav.active{background:var(--surface,#fff);color:color-mix(in srgb,var(--accent,#7c5cfa) 82%,#000);font-weight:800;box-shadow:0 1px 2px rgba(43,40,56,.06)}.ds-nav.active svg{color:var(--accent,#7c5cfa)}.ds-nav:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
+      "css": ".ds-side{width:236px;background:var(--wash,linear-gradient(170deg,#e9dffa 0%,#f7e9f2 34%,#f8f3f9 62%));padding:18px 12px 12px;font-family:Nunito,'Segoe UI',system-ui,sans-serif}.ds-nav{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;text-align:left;padding:8px 12px;margin-bottom:2px;border-radius:12px;font:inherit;font-size:15px;line-height:1.5;font-weight:650;color:var(--text,#2b2838);cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1)}.ds-nav svg{color:var(--muted,#6e6a7c)}.ds-nav:hover{background:color-mix(in srgb,var(--surface,#fff) 60%,transparent)}.ds-nav.active{background:var(--surface,#fff);color:var(--accent-ink,color-mix(in srgb,#7c5cfa 82%,#000));font-weight:800;box-shadow:0 1px 2px rgba(43,40,56,.06)}.ds-nav.active svg{color:var(--accent,#7c5cfa)}.ds-nav:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
     },
     {
       "name": "Count Pill",
@@ -330,7 +799,15 @@
       "refersTo": "count-pill",
       "description": "Status count (makeups owed).",
       "html": "<span class=\"ds-pill\">3</span>",
-      "css": ".ds-pill{display:inline-block;padding:1px 9px;border-radius:999px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:13px;font-weight:800;background:var(--warning-soft,#fdf3e1);color:var(--warning-ink,#8f5600)}"
+      "css": ".ds-pill{display:inline-block;padding:1px 9px;border-radius:999px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:13px;line-height:1.5;font-weight:800;font-variant-numeric:tabular-nums;background:var(--warning-soft,#fdf3e1);color:var(--warning-ink,#8f5600)}"
+    },
+    {
+      "name": "Due Dates",
+      "kind": "custom",
+      "refersTo": "count-pill",
+      "description": "Roster annual and triennial dates: aligned plain text, tinted only when overdue or due within 30 days.",
+      "html": "<dl class=\"ds-dates\"><div><dt>Annual</dt><dd class=\"soon\">12/19 · in 9 days</dd></div><div><dt>Triennial</dt><dd>2/8/28</dd></div></dl>",
+      "css": ".ds-dates{display:grid;grid-template-columns:max-content max-content;gap:4px 16px;align-items:baseline;margin:0;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:13.5px;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--text,#2b2838)}.ds-dates>div{display:contents}.ds-dates dt{color:var(--muted,#6e6a7c);font-size:13px;font-weight:600}.ds-dates dd{justify-self:start;margin:0;padding:1px 0;font-weight:700}.ds-dates .over,.ds-dates .soon{margin-left:-8px;padding:1px 8px;border-radius:999px;font-weight:800}.ds-dates .over{background:var(--danger-soft,#fce9ed);color:var(--danger-ink,#b02a42)}.ds-dates .soon{background:var(--warning-soft,#fdf3e1);color:var(--warning-ink,#8f5600)}"
     },
     {
       "name": "Card",
@@ -338,23 +815,23 @@
       "refersTo": "card",
       "description": "Hairline-bordered white container, no shadow.",
       "html": "<section class=\"ds-card\"><h3>Makeups owed</h3><p>Jayden Brooks · 1 owed</p></section>",
-      "css": ".ds-card{background:var(--surface,#fff);border:1px solid var(--line,#eeebf5);border-radius:16px;padding:16px 20px 18px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;color:var(--text,#2b2838)}.ds-card h3{margin:0 0 8px;font-size:17px;font-weight:800}.ds-card p{margin:0;font-weight:600;color:var(--muted,#6e6a7c)}"
+      "css": ".ds-card{background:var(--surface,#fff);border:1px solid var(--line,#efe9f3);border-radius:16px;padding:16px 20px 18px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;color:var(--text,#2b2838)}.ds-card h3{margin:0 0 12px;font-size:17px;font-weight:800}.ds-card p{margin:0;font-size:15px;line-height:1.5;color:var(--muted,#6e6a7c)}"
     },
     {
       "name": "Day Tile",
       "kind": "custom",
       "refersTo": "day-tile",
       "description": "Week strip tile; selected today in accent, complete day shows a green check.",
-      "html": "<button class=\"ds-day on\"><span class=\"n\">Wed <span class=\"d\">12/9</span></span><span class=\"mark\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#fff\" stroke-width=\"3.2\"><path d=\"M5 12l5 5 9-10\"/></svg></span><span class=\"m\">Today · 13 sessions</span></button>",
-      "css": ".ds-day{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;width:200px;text-align:left;padding:12px 16px;border:1px solid var(--line,#eeebf5);border-radius:16px;background:var(--surface,#fff);font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;cursor:pointer;transition:border-color .15s,background-color .15s}.ds-day:hover{border-color:color-mix(in srgb,var(--accent,#7c5cfa) 28%,#fff)}.ds-day.on{border-color:var(--accent,#7c5cfa);background:color-mix(in srgb,var(--accent,#7c5cfa) 9%,#fff)}.ds-day .n{font-weight:800;color:color-mix(in srgb,var(--accent,#7c5cfa) 82%,#000)}.ds-day .d{font-weight:600;color:var(--muted,#6e6a7c)}.ds-day .m{grid-column:1;font-size:13px;font-weight:600;color:var(--muted,#6e6a7c)}.ds-day .mark{grid-column:2;grid-row:1/span 2;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--success,#2fa36b)}.ds-day:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
+      "html": "<button class=\"ds-day today on complete\"><span class=\"n\">Wed <span class=\"d\">12/9</span></span><span class=\"mark\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#fff\" stroke-width=\"3.2\"><path d=\"M5 12l5 5 9-10\"/></svg></span><span class=\"m\">Today · 13 sessions</span></button>",
+      "css": ".ds-day{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;width:200px;text-align:left;padding:12px 16px;border:1px solid var(--line,#efe9f3);border-radius:16px;background:var(--surface,#fff);color:var(--text,#2b2838);font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.5;cursor:pointer;transition:border-color .15s cubic-bezier(.22,1,.36,1),background-color .15s cubic-bezier(.22,1,.36,1)}.ds-day:hover{border-color:var(--accent-line,color-mix(in srgb,#7c5cfa 28%,#fffcfa))}.ds-day.complete{background:color-mix(in srgb,var(--success-soft,#e7f6ee) 70%,var(--surface,#fff));border-color:color-mix(in srgb,var(--success,#2fa36b) 26%,transparent)}.ds-day.on{border-color:var(--accent,#7c5cfa);background:var(--accent-soft,color-mix(in srgb,#7c5cfa 9%,#fffcfa))}.ds-day .n{font-weight:800}.ds-day.today .n{color:var(--accent-ink,color-mix(in srgb,#7c5cfa 82%,#000))}.ds-day .n .d{font-weight:600;color:var(--muted,#6e6a7c)}.ds-day .m{grid-column:1;font-size:13px;font-weight:600;color:var(--muted,#6e6a7c)}.ds-day .mark{grid-column:2;grid-row:1/span 2;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--success,#2fa36b)}.ds-day:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}"
     },
     {
       "name": "Checklist Row",
       "kind": "custom",
       "refersTo": "check-circle",
-      "description": "Still-to-see row: large round check, heavy name, hover-revealed Log action.",
+      "description": "Still-to-see row: large rounded check, heavy name, sessions left.",
       "html": "<label class=\"ds-row\"><input type=\"checkbox\" class=\"ds-check\"><span class=\"nm\">Harper Kim</span><span class=\"lf\">2 left</span></label>",
-      "css": ".ds-row{display:flex;align-items:center;gap:14px;padding:10px 12px;border-bottom:1px solid var(--line,#eeebf5);border-radius:12px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;cursor:pointer;transition:background-color .15s}.ds-row:hover{background:var(--hover,#f8f6fc)}.ds-check{appearance:none;margin:0;width:28px;height:28px;border-radius:50%;border:2px solid var(--line-strong,#ddd8e8);background:var(--surface,#fff);display:grid;place-items:center;cursor:pointer;transition:border-color .15s,background-color .15s}.ds-check:hover{border-color:var(--accent,#7c5cfa)}.ds-check:checked{background:var(--accent,#7c5cfa);border-color:var(--accent,#7c5cfa)}.ds-check:checked::after{content:'';width:7px;height:12px;border:solid #fff;border-width:0 3px 3px 0;transform:translateY(-2px) rotate(45deg)}.ds-check:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}.ds-row .nm{font-size:16px;font-weight:700;color:var(--text,#2b2838)}.ds-row .lf{margin-left:auto;font-weight:600;color:var(--muted,#6e6a7c)}"
+      "css": ".ds-row{display:flex;align-items:center;gap:14px;padding:10px 12px;border-bottom:1px solid var(--line,#efe9f3);border-radius:12px;font-family:Nunito,'Segoe UI',system-ui,sans-serif;font-size:15px;cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1)}.ds-row:hover{background:var(--hover,#faf5fa)}.ds-check{appearance:none;flex:none;margin:0;width:28px;height:28px;border-radius:7px;border:2px solid var(--muted,#6e6a7c);background:var(--surface,#fff);display:grid;place-items:center;cursor:pointer;transition:border-color .15s cubic-bezier(.22,1,.36,1),background-color .15s cubic-bezier(.22,1,.36,1),transform .15s cubic-bezier(.22,1,.36,1)}.ds-check:hover{border-color:var(--accent,#7c5cfa);transform:scale(1.06)}.ds-check:active{transform:scale(.9)}.ds-check:checked{background:var(--accent,#7c5cfa);border-color:var(--accent,#7c5cfa)}.ds-check:checked::after{content:'';width:7px;height:12px;margin-top:-3px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg)}.ds-check:focus-visible{outline:2px solid var(--accent,#7c5cfa);outline-offset:2px}.ds-row .nm{font-size:16px;font-weight:700;color:var(--text,#2b2838)}.ds-row .lf{margin-left:auto;font-weight:600;color:var(--muted,#6e6a7c)}"
     }
   ],
   "narrative": {
@@ -384,6 +861,16 @@
         "section": "colors"
       },
       {
+        "name": "The Words-Plus-Color Rule",
+        "body": "Urgency is always written, then tinted: \"Overdue · 11/9\" or \"Overdue · Sun 11/29 · 10 days late\" in danger ink, \"Due Sat 12/19 · in 10 days\" in amber ink when within 14 days, plain \"Due Mon 2/8\" otherwise. Never color alone, and done items are never toned: once finished, a date reads plain.",
+        "section": "colors"
+      },
+      {
+        "name": "The Accents-Are-Not-Statuses Rule",
+        "body": "Neither an accent preset nor a category hue may be green, amber or red.",
+        "section": "colors"
+      },
+      {
         "name": "The Heavy Numbers Rule",
         "body": "Counts and values are set at 800 in ink inside muted 600 sentences (\"**14** of **22** logged\"), always with tabular figures (set globally on the root).",
         "section": "typography"
@@ -397,16 +884,6 @@
         "name": "The Sunk-Not-Stacked Rule",
         "body": "Separate regions by tone and hairlines, not by shadowed cards. A shadow means \"this floats above the page\" or \"this is the one action\".",
         "section": "elevation"
-      },
-      {
-        "name": "The Words-Plus-Color Rule",
-        "body": "Urgency is written, then tinted: \"Overdue · 11/9\" in danger ink, \"Due Sat 12/19 · in 10 days\" in amber ink within 14 days, plain otherwise. Never color alone; done items are never toned.",
-        "section": "colors"
-      },
-      {
-        "name": "The Accents-Are-Not-Statuses Rule",
-        "body": "Neither an accent preset nor an Availability category hue may be green, amber or red.",
-        "section": "colors"
       },
       {
         "name": "The Scaled Celebration Rule",

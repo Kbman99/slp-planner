@@ -12,8 +12,19 @@ import type {
   Settings,
   Student,
 } from './types';
-import { addDays, addDaysISO, parseISO, toISO } from './dates';
+import { addDays, addDaysISO, parseISO, toISO, todayISO } from './dates';
 import { findPerson } from './people';
+import {
+  evalReportDue,
+  iepCopyDue,
+  initialArdLimit,
+  nextAnnualDue,
+  noticeDue,
+  reportCopyDue,
+  threeYearsAfter,
+  transferIepLimit,
+  type EvalReportRule,
+} from './texasRules';
 
 /** IEP MEETING CHECKLIST items in sheet order. */
 export const IEP_CHECKLIST_ITEMS: [keyof IepChecklist, string][] = [
@@ -98,18 +109,109 @@ export function dueTone(date: string, todayISO: string, soonDays = 14): 'overdue
   return date <= addDaysISO(todayISO, soonDays) ? 'soon' : '';
 }
 
-/** Initial eval due date: the typed override, else consent + settings.initialEvalDays ('' if neither). */
-export function initialEvalDue(ev: InitialEval, settings: Settings): string {
-  return ev.evalDue || addDaysISO(ev.consentDate, settings.initialEvalDays);
+/**
+ * The date to work toward when there is both a district target and a hard limit: the target while it is
+ * ahead, then the limit, so a missed target isn't reported as a missed deadline.
+ */
+function activeDue(target: string, limit: string, today: string): string {
+  if (!target || !limit) return target || limit;
+  return target < limit && target >= today ? target : limit;
 }
 
-/** Caseload eval IEP due date: consent + settings.caseloadEvalDays. */
-export function caseloadEvalIepDue(ev: CaseloadEval, settings: Settings): string {
-  return addDaysISO(ev.consentDate, settings.caseloadEvalDays);
+/** The legal date for an initial eval's written report (Texas), worked out from consent. */
+export const initialEvalLimit = (ev: InitialEval, settings: Settings): EvalReportRule =>
+  evalReportDue(settings.tracker, ev.consentDate, ev.absences ?? 0, ev.notEnrolled);
+
+/** District target for an initial eval: consent + settings.initialEvalDays. */
+export const initialEvalTarget = (ev: InitialEval, settings: Settings) => addDaysISO(ev.consentDate, settings.initialEvalDays);
+
+/** Initial eval due date: the typed override, else the district target, then the legal limit once that has passed. */
+export function initialEvalDue(ev: InitialEval, settings: Settings, today = todayISO()): string {
+  return ev.evalDue || activeDue(initialEvalTarget(ev, settings), initialEvalLimit(ev, settings).date, today);
 }
+
+/** The eval is being held to the legal limit because the district target has passed. */
+export const pastInitialTarget = (ev: InitialEval, settings: Settings, today = todayISO()) =>
+  !ev.evalDue && !!ev.consentDate && initialEvalTarget(ev, settings) < today && initialEvalDue(ev, settings, today) >= today;
+
+/** The written report is finished (ticked) and dated. */
+export const reportFinished = (ev: InitialEval | CaseloadEval) => (ev.checklist.report && ev.reportDate) || '';
+
+/** Initial ARD due: 30 calendar days after the written report, or after its due date until it is finished. */
+export function initialArdDue(ev: InitialEval, settings: Settings, today = todayISO()): string {
+  return initialArdLimit(settings.tracker, reportFinished(ev) || initialEvalDue(ev, settings, today), settings.initialIepDays);
+}
+
+/** When the parent's copy of an initial report is due; needs the ARD date except in the June 30 case. */
+export function initialReportCopyDue(data: AppData, ev: InitialEval): string {
+  const ard = data.iepMeetings.find(
+    (m) => !m.done && m.date && m.meetingType === 'Initial' && (m.person === ev.id || (!!ev.addedStudentId && m.person === ev.addedStudentId)),
+  );
+  return reportCopyDue(data.settings.tracker, ard?.date ?? '', initialEvalLimit(ev, data.settings));
+}
+
+/** The triennial this re-eval is for: due within a year of consent, or any time when Triennial is the reason. */
+export function reevalTriennial(data: AppData, ev: CaseloadEval): string {
+  const due = data.students.find((s) => s.id === ev.studentId)?.triennialDue ?? '';
+  if (!due) return '';
+  // Moved ahead to the next cycle already: not this re-eval's deadline.
+  if (due > addDaysISO(ev.consentDate || todayISO(), 365)) return '';
+  return ev.reasons.includes('Triennial') || (ev.consentDate && due >= ev.consentDate) ? due : '';
+}
+
+/** Caseload eval IEP due date: consent + settings.caseloadEvalDays, held to the triennial date as the real limit. */
+export function caseloadEvalIepDue(ev: CaseloadEval, data: AppData, today = todayISO()): string {
+  return activeDue(addDaysISO(ev.consentDate, data.settings.caseloadEvalDays), reevalTriennial(data, ev), today);
+}
+
+/** Last day to send a meeting's ARD notice; '' when it is sent, done, or another case manager's job. */
+export function noticeBy(data: AppData, m: IepMeeting): { date: string; rule: string } {
+  if (m.done || !m.date || m.checklist.sentNotice || !slpSendsIepNotice(data, m.person)) return { date: '', rule: '' };
+  return noticeDue(data.settings.tracker, m.date);
+}
+
+/** The parent still needs the finished IEP and it is this SLP's job. `due` is '' before the 10-day rule starts. */
+export function iepCopyOwed(data: AppData, m: IepMeeting): { due: string } | null {
+  if (!m.finalizedDate || m.iepSentDate || !slpSendsIepNotice(data, m.person)) return null;
+  return { due: iepCopyDue(data.settings.tracker, m.finalizedDate) };
+}
+
+type IepDates = Partial<Pick<Student, 'annualDue' | 'triennialDue' | 'transferIepDone'>>;
 
 /**
- * IEP MEETINGS "IEP due date": Initial → initial eval due + initialIepDays; Triennial → the
+ * What a finished meeting changes on the student's record: the annual moves to 365 days after it, a triennial
+ * to three years after the latest report (or REED, when no new data were needed), and a transfer deadline closes.
+ * Null when nothing changes.
+ */
+export function nextIepDates(data: AppData, m: IepMeeting): { studentId: string; dates: IepDates } | null {
+  const p = m.person ? findPerson(data, m.person) : null;
+  if (!m.done || !m.date || p?.kind !== 'student') return null;
+  const s = p.rec;
+  const dates: IepDates = {};
+  const annual = nextAnnualDue(m.date);
+  if (['Annual', 'Triennial', 'Initial'].includes(m.meetingType) && annual > s.annualDue) dates.annualDue = annual;
+  if (m.meetingType === 'Triennial') {
+    const from = data.caseloadEvals
+      .filter((e) => e.studentId === s.id)
+      .map((e) => reportFinished(e) || e.reedDate || '')
+      .filter((d) => d && d <= m.date && d > addDaysISO(m.date, -365))
+      .sort()
+      .pop();
+    const next = threeYearsAfter(from || m.date);
+    if (next > s.triennialDue) dates.triennialDue = next;
+  }
+  if (isTransfer(s) && s.transferVerified && !s.transferIepDone && m.date >= s.transferVerified) dates.transferIepDone = m.date;
+  return Object.keys(dates).length ? { studentId: s.id, dates } : null;
+}
+
+export const isTransfer = (s: Student) => s.howAdded.startsWith('Transfer');
+
+/** A transfer student's IEP deadline while it is still open ('' otherwise). */
+export const transferIepDue = (s: Student, settings: Settings) =>
+  isTransfer(s) && !s.transferIepDone ? transferIepLimit(settings.tracker, s.transferVerified ?? '', s.transferAbsences ?? 0) : '';
+
+/**
+ * IEP MEETINGS "IEP due date": Initial → initialArdDue; Triennial → the
  * student's triennial due; otherwise the student's annual due. Works for people added to the
  * caseload from an initial eval (the eval is still found through addedStudentId).
  */
@@ -122,7 +224,7 @@ export function iepMeetingDue(data: AppData, m: IepMeeting): string {
       p.kind === 'initialEval'
         ? p.rec
         : data.initialEvals.find((e) => e.id === m.person || e.addedStudentId === p.rec.id);
-    return ev ? addDaysISO(initialEvalDue(ev, data.settings), data.settings.initialIepDays) : '';
+    return ev ? initialArdDue(ev, data.settings) : '';
   }
   if (p.kind !== 'student') return '';
   return m.meetingType === 'Triennial' ? p.rec.triennialDue : p.rec.annualDue;
@@ -194,14 +296,14 @@ export const QUARTER_SEASON: Record<Quarter, 'fall' | 'winter' | 'spring' | 'sum
   q4: 'summer',
 };
 
-/** Student is expected to get a report for the quarter: active and on caseload by the due date. */
+/** Student is expected to get a report for the quarter: active, enrolled and on caseload by the due date. */
 export function reportExpected(s: Student, due: string): boolean {
-  return !s.dismissed && (!s.dateAdded || !due || s.dateAdded <= due);
+  return !s.dismissed && !reportNotExpected(s, due);
 }
 
-/** Quarter cells are shaded blue ("not expected") when the student joined after the due date. */
+/** Quarter cells are shaded blue ("not expected") when the student joined or enrolled after the due date, or hasn't enrolled yet. */
 export function reportNotExpected(s: Student, due: string): boolean {
-  return s.dateAdded !== '' && due !== '' && s.dateAdded > due;
+  return s.enrolled === false || (due !== '' && (s.dateAdded > due || (s.enrolledDate ?? '') > due));
 }
 
 export interface QuarterSummary {

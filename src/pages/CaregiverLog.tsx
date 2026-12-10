@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page, Stat } from '../components/Page';
 import { ContactForm } from '../components/ContactForm';
@@ -16,7 +16,7 @@ function columns(data: AppData, people: ReturnType<typeof personOptions>): Colum
   const name = (r: CaregiverContact) => personName(data, r.person);
   return [
     { key: 'date', header: 'Date', kind: 'date' },
-    { key: 'person', header: 'Student', kind: 'select', width: 180, options: people, sortValue: name, searchText: name },
+    { key: 'person', header: 'Student', kind: 'select', width: 240, options: people, sortValue: name, searchText: name },
     {
       key: 'caregiver',
       header: 'Caregiver name',
@@ -84,6 +84,13 @@ export default function CaregiverLog() {
               Expanded
             </button>
           </div>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => nav.go('reports', { report: 'caregiverContacts', ...(who && { who }), ...(typeFilter && { type: typeFilter }) })}
+          >
+            <Printer size={16} strokeWidth={2.2} aria-hidden /> Print or export
+          </button>
           <button type="button" className="btn btn-primary" onClick={() => setLogging(true)}>
             <Plus size={16} strokeWidth={2.2} aria-hidden /> Log contact
           </button>

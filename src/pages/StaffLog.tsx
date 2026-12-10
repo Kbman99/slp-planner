@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Page, Stat } from '../components/Page';
 import { ContactForm } from '../components/ContactForm';
@@ -14,9 +14,9 @@ function columns(data: AppData, staff: Opt[]): Column<StaffContact>[] {
   const name = (r: StaffContact) => data.staff.find((s) => s.id === r.staffId)?.name ?? '';
   return [
     { key: 'date', header: 'Date', kind: 'date' },
-    { key: 'staffId', header: 'Name', kind: 'select', width: 200, options: staff, sortValue: name, searchText: name },
+    { key: 'staffId', header: 'Name', kind: 'select', width: 325, options: staff, sortValue: name, searchText: name },
     { key: 'contactType', header: 'Contact type', kind: 'select', options: toOpts(data.settings.lists.contactType) },
-    { key: 'notes', header: 'Notes', kind: 'longtext', width: 440 },
+    { key: 'notes', header: 'Notes', kind: 'longtext', width: 400 },
   ];
 }
 
@@ -83,6 +83,13 @@ export default function StaffLog() {
           </div>
           <button type="button" className="btn" onClick={() => nav.go('staffInfo')}>
             Staff contact info
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => nav.go('reports', { report: 'staffContacts', ...(who && { who }), ...(typeFilter && { type: typeFilter }) })}
+          >
+            <Printer size={16} strokeWidth={2.2} aria-hidden /> Print or export
           </button>
           <button type="button" className="btn btn-primary" onClick={() => setLogging(true)}>
             <Plus size={16} strokeWidth={2.2} aria-hidden /> Log contact

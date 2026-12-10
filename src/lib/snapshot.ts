@@ -161,7 +161,7 @@ function summarizeGoal(goal: Goal, logs: SessionLog[], range: { from: string; to
       comment += ' No accuracy data were recorded this period.';
     } else {
       comment += ` ${first} achieved an average of ${avg}% accuracy${singleLevel ? ` at the ${singleLevel} level` : ''}`;
-      comment += `${cnt > 1 ? ` (range: ${mn}–${mx}%)` : ''} across ${plural(cnt, 'data point')}.`;
+      comment += `${mn !== mx ? ` (range: ${mn}–${mx}%)` : ''} across ${plural(cnt, 'data point')}.`;
       if (!singleLevel && levelParts.length > 1) comment += ` Accuracy by level: ${levelParts.join('; ')}.`;
       if (cnt >= 3) {
         if (pb - pa >= 5) comment += ` Accuracy increased over the reporting period (from an average of ${pa}% to ${pb}%).`;
@@ -199,6 +199,15 @@ function summarizeGoal(goal: Goal, logs: SessionLog[], range: { from: string; to
     comment,
     entries,
   };
+}
+
+/** Every goal of a student that was open in the range, summarized, in goal order. `first` is the name used in the text. */
+export function goalSummaries(data: AppData, studentId: string, first: string, range: { from: string; to: string }): GoalSummary[] {
+  const logs = data.sessionLogs.filter((l) => l.studentId === studentId).sort((a, b) => a.date.localeCompare(b.date));
+  return data.goals
+    .filter((g) => g.studentId === studentId && (!g.start || g.start <= range.to) && (!g.end || g.end >= range.from))
+    .sort((a, b) => a.goal.localeCompare(b.goal) || a.start.localeCompare(b.start))
+    .map((g) => summarizeGoal(g, logs, range, first));
 }
 
 /** "m/d/yyyy · in N days" / "m/d/yyyy · N days ago" / "—" (the sheet's IEP & DATES lines). */
@@ -273,10 +282,7 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
     .sort()[0];
   const nextProgressDue = nextDue ? `${fmtDate(nextDue)}  ·  in ${diffDays(today, parseISO(nextDue)!)} days` : '—';
 
-  const goals = data.goals
-    .filter((g) => g.studentId === studentId && (!g.start || g.start <= to) && (!g.end || g.end >= from))
-    .sort((a, b) => a.goal.localeCompare(b.goal) || a.start.localeCompare(b.start))
-    .map((g) => summarizeGoal(g, logs, { from, to }, first));
+  const goals = goalSummaries(data, studentId, first, { from, to });
 
   const attText = attendance.length ? attendance.map(([a, n]) => `${a} ${n}`).join(', ') : 'none logged';
   const goalBlocks = goals.map((s) => {

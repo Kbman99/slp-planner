@@ -25,10 +25,10 @@ import {
   buildInitialEvalAgenda,
   dueWords,
   qualifiesLabel,
-  threeYearsAfter,
   type AgendaItem,
   type InitialEvalAgenda,
 } from '../lib/initialEvalAgenda';
+import { threeYearsAfter } from '../lib/texasRules';
 import type { InitialEval, Student } from '../lib/types';
 
 type Source = 'agenda' | 'table' | 'drawer' | 'link';
@@ -96,7 +96,7 @@ export default function InitialEvals() {
       caregiver1: { ...ev.caregiver1 },
       caregiver2: { ...ev.caregiver2 },
       goalAreas: [...ev.areasOfConcern],
-      triennialDue: threeYearsAfter(ev.assessmentDate),
+      triennialDue: threeYearsAfter(ev.reportDate || ev.assessmentDate),
       notes: ev.notes,
       howAdded: 'My Initial Eval',
       dateAdded: iso,
@@ -157,10 +157,10 @@ export default function InitialEvals() {
         kind: 'computed',
         width: 230,
         render: (r) => {
-          const { due, tone } = item(r);
+          const { due, tone, pastTarget } = item(r);
           if (!due) return <span className="ie-faint">Starts at consent</span>;
           const words = dueWords(due, iso, tone);
-          return [words.label, words.sub].filter(Boolean).join(' · ');
+          return [words.label, words.sub, pastTarget && 'legal limit'].filter(Boolean).join(' · ');
         },
         cellClass: (r) => toneClass(item(r).tone) || undefined,
         sortValue: (r) => item(r).due,
@@ -364,7 +364,7 @@ function Agenda({ agenda, iso, onOpen, onAddToCaseload }: {
   onAddToCaseload: (ev: InitialEval) => void;
 }) {
   const { urgent, consent, active, decision, decided, overdue, soon } = agenda;
-  const row = ({ ev, stage, due, tone }: AgendaItem) => {
+  const row = ({ ev, stage, due, tone, pastTarget }: AgendaItem) => {
     const words = dueWords(due, iso, tone);
     const detail = stage === 'done'
       ? [qualifiesLabel(ev.qualifies), ev.addedStudentId && 'On caseload'].filter(Boolean).join(' · ')
@@ -378,7 +378,7 @@ function Agenda({ agenda, iso, onOpen, onAddToCaseload }: {
         <button type="button" className="ie-row" onClick={() => onOpen(ev)}>
           <span className={`ie-row-due ${toneClass(tone)}`}>
             {due ? (stage === 'done' ? `Eval due ${fmtMD(due)}` : words.label) : <span className="ie-faint">{stage === 'consent' ? 'No consent yet' : 'No due date'}</span>}
-            {words.sub && <span className="ie-row-sub">{words.sub}</span>}
+            {(words.sub || pastTarget) && <span className="ie-row-sub">{[words.sub, pastTarget && 'legal limit'].filter(Boolean).join(' · ')}</span>}
           </span>
           <span className="ie-row-main">
             <strong>{fullName(ev) || 'No name yet'}</strong>
@@ -388,7 +388,7 @@ function Agenda({ agenda, iso, onOpen, onAddToCaseload }: {
             {ev.ready && stage !== 'done' && <span className="ie-ready-tag">Ready for the ARD</span>}
             {asking && <span className="ie-ask">Qualifies?</span>}
           </span>
-          <ChevronRight className="iep-row-arrow" size={16} aria-hidden />
+          {!adding && <ChevronRight className="iep-row-arrow" size={16} aria-hidden />}
         </button>
         {adding && (
           <button type="button" className="btn btn-small ie-row-action" disabled={!fullName(ev)} onClick={() => onAddToCaseload(ev)}>

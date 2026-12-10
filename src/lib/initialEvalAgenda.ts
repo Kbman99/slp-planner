@@ -1,6 +1,6 @@
 // The Initial Evals agenda: every open referral in the section that says what it needs next.
-import { addDaysISO, diffDays, fmtDowMD, parseISO, schoolYearStart, toISO } from './dates';
-import { dueTone, initialEvalDue, initialEvalStage, type EvalStage } from './evals';
+import { diffDays, fmtDowMD, parseISO, schoolYearStart, toISO } from './dates';
+import { dueTone, initialEvalDue, initialEvalStage, pastInitialTarget, reportFinished, type EvalStage } from './evals';
 import type { AppData, InitialEval, Settings } from './types';
 
 export const MY_CASELOAD = 'Yes - my caseload';
@@ -36,6 +36,8 @@ export interface AgendaItem {
   due: string;
   /** Urgency of the eval due date; '' once the work is in (decision or done). */
   tone: DueTone;
+  /** The district target has passed and `due` is now the legal limit. */
+  pastTarget: boolean;
 }
 
 /** Earliest due first; undated last (by referral date). */
@@ -45,9 +47,9 @@ const byDue = (a: AgendaItem, b: AgendaItem) =>
 
 export function agendaItem(ev: InitialEval, settings: Settings, todayISO: string): AgendaItem {
   const stage = initialEvalStage(ev);
-  const due = initialEvalDue(ev, settings);
-  const working = stage === 'consent' || stage === 'active';
-  return { ev, stage, due, tone: working ? dueTone(due, todayISO) : '' };
+  const due = initialEvalDue(ev, settings, todayISO);
+  const working = (stage === 'consent' || stage === 'active') && !reportFinished(ev);
+  return { ev, stage, due, tone: working ? dueTone(due, todayISO) : '', pastTarget: working && pastInitialTarget(ev, settings, todayISO) };
 }
 
 export interface InitialEvalAgenda {
@@ -97,16 +99,4 @@ export function addedThisYear(data: AppData, now: Date): number {
   const start = toISO(schoolYearStart(now));
   const added = new Map(data.students.map((s) => [s.id, s.dateAdded]));
   return data.initialEvals.filter((e) => e.addedStudentId && (added.get(e.addedStudentId) ?? '') >= start).length;
-}
-
-/** Initial ARD due: the eval due date + settings.initialIepDays ('' without an eval due date). */
-export const initialArdDue = (ev: InitialEval, settings: Settings) =>
-  addDaysISO(initialEvalDue(ev, settings), settings.initialIepDays);
-
-/** Same day three years later ('' when unset), for a new student's triennial. */
-export function threeYearsAfter(iso: string): string {
-  const d = parseISO(iso);
-  if (!d) return '';
-  d.setFullYear(d.getFullYear() + 3);
-  return toISO(d);
 }

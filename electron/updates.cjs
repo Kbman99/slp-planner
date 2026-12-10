@@ -36,7 +36,8 @@ function start() {
 
   const check = () => autoUpdater.checkForUpdates().catch(() => undefined);
   ipcMain.handle('update:check', () => check());
-  ipcMain.handle('update:install', () => autoUpdater.quitAndInstall());
+  // Silent, then reopen: without these Windows shows the whole setup wizard again. (Mac ignores both.)
+  ipcMain.handle('update:install', () => autoUpdater.quitAndInstall(true, true));
 
   setTimeout(check, 10_000);
   setInterval(check, CHECK_EVERY_MS);

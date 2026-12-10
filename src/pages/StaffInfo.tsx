@@ -9,13 +9,13 @@ import { openLink, useStore } from '../lib/store';
 import type { Staff } from '../lib/types';
 
 const COLUMNS: Column<Staff>[] = [
-  { key: 'name', header: 'Name', kind: 'text', width: 160, sticky: true },
-  { key: 'position', header: 'Position', kind: 'text', width: 150 },
+  { key: 'name', header: 'Name', kind: 'text', width: 220, sticky: true },
+  { key: 'position', header: 'Position', kind: 'text', width: 200 },
   { key: 'room', header: 'Room', kind: 'text', width: 100 },
   { key: 'building', header: 'Building', kind: 'text', width: 140 },
   { key: 'phone', header: 'Phone', kind: 'text', width: 145 },
   { key: 'ext', header: 'Phone ext.', kind: 'text', width: 90 },
-  { key: 'email', header: 'Email', kind: 'email', width: 220 },
+  { key: 'email', header: 'Email', kind: 'email', width: 260 },
   {
     key: 'mail',
     header: '',

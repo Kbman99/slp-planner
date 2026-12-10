@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,6 +25,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Trash2,
   UserMinus,
   Users,
   X,
@@ -36,12 +38,13 @@ import { SaveGate } from './SaveGate';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { useDialogs } from './Dialog';
 import { emptyGoalScore, newGoal, newSessionLog, uid } from '../lib/defaults';
-import { fmtMD, todayISO, today } from '../lib/dates';
-import { fullName, parseScore, sortStudents } from '../lib/people';
+import { fmtDate, fmtMD, todayISO, today } from '../lib/dates';
+import { canHaveSessions, listName, listShortName, parseScore, scoreLabel, sortStudents } from '../lib/people';
 import { goalCriterion, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
 import { computeTracker } from '../lib/tracker';
 import { plansOn } from '../lib/schedule';
+import { gapWords, inFinalize, sessionGaps, type SessionGap } from '../lib/sessionGaps';
 import {
   ATTENDANCE_OPTIONS,
   GOAL_NUMBERS,
@@ -54,19 +57,21 @@ import {
   type GoalScore,
   type ObjectiveScore,
   type PlannedSession,
+  type SessionDraft,
+  type SessionDraftBody as Draft,
+  type SessionDraftEntry as Entry,
   type SessionLog,
 } from '../lib/types';
 import { NumberInput, Select, toOpts } from './cells';
 import { GoalDrawer } from './GoalDrawer';
 
 /**
- * Dedicated full-page Session Logger: one calm workspace for a single student or a group session.
- * - Flat hairline-separated session details with quick-tap Minutes presets (15 · 20 · 30).
- * - Pure-selection Student Bank (zero X buttons on navigation) + undoable student removal.
- * - "Last time" continuity strip showing the active student's previous session scores & notes.
- * - Dual-mode scoring: live + / - trial tally counters AND direct text entry on Goals & Objectives.
- * - Compact click-to-expand goals, per-session Skip/Include toggles for goals & objectives,
- *   multi-line resizable notes, and inline Edit Goal / Add Objectives via GoalDrawer.
+ * Dedicated full-page Session Logger:
+ * - Auto-saves unfinished sessions as drafts in the planner's data (so the app lock covers them);
+ *   leave and resume anytime from the sidebar. Several can be open at once.
+ * - Live therapy stays focused on attendance, +/- trial tallies, objectives, and notes;
+ *   Level / Support / Rating are tucked away during the session and finalized together in a
+ *   clean end-of-session Finalize modal.
  */
 
 export interface OpenRequest {
@@ -78,6 +83,40 @@ export interface OpenRequest {
   logId?: string;
   /** Date for a new session (ISO); default today. */
   date?: string;
+  /** Pick up this unfinished session. */
+  draftId?: string;
+}
+
+type RemovedStudent = SessionDraft['removed'][number];
+
+/** Unfinished sessions that still have a student in the planner. */
+function liveDrafts(data: AppData): SessionDraft[] {
+  const ids = new Set(data.students.map((s) => s.id));
+  return data.sessionDrafts.filter((x) => x.draft.entries.some((e) => ids.has(e.studentId)));
+}
+
+/** "Ana R., Leo M. · 12/10" */
+function draftLabel(data: AppData, x: SessionDraft): string {
+  const names = x.draft.entries
+    .map((e) => data.students.find((s) => s.id === e.studentId))
+    .filter((s) => s !== undefined)
+    .map((s) => listShortName(data, s));
+  return [names.join(', '), x.draft.date && fmtMD(x.draft.date)].filter(Boolean).join(' · ');
+}
+
+/** The unfinished session a request would otherwise duplicate: same saved log, or same students on the same day. */
+function matchingDraft(data: AppData, r: OpenRequest): SessionDraft | undefined {
+  const drafts = liveDrafts(data);
+  if (r.logId) return drafts.find((x) => x.draft.originalIds.includes(r.logId!));
+  if (!r.studentIds?.length) return undefined;
+  const key = [...r.studentIds].sort().join();
+  return drafts.find(
+    (x) =>
+      !x.draft.originalIds.length &&
+      x.draft.date === (r.date ?? todayISO()) &&
+      (!r.attendance || x.draft.entries.every((e) => e.attendance === r.attendance)) &&
+      x.draft.entries.map((e) => e.studentId).sort().join() === key,
+  );
 }
 
 interface LogSessionContextValue {
@@ -95,32 +134,15 @@ export function useLogSession(): (req: OpenRequest) => void {
   return ctx.open;
 }
 
-interface Entry {
-  /** existing log id when editing */
-  logId: string | null;
-  billed: boolean;
-  studentId: string;
-  attendance: string;
-  goals: GoalScore[];
-  notes: string;
-}
-
-interface Draft {
-  groupId: string;
-  date: string;
-  setting: string;
-  minutes: number | null;
-  /** Notes shared by the whole group; saved on every log of the group. */
-  groupNotes: string;
-  entries: Entry[];
-  /** ids of logs that existed when the editor opened (for deleting removed students) */
-  originalIds: string[];
-}
-
-interface RemovedStudent {
-  entry: Entry;
-  index: number;
-  name: string;
+/** Unfinished sessions for the sidebar; resume opens the only one, or the logger's list of them. */
+export function useSessionDrafts(): { labels: string[]; resume: () => void } {
+  const open = useLogSession();
+  const { data } = useStore();
+  const drafts = liveDrafts(data);
+  return {
+    labels: drafts.map((x) => draftLabel(data, x)),
+    resume: () => open(drafts.length === 1 ? { draftId: drafts[0].id } : {}),
+  };
 }
 
 const WORKED = (attendance: string) => attendance === 'Present' || attendance === 'Makeup' || attendance === '';
@@ -175,7 +197,18 @@ function newEntry(data: AppData, studentId: string, date: string, attendance = '
   return { logId: null, billed: false, studentId, attendance, goals: syncGoals(data, [], studentId, date), notes: '' };
 }
 
-function draftFor(data: AppData, req: OpenRequest): Draft {
+function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | undefined): Draft {
+  if (saved) {
+    const d = saved.draft;
+    return {
+      ...d,
+      originalIds: d.originalIds.filter((id) => data.sessionLogs.some((l) => l.id === id)),
+      // Goals, objectives or the student may have changed since the draft was left.
+      entries: d.entries
+        .filter((e) => data.students.some((s) => s.id === e.studentId))
+        .map((e) => ({ ...e, goals: syncGoals(data, e.goals, e.studentId, d.date) })),
+    };
+  }
   const existing = req.logId ? data.sessionLogs.find((l) => l.id === req.logId) : undefined;
   if (existing) {
     const logs = existing.groupId ? data.sessionLogs.filter((l) => l.groupId === existing.groupId) : [existing];
@@ -240,7 +273,6 @@ function parseFraction(raw: string): [number, number] | null {
 /**
  * Dual-mode score control: live + / - trial tally buttons alongside a direct text input.
  * Tapping + records a correct trial (a+1 / b+1); tapping - records a miss (a / b+1).
- * Typing directly ("80%", "4/5") always works seamlessly too.
  */
 function TallyScore({
   value,
@@ -250,6 +282,8 @@ function TallyScore({
   describedBy,
   compact = false,
   className,
+  gap,
+  blank = false,
   onChange,
 }: {
   value: string;
@@ -259,6 +293,9 @@ function TallyScore({
   describedBy?: string;
   compact?: boolean;
   className?: string;
+  /** Gap id and whether to point this field out as still blank. */
+  gap?: string;
+  blank?: boolean;
   onChange: (next: string) => void;
 }) {
   const [history, setHistory] = useState<string[]>([]);
@@ -281,7 +318,8 @@ function TallyScore({
 
   return (
     <div
-      className={`ls-tally${compact ? ' is-compact' : ''}`}
+      className={`ls-tally${compact ? ' is-compact' : ''}${blank ? ' is-blank' : ''}`}
+      data-gap={gap}
       onClick={(e) => e.stopPropagation()}
     >
       <button
@@ -306,7 +344,7 @@ function TallyScore({
         className={className ?? 'ls-score'}
         value={value}
         placeholder={placeholder}
-        aria-label={`Score for ${label}`}
+        aria-label={`Score for ${label}${blank ? ' (still blank)' : ''}`}
         aria-describedby={describedBy}
         onChange={(ev) => {
           setHistory([]);
@@ -339,6 +377,9 @@ function TallyScore({
 
 export function LogSessionProvider({ children }: { children: ReactNode }) {
   const nav = useNav();
+  const { data } = useStore();
+  const latest = useRef(data);
+  latest.current = data;
   const [req, setReq] = useState<OpenRequest>({});
   const [sessionKey, setSessionKey] = useState(0);
   const returnToRef = useRef<{ page: PageId; params: NavParams }>({ page: 'sessionLogs', params: {} });
@@ -348,7 +389,9 @@ export function LogSessionProvider({ children }: { children: ReactNode }) {
       if (nav.page !== 'logSession') {
         returnToRef.current = { page: nav.page, params: nav.params };
       }
-      setReq(r);
+      // Never start a second copy of a session that's already under way.
+      const match = r.draftId ? undefined : matchingDraft(latest.current, r);
+      setReq(match ? { draftId: match.id } : r);
       setSessionKey((k) => k + 1);
       nav.go('logSession', {}, 'link');
     },
@@ -435,6 +478,34 @@ export function LogSessionPage() {
   return <LogSessionEditor key={ctx.sessionKey} req={ctx.req} onClose={ctx.close} onOpen={ctx.open} />;
 }
 
+/** The word beside a highlighted field, so it never relies on color alone. */
+const BlankTag = () => <em className="ls-blank-tag"> blank</em>;
+
+/** Modal shell for the end-of-session step; a native dialog, so focus stays inside and Esc closes it. */
+function FinalizeDialog({ titleId, onClose, children }: { titleId: string; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = box.current!;
+    dialog.showModal();
+    (dialog.querySelector<HTMLElement>('.is-blank select') ?? dialog.querySelector<HTMLElement>('select') ?? dialog.querySelector<HTMLElement>('.btn-primary'))?.focus();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={box}
+      className="dlg-overlay"
+      aria-labelledby={titleId}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="ls-finalize-modal">{children}</div>
+    </dialog>
+  );
+}
+
 function LogSessionEditor({
   req,
   onClose,
@@ -446,23 +517,41 @@ function LogSessionEditor({
 }) {
   const { confirm } = useDialogs();
   const { data, setData, add, patch } = useStore();
-  const [d, setD] = useState<Draft>(() => draftFor(data, req));
-  const [initialJson] = useState(() => JSON.stringify(d));
-  const [activeIdx, setActiveIdx] = useState(0);
+  const [saved] = useState(() => data.sessionDrafts.find((x) => x.id === req.draftId));
+  const [draftId] = useState(() => saved?.id ?? uid());
+  const [d, setD] = useState<Draft>(() => draftFor(data, req, saved));
+  const [activeIdx, setActiveIdx] = useState(saved?.activeIdx ?? 0);
   const uidBase = useId();
   const pageRef = useRef<HTMLDivElement>(null);
   const studentRef = useRef<HTMLSelectElement>(null);
   const confirming = useRef(false);
-  /** Explicit open/close state per goal key (overrides default `filled` so any goal—including the 1st—can always be collapsed). */
+  /** Set once the session is saved, deleted or discarded: stop writing the draft. */
+  const finished = useRef(false);
+
+  /** Explicit open/close state per goal key so ANY goal (including the 1st) can always be collapsed. */
   const [goalOpenState, setGoalOpenState] = useState<Record<string, boolean>>({});
-  /** Goals turned off ("Not today") for this session only (keyed by `${studentId}-${goalId || gi}`). */
-  const [skippedGoals, setSkippedGoals] = useState<Set<string>>(() => new Set());
-  /** Objectives turned off for this session only (keyed by `${studentId}-${goalId || gi}-${objId}`). */
-  const [skippedObjectives, setSkippedObjectives] = useState<Set<string>>(() => new Set());
+  /** Goals turned off ("Not today") for this session only. */
+  const [skippedGoals, setSkippedGoals] = useState<Set<string>>(
+    () => new Set(saved?.skippedGoals),
+  );
+  /** Objectives turned off for this session only. */
+  const [skippedObjectives, setSkippedObjectives] = useState<Set<string>>(
+    () => new Set(saved?.skippedObjectives),
+  );
   /** Undo stack for removed students so removal is always reversible with full data repopulation. */
-  const [removedStack, setRemovedStack] = useState<RemovedStudent[]>([]);
+  const [removedStack, setRemovedStack] = useState<RemovedStudent[]>(saved?.removed ?? []);
   /** GoalDrawer for editing an existing goal (including adding objectives) or creating a new goal inside the session. */
   const [goalDrawer, setGoalDrawer] = useState<{ goal: Goal; isNew: boolean } | null>(null);
+  /** End-of-session Finalize modal where Level / Support / Rating are completed in one pass. */
+  const [finalizeOpen, setFinalizeOpen] = useState(false);
+  /** After a first look at Finalize, point out what is still blank until the session is saved or the hints are hidden. */
+  const [guide, setGuide] = useState(false);
+  /** Level / Support / Rating disclosures the user (or the guide) has opened or closed. */
+  const [metaOpen, setMetaOpen] = useState<Record<string, boolean>>({});
+  /** A blank field to show and focus once its student and goal are on screen. */
+  const [jump, setJump] = useState<SessionGap | null>(null);
+  /** The last blank field in focus and its place in the list (the Next button itself takes the focus). */
+  const lastGap = useRef({ id: '', at: 0 });
   /** Full goal text disclosures. */
   const [expandedText, setExpandedText] = useState<Set<string>>(() => new Set());
   const [copied, setCopied] = useState('');
@@ -472,6 +561,31 @@ function LogSessionEditor({
   useEffect(() => {
     if (safeIdx !== activeIdx) setActiveIdx(safeIdx);
   }, [safeIdx, activeIdx]);
+
+  // Keep the draft in step with every change. Just opening a session, without changing it, leaves no draft.
+  const content = {
+    draft: d,
+    skippedGoals: [...skippedGoals],
+    skippedObjectives: [...skippedObjectives],
+    removed: removedStack,
+  };
+  const contentJson = JSON.stringify(content);
+  const writtenJson = useRef(contentJson);
+  useEffect(() => {
+    if (finished.current || contentJson === writtenJson.current) return;
+    writtenJson.current = contentJson;
+    const rec: SessionDraft = { id: draftId, activeIdx: safeIdx, ...content };
+    setData((x) => {
+      const exists = x.sessionDrafts.some((y) => y.id === draftId);
+      if (!d.entries.length) return exists ? withoutDraft(x) : x;
+      return {
+        ...x,
+        sessionDrafts: exists ? x.sessionDrafts.map((y) => (y.id === draftId ? rec : y)) : [...x.sessionDrafts, rec],
+      };
+    });
+  }); // compares contentJson itself
+  const withoutDraft = (x: AppData): AppData => ({ ...x, sessionDrafts: x.sessionDrafts.filter((y) => y.id !== draftId) });
+  const hasDraft = data.sessionDrafts.some((x) => x.id === draftId);
 
   const stage = useRef<CancelStage>('empty');
   stage.current = !d.entries.length
@@ -484,31 +598,81 @@ function LogSessionEditor({
 
   const studentName = (id: string) => {
     const s = data.students.find((x) => x.id === id);
-    return s ? fullName(s) : '';
+    return s ? listName(data, s) : '';
   };
   const goalById = useMemo(() => new Map(data.goals.map((g) => [g.id, g])), [data.goals]);
   const inDraft = new Set(d.entries.map((e) => e.studentId));
-  // Only enrolled, non-dismissed students can be added to a session.
+  // Only students enrolled by the session's date, and not dismissed, can be added to it.
   const addable = sortStudents(
     data.students.filter(
-      (s) => !s.dismissed && s.enrolled !== false && (s.firstName || s.lastName) && !inDraft.has(s.id),
+      (s) => !s.dismissed && canHaveSessions(s, d.date || todayISO()) && (s.firstName || s.lastName) && !inDraft.has(s.id),
     ),
   );
+  /** In this session, but the date is before they enrolled (the date was changed, or they came in from elsewhere). */
+  const tooEarly = d.date
+    ? data.students.filter((s) => inDraft.has(s.id) && s.enrolledDate && s.enrolledDate > d.date).map((s) => `${listName(data, s)} enrolls ${fmtDate(s.enrolledDate!)}`)
+    : [];
 
   // Today's planned sessions/groups for 1-click group launch.
   const todayPlans = useMemo(
     () => (d.date ? plansOn(data, d.date).filter((p) => p.studentIds.length > 0) : []),
-    [data, d.date],
+    [data.plannedSessions, data.students, data.settings, d.date], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   // Students still to see this week (for quick-start picks and Save & next).
-  const toSee = useMemo(() => computeTracker(data, today()).toSee, [data]);
+  const toSee = useMemo(() => computeTracker(data, today()).toSee, [data.students, data.sessionLogs, data.settings]); // eslint-disable-line react-hooks/exhaustive-deps
   const nextId = useMemo(() => {
     if (editing) return '';
     const lastIdx = Math.max(-1, ...d.entries.map((e) => toSee.findIndex((t) => t.studentId === e.studentId)));
     const candidates = [...toSee.slice(lastIdx + 1), ...toSee.slice(0, lastIdx + 1)];
     return candidates.find((t) => !inDraft.has(t.studentId))?.studentId ?? '';
   }, [toSee, d.entries, editing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const gaps = useMemo(
+    () => sessionGaps(d, goalById, { seen: WORKED, skippedGoals, skippedObjectives }),
+    [d, goalById, skippedGoals, skippedObjectives],
+  );
+  const blankIds = guide ? new Set(gaps.map((g) => g.id)) : new Set<string>();
+
+  /** Back to the session with every goal that has something blank inside it opened up. */
+  const startGuide = () => {
+    setFinalizeOpen(false);
+    if (!gaps.length) return;
+    setGuide(true);
+    const inside = gaps.filter((g) => g.goalKey && g.field !== 'score');
+    setGoalOpenState((s) => ({ ...s, ...Object.fromEntries(inside.map((g) => [g.goalKey, true])) }));
+    setMetaOpen((s) => ({ ...s, ...Object.fromEntries(inside.filter(inFinalize).map((g) => [g.goalKey, true])) }));
+  };
+  const goToGap = (gap: SessionGap) => {
+    startGuide();
+    lastGap.current = { id: gap.id, at: gaps.indexOf(gap) };
+    if (gap.entry >= 0) setActiveIdx(gap.entry);
+    if (gap.goalKey && gap.field !== 'score') {
+      setGoalOpenState((s) => ({ ...s, [gap.goalKey]: true }));
+      if (inFinalize(gap)) setMetaOpen((s) => ({ ...s, [gap.goalKey]: true }));
+    }
+    setJump(gap);
+  };
+  /** The next blank after the field in focus, wrapping round to the first. */
+  const nextGap = () => {
+    const { id, at } = lastGap.current;
+    const i = gaps.findIndex((g) => g.id === id);
+    // Once filled in, the field is gone from the list and the next blank has taken its place.
+    goToGap(gaps[(i >= 0 ? i + 1 : at) % gaps.length]);
+  };
+  const rememberGap = (el: Element) => {
+    const id = el.closest<HTMLElement>('[data-gap]')?.dataset.gap;
+    const at = gaps.findIndex((g) => g.id === id);
+    if (id && at >= 0) lastGap.current = { id, at };
+  };
+  useEffect(() => {
+    if (!jump) return;
+    const box = pageRef.current?.querySelector<HTMLElement>(`[data-gap="${CSS.escape(jump.id)}"]`);
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box?.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+    box?.querySelector<HTMLElement>('input, select, textarea')?.focus({ preventScroll: true });
+    setJump(null);
+  }, [jump]);
 
   const setEntry = (i: number, p: Partial<Entry>) =>
     setD((x) => ({ ...x, entries: x.entries.map((e, j) => (j === i ? { ...e, ...p } : e)) }));
@@ -599,7 +763,7 @@ function LogSessionEditor({
   const loadPlannedSession = (plan: PlannedSession) => {
     const validIds = plan.studentIds.filter((id) => {
       const s = data.students.find((st) => st.id === id);
-      return s && !s.dismissed && s.enrolled !== false;
+      return s && !s.dismissed && canHaveSessions(s, d.date || todayISO());
     });
     if (!validIds.length) return;
     setD((x) => ({
@@ -688,7 +852,8 @@ function LogSessionEditor({
     return d.entries.map((e) => ({
       ...newSessionLog(),
       id: e.logId ?? uid(),
-      billed: e.billed,
+      // It may have been marked billed while this draft sat unfinished.
+      billed: data.sessionLogs.find((l) => l.id === e.logId)?.billed ?? e.billed,
       date: d.date,
       studentId: e.studentId,
       attendance: e.attendance,
@@ -707,12 +872,14 @@ function LogSessionEditor({
 
   const canSave = d.entries.length > 0 && Boolean(d.date);
 
-  const save = (andNext: boolean) => {
+  const commitSave = (andNext: boolean) => {
     if (!canSave) return;
     const logs = buildLogs();
     const keep = new Set(logs.map((l) => l.id));
     const removed = new Set(d.originalIds.filter((id) => !keep.has(id)));
-    setData((x) => {
+    finished.current = true;
+    setData((prev) => {
+      const x = withoutDraft(prev);
       const byId = new Map(logs.map((l) => [l.id, l]));
       const updated = x.sessionLogs.filter((l) => !removed.has(l.id)).map((l) => byId.get(l.id) ?? l);
       const added = logs.filter((l) => !x.sessionLogs.some((o) => o.id === l.id));
@@ -722,6 +889,7 @@ function LogSessionEditor({
     track('session_logged', d.originalIds.length ? 'edit' : 'new', d.entries.length > 1 ? 'group' : 'single', bucket(d.entries.length));
     taskEnd('log_session', andNext && nextId ? 'save_next' : 'done');
     void shouldAskEase().then((ask) => ask && askEase('log_session'));
+    setFinalizeOpen(false);
     if (andNext && nextId) onOpen({ studentIds: [nextId] });
     else onClose();
   };
@@ -737,34 +905,41 @@ function LogSessionEditor({
     const ids = new Set(d.originalIds);
     const first = data.sessionLogs.find((l) => ids.has(l.id));
     const who = first && data.students.find((s) => s.id === first.studentId);
-    const label = ids.size > 1 ? `Deleted group session (${ids.size} students)` : deletedLabel('session', who ? fullName(who) : '');
-    setData((x) => ({ ...x, sessionLogs: x.sessionLogs.filter((l) => !ids.has(l.id)) }), label);
+    const label = ids.size > 1 ? `Deleted group session (${ids.size} students)` : deletedLabel('session', who ? listName(data, who) : '');
+    finished.current = true;
+    setData((x) => ({ ...withoutDraft(x), sessionLogs: x.sessionLogs.filter((l) => !ids.has(l.id)) }), label);
     taskEnd('log_session', 'delete');
     onClose();
   };
 
-  const dirty = editing ? JSON.stringify(d) !== initialJson : stage.current === 'filled';
-
-  const requestClose = async () => {
-    if (!dirty) return onClose();
-    if (confirming.current) return;
-    confirming.current = true;
-    const ok = await confirm({ title: 'Discard this session?', confirmLabel: 'Discard', danger: true });
-    confirming.current = false;
-    if (ok) onClose();
+  /** Throw away the unsaved work and leave; the app's Undo toast brings it back. */
+  const discardDraft = () => {
+    finished.current = true;
+    setData(withoutDraft, editing ? 'Discarded session changes' : 'Discarded session draft');
+    onClose();
   };
 
-  // Keyboard shortcuts: Esc to back out, Ctrl/Cmd+Enter to save, Alt+1..9 and Alt+Up/Down to switch students.
+  // Esc leaves (the draft stays); Ctrl+Enter finalizes, then saves; Alt+1..9 / Alt+arrows switch students.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (confirming.current || goalDrawer || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      if (confirming.current || goalDrawer) return;
+      const submit = e.key === 'Enter' && (e.ctrlKey || e.metaKey);
+      if (finalizeOpen) {
+        // The dialog itself handles Esc.
+        if (submit) {
+          e.preventDefault();
+          commitSave(false);
+        }
+        return;
+      }
+      if (document.querySelector('dialog[open]')) return;
       if (e.key === 'Escape') {
         e.preventDefault();
-        void requestClose();
+        onClose();
       }
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      if (submit && canSave) {
         e.preventDefault();
-        save(false);
+        setFinalizeOpen(true);
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && d.entries.length > 1) {
         if (e.key === 'ArrowUp' && safeIdx > 0) {
@@ -811,8 +986,7 @@ function LogSessionEditor({
 
   const shortName = (id: string) => {
     const s = data.students.find((x) => x.id === id);
-    if (!s) return '';
-    return [s.firstName, s.lastName ? `${s.lastName[0]}.` : ''].filter(Boolean).join(' ');
+    return s ? listShortName(data, s) : '';
   };
 
   const weekday = d.date ? new Date(`${d.date}T00:00`).getDay() : -1;
@@ -854,6 +1028,22 @@ function LogSessionEditor({
         (e.attendance && !WORKED(e.attendance)),
     );
 
+  /** Blanks the Finalize step can't fill itself, one row per goal (or per session field). */
+  const backRows: { key: string; title: string; rows: SessionGap[] }[] = [];
+  for (const g of gaps) {
+    if (inFinalize(g)) continue;
+    const key = g.goalKey || (g.entry < 0 ? 'session' : g.id);
+    const row = backRows.find((r) => r.key === key);
+    if (row) {
+      row.rows.push(g);
+      continue;
+    }
+    const goal = goalById.get(g.goalId);
+    const who = g.entry >= 0 ? studentName(d.entries[g.entry].studentId) : '';
+    const what = g.goalKey ? ([goal?.goal, goal?.nickname].filter(Boolean).join(' · ') || 'Goal') : '';
+    backRows.push({ key, title: g.entry < 0 ? 'Session details' : [d.entries.length > 1 || !what ? who : '', what].filter(Boolean).join(', '), rows: [g] });
+  }
+
   const quickStart = toSee.filter((t) => !inDraft.has(t.studentId)).slice(0, 6);
   const isOtherAtt = activeEntry
     ? Boolean(activeEntry.attendance && !QUICK_ATTENDANCE.some((q) => q.value === activeEntry.attendance))
@@ -861,11 +1051,11 @@ function LogSessionEditor({
   const lastRemoved = removedStack[removedStack.length - 1];
 
   return (
-    <div ref={pageRef} className="page ls-page" data-area="log_panel">
+    <div ref={pageRef} className="page ls-page" data-area="log_panel" onFocusCapture={(e) => rememberGap(e.target)}>
       {/* Clean top bar */}
       <header className="ls-page-head">
         <div className="ls-head-left">
-          <button type="button" className="btn btn-quiet btn-small" onClick={() => void requestClose()}>
+          <button type="button" className="btn btn-quiet btn-small" title="Leave (Esc). Unfinished work is kept as a draft." onClick={onClose}>
             <ArrowLeft size={16} strokeWidth={2.2} aria-hidden /> Back
           </button>
           <h1>
@@ -876,6 +1066,7 @@ function LogSessionEditor({
               </span>
             )}
           </h1>
+          {hasDraft && <span className="ls-draft-pill">Draft saved</span>}
         </div>
         <div className="ls-head-actions">
           {editing && (
@@ -883,21 +1074,10 @@ function LogSessionEditor({
               Delete
             </button>
           )}
-          <button type="button" className="btn" onClick={() => void requestClose()}>
-            Cancel
-          </button>
-          {!editing && nextId && d.entries.length > 0 && (
-            <SaveGate form="log_session" missing={missing}>
-              <button
-                type="button"
-                className="btn"
-                disabled={!canSave}
-                aria-describedby={missing ? reasonId : undefined}
-                onClick={() => save(true)}
-              >
-                Save &amp; next: {shortName(nextId)}
-              </button>
-            </SaveGate>
+          {hasDraft && (
+            <button type="button" className="btn btn-quiet" onClick={discardDraft}>
+              <Trash2 size={15} strokeWidth={2.2} aria-hidden /> {editing ? 'Discard changes' : 'Discard draft'}
+            </button>
           )}
           <SaveGate form="log_session" missing={missing}>
             <button
@@ -905,9 +1085,9 @@ function LogSessionEditor({
               className="btn btn-primary"
               disabled={!canSave}
               aria-describedby={missing ? reasonId : undefined}
-              onClick={() => save(false)}
+              onClick={() => setFinalizeOpen(true)}
             >
-              Save session
+              Finalize &amp; save
             </button>
           </SaveGate>
         </div>
@@ -934,14 +1114,20 @@ function LogSessionEditor({
         </div>
       )}
 
+      {tooEarly.length > 0 && (
+        <p className="ls-early" role="status">
+          {tooEarly.join(', ')}. A session before that date won&apos;t count toward what they&apos;re owed.
+        </p>
+      )}
+
       {/* Flat session details strip with quick-tap Minutes presets */}
       <section className="ls-details-bar" aria-label="Session details">
         <label className="field">
-          Date
+          <span>Date</span>
           <input type="date" value={d.date} onChange={(e) => setDate(e.target.value)} />
         </label>
-        <label className="field">
-          Setting
+        <label className={`field${blankIds.has('setting') ? ' is-blank' : ''}`} data-gap="setting">
+          <span>Setting{blankIds.has('setting') && <BlankTag />}</span>
           <Select
             className=""
             value={d.setting}
@@ -949,8 +1135,8 @@ function LogSessionEditor({
             onCommit={(setting) => setD((x) => ({ ...x, setting }))}
           />
         </label>
-        <div className="field ls-minutes-field">
-          <label htmlFor={`${uidBase}-mins`}>Minutes</label>
+        <div className={`field ls-minutes-field${blankIds.has('minutes') ? ' is-blank' : ''}`} data-gap="minutes">
+          <label htmlFor={`${uidBase}-mins`}>Minutes{blankIds.has('minutes') && <BlankTag />}</label>
           <div className="ls-minutes-row">
             <NumberInput
               className="ls-minutes-input"
@@ -1014,6 +1200,7 @@ function LogSessionEditor({
                 const isActive = i === safeIdx;
                 const done = entryDone(e);
                 const missed = Boolean(e.attendance && !WORKED(e.attendance));
+                const blanks = guide ? gaps.filter((g) => g.entry === i).length : 0;
                 return (
                   <button
                     key={e.studentId}
@@ -1029,7 +1216,7 @@ function LogSessionEditor({
                     </span>
                     <span className="ls-roster-text">
                       <span className="ls-roster-name">{name}</span>
-                      <span className="ls-roster-sub">{entrySummary(e)}</span>
+                      <span className={`ls-roster-sub${blanks ? ' tone-warning' : ''}`}>{blanks ? `${blanks} still blank` : entrySummary(e)}</span>
                     </span>
                   </button>
                 );
@@ -1042,7 +1229,7 @@ function LogSessionEditor({
                 className="ls-student-pick"
                 label="Add student to session"
                 value=""
-                options={addable.map((s) => ({ value: s.id, label: fullName(s) }))}
+                options={addable.map((s) => ({ value: s.id, label: listName(data, s) }))}
                 placeholder="+ Add student…"
                 onCommit={addStudent}
               />
@@ -1139,7 +1326,7 @@ function LogSessionEditor({
                           .filter((gs) => gs.score)
                           .map((gs) => {
                             const gl = goalById.get(gs.goalId);
-                            return `${gl ? gl.nickname || gl.goal : 'Goal'} ${gs.score}`;
+                            return `${gl ? gl.nickname || gl.goal : 'Goal'} ${scoreLabel(gs.score)}`;
                           }),
                         lastSession.notes.trim(),
                         lastSession.groupNotes.trim() && `Group: ${lastSession.groupNotes.trim()}`,
@@ -1157,7 +1344,7 @@ function LogSessionEditor({
                           return (
                             <li key={`${gs.goalId}-${i}`}>
                               <b>{gl ? `${gl.goal} · ${gl.nickname || gl.goal}` : 'Goal'}:</b>{' '}
-                              {[gs.score, gs.level, gs.support, gs.rating, gs.notes].filter(Boolean).join(' · ') || 'Targeted'}
+                              {[scoreLabel(gs.score), gs.level, gs.support, gs.rating, gs.notes].filter(Boolean).join(' · ') || 'Targeted'}
                             </li>
                           );
                         })}
@@ -1186,7 +1373,6 @@ function LogSessionEditor({
                         const goalKey = `${activeEntry.studentId}-${g.goalId || gi}`;
                         const skipped = skippedGoals.has(goalKey);
                         const filled = !skipped && hasData(g);
-                        // Explicit open/close overrides default `filled`, so ANY goal (including the 1st) can always be collapsed.
                         const isOpen = !skipped && (goalOpenState[goalKey] ?? filled);
                         const fullOpen = expandedText.has(goalKey);
                         const textId = `${uidBase}-goal-${safeIdx}-${gi}`;
@@ -1206,13 +1392,14 @@ function LogSessionEditor({
                               hasObjectiveData(objScoreMap.get(o.id)!),
                           ),
                         ];
+                        const metaSummary = [g.level, g.support, g.rating].filter(Boolean).join(' · ');
 
                         return (
                           <div
                             key={`${g.goalId}-${gi}`}
                             className={`ls-goal-item${filled ? ' ls-filled' : ''}${isOpen ? ' is-open' : ''}${skipped ? ' is-skipped' : ''}`}
                           >
-                            {/* Compact header row: Goal title + live + / - tally + Skip/Include toggle */}
+                            {/* Compact header row: Goal title + live + / - tally + Not today toggle */}
                             <div className="ls-goal-row-top">
                               <button
                                 type="button"
@@ -1245,6 +1432,8 @@ function LogSessionEditor({
                                       target={target}
                                       label={nick}
                                       describedBy={describedBy}
+                                      gap={`${goalKey}:score`}
+                                      blank={blankIds.has(`${goalKey}:score`)}
                                       onChange={(score) => {
                                         setGoal(safeIdx, gi, { score });
                                         if (score && goalOpenState[goalKey] === undefined) {
@@ -1276,7 +1465,7 @@ function LogSessionEditor({
                               </div>
                             </div>
 
-                            {/* Expanded details: Edit goal, Level/Support/Rating, multi-line Goal notes, and Objectives */}
+                            {/* Expanded live workspace: Notes & Objectives first; Level/Support/Rating tucked away until Finalize */}
                             {isOpen && (
                               <div className="ls-goal-body">
                                 {!goal && (
@@ -1327,42 +1516,6 @@ function LogSessionEditor({
                                   <p className="ls-goal-standing-note">Goal note: {goal.notes}</p>
                                 )}
 
-                                <div className="ls-goal-inputs">
-                                  <label className="ls-mini-field">
-                                    <span>Level</span>
-                                    <LabeledSelect
-                                      label={`Level for ${nick}`}
-                                      describedBy={describedBy}
-                                      placeholder="Level…"
-                                      value={g.level}
-                                      options={toOpts(LEVEL_OPTIONS)}
-                                      onCommit={(level) => setGoal(safeIdx, gi, { level })}
-                                    />
-                                  </label>
-                                  <label className="ls-mini-field">
-                                    <span>Support</span>
-                                    <LabeledSelect
-                                      label={`Support for ${nick}`}
-                                      describedBy={describedBy}
-                                      placeholder="Support…"
-                                      value={g.support}
-                                      options={toOpts(SUPPORT_OPTIONS)}
-                                      onCommit={(support) => setGoal(safeIdx, gi, { support })}
-                                    />
-                                  </label>
-                                  <label className="ls-mini-field">
-                                    <span>Rating</span>
-                                    <LabeledSelect
-                                      label={`Rating for ${nick}`}
-                                      describedBy={describedBy}
-                                      placeholder="Rating…"
-                                      value={g.rating}
-                                      options={toOpts(RATING_OPTIONS)}
-                                      onCommit={(rating) => setGoal(safeIdx, gi, { rating })}
-                                    />
-                                  </label>
-                                </div>
-
                                 <label className="ls-goal-note-field">
                                   <span>Goal notes</span>
                                   <textarea
@@ -1402,6 +1555,8 @@ function LogSessionEditor({
                                                 label={`objective ${oi + 1}`}
                                                 placeholder="7/10"
                                                 className="ls-obj-score"
+                                                gap={`${goalKey}:${obj.id}`}
+                                                blank={blankIds.has(`${goalKey}:${obj.id}`)}
                                                 onChange={(score) =>
                                                   setObjectiveScore(safeIdx, gi, obj.id, { score })
                                                 }
@@ -1440,6 +1595,59 @@ function LogSessionEditor({
                                     })}
                                   </div>
                                 )}
+
+                                {/* Tucked Level / Support / Rating (also shown cleanly in the Finalize modal) */}
+                                <details
+                                  className="ls-goal-meta-toggle"
+                                  open={metaOpen[goalKey] ?? guide}
+                                  onToggle={(ev) => {
+                                    const open = ev.currentTarget.open;
+                                    setMetaOpen((s) => (s[goalKey] === open ? s : { ...s, [goalKey]: open }));
+                                  }}
+                                >
+                                  <summary>
+                                    <ChevronRight size={14} strokeWidth={2.4} aria-hidden />
+                                    <span>Level, support &amp; rating</span>
+                                    <span className="muted ls-goal-meta-val">
+                                      {metaSummary || 'Set at end of session'}
+                                    </span>
+                                  </summary>
+                                  <div className="ls-goal-inputs">
+                                    <label className={`ls-mini-field${blankIds.has(`${goalKey}:level`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:level`}>
+                                      <span>Level{blankIds.has(`${goalKey}:level`) && <BlankTag />}</span>
+                                      <LabeledSelect
+                                        label={`Level for ${nick}`}
+                                        describedBy={describedBy}
+                                        placeholder="Level…"
+                                        value={g.level}
+                                        options={toOpts(LEVEL_OPTIONS)}
+                                        onCommit={(level) => setGoal(safeIdx, gi, { level })}
+                                      />
+                                    </label>
+                                    <label className={`ls-mini-field${blankIds.has(`${goalKey}:support`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:support`}>
+                                      <span>Support{blankIds.has(`${goalKey}:support`) && <BlankTag />}</span>
+                                      <LabeledSelect
+                                        label={`Support for ${nick}`}
+                                        describedBy={describedBy}
+                                        placeholder="Support…"
+                                        value={g.support}
+                                        options={toOpts(SUPPORT_OPTIONS)}
+                                        onCommit={(support) => setGoal(safeIdx, gi, { support })}
+                                      />
+                                    </label>
+                                    <label className={`ls-mini-field${blankIds.has(`${goalKey}:rating`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:rating`}>
+                                      <span>Rating{blankIds.has(`${goalKey}:rating`) && <BlankTag />}</span>
+                                      <LabeledSelect
+                                        label={`Rating for ${nick}`}
+                                        describedBy={describedBy}
+                                        placeholder="Rating…"
+                                        value={g.rating}
+                                        options={toOpts(RATING_OPTIONS)}
+                                        onCommit={(rating) => setGoal(safeIdx, gi, { rating })}
+                                      />
+                                    </label>
+                                  </div>
+                                </details>
                               </div>
                             )}
                           </div>
@@ -1462,9 +1670,13 @@ function LogSessionEditor({
                 <p className="muted">Not seen ({activeEntry.attendance}) — no goals to score.</p>
               )}
 
-              <label className="ls-notes-label">
+              <label
+                className={`ls-notes-label${blankIds.has(`${activeEntry.studentId}:notes`) ? ' is-blank' : ''}`}
+                data-gap={`${activeEntry.studentId}:notes`}
+              >
                 <span className="ls-sub">
                   {d.entries.length > 1 ? `Notes for ${activeName}` : 'Session notes'}
+                  {blankIds.has(`${activeEntry.studentId}:notes`) && <BlankTag />}
                 </span>
                 <textarea
                   className="ls-notes"
@@ -1510,6 +1722,18 @@ function LogSessionEditor({
         <section className="ls-start-empty" aria-label="Choose a student">
           <h2>Who did you see?</h2>
           <p className="muted">Pick a student to start logging, or launch a scheduled group in one click.</p>
+          {liveDrafts(data).length > 0 && (
+            <div className="ls-quick-picks">
+              <span className="muted">Pick up where you left off:</span>
+              <div className="ls-quick-chips">
+                {liveDrafts(data).map((x) => (
+                  <button key={x.id} type="button" className="btn btn-small" onClick={() => onOpen({ draftId: x.id })}>
+                    <Pencil size={14} strokeWidth={2.2} aria-hidden /> {draftLabel(data, x)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="ls-start-picker">
             <LabeledSelect
               id={`${uidBase}-student`}
@@ -1517,7 +1741,7 @@ function LogSessionEditor({
               className="ls-student-pick"
               label="Pick a student"
               value=""
-              options={addable.map((s) => ({ value: s.id, label: fullName(s) }))}
+              options={addable.map((s) => ({ value: s.id, label: listName(data, s) }))}
               placeholder="Pick a student…"
               onCommit={addStudent}
             />
@@ -1567,6 +1791,30 @@ function LogSessionEditor({
         </section>
       )}
 
+      {/* After a look at Finalize: how much is blank, and a way straight to the next one */}
+      {guide && (
+        <div className="ls-guide" role="status">
+          {gaps.length > 0 ? (
+            <>
+              <span className="ls-guide-text">
+                <b>{gaps.length}</b> still blank
+                <span className="muted"> · you can save without them</span>
+              </span>
+              <button type="button" className="btn btn-small" onClick={nextGap}>
+                Next blank <ChevronRight size={15} strokeWidth={2.4} aria-hidden />
+              </button>
+            </>
+          ) : (
+            <span className="ls-guide-text tone-success">
+              <Check size={16} strokeWidth={2.6} aria-hidden /> Everything is filled in.
+            </span>
+          )}
+          <button type="button" className="icon-btn" aria-label="Hide blank-field hints" title="Hide these hints" onClick={() => setGuide(false)}>
+            <X size={16} strokeWidth={2.2} aria-hidden />
+          </button>
+        </div>
+      )}
+
       {/* Bottom footer bar */}
       <footer className="ls-page-foot">
         {missing ? (
@@ -1575,39 +1823,195 @@ function LogSessionEditor({
           </span>
         ) : (
           <span className="muted ls-hint">
-            {IS_MAC ? 'Cmd' : 'Ctrl'}+Enter to save · Esc to go back
+            Draft saves automatically · {IS_MAC ? 'Cmd' : 'Ctrl'}+Enter to finalize
             {d.entries.length > 1 ? ' · Alt+1–9 switches students' : ''}
           </span>
         )}
         <span className="spacer" />
-        <button type="button" className="btn" onClick={() => void requestClose()}>
-          Cancel
+        <button type="button" className="btn" onClick={onClose}>
+          {hasDraft ? 'Finish later' : 'Back'}
         </button>
-        {!editing && nextId && d.entries.length > 0 && (
-          <SaveGate form="log_session" missing={missing}>
-            <button
-              type="button"
-              className="btn"
-              disabled={!canSave}
-              aria-describedby={missing ? reasonId : undefined}
-              onClick={() => save(true)}
-            >
-              Save &amp; next: {shortName(nextId)}
-            </button>
-          </SaveGate>
-        )}
         <SaveGate form="log_session" missing={missing}>
           <button
             type="button"
             className="btn btn-primary"
             disabled={!canSave}
             aria-describedby={missing ? reasonId : undefined}
-            onClick={() => save(false)}
+            onClick={() => setFinalizeOpen(true)}
           >
-            Save session
+            Finalize &amp; save
           </button>
         </SaveGate>
       </footer>
+
+      {/* End-of-session Finalize modal: set Level / Support / Rating for all worked-on goals in one pass */}
+      {finalizeOpen && (
+        <FinalizeDialog titleId={`${uidBase}-finalize-title`} onClose={startGuide}>
+            <header className="ls-finalize-head">
+              <div>
+                <h2 id={`${uidBase}-finalize-title`}>Finalize session</h2>
+                <p className="muted">
+                  {[
+                    fmtDate(d.date),
+                    d.setting || (d.entries.length > 1 ? 'Group' : 'Individual'),
+                    d.minutes !== null ? `${d.minutes} min` : '',
+                    `${d.entries.length} ${d.entries.length === 1 ? 'student' : 'students'}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close finalize dialog"
+                onClick={startGuide}
+              >
+                <X size={18} strokeWidth={2.2} aria-hidden />
+              </button>
+            </header>
+
+            <div className="ls-finalize-body">
+              {gaps.length === 0 ? (
+                <p className="ls-finalize-intro tone-success">
+                  <Check size={16} strokeWidth={2.6} aria-hidden /> Everything is filled in. Ready to save.
+                </p>
+              ) : (
+                <p className="muted ls-finalize-intro">
+                  <b>{gaps.length}</b> {gaps.length === 1 ? 'thing is' : 'things are'} still blank. Fill in what you can; you can save now
+                  and add the rest later.
+                </p>
+              )}
+              {backRows.length > 0 && (
+                <section className="ls-fin-missing" aria-labelledby={`${uidBase}-missing`}>
+                  <h3 id={`${uidBase}-missing`}>Back in the session</h3>
+                  <ul>
+                    {backRows.map(({ key, title, rows }) => (
+                      <li key={key}>
+                        <span className="ls-fin-missing-text">
+                          <b>{title}</b>
+                          <span>{rows[0].field === 'notes' ? 'nothing recorded yet' : `${gapWords(rows)} blank`}</span>
+                        </span>
+                        {rows[0].field === 'score' && (
+                          <button type="button" className="btn btn-quiet btn-small" onClick={() => toggleSkipGoal(rows[0].goalKey)}>
+                            Not today
+                          </button>
+                        )}
+                        <button type="button" className="btn btn-small" aria-label={`Fill in ${title}`} onClick={() => goToGap(rows[0])}>
+                          Fill in
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {d.entries.map((entry, ei) => {
+                const name = studentName(entry.studentId) || '(unknown student)';
+                const seen = WORKED(entry.attendance);
+                const workedGoals = entry.goals
+                  .map((g, gi) => ({ g, gi }))
+                  .filter(({ g, gi }) => !skippedGoals.has(`${entry.studentId}-${g.goalId || gi}`) && hasData(g));
+
+                return (
+                  <section key={entry.studentId} className="ls-fin-student">
+                    <div className="ls-fin-student-head">
+                      <h3>{name}</h3>
+                      <span className={`snap-session-att ${seen ? 'is-seen' : 'is-missed'}`}>
+                        {entry.attendance || 'Present'}
+                      </span>
+                    </div>
+
+                    {!seen ? (
+                      <p className="muted ls-fin-empty">Not seen — no goals to finalize.</p>
+                    ) : workedGoals.length > 0 ? (
+                      <div className="ls-fin-goals">
+                        {workedGoals.map(({ g, gi }) => {
+                          const goal = goalById.get(g.goalId);
+                          const nick = goal ? `${goal.goal.replace('Goal ', '')} · ${goal.nickname || goal.goal}` : 'IEP goal';
+                          const pct = parseScore(g.score);
+                          return (
+                            <div key={`${g.goalId}-${gi}`} className="ls-fin-goal">
+                              <div className="ls-fin-goal-title">
+                                <strong>{nick}</strong>
+                                {g.score && (
+                                  <span className="ls-tally-pct">
+                                    {g.score}
+                                    {pct !== null && !g.score.includes('%') ? ` (${Math.round(pct)}%)` : ''}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="ls-goal-inputs">
+                                <label className={`ls-mini-field${g.level ? '' : ' is-blank'}`}>
+                                  <span>Level{!g.level && <BlankTag />}</span>
+                                  <LabeledSelect
+                                    label={`Level for ${name} ${nick}`}
+                                    placeholder="Level…"
+                                    value={g.level}
+                                    options={toOpts(LEVEL_OPTIONS)}
+                                    onCommit={(level) => setGoal(ei, gi, { level })}
+                                  />
+                                </label>
+                                <label className={`ls-mini-field${g.support ? '' : ' is-blank'}`}>
+                                  <span>Support{!g.support && <BlankTag />}</span>
+                                  <LabeledSelect
+                                    label={`Support for ${name} ${nick}`}
+                                    placeholder="Support…"
+                                    value={g.support}
+                                    options={toOpts(SUPPORT_OPTIONS)}
+                                    onCommit={(support) => setGoal(ei, gi, { support })}
+                                  />
+                                </label>
+                                <label className={`ls-mini-field${g.rating ? '' : ' is-blank'}`}>
+                                  <span>Rating{!g.rating && <BlankTag />}</span>
+                                  <LabeledSelect
+                                    label={`Rating for ${name} ${nick}`}
+                                    placeholder="Rating…"
+                                    value={g.rating}
+                                    options={toOpts(RATING_OPTIONS)}
+                                    onCommit={(rating) => setGoal(ei, gi, { rating })}
+                                  />
+                                </label>
+                              </div>
+                              <label className="ls-goal-note-field">
+                                <span>Goal notes</span>
+                                <textarea
+                                  rows={2}
+                                  value={g.notes ?? ''}
+                                  placeholder="Anything to remember about this goal today…"
+                                  onChange={(ev) => setGoal(ei, gi, { notes: ev.target.value })}
+                                />
+                              </label>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="muted ls-fin-empty">
+                        {entry.notes.trim() ? 'Notes only — no goals scored.' : 'No goals or notes recorded yet.'}
+                      </p>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+
+            <footer className="ls-finalize-foot">
+              <button type="button" className="btn" onClick={startGuide}>
+                Back to session
+              </button>
+              <span className="spacer" />
+              {!editing && nextId && (
+                <button type="button" className="btn" onClick={() => commitSave(true)}>
+                  Save &amp; next: {shortName(nextId)}
+                </button>
+              )}
+              <button type="button" className="btn btn-primary" onClick={() => commitSave(false)}>
+                Save session
+              </button>
+            </footer>
+        </FinalizeDialog>
+      )}
 
       {goalDrawer && (
         <GoalDrawer

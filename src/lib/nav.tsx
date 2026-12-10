@@ -12,6 +12,7 @@ export type PageId =
   | 'caregiverLog'
   | 'staffInfo'
   | 'staffLog'
+  | 'reports'
   | 'goals'
   | 'tracker'
   | 'sessionLogs'

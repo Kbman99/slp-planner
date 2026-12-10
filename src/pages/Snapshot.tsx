@@ -9,6 +9,7 @@ import { useLogSession } from '../components/LogSession';
 import { StudentForm } from '../components/StudentForm';
 import { DismissDialog, PaperworkCard, reactivate } from '../components/Paperwork';
 import { GoalDrawer } from '../components/GoalDrawer';
+import { usePrintPreview } from '../components/PrintPreview';
 import { MasteredSticker } from '../components/MasteredSticker';
 import { ContactForm } from '../components/ContactForm';
 import { useStore } from '../lib/store';
@@ -16,8 +17,9 @@ import { deletedLabel } from '../lib/undo';
 import { taskEnd } from '../lib/telemetry';
 import { useNav } from '../lib/nav';
 import { ageNow, daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, today, todayISO } from '../lib/dates';
+import { isTransfer, transferIepDue } from '../lib/evals';
 import { stampMastered } from '../lib/goalProgress';
-import { sortStudents, studentOptions } from '../lib/people';
+import { listName, pendingEnrollment, scoreLabel, sortStudents, studentOptions } from '../lib/people';
 import { newGoal, uid } from '../lib/defaults';
 import { ATTENDANCE_OPTIONS, GOAL_NUMBERS, type AppData, type Goal, type SessionLog, type Student } from '../lib/types';
 import {
@@ -292,7 +294,7 @@ function SessionEntryCard({
           {log.goals.map((gs, i) => {
             const goal = goalsById.get(gs.goalId);
             const label = goal ? `${goal.goal} · ${goal.nickname || goal.goal}` : 'IEP goal';
-            const details = [gs.score, gs.level, gs.support, gs.rating].filter(Boolean).join(' · ');
+            const details = [scoreLabel(gs.score), gs.level, gs.support, gs.rating].filter(Boolean).join(' · ');
             const objMap = new Map((goal?.objectives ?? []).map((o) => [o.id, o.text]));
             return (
               <li key={`${gs.goalId}-${i}`} className="snap-session-goal">
@@ -306,7 +308,7 @@ function SessionEntryCard({
                     {gs.objectives.map((o) => (
                       <li key={o.objectiveId}>
                         <span className="snap-session-obj-name">{objMap.get(o.objectiveId) || 'Objective'}:</span>{' '}
-                        {[o.score, o.notes].filter(Boolean).join(' — ')}
+                        {[scoreLabel(o.score), o.notes].filter(Boolean).join(' — ')}
                       </li>
                     ))}
                   </ul>
@@ -349,8 +351,8 @@ function browseOrder(data: AppData): string[] {
 /** The key facts under the student's name: grade, teacher, service. */
 function facts(s: Student): string {
   const service =
-    s.enrolled === false
-      ? 'Pending enrollment'
+    pendingEnrollment(s, todayISO())
+      ? pendingEnrollment(s, todayISO())
       : s.serviceMinutes !== null || s.perPeriod
         ? `${s.serviceMinutes ?? '?'} min${s.perPeriod ? ` ${s.perPeriod.toLowerCase()}` : ''}`
         : '';
@@ -372,6 +374,8 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const [goalDrawer, setGoalDrawer] = useState<{ goal: Goal; isNew: boolean } | null>(null);
   const [goalsView, setGoalsView] = useState<'progress' | 'table'>('progress');
   const [contactOpen, setContactOpen] = useState(false);
+  // No student's name in the file name: it shows in folders, print queues and synced drives.
+  const { print, preparing, preview } = usePrintPreview(`Student page ${todayISO()}`, 'student');
   const [dismissOpen, setDismissOpen] = useState(false);
   const [sessionQuery, setSessionQuery] = useState('');
   const [sessionAtt, setSessionAtt] = useState('');
@@ -453,7 +457,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
 
   const nameOf = (id: string) => {
     const s = data.students.find((x) => x.id === id);
-    return s ? `${s.firstName} ${s.lastName}`.trim() : '';
+    return s ? listName(data, s) : '';
   };
 
   const bar = (
@@ -515,9 +519,11 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   }
 
   const s = snap.student;
+  const transferDue = transferIepDue(s, data.settings);
   const tr = snap.tracker;
   const isNew = params.new === '1';
-  const isPendingEnrollment = s.enrolled === false;
+  const pending = pendingEnrollment(s, todayISO());
+  const isPendingEnrollment = pending !== '';
 
   const openEdit = (frequency = false) => {
     setFocusFreq(frequency);
@@ -640,7 +646,10 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       }
       actions={
         <>
-          <button type="button" className="icon-btn no-print" title="Print" aria-label="Print" onClick={() => window.print()}>
+          <button type="button" className="btn btn-subtle no-print" onClick={() => go('reports', { report: 'progress', who: s.id })}>
+            Reports
+          </button>
+          <button type="button" className="icon-btn no-print" title="Print this page" aria-label="Print this page" disabled={preparing} onClick={print}>
             <Printer {...ICON} />
           </button>
           <button
@@ -671,7 +680,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             type="button"
             className="btn btn-primary no-print"
             disabled={isPendingEnrollment}
-            title={isPendingEnrollment ? 'Mark student as enrolled in Edit info before logging sessions' : undefined}
+            title={!pending ? undefined : s.enrolled === false ? 'Mark student as enrolled in Edit info before logging sessions' : `${pending}. Sessions can be logged from that day.`}
             onClick={() => logSession({ studentIds: [studentId] })}
           >
             <Plus {...ICON} /> Log session
@@ -719,6 +728,12 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                 <dt>Triennial</dt>
                 <dd><Due iso={s.triennialDue} /></dd>
               </div>
+              {transferDue && (
+                <div>
+                  <dt>Transfer IEP</dt>
+                  <dd><Due iso={transferDue} /></dd>
+                </div>
+              )}
               <div>
                 <dt>Case manager</dt>
                 <dd>{caseManagerDisplay}</dd>
@@ -727,7 +742,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                 <dt>Services</dt>
                 <dd>
                   {isPendingEnrollment ? (
-                    <span className="ro-pending">Pending enrollment</span>
+                    <span className="ro-pending">{pending}</span>
                   ) : hasSchedule ? (
                     serviceSummary
                   ) : (
@@ -765,8 +780,8 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                       ['ID number', s.idNumber],
                       ['Birthday', fmtDate(s.dob)],
                       ['Age', ageNow(s.dob)],
-                      ['Status', s.dismissed ? 'Dismissed' : isPendingEnrollment ? 'Pending enrollment' : 'Active'],
-                      ['Enrolled', isPendingEnrollment ? 'Not enrolled yet' : s.enrolledDate ? fmtDate(s.enrolledDate) : 'Yes'],
+                      ['Status', s.dismissed ? 'Dismissed' : pending || 'Active'],
+                      ['Enrolled', s.enrolled === false ? 'Not enrolled yet' : s.enrolledDate ? fmtDate(s.enrolledDate) : 'Yes'],
                       ['Notes', s.notes || '—'],
                     ]}
                   />
@@ -777,6 +792,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                       ['Meeting type', s.meetingType],
                       ['Annual IEP', <Due iso={s.annualDue} />],
                       ['Triennial', <Due iso={s.triennialDue} />],
+                      ...(isTransfer(s) ? ([['Transfer IEP', s.transferIepDone ? `Done ${fmtDate(s.transferIepDone)}` : <Due iso={transferDue} />]] as [string, ReactNode][]) : []),
                       ['Date added', s.dateAdded ? `${fmtDate(s.dateAdded)}${s.howAdded ? ` (${s.howAdded})` : ''}` : 'Start of year'],
                       ['Next progress report', snap.nextProgressDue],
                     ]}
@@ -830,7 +846,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                   [
                     snap.label,
                     isPendingEnrollment
-                      ? 'Pending enrollment — sessions paused'
+                      ? `${pending} — sessions paused`
                       : snap.attendanceTotal
                         ? [`${snap.attendanceTotal} logged`, ...snap.attendance.map(([a, n]) => `${a} ${n}`)].join('  ·  ')
                         : `No sessions logged in ${snap.label}`,
@@ -850,7 +866,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                     isPendingEnrollment
                       ? '—'
                       : tr
-                        ? `Excused misses: ${tr.excused}  ·  Makeups done: ${tr.makeupsDone}  ·  Still owed: ${tr.owed}`
+                        ? `Excused misses:\u00a0${tr.excused}  ·  Makeups done:\u00a0${tr.makeupsDone}  ·  Still\u00a0owed:\u00a0${tr.owed}`
                         : '—',
                   ],
                 ]}
@@ -868,7 +884,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                             .filter((g) => g.score)
                             .map((g) => {
                               const goal = goalsById.get(g.goalId);
-                              return `${goal ? goal.nickname || goal.goal : 'goal'} ${g.score}`;
+                              return `${goal ? goal.nickname || goal.goal : 'goal'} ${scoreLabel(g.score)}`;
                             })
                             .join(' · ')}
                           {l.groupNotes && <span className="muted snap-row-note">Group: {l.groupNotes}</span>}
@@ -1123,6 +1139,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
           onCancel={() => setGoalDrawer(null)}
         />
       )}
+      {preview}
       {dismissOpen && <DismissDialog student={s} onClose={() => setDismissOpen(false)} />}
     </Page>
   );

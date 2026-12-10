@@ -10,15 +10,22 @@ import {
   evalDone,
   iepChecklistProgress,
   iepMeetingStats,
+  initialArdDue,
   initialEvalDue,
+  initialReportCopyDue,
+  iepCopyOwed,
+  noticeBy,
+  reportFinished,
+  transferIepDue,
   initialEvalStage,
   quarterSummary,
   stageCounts,
   type EvalStage,
 } from './evals';
+import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import { monthRange, WHOLE_YEAR } from './billing';
 import { addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, parseISO, schoolYearStart, toISO } from './dates';
-import { activeStudents, fullName, personName } from './people';
+import { activeStudents, canHaveSessions, listName, personName } from './people';
 
 /** Weekly service minutes as on the CASELOAD header (Monthly ÷ 4, Yearly ÷ 40). */
 export function weeklyMinutes(s: Student): number {
@@ -173,8 +180,12 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   const raw: Omit<ComingItem, 'dateLabel' | 'tone'>[] = [];
   const inRange = (d: string) => !!d && d >= lo && d <= e;
   for (const m of data.iepMeetings) {
+    const name = personName(data, m.person);
+    const notice = noticeBy(data, m).date;
+    if (inRange(notice) && m.date >= t) raw.push({ date: notice, text: `Send ARD notice – ${name}`, page: 'iep' });
+    const copy = iepCopyOwed(data, m)?.due ?? '';
+    if (inRange(copy)) raw.push({ date: copy, text: `Send parents the finished IEP – ${name}`, page: 'iep' });
     if (!m.done && inRange(m.date)) {
-      const name = personName(data, m.person);
       raw.push({ date: m.date, text: `ARD${m.meetingType ? ` (${m.meetingType})` : ''}${name ? ` – ${name}` : ''}`, page: 'iep' });
     }
   }
@@ -184,24 +195,33 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     const params = { evalId: ev.id };
     if (inRange(ev.peerReviewBy))
       raw.push({ date: ev.peerReviewBy, text: `Send eval to peer review – ${name}`, page: 'caseloadEvals', params });
-    const due = caseloadEvalIepDue(ev, settings);
+    const due = caseloadEvalIepDue(ev, data, t);
     if (inRange(due)) raw.push({ date: due, text: `Eval IEP due – ${name}`, page: 'caseloadEvals', params });
   }
   for (const ev of data.initialEvals) {
     if (evalDone(ev)) continue;
-    const name = fullName(ev);
+    const name = listName(data, ev);
     const params = { evalId: ev.id };
     if (inRange(ev.peerReviewBy))
       raw.push({ date: ev.peerReviewBy, text: `Send initial eval to peer review – ${name}`, page: 'initialEvals', params });
-    const due = initialEvalDue(ev, settings);
-    if (inRange(due)) raw.push({ date: due, text: `Initial eval due – ${name}`, page: 'initialEvals', params });
+    const ard = !!reportFinished(ev);
+    const due = ard ? initialArdDue(ev, settings, t) : initialEvalDue(ev, settings, t);
+    if (inRange(due)) raw.push({ date: due, text: `${ard ? 'Initial ARD' : 'Initial eval'} due – ${name}`, page: 'initialEvals', params });
+    const copy = ev.reportSentDate ? '' : initialReportCopyDue(data, ev);
+    if (inRange(copy)) raw.push({ date: copy, text: `Give parents the eval report – ${name}`, page: 'initialEvals', params });
   }
   for (const s of notDismissed) {
-    const name = fullName(s);
+    const name = listName(data, s);
     if (inRange(s.annualDue))
       raw.push({ date: s.annualDue, text: `Annual IEP due – ${name}`, page: 'caseload', params: { studentId: s.id } });
     if (inRange(s.triennialDue))
       raw.push({ date: s.triennialDue, text: `Triennial due – ${name}`, page: 'caseload', params: { studentId: s.id } });
+    const transfer = transferIepDue(s, settings);
+    if (inRange(transfer)) raw.push({ date: transfer, text: `Transfer IEP due – ${name}`, page: 'caseload', params: { studentId: s.id } });
+  }
+  for (const need of buildCaseloadEvalAgenda(data, t).needs) {
+    if (inRange(need.reedBy))
+      raw.push({ date: need.reedBy, text: `Finish REED – ${listName(data, need.student)}`, page: 'caseloadEvals' });
   }
   QUARTERS.forEach((q, i) => {
     const d = settings.progressDue[q];
@@ -250,14 +270,15 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     });
   };
   for (const ev of data.caseloadEvals) {
-    const due = caseloadEvalIepDue(ev, settings);
+    const due = caseloadEvalIepDue(ev, data, t);
     if (evalDone(ev) || !due || due > in60) continue;
     evalEntry(ev.id, personName(data, ev.studentId), due, caseloadEvalStage(ev), checklistProgress(ev.checklist), 'caseloadEvals', 'Re-eval');
   }
   for (const ev of data.initialEvals) {
-    const due = initialEvalDue(ev, settings);
+    const ard = !!reportFinished(ev);
+    const due = ard ? initialArdDue(ev, settings, t) : initialEvalDue(ev, settings, t);
     if (evalDone(ev) || !due || due > in60) continue;
-    evalEntry(ev.id, fullName(ev), due, initialEvalStage(ev), checklistProgress(ev.checklist), 'initialEvals', 'Initial');
+    evalEntry(ev.id, listName(data, ev), due, initialEvalStage(ev), checklistProgress(ev.checklist), 'initialEvals', ard ? 'Initial ARD' : 'Initial');
   }
   evalsDue.sort(byDate);
 
@@ -278,7 +299,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     const contacted = new Set(
       data.caregiverContacts.filter((c) => c.date >= cq.start && c.date <= t).map((c) => c.person),
     );
-    for (const s of active) if (!contacted.has(s.id)) noContact.push({ studentId: s.id, name: fullName(s) });
+    for (const s of active) if (canHaveSessions(s, t) && !contacted.has(s.id)) noContact.push({ studentId: s.id, name: listName(data, s) });
   }
 
   // NOT BILLED (the Billing Log's default view: whole school year, not billed yet)
@@ -305,7 +326,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
       const tone: ComingTone = k === 0 ? 'today' : '';
       birthdays.push({
         key: s.id,
-        name: fullName(s),
+        name: listName(data, s),
         date,
         dateLabel: k === 0 ? 'Today' : fmtDowMD(d),
         note: `turns ${d.getFullYear() - dob.getFullYear()}`,
@@ -336,10 +357,10 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   const isScheduled = (s: Student) =>
     s.perPeriod === 'Consult only' ||
     ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
-  const enrolledActive = active.filter((s) => s.enrolled !== false);
+  const enrolledActive = active.filter((s) => canHaveSessions(s, t));
   const unscheduledStudents = enrolledActive
     .filter((s) => !isScheduled(s))
-    .map((s) => ({ studentId: s.id, name: fullName(s) }));
+    .map((s) => ({ studentId: s.id, name: listName(data, s) }));
 
   return {
     weekLogged: tracker.rows.reduce((a, r) => a + Math.min(r.weekLogged, r.weekExpected), 0),
@@ -357,8 +378,8 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     scheduledCount: enrolledActive.length - unscheduledStudents.length,
     unscheduledStudents,
     speechOnly: active.filter((s) => s.speechOnly).length,
-    minutesWeek: notDismissed.filter((s) => s.enrolled !== false).reduce((a, s) => a + weeklyMinutes(s), 0),
-    minutesMonth: notDismissed.filter((s) => s.enrolled !== false).reduce((a, s) => a + monthlyMinutes(s), 0),
+    minutesWeek: notDismissed.filter((s) => canHaveSessions(s, t)).reduce((a, s) => a + weeklyMinutes(s), 0),
+    minutesMonth: notDismissed.filter((s) => canHaveSessions(s, t)).reduce((a, s) => a + monthlyMinutes(s), 0),
     byGrade,
     triennials: data.students.filter((s) => s.meetingType.includes('Triennial')).length,
     speechDismissals: data.dismissals.filter((d) => d.reason === 'Dismissed from Speech').length,

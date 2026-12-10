@@ -24,7 +24,7 @@ import { Confetti } from '../components/Confetti';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { emptyGoalScore, newSessionLog } from '../lib/defaults';
 import { MONTH_NAMES, addDays, addDaysISO, fmtDowMD, fmtMD, isBirthday, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
-import { birthdaysOn, fullName, personName, studentOptions } from '../lib/people';
+import { birthdaysOn, listName, listShortName, personName, scoreLabel, studentOptions } from '../lib/people';
 import { computeTracker, weekStreak, type TrackerResult } from '../lib/tracker';
 import { streakLine } from '../lib/pip';
 import { useStore } from '../lib/store';
@@ -865,7 +865,7 @@ function MonthView({ t, who, setWho }: { t: TrackerResult; who: string; setWho: 
   );
   const fresh = useFreshKeys(items.map((it) => it.key), from);
   const days = useMemo(() => {
-    const short = new Map(data.students.map((s) => [s.id, `${s.firstName} ${s.lastName.charAt(0)}.`]));
+    const short = new Map(data.students.map((s) => [s.id, listShortName(data, s)]));
     const out = new Map<string, MonthDay>();
     for (const it of items) {
       for (const l of it.logs) {
@@ -1036,7 +1036,7 @@ function useWho(item: SessionItem) {
   const group = item.logs.length > 1;
   const short = (id: string) => {
     const s = data.students.find((x) => x.id === id);
-    return s ? (group ? `${s.firstName} ${s.lastName.charAt(0)}.` : fullName(s)) : '(no student)';
+    return s ? (group ? listShortName(data, s) : listName(data, s)) : '(no student)';
   };
   return { group, short, names: item.logs.map((l) => short(l.studentId)).join(', ') };
 }
@@ -1052,7 +1052,7 @@ function planNames(data: AppData, plan: PlannedSession): string {
     plan.studentIds
       .map((id) => data.students.find((s) => s.id === id))
       .filter((s) => !!s)
-      .map((s) => `${s.firstName} ${s.lastName.charAt(0)}.`.trim())
+      .map((s) => listShortName(data, s))
       .join(', ') || '(no students)'
   );
 }
@@ -1182,7 +1182,7 @@ function RecentRow({ item, onOpen }: { item: SessionItem; onOpen: () => void }) 
       .filter((g) => g.score || g.level || g.rating || g.support)
       .map((g) => {
         const goal = data.goals.find((x) => x.id === g.goalId);
-        return [goal ? goal.nickname || goal.goal : 'goal', g.score, g.level].filter(Boolean).join(' ');
+        return [`${goal ? goal.nickname || goal.goal : 'goal'} ${scoreLabel(g.score)}`.trim(), g.level].filter(Boolean).join(', ');
       })
       .join(' · ');
   const meta = [group ? '' : first.attendance, first.setting, first.minutes !== null ? `${first.minutes} min` : '']
@@ -1201,12 +1201,10 @@ function RecentRow({ item, onOpen }: { item: SessionItem; onOpen: () => void }) 
       {item.logs.map((l) => {
         const gt = goalText(l);
         const absent = l.attendance && l.attendance !== 'Present' && l.attendance !== 'Makeup';
-        const line = [group ? `${short(l.studentId)}:` : '', group && absent ? l.attendance : '', gt, l.notes ? `“${l.notes}”` : '']
-          .filter(Boolean)
-          .join(' ');
-        return line && (!group || line !== `${short(l.studentId)}:`) ? (
+        const line = [group && absent ? l.attendance : '', gt, l.notes ? `“${l.notes}”` : ''].filter(Boolean).join(' · ');
+        return line ? (
           <span key={l.id} className="tf-recent-detail">
-            {line}
+            {group ? `${short(l.studentId)}: ${line}` : line}
           </span>
         ) : null;
       })}

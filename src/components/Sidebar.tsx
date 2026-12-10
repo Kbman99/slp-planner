@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Bug, ChevronRight, Lock, MessageCircleHeart, Settings } from 'lucide-react';
+import { Bug, ChevronRight, Lock, MessageCircleHeart, NotebookPen, Settings } from 'lucide-react';
 import { useNav, type PageId } from '../lib/nav';
 import { GROUPS, PAGE_META, PINNED, SETTINGS_ENTRY, groupOf, tabsFor, type NavEntry } from '../lib/navModel';
 import { useAppLock } from './AppLock';
 import { useReports } from './Feedback';
+import { useSessionDrafts } from './LogSession';
 
 const OPEN_KEY = 'slp-nav-open';
 
@@ -26,6 +27,7 @@ function EntryButton({ entry }: { entry: NavEntry }) {
 /** Pinned pages, then collapsible groups (remembered; the current page's group opens itself), then the footer. */
 export function Sidebar({ brand }: { brand: ReactNode }) {
   const nav = useNav();
+  const drafts = useSessionDrafts();
   const [open, setOpen] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]');
@@ -55,6 +57,21 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
         {PINNED.map((e) => (
           <EntryButton key={e.label} entry={e} />
         ))}
+        {drafts.labels.length > 0 && nav.page !== 'logSession' && (
+          <button
+            type="button"
+            className="nav-item nav-draft"
+            onClick={drafts.resume}
+          >
+            <NotebookPen className="nav-icon" size={18} strokeWidth={2.2} aria-hidden />
+            <span className="nav-draft-text">
+              <span>{drafts.labels.length === 1 ? 'Resume draft' : 'Unfinished sessions'}</span>
+              <span className="nav-draft-sub">
+                {drafts.labels.length === 1 ? drafts.labels[0] : `${drafts.labels.length} drafts`}
+              </span>
+            </span>
+          </button>
+        )}
       </div>
       {GROUPS.map((g) => {
         const isOpen = Boolean(nav.params.tour) || open.includes(g.id);

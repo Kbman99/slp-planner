@@ -7,7 +7,7 @@ import { Page } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
 import { addDays, fmtDowMD, fmtMD, toISO, today, todayISO, weekdayMon0 } from '../lib/dates';
 import { newPlannedSession, uid } from '../lib/defaults';
-import { activeStudents, fullName } from '../lib/people';
+import { activeStudents, listName, listShortName } from '../lib/people';
 import {
   blankSlots,
   conflictLines,
@@ -83,7 +83,6 @@ function useSessionState<T>(key: string, init: T): [T, (v: T) => void] {
   return [v, set];
 }
 
-const shortName = (s: Pick<Student, 'firstName' | 'lastName'>) => `${s.firstName} ${s.lastName.charAt(0)}${s.lastName ? '.' : ''}`.trim();
 
 function gradeTitle(g: string): string {
   if (/^\d+$/.test(g)) return `Grade ${g}`;
@@ -217,7 +216,7 @@ export default function Availability() {
       out.push({
         key: `s:${s.id}`,
         kind: 'student',
-        name: fullName(s),
+        name: listName(d, s),
         row,
         student: s,
         target: { kind: 'student', rowId: row?.id ?? `new-${s.id}`, studentId: s.id },
@@ -256,7 +255,7 @@ export default function Availability() {
       if (cat) why.push(catName(cat));
       for (const p of dayPlans)
         if (p.studentIds.includes(s.id) && slotOf(p.start) <= i && i <= slotOf(p.start + p.minutes - 1)) why.push(`Planned ${fmtRange(p.start, p.minutes)}`);
-      return why.length ? [`${shortName(s)}: ${why.join(', ')}`] : [];
+      return why.length ? [`${listShortName(data, s)}: ${why.join(', ')}`] : [];
     }),
   );
   const freeRanges = picked.length ? runs(busyAt.map((b) => !b.length), from) : [];
@@ -383,7 +382,7 @@ export default function Availability() {
     remove('availability', r.id, `Removed ${title}`);
   };
 
-  const useGrade = (row: AvailabilityRow, s: Student) => remove('availability', row.id, `${fullName(s)} back to grade times`);
+  const useGrade = (row: AvailabilityRow, s: Student) => remove('availability', row.id, `${listName(data, s)} back to grade times`);
 
   const linkOrphan = (r: AvailabilityRow, studentId: string) => {
     const s = students.find((x) => x.id === studentId);
@@ -397,7 +396,7 @@ export default function Availability() {
         ...d,
         availability: hasPaint(linked) ? d.availability.map((x) => (x.id === r.id ? linked : x)) : d.availability.filter((x) => x.id !== r.id),
       };
-    }, `Linked ${r.studentName || 'row'} to ${fullName(s)}`);
+    }, `Linked ${r.studentName || 'row'} to ${listName(data, s)}`);
   };
 
   const removeOrphan = async (r: AvailabilityRow) => {
@@ -436,7 +435,7 @@ export default function Availability() {
   };
 
   const names = (ids: string[]) =>
-    ids.map((id) => data.students.find((s) => s.id === id)).map((s) => (s ? shortName(s) : 'Unknown student')).join(', ');
+    ids.map((id) => data.students.find((s) => s.id === id)).map((s) => (s ? listShortName(data, s) : 'Unknown student')).join(', ');
 
   const plans = [...data.plannedSessions].sort(
     (a, b) => WEEKDAYS.indexOf(planDays(a)[0] ?? 'mon') - WEEKDAYS.indexOf(planDays(b)[0] ?? 'mon') || a.start - b.start,
@@ -761,7 +760,7 @@ export default function Availability() {
                   <span className="spacer" />
                   <select className="filter" aria-label={`Link ${r.studentName || 'row'} to a student`} value="" onChange={(e) => e.target.value && linkOrphan(r, e.target.value)}>
                     <option value="">Link to a student…</option>
-                    {free.map((s) => <option key={s.id} value={s.id}>{fullName(s)}</option>)}
+                    {free.map((s) => <option key={s.id} value={s.id}>{listName(data, s)}</option>)}
                   </select>
                   <button type="button" className="icon-btn del" aria-label={`Remove ${r.studentName || 'row'}`} title="Remove row" onClick={() => void removeOrphan(r)}>
                     <Trash2 size={15} strokeWidth={2.2} aria-hidden />

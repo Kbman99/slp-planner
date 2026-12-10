@@ -8,7 +8,9 @@ import type { ImportValidation } from '../lib/importXlsx';
 import { useStore, type BackupStatus, type PendingUsage, type UpdateState } from '../lib/store';
 import { useAppLock } from '../components/AppLock';
 import type { AppData } from '../lib/types';
+import { logProblem, type Problem } from '../lib/problems';
 import { taskEnd, taskOpen, track } from '../lib/telemetry';
+import { ReportProblem } from '../components/Problems';
 import { useReports, WhatWeCollect } from '../components/Feedback';
 import { SaveGate } from '../components/SaveGate';
 import { useNav } from '../lib/nav';
@@ -40,6 +42,7 @@ export default function Settings() {
     if (params.setup === 'import') importButtonRef.current?.focus();
   }, [params.setup]);
   const [msg, setMsg] = useState<string>('');
+  const [problem, setProblem] = useState<Problem | null>(null);
   const [eraseText, setEraseText] = useState('');
   const [sheetUrl, setSheetUrl] = useState('');
   const [importMsg, setImportMsg] = useState('');
@@ -76,6 +79,7 @@ export default function Settings() {
   const restore = async () => {
     const f = await openFile('json');
     if (!f) return;
+    setProblem(null);
     let text = new TextDecoder().decode(f.bytes);
     let parsed: Partial<AppData> & { slpPlanner?: string };
     try {
@@ -97,7 +101,9 @@ export default function Settings() {
         parsed = JSON.parse(text);
       }
     } catch (e) {
-      setMsg(`${f.name} is not a valid backup: ${e}`);
+      logProblem('Backup not readable', e);
+      setMsg(`${f.name} couldn't be read as a planner backup. Nothing was changed.`);
+      setProblem({ title: 'A backup file could not be read', error: e });
       return;
     }
     if (!(await confirm({ title: `Restore from ${f.name}?`, message: 'This replaces ALL current data with the backup.', confirmLabel: 'Restore', danger: true }))) return;
@@ -223,7 +229,7 @@ export default function Settings() {
 
         <Card title="Backup">
           <div className="settings-actions">
-            <button type="button" className="btn btn-primary" onClick={exportBackup}>
+            <button type="button" className="btn" onClick={exportBackup}>
               Export backup (.json)
             </button>
             <button type="button" className="btn" onClick={restore}>
@@ -235,7 +241,8 @@ export default function Settings() {
               </button>
             )}
           </div>
-          {msg && <p>{msg}</p>}
+          {msg && <p role="status">{msg}</p>}
+          {problem && <ReportProblem problem={problem} />}
           {s.backupFolder === '' && window.desktop && (
             <p className="muted">Tip: turn on automatic backups below so there's always a recent copy.</p>
           )}
@@ -423,6 +430,7 @@ function FolderBackupCard() {
   const folder = data.settings.backupFolder;
   const [status, setStatus] = useState<BackupStatus | null>(null);
   const [msg, setMsg] = useState('');
+  const [problem, setProblem] = useState<Problem | null>(null);
 
   const refresh = useCallback(() => {
     if (folder) desktop.backupStatus(folder).then(setStatus, () => setStatus(null));
@@ -439,8 +447,11 @@ function FolderBackupCard() {
     try {
       const r = await desktop.writeBackup(folder, JSON.stringify(data));
       setMsg(`Saved ${r.name}`);
+      setProblem(null);
     } catch (e) {
-      setMsg(`${e}`);
+      logProblem('Backup not written', e);
+      setMsg("That backup couldn't be saved. Check that the folder is still there and has room, then try again.");
+      setProblem({ title: 'A backup could not be saved', error: e });
     }
     refresh();
   };
@@ -488,7 +499,8 @@ function FolderBackupCard() {
           </button>
         </div>
       )}
-      {msg && <p>{msg}</p>}
+      {msg && <p role="status">{msg}</p>}
+      {problem && <ReportProblem problem={problem} />}
     </Card>
   );
 }
@@ -507,6 +519,7 @@ function LockCard() {
   const [cur, setCur] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [problem, setProblem] = useState<Problem | null>(null);
 
   const mismatch = pw2 !== '' && pw1 !== pw2;
   const valid = pw1.length >= MIN_PASSWORD && pw1 === pw2;
@@ -532,8 +545,11 @@ function LockCard() {
       await refresh();
       reset();
       setMsg('The lock is on. Your data is encrypted.');
+      setProblem(null);
     } catch (e) {
-      setMsg(`${e}`);
+      logProblem('Lock not turned on', e);
+      setMsg("The lock couldn't be turned on. Please try again.");
+      setProblem({ title: 'The app lock could not be turned on', error: e });
     } finally {
       setBusy(false);
     }
@@ -650,7 +666,8 @@ function LockCard() {
           )}
         </>
       )}
-      {msg && <p>{msg}</p>}
+      {msg && <p role="status">{msg}</p>}
+      {problem && <ReportProblem problem={problem} />}
     </Card>
   );
 }
@@ -715,7 +732,7 @@ function AboutCard() {
             Send feedback
           </button>
         </div>
-        <p className="muted small">
+        <p className="muted small settings-credit">
           Built with Electron, React, SheetJS and Vite. Release notes:{' '}
           <a href={`${REPO_URL}/releases`} target="_blank" rel="noreferrer">
             GitHub Releases
@@ -753,7 +770,8 @@ function PrivacyCard() {
       </label>
       <p className="muted">
         Sent every few minutes while the app is open. This one switch covers all of it: turning it off stops sending
-        and deletes anything not yet sent. Bug reports and feedback are only sent when you send one.
+        and deletes anything not yet sent. Bug reports and feedback are only sent when you send one. Recent errors are kept
+        on this computer for two weeks, with names and contacts removed, so a bug report can include them.
       </p>
       <details className="privacy-details">
         <summary>Exactly what's included</summary>

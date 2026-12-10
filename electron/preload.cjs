@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('desktop', {
   apply: (ops) => ipcRenderer.invoke('data:apply', ops),
   replaceAll: (all) => ipcRenderer.invoke('data:replace', all),
   saveFile: (defaultName, text) => ipcRenderer.invoke('file:save', { defaultName, text }),
+  savePdf: (defaultName) => ipcRenderer.invoke('file:savePdf', defaultName),
+  previewPdf: () => ipcRenderer.invoke('file:previewPdf'),
   openFile: (extensions) => ipcRenderer.invoke('file:open', { extensions }),
   downloadSheet: (url) => ipcRenderer.invoke('sheet:download', url),
   openDataFolder: () => ipcRenderer.invoke('data:folder'),
@@ -42,6 +44,8 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   report: {
     diagnostics: () => ipcRenderer.invoke('report:diagnostics'),
+    names: (terms) => ipcRenderer.send('report:names', terms),
+    lastCrash: () => ipcRenderer.invoke('report:lastCrash'),
     screenshot: () => ipcRenderer.invoke('report:screenshot'),
     send: (report) => ipcRenderer.invoke('report:send', report),
   },

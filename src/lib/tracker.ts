@@ -1,7 +1,7 @@
 // SESSION TRACKER calculations (ports of the sheet's E/F/G/H/I/J/K/T columns and M2).
 import type { AppData, SessionLog } from './types';
 import { addDays, mondayOf, parseISO, toISO, weekdayMon0 } from './dates';
-import { activeStudents, fullName } from './people';
+import { activeStudents, canHaveSessions, listName } from './people';
 
 export type WeekType = 'Direct' | 'Indirect' | 'No School';
 
@@ -115,7 +115,7 @@ export function weekStreak(data: AppData, today: Date): number {
   return streak;
 }
 
-/** The Monday a student's expectations start: the Monday on/after dateAdded, never before the first Monday. */
+/** The Monday a student's expectations start: the Monday on/after they enrolled (or were added), never before the first Monday. */
 function startMonday(dateAdded: string, firstMonday: string): string {
   const added = parseISO(dateAdded);
   if (!added) return firstMonday;
@@ -151,9 +151,9 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
   const rows: TrackerRow[] = [];
   const toSee: ToSee[] = [];
   for (const s of activeStudents(data)) {
-    // Students qualified for speech but not yet enrolled cannot have sessions yet and never accrue misses.
-    if (s.enrolled === false) continue;
-    const name = fullName(s);
+    // Students who haven't enrolled yet cannot have sessions and never accrue misses.
+    if (!canHaveSessions(s, todayStr)) continue;
+    const name = listName(data, s);
     const n = s.sessionsPerPeriod ?? 0;
     const per = s.perPeriod;
     const logs = logsByStudent.get(s.id) ?? [];
@@ -189,6 +189,8 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
     let slpMissThisWeek = 0;
     let loggedThisWeek = 0;
     for (const l of logs) {
+      // Expectations start at enrollment, so sessions from before it (an earlier stay) can't pay them off.
+      if (s.enrolledDate && l.date && l.date < s.enrolledDate) continue;
       const a = l.attendance;
       if (a === 'Makeup') makeupsDone++;
       if (l.date && l.date <= todayStr && a) {
@@ -201,7 +203,8 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
     const base = expected - done - excused;
     const sMiss = dow + 1 < sessionDays ? slpMissThisWeek : 0;
     const owed = Math.max(0, base, sMiss - Math.max(0, -base));
-    const exWeek = weekSessions(per, n, ct);
+    // The week they enroll in isn't expected unless they started on its Monday, same as `expected` above.
+    const exWeek = inc ? weekSessions(per, n, ct) : 0;
     rows.push({
       studentId: s.id,
       name,

@@ -127,3 +127,26 @@ test('turning it off stops sending and deletes everything waiting, including ste
   await runTimers(60 * 60 * 1000);
   assert.equal(fetches.length, 0);
 });
+
+test('errors are kept across a restart with personal details stripped, and nothing is sent by itself', async () => {
+  const t = load();
+  ipc('report:names', ['ana', 'reyes', 'ana reyes']);
+  const calls = {};
+  const ipcStub = { handle: (ch, fn) => (calls[ch] = fn) };
+  t.watchCalls(ipcStub);
+  const failure = new Error('Could not save Ana Reyes to /Users/rosa/planner.db');
+  ipcStub.handle('data:apply', () => Promise.reject(failure));
+  ipcStub.handle('data:load', () => {
+    throw new Error('LOCKED');
+  });
+  for (let i = 0; i < 2; i++) await assert.rejects(calls['data:apply']());
+  await assert.rejects(calls['data:load']());
+  await runTimers(2000);
+  const raw = fs.readFileSync(path.join(dir, 'error-log.json'), 'utf8');
+  assert.doesNotMatch(raw, /Ana|Reyes|rosa|LOCKED/);
+  const errors = JSON.parse(raw).filter((l) => l.level === 'error');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].times, 2);
+  assert.match(errors[0].message, /^data:apply: Error: Could not save/);
+  assert.equal(fetches.length, 0);
+});

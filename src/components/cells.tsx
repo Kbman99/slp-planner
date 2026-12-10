@@ -188,11 +188,14 @@ export function MultiSelect({
   options,
   onCommit,
   ariaLabel,
+  placeholder = '—',
 }: {
   value: string[];
   options: readonly string[];
   onCommit: (v: string[]) => void;
   ariaLabel?: string;
+  /** Shown while nothing is picked. */
+  placeholder?: string;
 }) {
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const open = pos !== null;
@@ -232,6 +235,8 @@ export function MultiSelect({
       className="multi"
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !open) return;
+        // Close just the list, not the dialog it's in.
+        e.preventDefault();
         e.stopPropagation();
         setPos(null);
         btn.current?.focus();
@@ -247,7 +252,7 @@ export function MultiSelect({
         aria-label={ariaLabel ? `${ariaLabel}: ${value.length ? value.join(', ') : 'none'}` : undefined}
         onClick={toggle}
       >
-        {value.length ? value.join(', ') : <span className="muted">—</span>}
+        {value.length ? value.join(', ') : <span className="muted">{placeholder}</span>}
       </button>
       {open &&
         createPortal(
@@ -263,7 +268,8 @@ export function MultiSelect({
               </label>
             ))}
           </div>,
-          btn.current?.closest('.app') ?? document.body,
+          // An open dialog covers and blocks everything outside it, so the list has to live inside.
+          btn.current?.closest('dialog, .app') ?? document.body,
         )}
     </div>
   );

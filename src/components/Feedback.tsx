@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNav } from '../lib/nav';
-import { captureWithPiiBlur } from '../lib/piiBlur';
+import { captureWithPiiBlur, collectPiiTerms, containsPii, piiPattern } from '../lib/piiBlur';
+import { describeError, removeKnownNames, type Problem } from '../lib/problems';
 import { useStore, type ReportPayload } from '../lib/store';
 import { recentActivity, taskEnd, track, useTask, type CancelStage } from '../lib/telemetry';
 import { SaveGate } from './SaveGate';
@@ -10,30 +11,35 @@ import type { AppData } from '../lib/types';
 
 type Kind = 'bug' | 'feedback';
 interface Reports {
-  open(kind: Kind): void;
+  /** `about`: the error being reported, when opened from an error message. */
+  open(kind: Kind, about?: Problem): void;
 }
 const Ctx = createContext<Reports>({ open: () => {} });
 export const useReports = () => useContext(Ctx);
 
 export function ReportProvider({ children }: { children: ReactNode }) {
   const { data } = useStore();
-  const [state, setState] = useState<{ kind: Kind; screenshot: string } | null>(null);
+  const [state, setState] = useState<{ kind: Kind; screenshot: string; about?: Problem } | null>(null);
   const open = useCallback(
-    async (kind: Kind) => {
+    async (kind: Kind, about?: Problem) => {
       // Captured before the dialog is drawn, with student/family PII automatically blurred out of the image.
       const screenshot =
         kind === 'bug' && window.desktop
           ? await captureWithPiiBlur(data, () => window.desktop!.report.screenshot()).catch(() => '')
           : '';
-      setState({ kind, screenshot });
+      setState({ kind, screenshot, about });
     },
     [data],
   );
-  const api = useMemo(() => ({ open: (k: Kind) => void open(k) }), [open]);
+  // The error log is written by the desktop side, which can't tell a name from any other word.
+  const { students, initialEvals, staff } = data;
+  const { userName } = data.settings;
+  useEffect(() => window.desktop?.report.names?.(collectPiiTerms(data)), [students, initialEvals, staff, userName]);
+  const api = useMemo(() => ({ open: (k: Kind, about?: Problem) => void open(k, about) }), [open]);
   return (
     <Ctx.Provider value={api}>
       {children}
-      {state && <ReportDialog kind={state.kind} screenshot={state.screenshot} onClose={() => setState(null)} />}
+      {state && <ReportDialog kind={state.kind} screenshot={state.screenshot} about={state.about} onClose={() => setState(null)} />}
       <ConsentPrompt />
     </Ctx.Provider>
   );
@@ -79,11 +85,11 @@ const CATEGORIES: [NonNullable<ReportPayload['category']>, string][] = [
   ['other', 'Other'],
 ];
 
-function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: string; onClose: () => void }) {
+function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screenshot: string; about?: Problem; onClose: () => void }) {
   const { data, saveError } = useStore();
   const nav = useNav();
   const bug = kind === 'bug';
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(about?.title ?? '');
   const [message, setMessage] = useState('');
   const [expected, setExpected] = useState('');
   const [steps, setSteps] = useState('');
@@ -97,7 +103,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
   const [error, setError] = useState('');
   const [sentId, setSentId] = useState('');
   const stage = useRef<CancelStage>('empty');
-  stage.current = title.trim() || message.trim() ? 'partial' : 'empty';
+  stage.current = (!about && title.trim()) || message.trim() ? 'partial' : 'empty';
   useTask(bug ? 'bug_report' : 'feedback', nav.page, stage);
 
   useEffect(() => {
@@ -105,7 +111,8 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
     const s = data.settings;
     void (window.desktop?.report.diagnostics() ?? Promise.resolve({})).then((main) =>
       setDiag({
-        ...main,
+        // Error text is the only free text here: the desktop side strips it by shape, this strips known names.
+        ...removeKnownNames({ ...(about?.error ? { reportedError: describeError(about.error).slice(0, 4000) } : {}), ...main }, data),
         page: nav.page,
         settings: {
           theme: s.theme,
@@ -121,7 +128,10 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
     // Snapshot once when the dialog opens.
   }, []);
 
-  const valid = message.trim() !== '' && (bug ? title.trim() !== '' : true);
+  // Reporting an error: the app already knows what went wrong, so nothing has to be typed.
+  const valid = about ? true : message.trim() !== '' && (bug ? title.trim() !== '' : true);
+  const names = useMemo(() => piiPattern(collectPiiTerms(data)), [data]);
+  const hasNames = [title, message, expected, steps].some((t) => containsPii(t, names));
   const send = async () => {
     if (!window.desktop || !valid) return;
     setSending(true);
@@ -131,7 +141,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
           kind,
           page: nav.page,
           title: title.trim(),
-          message: message.trim(),
+          message: message.trim() || 'Sent from an error message, with nothing added.',
           expected: expected.trim() || undefined,
           steps: steps.trim() || undefined,
           contact: contact.trim() || undefined,
@@ -179,8 +189,16 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
 
   return (
     <Overlay onClose={onClose} wide>
-      <h2>{bug ? 'Report a bug' : 'Send feedback'}</h2>
-      {bug ? (
+      <h2>{about ? 'Report this problem' : bug ? 'Report a bug' : 'Send feedback'}</h2>
+      {about ? (
+        <>
+          <p className="report-about">{about.title}.</p>
+          <label className="field">
+            <span>What were you doing when it happened? (optional)</span>
+            <textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} autoFocus />
+          </label>
+        </>
+      ) : bug ? (
         <>
           <label className="field">
             <span>What went wrong? (short summary)</span>
@@ -227,6 +245,11 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
           </label>
         </>
       )}
+      {hasNames && (
+        <p className="backup-warn" role="status">
+          This seems to include a name or contact from your planner. Please take it out or use initials before sending.
+        </p>
+      )}
       <label className="field">
         <span>Email, if you'd like a reply (optional)</span>
         <input type="email" value={contact} maxLength={200} onChange={(e) => setContact(e.target.value)} />
@@ -236,7 +259,7 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
         <div className="report-extras">
           <label className="check">
             <input type="checkbox" checked={withDiag} onChange={(e) => setWithDiag(e.target.checked)} />
-            Include technical details (app version, computer type, record counts, recent errors — no student information)
+            Include technical details (app version, computer type, record counts, recent errors — names and contacts removed)
           </label>
           {withDiag && diag && (
             <details className="report-diag">
@@ -268,9 +291,9 @@ function ReportDialog({ kind, screenshot, onClose }: { kind: Kind; screenshot: s
         <button type="button" className="btn" onClick={onClose}>
           Cancel
         </button>
-        <SaveGate form={bug ? 'bug_report' : 'feedback'} missing={bug && !title.trim() ? 'title' : !message.trim() ? 'message' : null}>
+        <SaveGate form={bug ? 'bug_report' : 'feedback'} missing={valid ? null : bug && !title.trim() ? 'title' : 'message'}>
           <button type="button" className="btn btn-primary" disabled={!valid || sending} onClick={send}>
-            {sending ? 'Sending…' : bug ? 'Send bug report' : 'Send feedback'}
+            {sending ? 'Sending…' : about ? 'Send report' : bug ? 'Send bug report' : 'Send feedback'}
           </button>
         </SaveGate>
       </div>

@@ -1,8 +1,9 @@
-import type { AppData, Quarter } from './types';
+import type { AppData, InitialEval, Quarter, Student } from './types';
 import { QUARTERS } from './types';
 import { addDays, parseISO, toISO } from './dates';
-import { caseloadEvalIepDue, evalDone, iepMeetingDue, initialEvalDue } from './evals';
-import { findPerson, fullName } from './people';
+import { caseloadEvalIepDue, evalDone, iepCopyOwed, iepMeetingDue, initialArdDue, initialEvalDue, noticeBy, reportFinished, transferIepDue } from './evals';
+import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
+import { findPerson, listName } from './people';
 
 export interface CalendarOptions {
   /** Write 'A.G.' instead of full student names. */
@@ -54,7 +55,7 @@ function initials(p: { firstName: string; lastName: string }): string {
 
 export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions = { initialsOnly: true }): string {
   const cutoff = toISO(addDays(today, -30));
-  const name = (p: { firstName: string; lastName: string }) => (opts.initialsOnly ? initials(p) : fullName(p));
+  const name = (p: Student | InitialEval) => (opts.initialsOnly ? initials(p) : listName(data, p));
   const events: CalEvent[] = [];
   const push = (e: CalEvent) => {
     if (parseISO(e.date) && e.date >= cutoff) events.push(e);
@@ -74,13 +75,24 @@ export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions 
       description: desc || undefined,
       tentative,
     });
+    const notice = noticeBy(data, m).date;
+    if (notice && p) push({ uid: `notice-${m.id}`, date: notice, summary: `Send ARD notice – ${name(p.rec)}` });
+  }
+  for (const m of data.iepMeetings) {
+    const copy = iepCopyOwed(data, m)?.due;
+    const p = copy && m.person ? findPerson(data, m.person) : null;
+    if (copy && p) push({ uid: `iepcopy-${m.id}`, date: copy, summary: `Send parents the finished IEP – ${name(p.rec)}` });
   }
 
   for (const s of data.students) {
     if (s.dismissed) continue;
     push({ uid: `annual-${s.id}`, date: s.annualDue, summary: `Annual IEP due – ${name(s)}` });
     push({ uid: `triennial-${s.id}`, date: s.triennialDue, summary: `Triennial due – ${name(s)}` });
+    push({ uid: `transfer-${s.id}`, date: transferIepDue(s, data.settings), summary: `Transfer IEP due – ${name(s)}` });
   }
+
+  for (const { student, reedBy } of buildCaseloadEvalAgenda(data, toISO(today)).needs)
+    push({ uid: `reed-${student.id}`, date: reedBy, summary: `Finish REED – ${name(student)}` });
 
   for (const ev of data.caseloadEvals) {
     if (evalDone(ev)) continue;
@@ -88,13 +100,14 @@ export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions 
     if (!s || s.dismissed) continue;
     push({ uid: `celpeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send eval to peer review – ${name(s)}` });
     if (ev.consentDate)
-      push({ uid: `celiep-${ev.id}`, date: caseloadEvalIepDue(ev, data.settings), summary: `Eval IEP due – ${name(s)}` });
+      push({ uid: `celiep-${ev.id}`, date: caseloadEvalIepDue(ev, data), summary: `Eval IEP due – ${name(s)}` });
   }
 
   for (const ev of data.initialEvals) {
     if (evalDone(ev) || ev.addedStudentId) continue;
     push({ uid: `inipeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send initial eval to peer review – ${name(ev)}` });
-    push({ uid: `inidue-${ev.id}`, date: initialEvalDue(ev, data.settings), summary: `Initial eval due – ${name(ev)}` });
+    if (reportFinished(ev)) push({ uid: `iniard-${ev.id}`, date: initialArdDue(ev, data.settings), summary: `Initial ARD due – ${name(ev)}` });
+    else push({ uid: `inidue-${ev.id}`, date: initialEvalDue(ev, data.settings), summary: `Initial eval due – ${name(ev)}` });
   }
 
   for (const q of QUARTERS as Quarter[]) {

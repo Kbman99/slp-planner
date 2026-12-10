@@ -12,6 +12,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const { scrub } = require('./scrub.cjs');
 
 const API = process.env.SLP_API_URL || 'https://slpplanner.kbdot.dev';
 const KEY = /^[a-z0-9_]{1,40}(:[a-z0-9_.-]{1,40}){0,3}$/;
@@ -264,12 +265,73 @@ function setConsent(value) {
 }
 
 // ----- Diagnostics for bug reports -----
+// Warnings and errors, with personal details stripped before they are kept (scrub.cjs). Errors are also
+// written to error-log.json in the data folder so a report can explain a crash from before a restart.
+// The file never leaves this computer except as the technical details of a report the user sends.
+const ERROR_LOG = () => file('error-log.json');
 const LOG_MAX = 150;
-const logs = [];
-function log(level, message, source) {
-  logs.push({ t: new Date().toISOString(), level, message: String(message).slice(0, 2000), source });
-  if (logs.length > LOG_MAX) logs.shift();
+const LOG_KEEP_DAYS = 14;
+let logs = [];
+let logTimer = null;
+function saveLogs() {
+  clearTimeout(logTimer);
+  logTimer = null;
+  try {
+    writeJson(ERROR_LOG(), logs);
+  } catch {
+    // The data folder may be the very thing that's failing.
+  }
 }
+/** Names, IDs and contacts in the planner, handed over by the window once the data is open. Kept in memory only. */
+let names = null;
+const clean = (text) => (names ? text.replace(names, '[private]') : text);
+function setNames(terms) {
+  const list = (Array.isArray(terms) ? terms : []).filter((t) => typeof t === 'string' && t.length > 1);
+  const any = list.sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
+  names = any.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${any.join('|')})(?![\\p{L}\\p{N}])`, 'giu') : null;
+  // Anything logged before the names were known.
+  for (const l of logs) l.message = clean(l.message);
+}
+function log(level, message, source) {
+  const text = clean(scrub(message)).slice(0, 2000);
+  const last = logs[logs.length - 1];
+  const t = new Date().toISOString();
+  // A repeating error is one entry with a count, so it can't push everything else out.
+  if (last && last.level === level && last.message === text) {
+    last.times = (last.times ?? 1) + 1;
+    last.t = t;
+  } else {
+    logs.push({ t, level, message: text, source });
+    if (logs.length > LOG_MAX) logs.shift();
+  }
+  if (level === 'error') logTimer ??= setTimeout(saveLogs, 1000);
+}
+/** Earlier runs' errors, then a line marking where this run starts. */
+function loadLogs() {
+  const oldest = new Date(Date.now() - LOG_KEEP_DAYS * 86400000).toISOString();
+  const earlier = readJson(ERROR_LOG(), []);
+  const kept = Array.isArray(earlier) ? earlier.filter((l) => typeof l?.t === 'string' && l.t > oldest) : [];
+  // Whatever was logged while starting up comes after this run's marker.
+  logs = [...kept, { t: new Date().toISOString(), level: 'info', message: `App started (version ${app.getVersion()})` }, ...logs].slice(-LOG_MAX);
+}
+
+/** Log what a desktop call failed with: the window only sees the message, without where it came from. */
+function watchCalls(ipc) {
+  const handle = ipc.handle.bind(ipc);
+  ipc.handle = (channel, fn) =>
+    handle(channel, async (...args) => {
+      try {
+        return await fn(...args);
+      } catch (err) {
+        if (err?.message !== 'LOCKED') log('error', `${channel}: ${err?.stack ?? err}`, 'main');
+        throw err;
+      }
+    });
+}
+
+/** Why the window last crashed, until the reopened window has asked. */
+let crash = '';
+let crashedAt = 0;
 
 /** Record renderer warnings/errors and crashes for bug reports. */
 function watchWindow(win) {
@@ -277,7 +339,15 @@ function watchWindow(win) {
     const level = e.level ?? 'info';
     if (level === 'warning' || level === 'error') log(level, e.message, e.sourceId ? `${path.basename(e.sourceId)}:${e.lineNumber}` : undefined);
   });
-  win.webContents.on('render-process-gone', (_e, d) => log('error', `Renderer gone: ${d.reason} (${d.exitCode})`));
+  win.webContents.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit') return;
+    log('error', `Window crashed: ${d.reason} (${d.exitCode})`, 'main');
+    saveLogs();
+    crash = d.reason;
+    // Bring the window back instead of leaving it blank, unless it crashes again straight away.
+    if (Date.now() - crashedAt > 60_000 && !win.isDestroyed()) win.webContents.reload();
+    crashedAt = Date.now();
+  });
   win.on('unresponsive', () => log('warning', 'Window became unresponsive'));
 }
 process.on('uncaughtException', (err) => log('error', err?.stack ?? err, 'main'));
@@ -298,6 +368,7 @@ function diagnostics(win) {
 }
 
 function start() {
+  loadLogs();
   const saved = readJson(PREFS(), {});
   prefs = {
     consent: saved.consent ?? null,
@@ -321,6 +392,7 @@ function start() {
   setTimeout(sendSessions, 25000);
   setInterval(sendSessions, 5 * 60 * 1000);
   app.on('before-quit', () => {
+    if (logTimer) saveLogs();
     save();
     // Steps not sent yet wait on disk for the next launch (with their throwaway session code).
     queueSessionBuffer();
@@ -344,6 +416,12 @@ function start() {
   });
 
   ipcMain.handle('report:diagnostics', (e) => diagnostics(BrowserWindow.fromWebContents(e.sender)));
+  ipcMain.on('report:names', (_e, terms) => setNames(terms));
+  ipcMain.handle('report:lastCrash', () => {
+    const reason = crash;
+    crash = '';
+    return reason;
+  });
   ipcMain.handle('report:screenshot', async (e) => {
     const img = await e.sender.capturePage();
     const { width } = img.getSize();
@@ -363,4 +441,4 @@ function start() {
   });
 }
 
-module.exports = { start, watchWindow, track };
+module.exports = { start, watchWindow, watchCalls, track };

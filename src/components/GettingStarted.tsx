@@ -1,6 +1,7 @@
 import { CheckCircle2, Circle, CircleDot, Compass } from 'lucide-react';
 import { useNav } from '../lib/nav';
-import { activeStudents } from '../lib/people';
+import { todayISO } from '../lib/dates';
+import { activeStudents, canHaveSessions } from '../lib/people';
 import { useStore } from '../lib/store';
 import { useLogSession } from './LogSession';
 
@@ -13,11 +14,13 @@ export function GettingStarted() {
 
   const students = activeStudents(data);
   const first = students[0];
-  const scheduled = students.find(
+  const withFrequency = students.filter(
     (s) =>
       s.perPeriod === 'Consult only' ||
       ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod)),
   );
+  const scheduled = withFrequency.length > 0;
+  const canStart = withFrequency.find((s) => canHaveSessions(s, todayISO()));
   const activeIds = new Set(students.map((s) => s.id));
   const logged = data.sessionLogs.some((log) => log.date && log.attendance && activeIds.has(log.studentId));
   const steps = [
@@ -39,7 +42,7 @@ export function GettingStarted() {
     },
     {
       label: 'Set a session frequency',
-      done: !!scheduled,
+      done: scheduled,
       ready: !!first,
       button: 'Set session frequency',
       help: 'Enter the session frequency from your student’s IEP. You’ll start in the Services section.',
@@ -48,10 +51,10 @@ export function GettingStarted() {
     {
       label: 'Log your first session',
       done: logged,
-      ready: !!scheduled,
+      ready: !!canStart,
       button: 'Log first session',
       help: 'Open a session with your student already selected. Log a real session when you’re ready.',
-      run: () => scheduled && logSession({ studentIds: [scheduled.id] }),
+      run: () => canStart && logSession({ studentIds: [canStart.id] }),
     },
   ];
   const next = steps.findIndex((step) => !step.done);

@@ -116,7 +116,7 @@ export function taskEnd(task: Task, outcome: 'done' | 'cancel' | 'save_next' | '
 }
 
 /** Counted with the page it happened on (the message stays on this computer, in bug-report diagnostics). */
-export function trackError(kind: 'uncaught' | 'rejection' | 'save_failed' | 'load_failed') {
+export function trackError(kind: 'uncaught' | 'rejection' | 'render' | 'save_failed' | 'load_failed') {
   track('error', kind, currentPage);
 }
 

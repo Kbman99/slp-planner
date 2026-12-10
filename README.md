@@ -22,7 +22,8 @@ Unsigned builds show a warning the first time they open:
   - Counts of fixed event names (pages opened, tasks started and finished, features used), plus ranges worked out on the computer (minutes per day, days used per week, install age) and app version, Windows/Mac, screen size, theme and language.
   - The order of those events within one sitting, under a random session code that's created fresh each session and never reused, with seconds since the session started rounded to 5.
   - Never names, notes, dates or typed text; no install, device or account ID; the server stores no IP address or location. Settings → Privacy lists everything included and shows exactly what's waiting to be sent. Turning it off deletes anything unsent. `npm test` checks these guarantees.
-- **Bug reports & feedback** (🐞 / 💬 at the bottom of the sidebar): the user sees exactly what's included before sending. Technical details are counts and versions only. A screenshot is never included unless the user ticks the box, and the dialog warns that it may show student names.
+- **Bug reports & feedback** (🐞 / 💬 at the bottom of the sidebar): the user sees exactly what's included before sending. Error messages have a **Report this** button that opens the same dialog with the error filled in. Technical details are counts, versions and recent errors. A screenshot is never included unless the user ticks the box; names, contacts and notes are blurred in it, and the dialog asks the user to check the preview.
+- **Error log**: recent errors are kept for 14 days in `error-log.json` in the data folder, so a report can explain a crash from before a restart. Names, IDs and contacts from the planner, quoted text, file paths, links and dates are removed before anything is written (`electron/scrub.cjs`). It never leaves the computer except inside a report the user sends.
 - **Import**: Settings → *Import from the Google Sheet planner* takes a link-shared Google Sheet or an `.xlsx` download of a sheet laid out like the original planner.
 
 ## Backend (`server/`)
@@ -35,6 +36,8 @@ A Cloudflare Worker at `https://slpplanner.kbdot.dev` receives usage counts (D1 
 npm install
 npm run dev        # browser preview at http://localhost:5173 (data in localStorage)
 npm run app        # build and run inside Electron (real SQLite storage)
+npm run app:test   # the same, on a made-up caseload in its own folder (starts fresh each time)
+npm run test-data  # write that caseload to .test-data/ as a backup you can restore in Settings
 npm run typecheck
 ```
 

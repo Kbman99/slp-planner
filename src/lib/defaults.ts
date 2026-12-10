@@ -39,14 +39,40 @@ export const DEFAULT_PALETTE: Palette = {
  * Accent choices offered in Customize. Each keeps white button text at 4.5:1 or better on the darkened primary
  * fill, and none reads as the green, amber or red that mean done, owed and danger.
  */
-export const ACCENT_PRESETS: { name: string; color: string }[] = [
-  { name: 'Violet', color: DEFAULT_PALETTE.purple },
-  { name: 'Ocean', color: '#2F7BC8' },
-  { name: 'Berry', color: '#C2408A' },
-  { name: 'Coral', color: '#C9603E' },
-  { name: 'Plum', color: '#8E44AD' },
-  { name: 'Slate', color: '#56677F' },
+export const ACCENT_PRESETS: { name: string; color: string; wash: string }[] = [
+  { name: 'Violet', color: DEFAULT_PALETTE.purple, wash: '#E5679B' },
+  { name: 'Ocean', color: '#2F7BC8', wash: '#8B6CF0' },
+  { name: 'Berry', color: '#C2408A', wash: '#E88A6E' },
+  { name: 'Coral', color: '#C9603E', wash: '#D65A9B' },
+  { name: 'Plum', color: '#8E44AD', wash: '#E5679B' },
+  { name: 'Slate', color: '#56677F', wash: '#8B7FD0' },
 ];
+
+/** Hue in degrees and saturation (0–1) of a #rrggbb color. */
+function hueOf(hex: string): { hue: number; sat: number } {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b);
+  const c = max - Math.min(r, g, b);
+  if (!c) return { hue: 0, sat: 0 };
+  const h = max === r ? ((g - b) / c) % 6 : max === g ? (b - r) / c + 2 : (r - g) / c + 4;
+  return { hue: (h * 60 + 360) % 360, sat: c / max };
+}
+
+/**
+ * The second color of the soft gradient, chosen to sit well beside the accent. A custom accent borrows from the
+ * preset nearest in hue; a greyish one borrows Slate's.
+ */
+export function washPartner(accent: string): string {
+  if (!/^#[0-9a-f]{6}$/i.test(accent)) return ACCENT_PRESETS[0].wash;
+  const { hue, sat } = hueOf(accent);
+  if (sat < 0.15) return ACCENT_PRESETS.find((p) => p.name === 'Slate')!.wash;
+  const gap = (hex: string) => {
+    const d = Math.abs(hueOf(hex).hue - hue);
+    return Math.min(d, 360 - d);
+  };
+  const exact = ACCENT_PRESETS.find((p) => p.color.toUpperCase() === accent.toUpperCase());
+  return (exact ?? [...ACCENT_PRESETS].filter((p) => p.name !== 'Slate').sort((a, b) => gap(a.color) - gap(b.color))[0]).wash;
+}
 
 /** Defaults of the first design, still saved in most files because they were written out with the data. */
 const FIRST_PALETTE: Palette = {
@@ -104,6 +130,7 @@ export function defaultSettings(): Settings {
       sessionDays: 3,
       indirectWeeks: [],
       noSchoolWeeks: [],
+      noSchoolDays: [],
     },
     initialEvalDays: 40,
     caseloadEvalDays: 60,
@@ -145,6 +172,7 @@ export function emptyData(): AppData {
     availabilityCategories: defaultAvailabilityCategories(),
     availability: defaultGradeRows(uid),
     plannedSessions: [],
+    sessionDrafts: [],
   };
 }
 
@@ -345,6 +373,7 @@ export function newGoal(): Goal {
     objectives: [],
     status: 'Active',
     sessionWording: '',
+    createdAt: toISO(today()),
   };
 }
 
@@ -386,6 +415,7 @@ export function normalizeData(raw: Partial<AppData>): AppData {
         ? migrateAvailability(raw.availability as unknown as LegacyAvailabilityRow[], raw.students ?? [])
         : raw.availability,
     plannedSessions: raw.plannedSessions ?? [],
+    sessionDrafts: raw.sessionDrafts ?? [],
     sessionLogs: (raw.sessionLogs ?? []).map((l) =>
       isLegacyLog(l)
         ? {

@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react';
+import { fmtDate, todayISO } from '../lib/dates';
 import { uid } from '../lib/defaults';
+import { isTransfer, transferIepDue } from '../lib/evals';
 import { useStore } from '../lib/store';
 import { HOW_ADDED_OPTIONS, type Caregiver, type Student } from '../lib/types';
 import { useDialogs } from './Dialog';
@@ -32,6 +34,7 @@ export function StudentForm({
   const setCg = (which: 'caregiver1' | 'caregiver2', p: Partial<Caregiver>) =>
     setD((x) => ({ ...x, [which]: { ...x[which], ...p } }));
 
+  const transferDue = transferIepDue(d, data.settings);
   const named = Boolean(d.firstName.trim() || d.lastName.trim());
   const dirty = JSON.stringify(d) !== JSON.stringify(student);
 
@@ -217,8 +220,9 @@ export function StudentForm({
           <div className="field sf-field">
             Goal areas
             <div className="sf-multi">
-              <MultiSelect value={d.goalAreas} options={l.goalAreas} onCommit={(goalAreas) => set({ goalAreas })} />
+              <MultiSelect value={d.goalAreas} options={l.goalAreas} onCommit={(goalAreas) => set({ goalAreas })} ariaLabel="Goal areas" placeholder="Choose areas…" />
             </div>
+            <span className="field-hint">What this student works on. Fills in areas of concern on re-evals and shows in Reports.</span>
           </div>
           <label className="sf-check">
             <input
@@ -248,7 +252,13 @@ export function StudentForm({
             </div>
             {d.enrolled === false && (
               <p className="field-hint">
-                While not enrolled, sessions won’t be expected or counted as missed—IEP meetings and evaluations are still tracked.
+                While not enrolled, sessions won’t be expected or counted as missed. IEP meetings and evaluations are still tracked.
+                {' '}If you know the day they start, leave the box ticked and enter it: nothing counts until then.
+              </p>
+            )}
+            {d.enrolled !== false && d.enrolledDate && (
+              <p className="field-hint">
+                {d.enrolledDate > todayISO() ? 'They’ll start on their own that day. ' : ''}Sessions are expected from the first Monday on or after this date.
               </p>
             )}
           </div>
@@ -263,6 +273,37 @@ export function StudentForm({
             {text('Date added', 'dateAdded', 'date')}
             {select('How added', 'howAdded', HOW_ADDED_OPTIONS)}
           </div>
+          {isTransfer(d) && (
+            <div className="sf-enroll-box">
+              <div className="sf-grid">
+                {text('Eligibility verified', 'transferVerified', 'date')}
+                <Field label="School days absent since">
+                  <input
+                    inputMode="numeric"
+                    value={d.transferAbsences ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value.trim();
+                      if (/^\d*$/.test(v)) set({ transferAbsences: v === '' ? null : Number(v) });
+                    }}
+                  />
+                </Field>
+                {text('IEP adopted or developed', 'transferIepDone', 'date')}
+              </div>
+              <p className="field-hint">
+                {d.transferIepDone ? (
+                  'Done. The transfer deadline is off your lists.'
+                ) : transferDue ? (
+                  <>
+                    IEP due <b>{fmtDate(transferDue)}</b>: 20 school days after eligibility was verified
+                    {(d.transferAbsences ?? 0) >= 3 ? `, plus ${d.transferAbsences} absences` : ''}. For a student from another state who
+                    needs a new evaluation, track it under Initial Evals instead.
+                  </>
+                ) : (
+                  'Enter the day eligibility was verified to start the 20-school-day IEP deadline.'
+                )}
+              </p>
+            </div>
+          )}
         </section>
 
         <section className="sf-drawer-section">

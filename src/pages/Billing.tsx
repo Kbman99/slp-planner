@@ -83,7 +83,7 @@ export default function Billing() {
         key: 'note',
         header: 'Progress note',
         kind: 'computed',
-        width: 480,
+        width: 340,
         render: (r) => (
           <div className="billing-note">
             <span>{r.note}</span>

@@ -225,7 +225,7 @@ catalog are still accepted and appear under **All keys**.
 | `friction:blocked_save:<form>:<field>` | Save blocked by validation |
 | `friction:search_empty:<page>` | Search with no results |
 | `empty:<page>` | Page showed its empty state |
-| `error:<uncaught\|rejection\|save_failed\|load_failed>:<page>` | Error counts (no messages); v1.2 clients send no page |
+| `error:<uncaught\|rejection\|render\|save_failed\|load_failed>:<page>` | Error counts (no messages); v1.2 clients send no page |
 | `perf:slow_interaction:<page>` | Slow interaction on a page |
 | `perf:startup:<lt1s\|1-2s\|2-5s\|5s_plus>` | Startup time |
 | `env:width:<lt1280\|1280-1599\|1600-1919\|1920_plus>`, `env:theme:<light\|dark>`, `env:lang:<xx>`, `env:zoom:<percent>` | Environment, one per install-day |

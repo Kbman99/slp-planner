@@ -7,6 +7,7 @@ import { uid } from '../lib/defaults';
 import { fmtDate, fmtMD } from '../lib/dates';
 import { goalProgress } from '../lib/goalProgress';
 import { personName, studentOptions } from '../lib/people';
+import { RULES_2027 } from '../lib/texasRules';
 import { useTask, type CancelStage } from '../lib/telemetry';
 import { GOAL_NUMBERS, GOAL_STATUSES, type AppData, type Goal, type GoalObjective } from '../lib/types';
 
@@ -24,10 +25,14 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
   const [d, setD] = useState<Goal>(() => ({ ...initial, notes: initial.notes ?? '', objectives: initial.objectives ?? [] }));
   const set = (p: Partial<Goal>) => setD((x) => ({ ...x, ...p }));
   const objectives = d.objectives ?? [];
+  /** Objectives in IEPs from July 1, 2027 need all four parts. */
+  const fourParts = todayISO >= RULES_2027 || d.start >= RULES_2027;
+  const timeframes = objectives.map((o) => (o.timeframe ?? '').trim().toLowerCase()).filter(Boolean);
+  const sameTimeframe = fourParts && new Set(timeframes).size < timeframes.length;
   const updateObjective = (id: string, patchObj: Partial<GoalObjective>) =>
     set({ objectives: objectives.map((o) => (o.id === id ? { ...o, ...patchObj } : o)) });
   const addObjective = () =>
-    set({ objectives: [...objectives, { id: uid(), text: '', notes: '', status: 'Active' }] });
+    set({ objectives: [...objectives, { id: uid(), text: '', notes: '', status: 'Active', createdAt: todayISO }] });
   const removeObjective = (id: string) =>
     set({ objectives: objectives.filter((o) => o.id !== id) });
   const dirty =
@@ -94,7 +99,10 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
         <label className="field">
           Full goal
           <textarea rows={3} value={d.fullGoal} onChange={(e) => set({ fullGoal: e.target.value })} />
-          <span className="field-hint">Include the target, like “with 80% accuracy”, so progress can be tracked against it.</span>
+          <span className="field-hint">
+            Texas goals need four parts: when (timeframe), given what (condition), doing what (behavior), and how well (criterion, like
+            “with 80% accuracy”). Scores are compared with the criterion.
+          </span>
         </label>
         <label className="field">
           Goal notes
@@ -106,7 +114,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
           />
         </label>
         <section className="goal-objectives" aria-label="Objectives">
-          <div className="goal-obj-head">
+          <div className="goal-objectives-head">
             <h3>Objectives ({objectives.length})</h3>
             <button type="button" className="btn btn-small" onClick={addObjective}>
               <Plus size={14} strokeWidth={2.4} aria-hidden /> Add objective
@@ -149,15 +157,38 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
                     value={obj.text}
                     onChange={(e) => updateObjective(obj.id, { text: e.target.value })}
                   />
+                  {(fourParts || obj.timeframe) && (
+                    <input
+                      type="text"
+                      aria-label={`Objective ${idx + 1} timeframe`}
+                      placeholder="Timeframe (e.g. by the end of Q2)"
+                      value={obj.timeframe ?? ''}
+                      onChange={(e) => updateObjective(obj.id, { timeframe: e.target.value })}
+                    />
+                  )}
                   <textarea
                     rows={2}
                     placeholder="Notes for this objective…"
                     value={obj.notes}
                     onChange={(e) => updateObjective(obj.id, { notes: e.target.value })}
                   />
+                  {obj.createdAt && <span className="field-hint">Added {fmtDate(obj.createdAt)}</span>}
                 </li>
               ))}
             </ul>
+          )}
+          {objectives.length === 1 && (
+            <p className="field-hint tone-warning">One objective so far. Texas asks for at least two when a goal uses them.</p>
+          )}
+          {fourParts && objectives.length > 0 && (
+            <p className="field-hint">
+              For IEPs from July 1, 2027, each objective also needs its own timeframe, condition, behavior and criterion, and has to differ
+              from the others in more than the timeframe.
+            </p>
+          )}
+          {sameTimeframe && <p className="field-hint tone-warning">Two objectives share a timeframe. Each one needs its own.</p>}
+          {objectives.length > 0 && (
+            <p className="field-hint">Meeting the objectives doesn’t count as mastering the goal; the goal’s own criterion decides that.</p>
           )}
         </section>
         <label className="field">
@@ -169,6 +200,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
           <label className="field">Start<input type="date" value={d.start} onChange={(e) => set({ start: e.target.value })} /></label>
           <label className="field">End<input type="date" value={d.end} onChange={(e) => set({ end: e.target.value })} /></label>
         </div>
+        {!isNew && d.createdAt && <p className="field-hint">Goal added {fmtDate(d.createdAt)}</p>}
         {!valid && <p className="field-hint">Choose a student and goal number, and give the goal a nickname or its full text.</p>}
         {progress && (
           <section className="goal-history" aria-labelledby="goal-history-title">

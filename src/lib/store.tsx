@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AppData, CollectionKey, Settings } from './types';
 import { emptyData, needsMigration, normalizeData } from './defaults';
 import { applyUndo } from './undo';
+import { logProblem } from './problems';
 import { track, trackError } from './telemetry';
 import { Splash } from '../components/Splash';
 
@@ -18,6 +19,10 @@ export interface DesktopBridge {
   apply(ops: SaveOps): Promise<void>;
   replaceAll(all: AppData): Promise<void>;
   saveFile(defaultName: string, text: string): Promise<boolean>;
+  /** Save what the window would print as a PDF. */
+  savePdf(defaultName: string): Promise<boolean>;
+  /** The same PDF without saving it, for the print preview. Missing in older desktop builds. */
+  previewPdf?(): Promise<Uint8Array>;
   openFile(extensions: string[]): Promise<{ name: string; bytes: ArrayBuffer } | null>;
   openDataFolder(): Promise<void>;
   openLink(url: string): Promise<void>;
@@ -57,6 +62,10 @@ export interface DesktopBridge {
   };
   report: {
     diagnostics(): Promise<Record<string, unknown>>;
+    /** What to strip from the error log: the planner's names, IDs and contacts (kept in memory only). */
+    names?(terms: string[]): void;
+    /** Why the window crashed just before this one opened; '' when it didn't. Missing in older desktop builds. */
+    lastCrash?(): Promise<string>;
     /** JPEG data URL of the window. */
     screenshot(): Promise<string>;
     send(report: ReportPayload): Promise<{ id: string }>;
@@ -120,6 +129,7 @@ const COLLECTIONS: CollectionKey[] = [
   'availabilityCategories',
   'availability',
   'plannedSessions',
+  'sessionDrafts',
 ];
 
 const LS_KEY = 'slp-planner-data';
@@ -172,6 +182,8 @@ export interface Store {
   flushNow(): Promise<void>;
   /** A save or load problem, worded for the SLP; null when all is well. */
   saveError: string | null;
+  /** The technical error behind saveError, for a bug report. */
+  lastError: unknown;
   /** True when the error is that saved data could not be opened (retrying a save won't help). */
   loadFailed: boolean;
   /** The most recent labelled change that can still be undone (`id` changes with every new one). */
@@ -200,6 +212,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [data, setDataState] = useState<AppData | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [lastError, setLastError] = useState<unknown>(null);
   const timer = useRef<number | undefined>(undefined);
   const saved = useRef<AppData | null>(null);
   const latest = useRef<AppData | null>(null);
@@ -232,7 +245,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setDataState(d);
       })
       .catch((e) => {
-        console.error('Load failed', e);
+        logProblem('Load failed', e);
+        setLastError(e);
         setSaveError(LOAD_FAILED_MESSAGE);
         setLoadFailed(true);
         trackError('load_failed');
@@ -254,7 +268,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       (e) => {
         // Put the failed change back in the queue so Retry (or the next edit) writes it again.
         if (saved.current === next) saved.current = prev;
-        console.error('Save failed', e);
+        logProblem('Save failed', e);
+        setLastError(e);
         setSaveError(SAVE_FAILED_MESSAGE);
         trackError('save_failed');
       },
@@ -317,6 +332,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       data,
       setData,
       saveError,
+      lastError,
       loadFailed,
       replaceAll,
       flushNow: flush,

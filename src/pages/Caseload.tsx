@@ -6,9 +6,10 @@ import { Page, Stat } from '../components/Page';
 import { toOpts } from '../components/cells';
 import { EmptyState } from '../components/Mascot';
 import { newStudent } from '../lib/defaults';
-import { daysUntil, fmtMD, isBirthday, today, todayISO } from '../lib/dates';
+import { daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, relDays, today, todayISO } from '../lib/dates';
+import { transferIepDue } from '../lib/evals';
 import { useNav } from '../lib/nav';
-import { fullName, sortStudents } from '../lib/people';
+import { canHaveSessions, fullName, pendingEnrollment, sortStudents } from '../lib/people';
 import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow } from '../lib/tracker';
 import { HOW_ADDED_OPTIONS, type AppData, type Caregiver, type Student } from '../lib/types';
@@ -119,8 +120,8 @@ function CaseloadTable() {
 
   const named = data.students.filter((s) => s.firstName || s.lastName);
   const active = named.filter((s) => !s.dismissed);
-  const minutes = Math.round(active.reduce((a, s) => a + weeklyMinutes(s), 0) * 10) / 10;
-  const speechOnly = data.students.filter((s) => s.speechOnly).length;
+  const minutes = Math.round(active.filter((s) => canHaveSessions(s, todayISO())).reduce((a, s) => a + weeklyMinutes(s), 0) * 10) / 10;
+  const speechOnly = active.filter((s) => s.speechOnly).length;
   const logged = new Set(data.dismissals.map((d) => d.studentId));
   const unlogged = named.filter((s) => s.dismissed && !logged.has(s.id));
 
@@ -185,36 +186,39 @@ function CaseloadTable() {
   );
 }
 
-/** Stacked Annual & Triennial due dates with progressive urgency (red overdue, amber ≤30d, soft ≤60d). */
+/** "12/19" inside the next year, "2/8/28" beyond it, so a triennial two years out can't read as this spring. */
+const rosterDate = (iso: string, days: number) => (Math.abs(days) < 330 ? fmtMD(iso) : fmtShort(iso));
+
+/**
+ * Annual and triennial due dates as two aligned lines. Dates that can wait stay plain; an overdue or
+ * soon one says so in words and gets the status tint. An open transfer deadline comes first.
+ */
 function DueDatesCell({ s }: { s: Student }) {
+  const { data } = useStore();
   const items = [
+    { label: 'Transfer', date: transferIepDue(s, data.settings) },
     { label: 'Annual', date: s.annualDue },
     { label: 'Triennial', date: s.triennialDue },
-  ].filter((d) => d.date);
+  ].flatMap((d) => {
+    const days = daysUntil(d.date);
+    return days === null ? [] : [{ ...d, days }];
+  });
   if (!items.length) return <span className="muted">—</span>;
   return (
-    <div className="ro-dates">
-      {items.map((d) => {
-        const n = daysUntil(d.date);
-        const cls =
-          n === null
-            ? 'ro-date-chip'
-            : n < 0
-              ? 'ro-date-chip is-overdue'
-              : n <= 30
-                ? 'ro-date-chip is-soon'
-                : n <= 60
-                  ? 'ro-date-chip is-upcoming'
-                  : 'ro-date-chip';
-        const tip = n === null ? undefined : n < 0 ? `${-n} days overdue` : n === 0 ? 'Due today' : `In ${n} days`;
+    <dl className="ro-dates">
+      {items.map(({ label, date, days }) => {
+        const tone = days < 0 ? ' is-overdue' : days <= 30 ? ' is-soon' : '';
+        const when = rosterDate(date, days);
         return (
-          <span key={d.label} className={cls} title={tip}>
-            <span className="ro-date-kind">{d.label}</span>
-            <span className="ro-date-val">{fmtMD(d.date)}</span>
-          </span>
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd className={`ro-date${tone}`} title={`${label} IEP due ${fmtDate(date)}, ${relDays(date)}`}>
+              {days < 0 ? `Overdue · ${when}` : days <= 30 ? `${when} · ${relDays(date)}` : when}
+            </dd>
+          </div>
         );
       })}
-    </div>
+    </dl>
   );
 }
 
@@ -285,30 +289,33 @@ function Roster({ onAdd }: { onAdd: () => void }) {
 
   const row = (s: Student) => {
     const t = tracker.get(s.id);
+    const pending = pendingEnrollment(s, todayISO());
     const hasFreq =
       s.perPeriod === 'Consult only' ||
       ((s.sessionsPerPeriod ?? 0) > 0 && ['Weekly', 'Monthly', 'Yearly', '3:1 Model'].includes(s.perPeriod));
     return (
       <tr key={s.id} className={s.dismissed ? 'row-grey' : undefined} onClick={() => open(s.id)}>
         <td className="ro-name">
-          <button
-            type="button"
-            className="ro-name-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              open(s.id);
-            }}
-          >
-            {s.firstName || s.lastName ? fullName(s) : <span className="muted">(no name)</span>}
-          </button>
-          {!s.dismissed && isBirthday(s.dob, todayISO()) && <BirthdayCake />}
-          {s.speechOnly && <span className="ro-tag">Speech only</span>}
+          <span className="ro-name-line">
+            <button
+              type="button"
+              className="ro-name-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                open(s.id);
+              }}
+            >
+              {s.firstName || s.lastName ? fullName(s) : <span className="muted">(no name)</span>}
+            </button>
+            {!s.dismissed && isBirthday(s.dob, todayISO()) && <BirthdayCake />}
+            {s.speechOnly && <span className="ro-tag">Speech only</span>}
+          </span>
         </td>
         <td>{s.grade || '—'}</td>
         <td>{s.teacher || '—'}</td>
         <td>
-          {s.enrolled === false ? (
-            <span className="ro-pending">Pending enrollment</span>
+          {pending ? (
+            <span className="ro-pending">{pending}</span>
           ) : hasFreq ? (
             service(s)
           ) : (
@@ -316,9 +323,9 @@ function Roster({ onAdd }: { onAdd: () => void }) {
           )}
         </td>
         <td>{s.dismissed ? <span className="muted">Dismissed</span> : <DueDatesCell s={s} />}</td>
-        <td>{s.dismissed || s.enrolled === false ? <span className="muted">—</span> : <WeekCell r={t} />}</td>
+        <td>{s.dismissed || pending ? <span className="muted">—</span> : <WeekCell r={t} />}</td>
         <td className={t && t.owed > 0 ? 'ro-owed tone-warning' : undefined}>
-          {s.dismissed || s.enrolled === false ? '—' : t ? t.owed : '—'}
+          {s.dismissed || pending ? '—' : t ? t.owed : '—'}
         </td>
         <td className="ro-go">
           <ChevronRight size={18} strokeWidth={2.2} aria-hidden />
@@ -360,7 +367,7 @@ function Roster({ onAdd }: { onAdd: () => void }) {
         <input
           ref={searchRef}
           type="search"
-          className="search"
+          className="search ro-search"
           placeholder="Search name, teacher, grade… (Ctrl+F)"
           aria-label="Search caseload"
           value={q}

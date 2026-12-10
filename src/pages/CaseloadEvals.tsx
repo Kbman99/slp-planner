@@ -10,8 +10,8 @@ import { useNav } from '../lib/nav';
 import { track } from '../lib/telemetry';
 import { deletedLabel } from '../lib/undo';
 import { newCaseloadEval } from '../lib/defaults';
-import { fmtMD, toISO, today } from '../lib/dates';
-import { personName } from '../lib/people';
+import { addDaysISO, fmtMD, toISO, today } from '../lib/dates';
+import { listName, personName } from '../lib/people';
 import {
   CASELOAD_EVAL_CHECKLIST_ITEMS,
   caseloadEvalIepDue,
@@ -144,7 +144,7 @@ export default function CaseloadEvals() {
       }
     >
       {view === 'agenda' ? (
-        <ReEvalAgendaView agenda={agenda} iso={iso} fresh={fresh} doneOpen={doneOpen} onDoneToggle={setDoneOpen}
+        <ReEvalAgendaView data={data} agenda={agenda} iso={iso} fresh={fresh} doneOpen={doneOpen} onDoneToggle={setDoneOpen}
           onEdit={(ev) => edit(ev, 'agenda')} onStart={create} hasEvals={data.caseloadEvals.length > 0} />
       ) : (
         <ReEvalTable data={data} iso={iso} onEdit={(ev) => edit(ev, 'table')}
@@ -159,7 +159,8 @@ export default function CaseloadEvals() {
   );
 }
 
-function ReEvalAgendaView({ agenda, iso, fresh, doneOpen, onDoneToggle, onEdit, onStart, hasEvals }: {
+function ReEvalAgendaView({ data, agenda, iso, fresh, doneOpen, onDoneToggle, onEdit, onStart, hasEvals }: {
+  data: AppData;
   agenda: ReEvalAgenda;
   iso: string;
   fresh: string | null;
@@ -173,14 +174,17 @@ function ReEvalAgendaView({ agenda, iso, fresh, doneOpen, onDoneToggle, onEdit, 
     const isDone = caseloadEvalStage(ev) === 'done';
     const { done, total } = checklistCount(ev.checklist);
     const next = nextChecklistItem(ev.checklist, CASELOAD_EVAL_CHECKLIST_ITEMS);
-    const words = isDone ? { text: due ? `IEP due ${fmtMD(due)}` : 'Done', tone: '' as const } : dueWords(due, iso);
+    const words = isDone ? { text: due ? `IEP due ${fmtMD(due)}` : 'Done', sub: '', tone: '' as const } : dueWords(due, iso);
     const peer = !isDone && ev.peerReviewBy ? dueWords(ev.peerReviewBy, iso, 7) : null;
     return (
       <li key={ev.id} className={fresh === ev.id ? 'is-fresh' : undefined}>
         <button type="button" className="iep-row ce-row" onClick={() => onEdit(ev)}>
           <span className={`ce-row-date ${toneClass(words.tone)}`}>
             {isDone && <span className="ce-done-check" aria-hidden><Check size={13} strokeWidth={3} /></span>}
-            {words.text || <span className="ce-faint">No consent date</span>}
+            <span>
+              {words.text || <span className="ce-faint">No consent date</span>}
+              {words.sub && <span className="ie-row-sub ce-row-sub">{words.sub}</span>}
+            </span>
           </span>
           <span>
             <strong>{name}</strong>
@@ -233,15 +237,15 @@ function ReEvalAgendaView({ agenda, iso, fresh, doneOpen, onDoneToggle, onEdit, 
           <h2 id="ce-needs" tabIndex={-1}>Needs a re-eval <span className="ce-h-count">{agenda.needs.length}</span></h2>
           <p className="ce-section-note">Triennial due within {RE_EVAL_LEAD_DAYS} days and no re-eval started.</p>
           <ul className="iep-list">
-            {agenda.needs.map(({ student, due }) => {
+            {agenda.needs.map(({ student, due, reedBy }) => {
               const words = dueWords(due, iso);
               return (
                 <li key={student.id}>
                   <button type="button" className="iep-row ce-row" onClick={() => onStart(student)}>
                     <span className={`ce-row-date ${toneClass(words.tone)}`}>{words.text}</span>
                     <span>
-                      <strong>{student.firstName} {student.lastName}</strong>
-                      <span className="iep-row-detail">Triennial IEP{student.meetingType && student.meetingType !== 'Triennial' ? ` · Meeting type: ${student.meetingType}` : ''}</span>
+                      <strong>{listName(data, student)}</strong>
+                      <span className="iep-row-detail">Triennial IEP{student.meetingType && student.meetingType !== 'Triennial' ? ` · Meeting type: ${student.meetingType}` : ''}{reedBy && <span className={reedBy < iso ? 'tone-danger' : reedBy <= addDaysISO(iso, 14) ? 'tone-warning' : undefined}> · {reedBy < iso ? 'REED was due' : 'REED by'} {fmtMD(reedBy)}</span>}</span>
                     </span>
                     <span className="iep-schedule-action">Start re-eval</span>
                     <ChevronRight className="iep-row-arrow" size={16} aria-hidden />
@@ -275,7 +279,7 @@ function ReEvalTable({ data, iso, onEdit, onPatch, onDelete }: {
   const columns = useMemo((): Column<CaseloadEval>[] => {
     const name = (r: CaseloadEval) => personName(data, r.studentId);
     const isDone = (r: CaseloadEval) => caseloadEvalStage(r) === 'done';
-    const due = (r: CaseloadEval) => caseloadEvalIepDue(r, data.settings);
+    const due = (r: CaseloadEval) => caseloadEvalIepDue(r, data, iso);
     // Checklist columns follow the work; consent stays in step with the consent date.
     const checks = checklistColumns<CaseloadEvalChecklist, CaseloadEval>('Checklist', CASELOAD_EVAL_CHECKLIST_ITEMS, 'Ready for the IEP meeting').map(
       (c): Column<CaseloadEval> => c.key !== 'cl_consent' ? c : {
@@ -309,7 +313,9 @@ function ReEvalTable({ data, iso, onEdit, onPatch, onDelete }: {
         render: (r) => {
           const d = due(r);
           if (!d) return <span className="ce-faint">—</span>;
-          return isDone(r) ? fmtMD(d) : dueWords(d, iso).text;
+          if (isDone(r)) return fmtMD(d);
+          const words = dueWords(d, iso);
+          return [words.text, words.sub].filter(Boolean).join(' · ');
         },
         // Open re-evals first by due date; done ones last.
         sortValue: (r) => `${isDone(r) ? 1 : 0}|${due(r) || '9999-12-31'}`,

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Cake,
   CalendarCheck,
@@ -27,7 +27,7 @@ import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { MONTH_NAMES, fmtDowMD, fmtMD, toISO, today } from '../lib/dates';
 import { computeDashboard, type ComingItem, type DashEntry } from '../lib/dashboard';
 import { birthdaysOn, fullName } from '../lib/people';
-import { birthdayLine, pipGreeting } from '../lib/pip';
+import { birthdayLine, clearedLine, noteAttention, pipGreeting } from '../lib/pip';
 
 const fmtNum = (n: number) => (Number.isInteger(n) ? n.toLocaleString() : n.toFixed(1));
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
@@ -161,17 +161,30 @@ export default function Dashboard() {
   const bdays = useMemo(() => birthdaysOn(data, toISO(today())), [data]);
   const bdayIds = new Set(bdays.map((s) => s.id));
   const bdayLine = birthdayLine(bdays.map((s) => s.firstName || fullName(s)));
+  const cleared = clearedLine(d, toISO(now));
+  const hasAttention = d.attention.length > 0;
+  useEffect(() => {
+    if (hasAttention) noteAttention(toISO(today()));
+  }, [hasAttention]);
+  // Deadlines cleared in a week that's behind: pleased, not partying.
+  const pose = bdayLine ? 'celebrate' : cleared ? (pip.pose === 'worried' ? 'hello' : 'celebrate') : pip.pose;
 
   // The greeting moment is the page header: Pip and its line for the week, the date, the caseload line.
   return (
     <Page
       title={greeting(new Date(), data.settings.userName.trim())}
-      art={<Mascot pose={bdayLine ? 'celebrate' : pip.pose} size={96} className="dash-pip" />}
+      glow={d.weekExpected > 0 && d.toSee === 0}
+      art={<Mascot pose={pose} size={156} className="dash-pip" />}
       subtitle={
         <>
           {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
           <span className={`pip-says is-${pip.pose}`}>{pip.line}</span>
-          {bdayLine && <span className="pip-says pip-bday">{bdayLine}</span>}
+          {cleared && (
+            <span className="pip-says pip-also is-celebrate">
+              <Check size={17} strokeWidth={2.8} aria-hidden /> {cleared}
+            </span>
+          )}
+          {bdayLine && <span className="pip-says pip-also pip-bday">{bdayLine}</span>}
         </>
       }
       stats={

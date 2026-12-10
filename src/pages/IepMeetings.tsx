@@ -8,15 +8,15 @@ import { toOpts } from '../components/cells';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { newIepMeeting } from '../lib/defaults';
-import { MONTH_NAMES, addDaysISO, fmtDate, fmtDowMD, fmtMD, mondayOf, subtractWeekdaysISO, today, toISO } from '../lib/dates';
+import { MONTH_NAMES, addDaysISO, fmtDate, fmtDowMD, fmtMD, mondayOf, today, toISO } from '../lib/dates';
 import { personName, personOptions } from '../lib/people';
-import { IEP_CHECKLIST_ITEMS, iepMeetingDue, iepMeetingStats, monthOf, slpSendsIepNotice } from '../lib/evals';
+import { IEP_CHECKLIST_ITEMS, iepMeetingDue, iepMeetingStats, monthOf, noticeBy, slpSendsIepNotice } from '../lib/evals';
 import { checklistColumns, progressColumn, withCurrent } from '../lib/evalColumns';
-import { buildIepAgenda, reevalDueNote, type SchedulingNeed } from '../lib/iepAgenda';
+import { buildIepAgenda, openReedBy, reevalDueNote, type SchedulingNeed } from '../lib/iepAgenda';
 import type { AppData, IepChecklist, IepMeeting } from '../lib/types';
 
 export default function IepMeetings() {
-  const { data, add, patch, remove } = useStore();
+  const { data, patch, remove, setData } = useStore();
   const [exporting, setExporting] = useState(false);
   const [view, setView] = useState<'agenda' | 'table'>('agenda');
   const [editor, setEditor] = useState<{ meeting: IepMeeting; editing: boolean } | null>(null);
@@ -51,12 +51,12 @@ export default function IepMeetings() {
         key: 'person',
         header: 'Student',
         kind: 'select',
-        width: 190,
+        width: 230,
         options: (r) => withCurrent(people, r.person, name),
         sortValue: (r) => name(r.person),
         searchText: (r) => name(r.person),
       },
-      { key: 'status', header: 'Status', kind: 'select', width: 110, options: toOpts(lists.iepStatus) },
+      { key: 'status', header: 'Status', kind: 'select', width: 140, options: toOpts(lists.iepStatus) },
       {
         key: 'iepDue',
         header: 'IEP due date',
@@ -119,9 +119,13 @@ export default function IepMeetings() {
       )}
       {editor && (
         <IepMeetingForm data={data} initial={editor.meeting} editing={editor.editing} onCancel={() => setEditor(null)}
-          onSave={(meeting) => {
-            if (editor.editing) patch('iepMeetings', meeting.id, meeting);
-            else add('iepMeetings', meeting);
+          onSave={(meeting, student) => {
+            // One change, so the meeting and the dates it moves are undone together.
+            setData((d) => ({
+              ...d,
+              iepMeetings: editor.editing ? d.iepMeetings.map((m) => (m.id === meeting.id ? meeting : m)) : [...d.iepMeetings, meeting],
+              students: student ? d.students.map((s) => (s.id === student.id ? { ...s, ...student.patch } : s)) : d.students,
+            }), student ? `Updated ${personName(data, student.id)}’s due dates` : undefined);
             setEditor(null);
           }} />
       )}
@@ -138,7 +142,7 @@ function IepAgenda({ data, now, onEdit, onSchedule }: {
 }) {
   const iso = toISO(now);
   const thisWeek = toISO(mondayOf(now));
-  const { scheduling, attention, upcoming, completed } = buildIepAgenda(data, iso);
+  const { scheduling, attention, upcoming, copies, completed } = buildIepAgenda(data, iso);
   const name = (person: string) => personName(data, person) || 'No student picked';
   const row = (m: IepMeeting, note?: string, tone?: string) => {
     const sendsNotice = slpSendsIepNotice(data, m.person);
@@ -147,17 +151,23 @@ function IepAgenda({ data, now, onEdit, onSchedule }: {
     const total = items.length;
     const prep = m.done ? '' : m.ready || !missing.length ? 'Ready' :
       `${total - missing.length} of ${total} done · Still open: ${missing[0][1]}`;
-    const noticeBy = !m.done && sendsNotice && m.date && !m.checklist.sentNotice ? subtractWeekdaysISO(m.date, 5) : '';
-    const noticeNote = noticeBy ? `Send notice by ${fmtMD(noticeBy)}` : '';
-    const detail = [m.meetingType, m.status, prep, noticeNote].filter(Boolean).join(' · ');
-    const reeval = m.done ? '' : reevalDueNote(data, m.person);
+    const notice = noticeBy(data, m).date;
+    const noticeNote = notice ? (notice < iso ? `Notice was due ${fmtMD(notice)}` : `Send notice by ${fmtMD(notice)}`) : '';
+    const detail = [m.meetingType, m.status, prep].filter(Boolean).join(' · ');
+    const reed = m.done ? '' : openReedBy(data, m.person);
+    const reeval = m.done ? '' : [reevalDueNote(data, m.person), reed && `Finish REED by ${fmtMD(reed)}`].filter(Boolean).join(' · ');
     return (
       <li key={m.id}>
         <button type="button" className="iep-row" onClick={() => onEdit(m)}>
           <span className="iep-row-date">{m.date ? fmtDowMD(m.date) : 'No date'}</span>
           <span>
             <strong>{name(m.person)}</strong>
-            {detail && <span className="iep-row-detail">{detail}</span>}
+            {(detail || noticeNote) && (
+              <span className="iep-row-detail">
+                {detail}
+                {noticeNote && <span className={m.date >= iso ? (notice < iso ? 'tone-danger' : notice <= addDaysISO(iso, 5) ? 'tone-warning' : undefined) : undefined}>{detail && ' · '}{noticeNote}</span>}
+              </span>
+            )}
             {reeval && <span className="iep-row-detail">{reeval}</span>}
           </span>
           {note && <span className={tone}>{note}</span>}
@@ -178,7 +188,7 @@ function IepAgenda({ data, now, onEdit, onSchedule }: {
                   <span className={`iep-row-date${need.due && need.due < iso ? ' tone-danger' : ''}`}>
                     {need.due ? `${need.due < iso ? 'Overdue' : 'Due'} ${fmtMD(need.due)}` : 'No date'}
                   </span>
-                  <span><strong>{name(need.person)}</strong><span className="iep-row-detail">{need.meetingType || 'IEP meeting'}</span></span>
+                  <span><strong>{name(need.person)}</strong><span className="iep-row-detail">{need.note || need.meetingType || 'IEP meeting'}</span></span>
                   <span className="iep-schedule-action">Schedule meeting</span>
                   <ChevronRight className="iep-row-arrow" size={16} aria-hidden />
                 </button>
@@ -194,6 +204,15 @@ function IepAgenda({ data, now, onEdit, onSchedule }: {
             {attention.map(({ meeting, due, late, past }) =>
               row(meeting, [late && `Scheduled after IEP deadline (${fmtMD(due)})`, past && 'Past meeting still open'].filter(Boolean).join(' · '),
                 late ? 'tone-danger' : 'tone-warning'))}
+          </ul>
+        </section>
+      )}
+      {copies.length > 0 && (
+        <section aria-labelledby="iep-copies" data-area="iep-copies-owed">
+          <h2 id="iep-copies">Send parents the finished IEP</h2>
+          <ul className="iep-list">
+            {copies.map(({ meeting, due }) =>
+              row(meeting, due ? `${due < iso ? 'Overdue ·' : 'Due'} ${fmtMD(due)}` : `Finalized ${fmtMD(meeting.finalizedDate!)}`, due && due < iso ? 'tone-danger' : 'tone-warning'))}
           </ul>
         </section>
       )}

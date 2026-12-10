@@ -3,13 +3,14 @@ import { Mascot } from './Mascot';
 import { useNav } from '../lib/nav';
 import { useStore } from '../lib/store';
 import { track } from '../lib/telemetry';
+import { ReportProblem } from './Problems';
 
 /**
  * A save or load problem, said plainly: what happened, whether the data is safe and what to do next.
  * A failed save can be retried; a failed load points to Settings, where a backup can be restored.
  */
 export function SaveErrorBanner() {
-  const { saveError, loadFailed, flushNow } = useStore();
+  const { saveError, lastError, loadFailed, flushNow } = useStore();
   const nav = useNav();
   const [retrying, setRetrying] = useState(false);
   if (!saveError) return null;
@@ -34,6 +35,7 @@ export function SaveErrorBanner() {
             {retrying ? 'Trying again…' : 'Try again'}
           </button>
         )}
+        <ReportProblem problem={{ title: loadFailed ? 'The planner data could not be opened' : 'A change could not be saved', error: lastError }} />
       </div>
     </div>
   );

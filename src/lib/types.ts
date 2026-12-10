@@ -50,6 +50,12 @@ export interface Student {
   /** HOW_ADDED_OPTIONS; '' = on caseload from start of year. */
   howAdded: string;
   dateAdded: ISODate;
+  /** Transfers: day the student was verified as eligible; starts the 20-school-day IEP clock. */
+  transferVerified?: ISODate;
+  /** Transfers: school days absent since then (3 or more extend the deadline). */
+  transferAbsences?: number | null;
+  /** Transfers: day the IEP was adopted or developed; stops the clock. */
+  transferIepDone?: ISODate;
   /** Link to the student's progress-report data folder/doc (PROGRESS REPORTS "LINK TO DATA"). */
   dataLink: string;
 }
@@ -84,7 +90,15 @@ export interface IepMeeting {
   checklist: IepChecklist;
   ready: boolean;
   notes: string;
+  /** Day the IEP from this meeting was finalized. */
+  finalizedDate?: ISODate;
+  /** Day the parent got a copy of it, and how (IEP_SENT_OPTIONS). */
+  iepSentDate?: ISODate;
+  iepSentHow?: string;
 }
+
+/** Ways a finished IEP reaches the parent, as the state asks districts to record. */
+export const IEP_SENT_OPTIONS = ['Parent portal', 'Email', 'Mail', 'In person', 'Sent home with student'] as const;
 
 export interface CaseloadEvalChecklist {
   consent: boolean;
@@ -107,6 +121,10 @@ export interface CaseloadEval {
   consentDate: ISODate;
   peerReviewBy: ISODate;
   assessmentDate: ISODate;
+  /** Day the review of existing data (REED) was finished. */
+  reedDate?: ISODate;
+  /** Day the written report was finished. */
+  reportDate?: ISODate;
   checklist: CaseloadEvalChecklist;
   ready: boolean;
   notes: string;
@@ -135,6 +153,14 @@ export interface InitialEval {
   /** Eval due date; when '' the app shows consentDate + settings.initialEvalDays. */
   evalDue: ISODate;
   assessmentDate: ISODate;
+  /** Day the written report was finished; starts the 30 days to the initial ARD. */
+  reportDate?: ISODate;
+  /** Day the parent got a copy of the report. */
+  reportSentDate?: ISODate;
+  /** School days absent since consent (3 or more extend the legal deadline). */
+  absences?: number | null;
+  /** Private school, homeschool, or under 5 and not enrolled: absences don't extend the deadline. */
+  notEnrolled?: boolean;
   checklist: InitialEvalChecklist;
   ready: boolean;
   qualifies: string;
@@ -206,6 +232,10 @@ export interface GoalObjective {
   notes: string;
   /** '' behaves like Active; also Mastered | Discontinued. */
   status: string;
+  /** When it should be met; asked for from July 1, 2027. */
+  timeframe?: string;
+  /** Day it was added to the planner; missing when unknown (added before this was recorded). */
+  createdAt?: ISODate;
 }
 
 export interface Goal {
@@ -227,6 +257,8 @@ export interface Goal {
   masteredOn?: ISODate;
   /** Phrase used in billing notes: "<Name> worked on <wording>". */
   sessionWording: string;
+  /** Day it was added to the planner; missing when unknown (imported, or added before this was recorded). */
+  createdAt?: ISODate;
 }
 
 export const ATTENDANCE_OPTIONS = [
@@ -382,6 +414,10 @@ export interface TrackerSettings {
   indirectWeeks: ISODate[];
   /** Mondays of weeks with no school. */
   noSchoolWeeks: ISODate[];
+  /** Single days off inside a school week (holidays, staff days). */
+  noSchoolDays: ISODate[];
+  /** First day of the next school year, for deadlines that carry over summer; missing = estimated. */
+  nextFirstDay?: ISODate;
 }
 
 export interface Settings {
@@ -408,10 +444,46 @@ export interface Settings {
   autoLockMinutes: number;
   /** The school day the Availability grid shows, in minutes after midnight. */
   schoolDay: { start: number; end: number };
+  /** School or district printed under the title of every report. */
+  reportHeader?: string;
   /** Optional so existing planners do not automatically enter first-run setup. */
   gettingStarted?: { calendarReviewed: boolean; hidden: boolean };
   /** First-run popup tutorial has been entered or dismissed on this planner. */
   tutorialSeen?: boolean;
+}
+
+/** One student's part of a session being logged. */
+export interface SessionDraftEntry {
+  /** Existing log being edited; null for a new one. */
+  logId: string | null;
+  billed: boolean;
+  studentId: string;
+  attendance: string;
+  goals: GoalScore[];
+  notes: string;
+}
+
+export interface SessionDraftBody {
+  groupId: string;
+  date: ISODate;
+  setting: string;
+  minutes: number | null;
+  groupNotes: string;
+  entries: SessionDraftEntry[];
+  /** Logs being edited; any missing from entries on save are removed. */
+  originalIds: string[];
+}
+
+/** An unfinished session, saved as it is typed so it can be picked up again. */
+export interface SessionDraft {
+  id: string;
+  draft: SessionDraftBody;
+  activeIdx: number;
+  /** Goals and objectives turned off for this session. */
+  skippedGoals: string[];
+  skippedObjectives: string[];
+  /** Students taken out of the session, newest last, so removal can still be undone later. */
+  removed: { entry: SessionDraftEntry; index: number; name: string }[];
 }
 
 export interface AppData {
@@ -432,6 +504,8 @@ export interface AppData {
   availabilityCategories: AvailabilityCategory[];
   availability: AvailabilityRow[];
   plannedSessions: PlannedSession[];
+  /** Sessions started in the logger but not saved yet. */
+  sessionDrafts: SessionDraft[];
 }
 
 /** Collections that hold arrays of records with `id`. */

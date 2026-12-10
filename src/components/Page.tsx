@@ -8,6 +8,7 @@ export function Page({
   stats,
   actions,
   art,
+  glow,
   children,
 }: {
   title: ReactNode;
@@ -15,11 +16,13 @@ export function Page({
   stats?: ReactNode;
   actions?: ReactNode;
   art?: ReactNode;
+  /** Brightens the welcome band (the week is complete). */
+  glow?: boolean;
   children: ReactNode;
 }) {
   return (
     <div className="page">
-      <header className={`page-head${art ? ' has-art' : ''}`} data-area="header">
+      <header className={`page-head${art ? ' has-art' : ''}${glow ? ' is-glowing' : ''}`} data-area="header">
         {art && <div className="page-art">{art}</div>}
         <div className="page-titles">
           <h1>{title}</h1>

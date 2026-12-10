@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { Card, Page, Stat } from '../components/Page';
 import { DateInput, NumberInput, Select, toOpts } from '../components/cells';
 import { useNav } from '../lib/nav';
-import { fmtDate, fmtMD, mondayOf, parseISO, toISO, today } from '../lib/dates';
+import { addDays, fmtDate, fmtDowMD, fmtMD, mondayOf, parseISO, toISO, today } from '../lib/dates';
 import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow, type WeekType } from '../lib/tracker';
 import { SCHEDULE_SLOTS, SCHEDULE_START, SLOT_MIN } from '../lib/schedule';
@@ -51,6 +52,61 @@ function TimeField({ label, value, min, max, onCommit }: { label: string; value:
   );
 }
 
+/** Holidays and staff days inside a school week, shown as removable chips. */
+function DaysOff({ cfg, onChange }: { cfg: TrackerSettings; onChange: (p: Partial<TrackerSettings>) => void }) {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const days = cfg.noSchoolDays;
+  const inWeekOff = (iso: string) => cfg.noSchoolWeeks.includes(toISO(mondayOf(parseISO(iso)!)));
+  const picked: string[] = [];
+  const start = parseISO(from);
+  const end = to && to > from ? parseISO(to)! : start;
+  for (let d = start; d && end && d <= end && picked.length < 60; d = addDays(d, 1)) {
+    const iso = toISO(d);
+    if (d.getDay() % 6 !== 0 && !days.includes(iso) && !inWeekOff(iso)) picked.push(iso);
+  }
+  const addDaysOff = () => {
+    onChange({ noSchoolDays: [...days, ...picked].sort() });
+    setFrom('');
+    setTo('');
+  };
+  return (
+    <div className="days-off" role="group" aria-labelledby="days-off-h">
+      <h3 id="days-off-h">Single days off</h3>
+      {days.length > 0 && (
+        <ul className="days-off-list">
+          {days.map((d) => (
+            <li key={d}>
+              {fmtDowMD(d)}
+              <button type="button" aria-label={`Remove ${fmtDowMD(d)}`} title="Remove" onClick={() => onChange({ noSchoolDays: days.filter((x) => x !== d) })}>
+                <X size={14} strokeWidth={2.4} aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="days-off-add">
+        <label className="field">
+          Day off
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </label>
+        <label className="field">
+          Through (optional)
+          <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+        </label>
+        <button type="button" className="btn" disabled={!picked.length} onClick={addDaysOff}>
+          Add {picked.length > 1 ? `${picked.length} days` : 'day'}
+        </button>
+      </div>
+      <p className="field-hint">
+        {from && !picked.length
+          ? 'That is already off: a weekend, a No School week, or a day on the list.'
+          : 'Holidays and staff days. Legal deadlines count school days, and planned sessions skip these.'}
+      </p>
+    </div>
+  );
+}
+
 function buildColumns(openStudent: (studentId: string) => void): Column<Row>[] {
   return [
     {
@@ -67,23 +123,25 @@ function buildColumns(openStudent: (studentId: string) => void): Column<Row>[] {
         </button>
       ),
     },
-    { key: 'sessions', header: 'Sessions', kind: 'computed', render: (r) => r.sessions ?? '' },
-    { key: 'perPeriod', header: 'Per period', kind: 'computed', render: (r) => r.perPeriod },
-    { key: 'expected', header: 'Sessions expected', kind: 'computed', render: (r) => r.expected },
-    { key: 'done', header: 'Sessions done', kind: 'computed', render: (r) => r.done },
+    { key: 'sessions', header: 'Sessions', kind: 'computed', width: 72, render: (r) => r.sessions ?? '' },
+    { key: 'perPeriod', header: 'Per period', kind: 'computed', width: 82, render: (r) => r.perPeriod },
+    { key: 'expected', header: 'Sessions expected', kind: 'computed', width: 78, render: (r) => r.expected },
+    { key: 'done', header: 'Sessions done', kind: 'computed', width: 74, render: (r) => r.done },
     {
       key: 'pctDone',
       header: '% done',
       kind: 'computed',
+      width: 64,
       render: (r) => (r.pctDone === null ? '' : `${Math.round(r.pctDone * 100)}%`),
       cellClass: (r) => (r.pctDone !== null && r.pctDone < 0.8 ? 'warn-60' : undefined),
     },
-    { key: 'excused', header: 'Excused misses', kind: 'computed', render: (r) => r.excused },
-    { key: 'makeupsDone', header: 'Makeups done', kind: 'computed', render: (r) => r.makeupsDone },
+    { key: 'excused', header: 'Excused misses', kind: 'computed', width: 74, render: (r) => r.excused },
+    { key: 'makeupsDone', header: 'Makeups done', kind: 'computed', width: 74, render: (r) => r.makeupsDone },
     {
       key: 'owed',
       header: 'Makeups still owed',
       kind: 'computed',
+      width: 80,
       render: (r) => r.owed,
       cellClass: (r) => (r.owed > 0 ? 'warn-30' : undefined),
     },
@@ -180,6 +238,16 @@ export default function SessionTracker() {
               />
             </label>
           </div>
+          <DaysOff cfg={cfg} onChange={setCfg} />
+          <label className="field tracker-next">
+            First day next year
+            <DateInput value={cfg.nextFirstDay ?? ''} onCommit={(nextFirstDay) => setCfg({ nextFirstDay })} />
+            <span className="field-hint">
+              {cfg.nextFirstDay && cfg.nextFirstDay <= cfg.lastDay
+                ? 'This is before the last day, so next year is estimated.'
+                : 'Optional. Deadlines that carry over summer are estimated without it.'}
+            </span>
+          </label>
           <p className="muted tracker-note">
             <b>{t.weeks.length}</b> weeks · <b>{t.weeks.filter((w) => w.type === 'Direct').length}</b> direct ·{' '}
             <b>{t.weeks.filter((w) => w.type === 'Indirect').length}</b> indirect ·{' '}
@@ -252,7 +320,7 @@ export default function SessionTracker() {
             <thead>
               <tr>
                 <th>Week of</th>
-                <th>Type</th>
+                <th className="tracker-type">Type</th>
               </tr>
             </thead>
             <tbody>

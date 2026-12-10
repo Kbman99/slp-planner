@@ -19,7 +19,7 @@ function columns(data: AppData): Column<Dismissal>[] {
       key: 'studentId',
       header: 'Student',
       kind: 'select',
-      width: 170,
+      width: 240,
       options: studentOptions(data),
       sortValue: name,
       searchText: name,

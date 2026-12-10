@@ -237,18 +237,21 @@ export default function Customize() {
         </Card>
 
         <Card title="Day counts">
-          <label className="field">
-            <span>Days from consent to initial eval due</span>
-            <NumberInput value={s.initialEvalDays} onCommit={(v) => set('initialEvalDays', v ?? 0)} />
-          </label>
-          <label className="field">
-            <span>Days from consent to caseload eval IEP due</span>
-            <NumberInput value={s.caseloadEvalDays} onCommit={(v) => set('caseloadEvalDays', v ?? 0)} />
-          </label>
-          <label className="field">
-            <span>Days from initial eval due to initial IEP due</span>
-            <NumberInput value={s.initialIepDays} onCommit={(v) => set('initialIepDays', v ?? 0)} />
-          </label>
+          <div className="cz-days">
+            <label className="field">
+              <span>District target: days from consent to initial eval due</span>
+              <NumberInput value={s.initialEvalDays} onCommit={(v) => set('initialEvalDays', v ?? 0)} />
+            </label>
+            <label className="field">
+              <span>District target: days from consent to re-eval IEP due</span>
+              <NumberInput value={s.caseloadEvalDays} onCommit={(v) => set('caseloadEvalDays', v ?? 0)} />
+            </label>
+            <label className="field">
+              <span>Days from the initial eval report to the initial ARD (30 at most)</span>
+              <NumberInput value={s.initialIepDays} onCommit={(v) => set('initialIepDays', v ?? 0)} />
+            </label>
+            <p className="field-hint">Texas deadlines are worked out separately from your school calendar and shown beside these targets.</p>
+          </div>
         </Card>
       </div>
 

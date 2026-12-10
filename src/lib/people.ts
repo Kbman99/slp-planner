@@ -1,13 +1,68 @@
-import { isBirthday } from './dates';
+import { fmtDate, isBirthday } from './dates';
 import type { AppData, InitialEval, Student } from './types';
 
 export const fullName = (p: { firstName: string; lastName: string }) => `${p.firstName} ${p.lastName}`.trim();
+
+/** "Maya L.", for lines that name several students. */
+const shortName = (p: { firstName: string; lastName: string }) => `${p.firstName} ${p.lastName ? `${p.lastName[0]}.` : ''}`.trim();
+
+const namesakes = new WeakMap<Student[], { evals: InitialEval[]; byName: Map<string, (Student | InitialEval)[]> }>();
+
+/** Everyone whose full or short name reads like `name`: students, and initial evals not on the caseload yet. */
+function sharing(data: AppData, name: string): (Student | InitialEval)[] {
+  let hit = namesakes.get(data.students);
+  if (!hit || hit.evals !== data.initialEvals) {
+    hit = { evals: data.initialEvals, byName: new Map() };
+    for (const p of [...data.students, ...data.initialEvals.filter((e) => !e.addedStudentId)]) {
+      for (const key of new Set([slugName(fullName(p)), `short ${slugName(shortName(p))}`])) {
+        const list = hit.byName.get(key);
+        if (list) list.push(p);
+        else hit.byName.set(key, [p]);
+      }
+    }
+    namesakes.set(data.students, hit);
+  }
+  return hit.byName.get(name) ?? [];
+}
+
+/** What sets this person apart from others with the same name: their grade, else teacher, else ID number; '' when nobody shares it. */
+function nameTag(data: AppData, p: Student | InitialEval, key: string): string {
+  const others = sharing(data, key).filter((o) => o.id !== p.id);
+  if (!others.length) return '';
+  const traits: ((x: Student | InitialEval) => string)[] = [(x) => x.grade, (x) => x.teacher, (x) => ('idNumber' in x && x.idNumber ? `ID ${x.idNumber}` : '')];
+  const trait = traits.find((of) => of(p) && others.every((o) => of(o) !== of(p)));
+  return trait ? trait(p) : '';
+}
+
+/** Full name, with the grade added when someone else has the same one: "Emma Garcia (5th)". Use wherever people are listed or picked. */
+export function listName(data: AppData, p: Student | InitialEval, ...notes: string[]): string {
+  const extra = [nameTag(data, p, slugName(fullName(p))), ...notes].filter(Boolean).join(', ');
+  return fullName(p) + (extra ? ` (${extra})` : '');
+}
+
+/** The same for short names: "Emma G. (5th)". */
+export function listShortName(data: AppData, p: Student | InitialEval): string {
+  const tag = nameTag(data, p, `short ${slugName(shortName(p))}`);
+  return shortName(p) + (tag ? ` (${tag})` : '');
+}
 
 export const firstNameOf = (name: string) => name.split(' ')[0] ?? '';
 
 /** Caseload students that are not dismissed, sorted by last then first name. */
 export function activeStudents(data: AppData): Student[] {
   return sortStudents(data.students.filter((s) => !s.dismissed && (s.firstName || s.lastName)));
+}
+
+/**
+ * True when the student can have speech sessions on `iso`: marked as enrolled, and past their enrollment date if one is set.
+ * Until then nothing about therapy is expected of them; IEP and evaluation deadlines apply either way.
+ */
+export const canHaveSessions = (s: Student, iso: string) => s.enrolled !== false && (!s.enrolledDate || s.enrolledDate <= iso);
+
+/** "Enrolls 1/12/2027" when the day is known, else "Pending enrollment"; '' once they can have sessions. */
+export function pendingEnrollment(s: Student, iso: string): string {
+  if (canHaveSessions(s, iso)) return '';
+  return s.enrolled !== false && s.enrolledDate ? `Enrolls ${fmtDate(s.enrolledDate)}` : 'Pending enrollment';
 }
 
 export function sortStudents<T extends { firstName: string; lastName: string }>(list: T[]): T[] {
@@ -35,12 +90,12 @@ export interface PersonOption {
 export function personOptions(data: AppData): PersonOption[] {
   const studs: PersonOption[] = sortStudents(data.students).map((s) => ({
     value: s.id,
-    label: fullName(s) + (s.dismissed ? ' (dismissed)' : ''),
+    label: listName(data, s, s.dismissed ? 'dismissed' : ''),
     kind: 'student',
   }));
   const evals: PersonOption[] = sortStudents(data.initialEvals.filter((e) => !e.addedStudentId)).map((e) => ({
     value: e.id,
-    label: `${fullName(e)} (initial eval)`,
+    label: listName(data, e, 'initial eval'),
     kind: 'initialEval',
   }));
   return [...studs, ...evals];
@@ -49,7 +104,7 @@ export function personOptions(data: AppData): PersonOption[] {
 export function studentOptions(data: AppData, includeDismissed = true): PersonOption[] {
   return sortStudents(data.students.filter((s) => includeDismissed || !s.dismissed)).map((s) => ({
     value: s.id,
-    label: fullName(s) + (s.dismissed ? ' (dismissed)' : ''),
+    label: listName(data, s, s.dismissed ? 'dismissed' : ''),
     kind: 'student',
   }));
 }
@@ -66,9 +121,10 @@ export function findPerson(data: AppData, id: string): Person | null {
   return added ? { kind: 'student', rec: added } : { kind: 'initialEval', rec: e };
 }
 
+/** A person's name as lists show it (see listName). */
 export function personName(data: AppData, id: string): string {
   const p = findPerson(data, id);
-  return p ? fullName(p.rec) : '';
+  return p ? listName(data, p.rec) : '';
 }
 
 /** "José O'Neil" → "jose o neil": lower case, accents dropped, punctuation as spaces. */
@@ -117,4 +173,10 @@ export function parseScore(raw: string | number | null | undefined): number | nu
   const n = Number(s.replace('%', ''));
   if (!Number.isFinite(n)) return null;
   return n > 0 && n <= 1 && !s.includes('%') ? n * 100 : n;
+}
+
+/** A score as read in a list: "0.8" and "80" both read "80%"; "8/10" and words stay as typed. */
+export function scoreLabel(raw: string): string {
+  const v = parseScore(raw);
+  return v === null || raw.includes('/') ? raw : `${Math.round(v)}%`;
 }

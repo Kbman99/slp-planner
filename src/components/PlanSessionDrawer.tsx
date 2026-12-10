@@ -1,7 +1,7 @@
 import { AlertTriangle, X } from 'lucide-react';
 import { useState } from 'react';
 import { FormDrawer } from './FormDrawer';
-import { activeStudents, fullName } from '../lib/people';
+import { activeStudents, listName } from '../lib/people';
 import { conflictLines, DEFAULT_SCHOOL_DAY, planConflicts, planDays, WEEKDAY_LABEL, weekdayOf } from '../lib/schedule';
 import { SETTING_OPTIONS, WEEKDAYS, type AppData, type PlannedSession } from '../lib/types';
 
@@ -77,12 +77,12 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
             onChange={(e) => e.target.value && set({ studentIds: [...d.studentIds, e.target.value] })}
           >
             <option value="">{d.studentIds.length ? 'Add another student…' : 'Pick a student…'}</option>
-            {addable.map((s) => <option key={s.id} value={s.id}>{fullName(s)}</option>)}
+            {addable.map((s) => <option key={s.id} value={s.id}>{listName(data, s)}</option>)}
           </select>
           {d.studentIds.length > 0 && (
             <ul className="ls-chips" aria-label="Students in this plan">
               {d.studentIds.map((id) => {
-                const name = byId.get(id) ? fullName(byId.get(id)!) : 'Unknown student';
+                const name = byId.get(id) ? listName(data, byId.get(id)!) : 'Unknown student';
                 return (
                   <li key={id} className="ls-chip">
                     {name}

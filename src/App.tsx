@@ -9,7 +9,7 @@ import { UpdateBanner } from './components/UpdateBanner';
 import { UndoToast } from './components/UndoToast';
 import { EaseToast } from './components/EaseToast';
 import { SaveErrorBanner } from './components/SaveErrorBanner';
-import { effectivePalette } from './lib/defaults';
+import { effectivePalette, washPartner } from './lib/defaults';
 import { NavCtx, type Nav, type NavParams, type NavVia, type PageId } from './lib/nav';
 import Dashboard from './pages/Dashboard';
 import Caseload from './pages/Caseload';
@@ -26,10 +26,12 @@ import Goals from './pages/Goals';
 import SessionTracker from './pages/SessionTracker';
 import SessionLogs from './pages/SessionLogs';
 import Billing from './pages/Billing';
+import Reports from './pages/Reports';
 import AgeCalc from './pages/AgeCalc';
 import Settings from './pages/Settings';
 import Customize from './pages/Customize';
 import { ReportProvider } from './components/Feedback';
+import { ErrorBoundary, PageProblem, ProblemToast } from './components/Problems';
 import { PageTabs, Sidebar } from './components/Sidebar';
 import { PipDressProvider } from './components/Mascot';
 import { bucket, pageTimeBucket, setTelemetryPage, startUsageSignals, track, trackEnvironment, trackStartup } from './lib/telemetry';
@@ -52,6 +54,7 @@ const PAGES: Record<PageId, ComponentType> = {
   caregiverLog: CaregiverLog,
   staffInfo: StaffInfo,
   staffLog: StaffLog,
+  reports: Reports,
   ageCalc: AgeCalc,
   customize: Customize,
   settings: Settings,
@@ -63,7 +66,10 @@ function useDarkTheme(theme: 'light' | 'dark' | 'system'): boolean {
   const [osDark, setOsDark] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
     const mq = window.matchMedia(query);
-    const on = (e: MediaQueryListEvent) => setOsDark(e.matches);
+    // Printing reports a light system for a moment; following it would flash the whole app.
+    const on = () => {
+      if (!window.matchMedia('print').matches) setOsDark(mq.matches);
+    };
     mq.addEventListener('change', on);
     return () => mq.removeEventListener('change', on);
   }, []);
@@ -125,6 +131,7 @@ function Shell() {
   const p = effectivePalette(data.settings.palette);
   const vars = {
     '--purple': p.purple,
+    '--wash-partner': washPartner(p.purple),
     '--pink': p.pink,
     '--green': p.green,
     '--yellow': p.yellow,
@@ -152,8 +159,11 @@ function Shell() {
           <UpdateBanner />
           <PageTabs />
           <SaveErrorBanner />
-          <Current key={state.page + JSON.stringify(state.params)} />
+          <ErrorBoundary key={state.page + JSON.stringify(state.params)} fallback={(error, retry) => <PageProblem error={error} retry={retry} />}>
+            <Current />
+          </ErrorBoundary>
         </main>
+        <ProblemToast />
         <WelcomeTour />
         </LogSessionProvider>
         </ReportProvider>

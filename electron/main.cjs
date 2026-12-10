@@ -6,6 +6,8 @@ const { open } = require('./db.cjs');
 const lockCrypto = require('./crypto.cjs');
 const updates = require('./updates.cjs');
 const telemetry = require('./telemetry.cjs');
+// Before any handler is registered, so every one is covered.
+telemetry.watchCalls(ipcMain);
 
 let db;
 // Lets tests and portable setups point the app at another data folder.
@@ -122,15 +124,40 @@ ipcMain.handle('data:replace', (_e, all) => {
   db.replaceAll(all);
 });
 
+const printPdf = (contents) =>
+  contents.printToPDF({
+    pageSize: 'Letter',
+    printBackground: true,
+    margins: { top: 0.6, bottom: 0.7, left: 0.6, right: 0.6 },
+  });
+
 ipcMain.handle('file:save', async (e, { defaultName, text }) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   const ext = path.extname(defaultName).slice(1) || 'json';
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
     defaultPath: defaultName,
-    filters: [{ name: ext === 'ics' ? 'Calendar' : 'Backup', extensions: [ext] }],
+    filters: [{ name: { ics: 'Calendar', csv: 'Spreadsheet' }[ext] ?? 'Backup', extensions: [ext] }],
   });
   if (canceled || !filePath) return false;
   fs.writeFileSync(filePath, ext === 'json' ? sealIfLocked(text) : text, 'utf8');
+  return true;
+});
+
+// The page's print styles decide what is in it, page numbers included, so a PDF, the preview and paper all match.
+ipcMain.handle('file:previewPdf', (e) => {
+  assertUnlocked();
+  return printPdf(e.sender);
+});
+
+ipcMain.handle('file:savePdf', async (e, defaultName) => {
+  assertUnlocked();
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: defaultName,
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  if (canceled || !filePath) return false;
+  fs.writeFileSync(filePath, await printPdf(win.webContents));
   return true;
 });
 
@@ -243,6 +270,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Chromium's PDF viewer, for the print preview.
+      plugins: true,
     },
   });
   // Links never navigate the app window; they open in the default browser.

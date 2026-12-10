@@ -21,6 +21,7 @@ const COLLECTIONS = [
   'availabilityCategories',
   'availability',
   'plannedSessions',
+  'sessionDrafts',
 ];
 const KV_KEYS = ['settings', 'progressReports'];
 const KEEP_BACKUPS = 30;

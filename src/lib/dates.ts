@@ -126,6 +126,8 @@ export function relDays(s: string): string {
   return n > 0 ? `in ${n} day${n === 1 ? '' : 's'}` : `${-n} day${n === -1 ? '' : 's'} ago`;
 }
 
+export const WEEKDAY_NAMES = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday' } as const;
+
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -142,18 +144,4 @@ export function isBirthday(dob: string, iso: string): boolean {
   const md = dob.slice(4);
   const day = iso.slice(4);
   return day === md || (md === '-02-29' && day === '-02-28' && !isLeapYear(+iso.slice(0, 4)));
-}
-
-/** Subtract `n` weekdays (Mon–Fri) from an ISO date; used for Texas 5-school-day ARD notice deadlines. */
-export function subtractWeekdaysISO(iso: string, n: number): string {
-  const d = parseISO(iso);
-  if (!d) return '';
-  let cur = d;
-  let left = Math.max(0, Math.round(n));
-  while (left > 0) {
-    cur = addDays(cur, -1);
-    const wd = cur.getDay();
-    if (wd !== 0 && wd !== 6) left--;
-  }
-  return toISO(cur);
 }

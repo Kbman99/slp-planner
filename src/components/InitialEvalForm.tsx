@@ -4,9 +4,10 @@ import { FormDrawer } from './FormDrawer';
 import { useDialogs } from './Dialog';
 import { Select, toOpts } from './cells';
 import { addDaysISO, ageString, diffDays, fmtDowMD, parseISO, todayISO } from '../lib/dates';
-import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, nextChecklistItem } from '../lib/evals';
+import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialEvalLimit, initialReportCopyDue, nextChecklistItem, reportFinished } from '../lib/evals';
+import { summerEnds } from '../lib/schoolDays';
 import { useNav } from '../lib/nav';
-import { QUALIFIES_CHOICES, awaitingCaseload, initialArdDue } from '../lib/initialEvalAgenda';
+import { QUALIFIES_CHOICES, awaitingCaseload } from '../lib/initialEvalAgenda';
 import { fullName } from '../lib/people';
 import type { AppData, Caregiver, InitialEval } from '../lib/types';
 
@@ -41,15 +42,24 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
 
   // One truth for consent: the date drives the "Consent" item and ticking the item stamps today.
   const setConsentDate = (consentDate: string) => set({ consentDate, checklist: { ...ev.checklist, consent: Boolean(consentDate) } });
+  const setReportDate = (reportDate: string) => set({ reportDate, checklist: { ...ev.checklist, report: Boolean(reportDate) } });
   const tick = (key: keyof InitialEval['checklist'], on: boolean) =>
     key === 'consent'
       ? setConsentDate(on ? ev.consentDate || todayISO() : '')
+      : key === 'report'
+      ? setReportDate(on ? ev.reportDate || todayISO() : '')
       : set({ checklist: { ...ev.checklist, [key]: on } });
 
   const computedDue = addDaysISO(ev.consentDate, days);
   const due = ev.evalDue || computedDue;
   const drift = ev.evalDue && computedDue ? diffDays(parseISO(computedDue)!, parseISO(ev.evalDue)!) : 0;
+  const limit = initialEvalLimit(ev, settings);
   const ardDue = initialArdDue(ev, settings);
+  const finished = reportFinished(ev);
+  const ardFrom = finished || due;
+  const ardAfterSummer = Boolean(ardFrom) && summerEnds(settings.tracker, addDaysISO(ardFrom, Math.min(settings.initialIepDays, 30))) !== '';
+  const copyDue = initialReportCopyDue(data, ev);
+  const today = todayISO();
   const next = nextChecklistItem(ev.checklist, INITIAL_EVAL_CHECKLIST_ITEMS);
   const added = ev.addedStudentId && data.students.some((s) => s.id === ev.addedStudentId) ? ev.addedStudentId : '';
   const age = ageString(ev.dob, ev.assessmentDate);
@@ -57,10 +67,10 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
   const count = checklistCount(ev.checklist);
   const testingBeforeConsent = ev.assessmentDate && ev.consentDate && ev.assessmentDate < ev.consentDate;
 
-  const openSettings = async () => {
+  const leaveFor = async (page: 'customize' | 'tracker') => {
     const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
     if (dirty && !(await confirm({ title: 'Leave without saving this eval?', confirmLabel: 'Leave', cancelLabel: 'Keep editing' }))) return;
-    go('customize', {}, 'link');
+    go(page, {}, 'link');
   };
 
   return (
@@ -147,6 +157,9 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               )}
             </div>
           </div>
+          {!overriding && !finished && computedDue < today && limit.date >= today && (
+            <p className="field-hint tone-warning">The target has passed, so your lists now show the legal deadline below.</p>
+          )}
           {overriding ? (
             <p className="field-hint">
               Set by you ·{' '}
@@ -156,12 +169,43 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
             </p>
           ) : (
             <p className="field-hint">
-              {days} calendar days after consent ·{' '}
-              <button type="button" className="link-btn" onClick={openSettings}>Change in Settings</button> ·{' '}
+              District target: {days} calendar days after consent ·{' '}
+              <button type="button" className="link-btn" onClick={() => void leaveFor('customize')}>Change in Settings</button> ·{' '}
               <button type="button" className="link-btn" onClick={() => { set({ evalDue: due }); setOverriding(true); }}>
                 Set a different date
               </button>
             </p>
+          )}
+          {limit.date && (
+            <div className="ie-limit">
+              <p className="ie-computed-line">
+                Legal deadline for the report
+                <strong className={!finished && limit.date < today ? 'tone-danger' : undefined}>{fmtDowMD(limit.date)}{limit.estimated ? ' (estimated)' : ''}</strong>
+                <span className="field-hint">
+                  {limit.rule}.{' '}
+                  {limit.estimated && (
+                    <>Enter next year&rsquo;s first day in <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Session Tracker</button> to firm it up.</>
+                  )}
+                </span>
+              </p>
+              {due > limit.date && (
+                <p className="ie-warning" role="status">
+                  <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> The eval due date is after the legal deadline.
+                </p>
+              )}
+              <div className="ie-absences">
+                <label className="field">
+                  School days absent since consent
+                  <input type="number" min={0} inputMode="numeric" value={ev.absences ?? ''} disabled={ev.notEnrolled}
+                    onChange={(e) => set({ absences: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value))) })} />
+                  <span className="field-hint">3 or more move the deadline back.</span>
+                </label>
+                <label className="ie-ready ie-not-enrolled">
+                  <input type="checkbox" checked={Boolean(ev.notEnrolled)} onChange={(e) => set({ notEnrolled: e.target.checked })} />
+                  Private school, homeschool, or under 5 and not enrolled
+                </label>
+              </div>
+            </div>
           )}
           {drift !== 0 && (
             <p className="ie-warning" role="status">
@@ -185,9 +229,29 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
             </p>
           )}
           {age && <p className="field-hint">Age at testing: {age}</p>}
+          <div className="drawer-field-pair">
+            <label className="field">
+              Report finished
+              <input type="date" value={ev.reportDate ?? ''} onChange={(e) => setReportDate(e.target.value)} />
+            </label>
+            <label className="field">
+              Report given to parents
+              <input type="date" value={ev.reportSentDate ?? ''} onChange={(e) => set({ reportSentDate: e.target.value })} />
+              {!ev.reportSentDate && (
+                <span className={`field-hint${copyDue && copyDue < today ? ' tone-danger' : ''}`}>
+                  {copyDue ? `Due ${fmtDowMD(copyDue)}${limit.june30 ? '' : ', 5 school days before the ARD'}.` : 'Due 5 school days before the ARD.'}
+                </span>
+              )}
+            </label>
+          </div>
           <p className="ie-computed-line">
             Initial ARD due <strong>{ardDue ? fmtDowMD(ardDue) : '—'}</strong>
-            <span className="field-hint">{settings.initialIepDays} calendar days after the eval is due. It shows on IEP Meetings.</span>
+            <span className="field-hint">
+              {ardAfterSummer
+                ? 'The 30th day falls in summer, so it moves to the 15th school day of the new year, or sooner if the student may need summer services.'
+                : `${Math.min(settings.initialIepDays, 30)} calendar days after the report ${finished ? 'was finished' : 'is due'}.`}{' '}
+              It shows on IEP Meetings.
+            </span>
           </p>
         </section>
 
@@ -202,6 +266,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
                     <input type="checkbox" className="ie-check" checked={on} onChange={(e) => tick(key, e.target.checked)} />
                     <span>{label}</span>
                     {key === 'consent' && ev.consentDate && <span className="ie-item-note">{fmtDowMD(ev.consentDate)}</span>}
+                    {key === 'report' && finished && <span className="ie-item-note">{fmtDowMD(finished)}</span>}
                     {label === next && <span className="ie-next-tag">Next</span>}
                   </label>
                 </li>

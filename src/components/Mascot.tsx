@@ -6,7 +6,7 @@ import { addDays, mondayOf, parseISO, toISO } from '../lib/dates';
  * Drawn inline (viewBox 0 0 120 120, one 3-unit stroke) so the crest, shadow and sparkles follow the live
  * accent and status tokens, and each pose can carry a small idle motion (see "Pip" in styles.css).
  */
-export type MascotPose = 'hello' | 'celebrate' | 'calm' | 'worried' | 'sleep';
+export type MascotPose = 'hello' | 'celebrate' | 'calm' | 'worried' | 'sleep' | 'page' | 'grumpy';
 /** What Pip wears for the school calendar: first week, last week, or a late night in the dark theme. */
 export type PipAccessory = 'backpack' | 'partyHat' | 'nightcap';
 
@@ -161,6 +161,54 @@ function Body({ pose, acc }: { pose: MascotPose; acc: PipAccessory | null }) {
             <Eyes />
             <Cheeks />
             <path d="M54 64q6 5 12 0" stroke={INK} />
+            <AccessoryFront a={acc} />
+          </g>
+        </>
+      );
+    case 'page':
+      // Holding up a blank sheet: the paper covers Pip's chin, and the hands overlap its edges.
+      return (
+        <>
+          <Shadow />
+          <g className="pip-float">
+            <AccessoryBack a={acc} />
+            <Crest heights={[7, 11, 7]} fill="var(--accent)" />
+            <Bubble />
+            <Eyes />
+            <Cheeks />
+            <path d="M55 63.5q5 4 10 0" stroke={INK} />
+            <AccessoryFront a={acc} />
+            <g className="pip-sheet">
+              <path d="M39 73H74L81 80V108H39Z" fill={WHITE} stroke={INK} />
+              <path d="M74 73V80H81" stroke={INK} />
+              <path d="M47 86h20M47 93h26M47 100h14" stroke="color-mix(in srgb, var(--accent) 45%, #ffffff)" />
+            </g>
+            <Arm d="M24 65Q18 82 37 90" hand={[38, 90]} />
+            <Arm d="M96 65Q102 82 83 90" hand={[82, 90]} />
+          </g>
+        </>
+      );
+    case 'grumpy':
+      // Put out, not furious: brows down, puffed cheeks, hands on hips, one shake of the head.
+      return (
+        <>
+          <Shadow />
+          <g className="pip-huff">
+            <AccessoryBack a={acc} />
+            <Crest heights={[10, 15, 10]} fill="var(--danger)" />
+            <Arm d="M25 60Q6 68 26 80" hand={[28, 80]} />
+            <Arm d="M95 60Q114 68 94 80" hand={[92, 80]} />
+            <Bubble />
+            <g fill={CHEEK} opacity=".65">
+              <ellipse cx="39" cy="64" rx="6.5" ry="4.5" />
+              <ellipse cx="81" cy="64" rx="6.5" ry="4.5" />
+            </g>
+            <path d="M43 44l12 5M77 44l-12 5" stroke={INK} strokeWidth="3.5" />
+            <g className="pip-eyes" fill={INK}>
+              <ellipse cx="50" cy="55" rx="3" ry="3.4" />
+              <ellipse cx="70" cy="55" rx="3" ry="3.4" />
+            </g>
+            <path d="M53 69q7-6 14 0" stroke={INK} />
             <AccessoryFront a={acc} />
           </g>
         </>

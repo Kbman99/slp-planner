@@ -16,7 +16,9 @@ const PII_SELECTORS = [
   '.pr-note-input',
   '.tf-name',
   '.ie-row-main',
+  '.nav-draft-sub',
   'textarea',
+  'input:not([type])',
   'input[type="text"]',
   'input[type="email"]',
   'input[type="tel"]',
@@ -32,7 +34,7 @@ export function collectPiiTerms(data: AppData): string[] {
   const add = (raw?: string | null) => {
     if (!raw) return;
     const t = raw.trim().toLowerCase();
-    if (t.length >= 3) terms.add(t);
+    if (t.length >= 2) terms.add(t);
   };
   const addCaregiver = (c?: { name: string; phone: string; email: string }) => {
     if (!c) return;
@@ -72,16 +74,22 @@ export function collectPiiTerms(data: AppData): string[] {
   return [...terms];
 }
 
-function containsPii(text: string, terms: string[]): boolean {
+/** Matches any of the terms as whole words ("Ana" but not "Manage"); null when there are none. */
+export function piiPattern(terms: string[], flags = 'iu'): RegExp | null {
+  if (!terms.length) return null;
+  // Longest first, so a full name is taken whole rather than by its first name.
+  const any = [...terms].sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${any.join('|')})(?![\\p{L}\\p{N}])`, flags);
+}
+
+/** True when the text holds an email, a phone number or anything the planner knows as personal. */
+export function containsPii(text: string, pattern: RegExp | null): boolean {
   const clean = text.trim();
-  if (!clean) return false;
-  if (EMAIL_OR_PHONE.test(clean)) return true;
-  const lower = clean.toLowerCase();
-  return terms.some((term) => lower.includes(term));
+  return clean !== '' && (EMAIL_OR_PHONE.test(clean) || Boolean(pattern?.test(clean)));
 }
 
 /** Mark visible PII elements in the DOM with `data-pii-blur="1"` and return a cleanup function. */
-export function applyPiiBlur(data: AppData, root: ParentNode = document): () => void {
+export function applyPiiBlur(data: AppData): () => void {
   const marked: HTMLElement[] = [];
   const mark = (el: HTMLElement | null) => {
     if (!el || el.hasAttribute('data-pii-blur') || el.closest('[data-pii-blur]')) return;
@@ -89,15 +97,16 @@ export function applyPiiBlur(data: AppData, root: ParentNode = document): () => 
     marked.push(el);
   };
 
-  const terms = collectPiiTerms(data);
-  const scopes = Array.from(root.querySelectorAll<HTMLElement>('.main, dialog[open]'));
-  const targets = scopes.length ? scopes : [document.body];
+  const terms = piiPattern(collectPiiTerms(data));
+  // Everything on screen: the sidebar names unfinished sessions, and toasts name what was just removed.
+  const targets = [document.body];
 
   for (const scope of targets) {
     // 1. Always blur known PII containers and text/date/contact inputs that have content.
     for (const el of scope.querySelectorAll<HTMLElement>(PII_SELECTORS)) {
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-        if (el.value.trim()) mark(el);
+        // An empty field can still name a student in its placeholder.
+        if (el.value.trim() || containsPii(el.placeholder, terms)) mark(el);
       } else if (el.textContent?.trim()) {
         mark(el);
       }

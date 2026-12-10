@@ -252,7 +252,7 @@ export default function ProgressReports() {
                       <Check size={14} strokeWidth={3} aria-hidden />
                     </span>
                   ) : (
-                    <span className={`pr-qtile-due ${dueTone}`}>{due[q] ? `Due ${fmtDowMD(due[q])}` : 'No date'}</span>
+                    <span className={`pr-qtile-due ${dueTone}`}>{due[q] ? `${!done && dLeft !== null && dLeft < 0 ? 'Was due' : 'Due'} ${fmtDowMD(due[q])}` : 'No date'}</span>
                   )}
                 </div>
                 <div className="pr-qtile-meta muted">
@@ -352,7 +352,7 @@ export default function ProgressReports() {
                             onClick={() => nav.go('caseload', { studentId: r.id, period: activeQ })}
                           >
                             <span className="pr-student-name">{fullName(r.student)}</span>
-                            {r.student.grade && <span className="muted">Grade {r.student.grade}</span>}
+                            {r.student.grade && <span className="muted pr-student-grade">Grade {r.student.grade}</span>}
                             <ChevronRight size={15} strokeWidth={2.2} className="pr-chev" aria-hidden />
                           </button>
                           {r.student.dataLink && (
@@ -402,7 +402,7 @@ export default function ProgressReports() {
       ) : (
         <>
           <p className="muted pr-hint">
-            Students are listed automatically from the caseload, sorted by last name. Shaded cells mean the student joined after that
+            Students are listed automatically from the caseload, sorted by last name. Shaded cells mean the student isn't enrolled yet or joined after that
             quarter’s due date, so no report is expected.
           </p>
           <DataTable

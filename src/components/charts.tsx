@@ -1,3 +1,5 @@
+import { fmtDate } from '../lib/dates';
+
 // Minimal SVG charts (no dependencies). Colors are CSS colors: semantic tokens, palette colors only for real categories.
 
 /**
@@ -26,10 +28,16 @@ export function LineChart({
   const t1 = Math.max(Date.parse(to), t0 + 1);
   const x = (d: string) => pad.l + ((Date.parse(d) - t0) / (t1 - t0)) * (width - pad.l - pad.r);
   const y = (v: number) => pad.t + (1 - Math.max(0, Math.min(100, v)) / 100) * (height - pad.t - pad.b);
+  // A short chart only has room to name the ends of the scale.
+  const ticks = height < 90 ? [0, 100] : [0, 25, 50, 75, 100];
+  const small = width < 200;
+  const label = points.length
+    ? `Scores from ${fmtDate(from)} to ${fmtDate(to)}: ${points.map((p) => `${Math.round(p.value)}%`).join(', ')}${target !== null && target !== undefined ? `. Target ${target}%` : ''}`
+    : 'No scores yet';
   const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(p.date).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="chart" role="img">
-      {[0, 25, 50, 75, 100].map((v) => (
+    <svg viewBox={`0 0 ${width} ${height}`} className="chart" role="img" aria-label={label}>
+      {ticks.map((v) => (
         <g key={v}>
           <line x1={pad.l} x2={width - pad.r} y1={y(v)} y2={y(v)} stroke="var(--line)" />
           <text x={pad.l - 6} y={y(v) + 4} textAnchor="end" className="chart-label">
@@ -48,17 +56,17 @@ export function LineChart({
           strokeWidth={2}
         />
       )}
-      {points.length > 1 && <path d={path} fill="none" stroke={color} strokeWidth={2.5} />}
+      {points.length > 1 && <path d={path} fill="none" stroke={color} strokeWidth={small ? 2 : 2.5} />}
       {points.map((p, i) => (
-        <circle key={i} cx={x(p.date)} cy={y(p.value)} r={3.5} fill={color}>
-          <title>{`${p.date}: ${Math.round(p.value)}%`}</title>
+        <circle key={i} cx={x(p.date)} cy={y(p.value)} r={small ? 2.25 : 3.5} fill={color}>
+          <title>{`${fmtDate(p.date)}: ${Math.round(p.value)}%`}</title>
         </circle>
       ))}
       <text x={pad.l} y={height - 6} className="chart-label">
-        {from}
+        {fmtDate(from)}
       </text>
       <text x={width - pad.r} y={height - 6} textAnchor="end" className="chart-label">
-        {to}
+        {fmtDate(to)}
       </text>
     </svg>
   );
