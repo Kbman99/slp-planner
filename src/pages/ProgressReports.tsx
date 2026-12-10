@@ -225,7 +225,7 @@ export default function ProgressReports() {
         </>
       }
     >
-      <div className="pr-strip" role="tablist" aria-label="Quarters">
+      <div className="pr-strip" role="group" aria-label="Quarters">
         {QUARTERS.map((q, i) => {
           const s = summaries[i];
           const info = QUARTER_INFO[q];
@@ -237,39 +237,32 @@ export default function ProgressReports() {
           return (
             <div
               key={q}
-              role="tab"
-              aria-selected={selected}
-              tabIndex={0}
               className={`pr-qtile${selected ? ' is-selected' : ''}${done ? ' is-done' : ''}${fresh.includes(q) ? ' is-fresh' : ''}`}
-              onClick={() => setActiveQ(q)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setActiveQ(q);
-                }
-              }}
             >
-              <div className="pr-qtile-top">
-                <span className="pr-qtile-name">{info.label}</span>
-                {done ? (
-                  <span className="pr-qtile-check" aria-label={`${info.short} complete`}>
-                    <Check size={14} strokeWidth={3} aria-hidden />
-                  </span>
-                ) : (
-                  <span className={`pr-qtile-due ${dueTone}`}>{due[q] ? `Due ${fmtDowMD(due[q])}` : 'No date'}</span>
-                )}
-              </div>
-              <div className="pr-qtile-meta muted">
-                <b>{s.written}</b> of <b>{s.expected}</b> written · <b>{s.sent}</b> sent
-              </div>
-              <div className={`dash-bar pr-qtile-bar${done ? ' done' : ''}`} role="presentation">
-                <span style={{ width: `${pct}%` }} />
-              </div>
-              <div
-                className="pr-qtile-date"
-                onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.stopPropagation()}
+              <button
+                type="button"
+                className="pr-qtile-main"
+                aria-pressed={selected}
+                onClick={() => setActiveQ(q)}
               >
+                <div className="pr-qtile-top">
+                  <span className="pr-qtile-name">{info.label}</span>
+                  {done ? (
+                    <span className="pr-qtile-check" aria-label={`${info.short} complete`}>
+                      <Check size={14} strokeWidth={3} aria-hidden />
+                    </span>
+                  ) : (
+                    <span className={`pr-qtile-due ${dueTone}`}>{due[q] ? `Due ${fmtDowMD(due[q])}` : 'No date'}</span>
+                  )}
+                </div>
+                <div className="pr-qtile-meta muted">
+                  <b>{s.written}</b> of <b>{s.expected}</b> written · <b>{s.sent}</b> sent
+                </div>
+                <div className={`dash-bar pr-qtile-bar${done ? ' done' : ''}`} role="presentation">
+                  <span style={{ width: `${pct}%` }} />
+                </div>
+              </button>
+              <div className="pr-qtile-date">
                 <label className="pr-date-label">
                   <span>Due date</span>
                   <DateInput

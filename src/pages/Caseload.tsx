@@ -390,9 +390,16 @@ function Roster({ onAdd }: { onAdd: () => void }) {
             </tr>
           )}
           {dismissed.length > 0 && (
-            <tr className="ro-section" onClick={() => setShowDismissed((v) => !v)}>
+            <tr className="ro-section">
               <td colSpan={8}>
-                {showDismissed ? <ChevronDown size={16} strokeWidth={2.2} /> : <ChevronRight size={16} strokeWidth={2.2} />} Dismissed ({dismissed.length})
+                <button
+                  type="button"
+                  className="ro-section-btn"
+                  aria-expanded={showDismissed}
+                  onClick={() => setShowDismissed((v) => !v)}
+                >
+                  {showDismissed ? <ChevronDown size={16} strokeWidth={2.2} aria-hidden /> : <ChevronRight size={16} strokeWidth={2.2} aria-hidden />} Dismissed ({dismissed.length})
+                </button>
               </td>
             </tr>
           )}
