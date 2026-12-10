@@ -5,6 +5,7 @@ import { EmptyState } from '../components/Mascot';
 import { Page } from '../components/Page';
 import { Select, toOpts } from '../components/cells';
 import { addDaysISO, fmtDate, parseISO, toISO, today } from '../lib/dates';
+import { downloadTextFile } from '../lib/download';
 import { useNav } from '../lib/nav';
 import { activeStudents, nameMatches, personOptions, studentOptions } from '../lib/people';
 import {
@@ -92,7 +93,7 @@ export default function Reports() {
       let saved = true;
       if (kind === 'pdf') saved = await window.desktop!.savePdf(name);
       else if (window.desktop) saved = await window.desktop.saveFile(name, toCsv(report.csv!));
-      else download(name, toCsv(report.csv!));
+      else downloadTextFile(name, toCsv(report.csv!), 'text/csv');
       if (saved) {
         setStatus(kind === 'pdf' ? 'PDF saved.' : 'Spreadsheet saved.');
         track('feature', 'reports', kind, id);
@@ -248,15 +249,6 @@ export default function Reports() {
       </div>
     </Page>
   );
-}
-
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 /** Choose who is in the report: one line when closed, a searchable checklist when open. */
