@@ -203,3 +203,98 @@ test('buildWeekSchedule works on synthetic test data without errors', () => {
     for (const ev of [...d.meetings, ...d.milestones]) assert.equal(ev.timed, false);
   }
 });
+
+test('createCalendarEventIndex matches unindexed buildWeekSchedule and findNextScheduledDate across weeks', () => {
+  mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-10T12:00:00') });
+  let data;
+  try {
+    data = buildTestData(mods);
+  } finally {
+    mock.timers.reset();
+  }
+  const now = day(2026, 12, 10);
+  const index = calendarEvents.createCalendarEventIndex(data, now);
+
+  for (let w = -4; w < 12; w++) {
+    const anchor = mods.dates.addDaysISO('2026-12-07', w * 7);
+    const unindexed = calendarEvents.buildWeekSchedule(data, anchor, now);
+    const indexed = calendarEvents.buildWeekSchedule(data, anchor, now, index);
+    assert.deepEqual(indexed, unindexed, `week parity mismatch at ${anchor}`);
+  }
+
+  for (const afterISO of ['2026-12-13', '2026-12-20', '2026-12-27', '2027-05-30', '2027-06-06', '2027-07-01']) {
+    assert.equal(
+      calendarEvents.findNextScheduledDate(data, afterISO, now, index),
+      calendarEvents.findNextScheduledDate(data, afterISO, now),
+      `next scheduled date parity mismatch after ${afterISO}`,
+    );
+  }
+});
+
+test('indexed and unindexed next-date search respects pending enrollments and closure one-offs', () => {
+  const d = defaults.emptyData();
+  d.settings.progressDue = { q1: '', q2: '', q3: '', q4: '' };
+  d.settings.tracker = {
+    firstMonday: '2026-08-17',
+    lastDay: '2027-05-27',
+    sessionDays: 5,
+    indirectWeeks: [],
+    noSchoolWeeks: ['2026-12-21'],
+    noSchoolDays: ['2026-12-18'],
+  };
+  const pendingNoDate = { ...defaults.newStudent(), id: 's-pending', firstName: 'Avery', lastName: 'Kim', enrolled: false };
+  const futureEnrolled = { ...defaults.newStudent(), id: 's-future', firstName: 'Jordan', lastName: 'Lee', enrolledDate: '2026-12-29' };
+  const active = { ...defaults.newStudent(), id: 's-active', firstName: 'Maya', lastName: 'Lopez' };
+  d.students = [pendingNoDate, futureEnrolled, active];
+  d.plannedSessions = [
+    {
+      ...defaults.newPlannedSession(),
+      id: 'p-pending-only',
+      studentIds: ['s-pending'],
+      date: '2026-12-14',
+      everyWeeks: 1,
+      weekdays: ['mon'],
+    },
+    {
+      ...defaults.newPlannedSession(),
+      id: 'p-future',
+      studentIds: ['s-future'],
+      date: '2026-12-15',
+      everyWeeks: 1,
+      weekdays: ['tue'],
+    },
+    {
+      ...defaults.newPlannedSession(),
+      id: 'p-oneoff-unenrolled',
+      studentIds: ['s-future'],
+      date: '2026-12-22', // closure week, before s-future enrolls
+      everyWeeks: 0,
+    },
+    {
+      ...defaults.newPlannedSession(),
+      id: 'p-oneoff-closed-active',
+      studentIds: ['s-active'],
+      date: '2026-12-23', // closure week, active student
+      everyWeeks: 0,
+    },
+  ];
+
+  const now = day(2026, 12, 10);
+  const index = calendarEvents.createCalendarEventIndex(d, now);
+
+  // After 2026-12-13: p-pending-only is ineligible, p-future isn't enrolled until 12/29,
+  // p-oneoff-unenrolled is ineligible on 12/22, so earliest is p-oneoff-closed-active on 12/23.
+  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-13', now), '2026-12-23');
+  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-13', now, index), '2026-12-23');
+
+  // After 2026-12-23: p-future's first eligible Tuesday is 2026-12-29.
+  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-23', now), '2026-12-29');
+  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-23', now, index), '2026-12-29');
+
+  // Closure week still shows the active one-off and omits the unenrolled one-off.
+  const breakUnindexed = calendarEvents.buildWeekSchedule(d, '2026-12-21', now);
+  const breakIndexed = calendarEvents.buildWeekSchedule(d, '2026-12-21', now, index);
+  assert.deepEqual(breakIndexed, breakUnindexed);
+  assert.deepEqual(breakIndexed.schoolDays[1].sessions, []);
+  assert.deepEqual(breakIndexed.schoolDays[2].sessions.map((s) => s.plan.id), ['p-oneoff-closed-active']);
+});

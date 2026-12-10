@@ -12,8 +12,14 @@ import {
 import { useMemo, useState } from 'react';
 import { CalendarExportDialog } from './CalendarExportDialog';
 import { EmptyState } from './Mascot';
-import { buildWeekSchedule, findNextScheduledDate, type CalendarDay, type CalendarEvent } from '../lib/calendarEvents';
-import { addDaysISO, fmtDowMD, fmtMD, MONTH_NAMES, parseISO, today, todayISO } from '../lib/dates';
+import {
+  buildWeekSchedule,
+  createCalendarEventIndex,
+  findNextScheduledDate,
+  type CalendarDay,
+  type CalendarEvent,
+} from '../lib/calendarEvents';
+import { addDaysISO, fmtDowMD, fmtMD, MONTH_NAMES, parseISO, today, toISO } from '../lib/dates';
 import { useNav } from '../lib/nav';
 import { listShortName } from '../lib/people';
 import { fmtRange, WEEKDAY_LABEL } from '../lib/schedule';
@@ -56,21 +62,25 @@ export function AvailabilityCalendar({
   const [exportOpen, setExportOpen] = useState(false);
 
   const now = useMemo(() => today(), []);
-  const nowISO = todayISO();
-  const week = useMemo(() => buildWeekSchedule(data, anchorDate || nowISO, now), [data, anchorDate, now, nowISO]);
+  const nowISO = useMemo(() => toISO(now), [now]);
+  const eventIndex = useMemo(() => createCalendarEventIndex(data, now), [data, now]);
+  const week = useMemo(
+    () => buildWeekSchedule(data, anchorDate || nowISO, now, eventIndex),
+    [data, anchorDate, now, nowISO, eventIndex],
+  );
 
   const totalItems = week.counts.sessions + week.counts.meetings + week.counts.milestones;
   const nextOpenDay = week.schoolDays.find((d) => d.isSchoolDay && d.weekday && d.iso >= nowISO);
   const nextDate = useMemo(
-    () => (totalItems === 0 ? findNextScheduledDate(data, week.sundayEnd, now) : ''),
-    [data, week.sundayEnd, now, totalItems],
+    () => (totalItems === 0 ? findNextScheduledDate(data, week.sundayEnd, now, eventIndex) : ''),
+    [data, week.sundayEnd, now, totalItems, eventIndex],
   );
 
-  const studentNames = (ids: string[]) =>
-    ids
-      .map((id) => data.students.find((s) => s.id === id))
-      .map((s) => (s ? listShortName(data, s) : 'Unknown student'))
-      .join(', ');
+  const shortNameById = useMemo(
+    () => new Map(data.students.map((s) => [s.id, listShortName(data, s)])),
+    [data],
+  );
+  const studentNames = (ids: string[]) => ids.map((id) => shortNameById.get(id) ?? 'Unknown student').join(', ');
 
   const shiftWeek = (deltaDays: number) => {
     const next = addDaysISO(week.weekStart, deltaDays);

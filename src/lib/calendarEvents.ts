@@ -17,7 +17,7 @@ import {
 } from './evals';
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import type { NavParams, PageId } from './nav';
-import { findPerson, listName } from './people';
+import { canHaveSessions, listName, type Person } from './people';
 import { conflictLines, occurrences, planConflicts, plansOn, weekdayOf } from './schedule';
 import { isSchoolDay, summerEnds } from './schoolDays';
 import {
@@ -84,9 +84,20 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     events.push(e);
   };
 
+  const studentsById = new Map<string, Student>(data.students.map((s) => [s.id, s]));
+  const initialEvalsById = new Map<string, InitialEval>(data.initialEvals.map((e) => [e.id, e]));
+  const resolvePerson = (id: string): Person | null => {
+    const s = studentsById.get(id);
+    if (s) return { kind: 'student', rec: s };
+    const e = initialEvalsById.get(id);
+    if (!e) return null;
+    const added = e.addedStudentId ? studentsById.get(e.addedStudentId) : undefined;
+    return added ? { kind: 'student', rec: added } : { kind: 'initialEval', rec: e };
+  };
+
   for (const m of data.iepMeetings) {
     if (m.done || !m.date) continue;
-    const p = m.person ? findPerson(data, m.person) : null;
+    const p = m.person ? resolvePerson(m.person) : null;
     if (p?.kind === 'student' && p.rec.dismissed) continue;
     const tentative = m.status === 'Tentative';
     const due = iepMeetingDue(data, m);
@@ -116,7 +127,7 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
   }
   for (const m of data.iepMeetings) {
     const copy = iepCopyOwed(data, m)?.due;
-    const p = copy && m.person ? findPerson(data, m.person) : null;
+    const p = copy && m.person ? resolvePerson(m.person) : null;
     if (copy && p) {
       push({
         uid: `iepcopy-${m.id}`,
@@ -150,7 +161,7 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
 
   for (const ev of data.caseloadEvals) {
     if (evalDone(ev)) continue;
-    const s = data.students.find((x) => x.id === ev.studentId);
+    const s = studentsById.get(ev.studentId);
     if (!s || s.dismissed) continue;
     const params: NavParams = { evalId: ev.id };
     if (includeAssessments && ev.assessmentDate) {
@@ -268,8 +279,95 @@ export interface WeekSchedule {
   };
 }
 
+export interface CalendarEventBucket {
+  meetings: CalendarEvent[];
+  milestones: CalendarEvent[];
+}
+
+/**
+ * Precomputed untimed-event and lookup index for repeated in-app week navigation and empty-week jumps.
+ * Scoped to a `(data, todayDate)` pair so stepping between weeks avoids rebuilding all ARD/eval/milestone events.
+ */
+export interface CalendarEventIndex {
+  events: CalendarEvent[];
+  byDate: ReadonlyMap<string, CalendarEventBucket>;
+  eventDates: string[];
+  sourceById: ReadonlyMap<string, PlannedSession>;
+  studentsById: ReadonlyMap<string, Student>;
+}
+
+const IN_APP_EVENT_OPTIONS: CollectCalendarOptions = {
+  initialsOnly: false,
+  cutoff: '',
+  includeAssessments: true,
+  includeInitialReportCopy: true,
+};
+
+/** Precompute all in-app untimed calendar events and lookup maps once per `(data, todayDate)`. */
+export function createCalendarEventIndex(data: AppData, todayDate: Date): CalendarEventIndex {
+  const events = collectCalendarEvents(data, todayDate, IN_APP_EVENT_OPTIONS);
+  const byDate = new Map<string, CalendarEventBucket>();
+  const eventDates: string[] = [];
+
+  for (const e of events) {
+    let bucket = byDate.get(e.date);
+    if (!bucket) {
+      bucket = { meetings: [], milestones: [] };
+      byDate.set(e.date, bucket);
+      eventDates.push(e.date);
+    }
+    if (e.kind === 'meeting' || e.kind === 'appointment') bucket.meetings.push(e);
+    else bucket.milestones.push(e);
+  }
+
+  return {
+    events,
+    byDate,
+    eventDates,
+    sourceById: new Map(data.plannedSessions.map((p) => [p.id, p])),
+    studentsById: new Map(data.students.map((s) => [s.id, s])),
+  };
+}
+
+/** First date in sorted `dates` that is `>= target`, or '' if none. */
+function firstDateOnOrAfter(dates: readonly string[], target: string): string {
+  let lo = 0;
+  let hi = dates.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (dates[mid]! < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < dates.length ? dates[lo]! : '';
+}
+
+function hasEligibleStudentOn(plan: PlannedSession, iso: string, studentsById: ReadonlyMap<string, Student>): boolean {
+  for (const id of plan.studentIds) {
+    const s = studentsById.get(id);
+    if (s && canHaveSessions(s, iso)) return true;
+  }
+  return false;
+}
+
+/** Earliest date `>= from` on which at least one student on `plan` can have sessions, or '' if none can ever. */
+function earliestEligibleDate(plan: PlannedSession, from: string, studentsById: ReadonlyMap<string, Student>): string {
+  let earliest = '';
+  for (const id of plan.studentIds) {
+    const s = studentsById.get(id);
+    if (!s || s.enrolled === false) continue;
+    if (!s.enrolledDate || s.enrolledDate <= from) return from;
+    if (!earliest || s.enrolledDate < earliest) earliest = s.enrolledDate;
+  }
+  return earliest;
+}
+
 /** Build a 7-day (Mon–Sun) schedule combining exact-date planned sessions, scheduled ARDs/assessments, and dated milestones. */
-export function buildWeekSchedule(data: AppData, anchorISO: string, todayDate: Date): WeekSchedule {
+export function buildWeekSchedule(
+  data: AppData,
+  anchorISO: string,
+  todayDate: Date,
+  index?: CalendarEventIndex,
+): WeekSchedule {
   const anchor = parseISO(anchorISO) ?? todayDate;
   const mon = mondayOf(anchor);
   const weekStart = toISO(mon);
@@ -278,21 +376,26 @@ export function buildWeekSchedule(data: AppData, anchorISO: string, todayDate: D
   const todayIso = toISO(todayDate);
   const tracker = data.settings.tracker;
 
-  const allEvents = collectCalendarEvents(data, todayDate, {
-    initialsOnly: false,
-    cutoff: '',
-    includeAssessments: true,
-    includeInitialReportCopy: true,
-  });
-  const byDate = new Map<string, CalendarEvent[]>();
-  for (const e of allEvents) {
-    if (e.date < weekStart || e.date > sundayEnd) continue;
-    const list = byDate.get(e.date);
-    if (list) list.push(e);
-    else byDate.set(e.date, [e]);
+  let byDate: ReadonlyMap<string, CalendarEventBucket>;
+  if (index) {
+    byDate = index.byDate;
+  } else {
+    const allEvents = collectCalendarEvents(data, todayDate, IN_APP_EVENT_OPTIONS);
+    const localByDate = new Map<string, CalendarEventBucket>();
+    for (const e of allEvents) {
+      if (e.date < weekStart || e.date > sundayEnd) continue;
+      let bucket = localByDate.get(e.date);
+      if (!bucket) {
+        bucket = { meetings: [], milestones: [] };
+        localByDate.set(e.date, bucket);
+      }
+      if (e.kind === 'meeting' || e.kind === 'appointment') bucket.meetings.push(e);
+      else bucket.milestones.push(e);
+    }
+    byDate = localByDate;
   }
 
-  const sourceById = new Map(data.plannedSessions.map((p) => [p.id, p]));
+  const sourceById = index ? index.sourceById : new Map(data.plannedSessions.map((p) => [p.id, p]));
   const days: CalendarDay[] = [];
   let sessionCount = 0;
   let meetingCount = 0;
@@ -304,9 +407,9 @@ export function buildWeekSchedule(data: AppData, anchorISO: string, todayDate: D
     const wd = weekdayOf(iso);
     const closure = schoolClosureReason(tracker, iso);
     const schoolOpen = isSchoolDay(tracker, iso);
-    const dayEvents = byDate.get(iso) ?? [];
-    const meetings = dayEvents.filter((e) => e.kind === 'meeting' || e.kind === 'appointment');
-    const milestones = dayEvents.filter((e) => e.kind === 'milestone');
+    const bucket = byDate.get(iso);
+    const meetings = bucket ? [...bucket.meetings] : [];
+    const milestones = bucket ? [...bucket.milestones] : [];
 
     // One-off plans are deliberately dated, including on days marked closed.
     const sessions: CalendarSessionItem[] = plansOn(data, iso)
@@ -356,32 +459,60 @@ export function buildWeekSchedule(data: AppData, anchorISO: string, todayDate: D
 }
 
 /** Find the earliest scheduled session or dated event strictly after `afterISO` (bounded to 120 days). */
-export function findNextScheduledDate(data: AppData, afterISO: string, todayDate: Date): string {
+export function findNextScheduledDate(
+  data: AppData,
+  afterISO: string,
+  todayDate: Date,
+  index?: CalendarEventIndex,
+): string {
   const start = parseISO(afterISO);
   if (!start) return '';
   const from = toISO(addDays(start, 1));
   const limit = toISO(addDays(start, 120));
   let best = '';
 
-  for (const e of collectCalendarEvents(data, todayDate, {
-    initialsOnly: false,
-    cutoff: from,
-    includeAssessments: true,
-    includeInitialReportCopy: true,
-  })) {
-    if (e.date >= from && e.date <= limit) {
-      best = e.date;
-      break;
+  if (index) {
+    const nextEventDate = firstDateOnOrAfter(index.eventDates, from);
+    if (nextEventDate && nextEventDate <= limit) best = nextEventDate;
+  } else {
+    for (const e of collectCalendarEvents(data, todayDate, {
+      ...IN_APP_EVENT_OPTIONS,
+      cutoff: from,
+    })) {
+      if (e.date >= from && e.date <= limit) {
+        best = e.date;
+        break;
+      }
     }
   }
 
   const tracker = data.settings.tracker;
+  const studentsById = index ? index.studentsById : new Map(data.students.map((s) => [s.id, s]));
+
   for (const p of data.plannedSessions) {
+    if (!p.date) continue;
     const endCap = best && best < limit ? best : limit;
-    const dates = occurrences(data, p, from, endCap);
+    if (p.everyWeeks === 0) {
+      if (p.date < from || p.date > endCap) continue;
+      const parsed = parseISO(p.date);
+      if (!parsed || toISO(parsed) !== p.date) continue;
+      if (!hasEligibleStudentOn(p, p.date, studentsById)) continue;
+      if (!best || p.date < best) best = p.date;
+      continue;
+    }
+
+    const planEnd = p.until || tracker.lastDay;
+    const scanTo = planEnd && planEnd < endCap ? planEnd : endCap;
+    const baseFrom = p.date > from ? p.date : from;
+    if (baseFrom > scanTo) continue;
+
+    const scanFrom = earliestEligibleDate(p, baseFrom, studentsById);
+    if (!scanFrom || scanFrom > scanTo) continue;
+
+    const dates = occurrences(data, p, scanFrom, scanTo);
     for (const iso of dates) {
-      if (p.everyWeeks !== 0 && !isSchoolDay(tracker, iso)) continue;
-      if (!plansOn(data, iso).some((x) => x.id === p.id)) continue;
+      if (!isSchoolDay(tracker, iso)) continue;
+      if (!hasEligibleStudentOn(p, iso, studentsById)) continue;
       if (!best || iso < best) best = iso;
       break;
     }
