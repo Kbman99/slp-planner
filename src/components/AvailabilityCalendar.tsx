@@ -176,7 +176,7 @@ export function AvailabilityCalendar({
                         {item.plan.everyWeeks === 0 ? <span>One-off</span> : <span>{item.plan.everyWeeks === 1 ? 'Weekly' : `Every ${item.plan.everyWeeks} wks`}</span>}
                         {item.omittedCount > 0 && (
                           <span>
-                            {item.omittedCount} {item.omittedCount === 1 ? 'student' : 'students'} not enrolled yet
+                            {item.omittedCount} {item.omittedCount === 1 ? 'student' : 'students'} omitted on this date
                           </span>
                         )}
                         {item.conflicts.length > 0 && (
@@ -193,10 +193,10 @@ export function AvailabilityCalendar({
                   <button
                     type="button"
                     className="btn btn-quiet btn-small avcal-log-btn"
-                    title="Open Sessions page"
+                    title={`Open Sessions for ${fmtDowMD(d.iso)}`}
                     onClick={() => {
                       track('feature', 'availability_calendar', 'open_sessions');
-                      nav.go('sessionLogs', undefined, 'link');
+                      nav.go('sessionLogs', { date: d.iso }, 'link');
                     }}
                   >
                     Sessions

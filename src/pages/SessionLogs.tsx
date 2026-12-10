@@ -23,7 +23,7 @@ import { Select, toOpts, type Opt } from '../components/cells';
 import { Confetti } from '../components/Confetti';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { emptyGoalScore, newSessionLog } from '../lib/defaults';
-import { MONTH_NAMES, addDays, addDaysISO, fmtDowMD, fmtMD, isBirthday, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
+import { MONTH_NAMES, addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
 import { birthdaysOn, listName, listShortName, personName, scoreLabel, studentOptions } from '../lib/people';
 import { computeTracker, weekStreak, type TrackerResult } from '../lib/tracker';
 import { streakLine } from '../lib/pip';
@@ -238,6 +238,14 @@ function schoolDay(iso: string): string {
   const dow = parseISO(iso)?.getDay();
   return dow === 6 ? addDaysISO(iso, -1) : dow === 0 ? addDaysISO(iso, -2) : iso;
 }
+/** Resolve an optional nav date param to WeekView's { offset, day }, folding weekends to Friday; null when missing or malformed. */
+export function resolveSessionWeekDate(rawDate: string | undefined, nowDate: Date = today()): { offset: number; day: string } | null {
+  const parsed = parseISO(rawDate);
+  if (!parsed) return null;
+  const iso = toISO(parsed);
+  const offset = Math.round(diffDays(mondayOf(nowDate), mondayOf(parsed)) / 7);
+  return { offset, day: schoolDay(iso) };
+}
 /** "Sat" / "Sun" for weekend dates, otherwise ''. */
 function weekendTag(iso: string): string {
   const dow = parseISO(iso)?.getDay();
@@ -327,6 +335,7 @@ export default function SessionLogs() {
   const [picked, setPicked] = useState<string[]>(() =>
     back ? (back.landed ? [] : back.picked) : nav.params.studentId ? [nav.params.studentId] : [],
   );
+  const [navDate, setNavDate] = useState<string>(() => (!back && parseISO(nav.params.date) ? nav.params.date : ''));
   useFocusPlace(back);
   const opts = studentOpts(data);
 
@@ -377,6 +386,7 @@ export default function SessionLogs() {
       className={view === v ? 'on' : ''}
       onClick={() => {
         setBack(null);
+        setNavDate('');
         setView(v);
         track('feature', 'view', 'sessions', v);
       }}
@@ -436,6 +446,7 @@ export default function SessionLogs() {
           pickedNow={pickedNow}
           setPicked={setPicked}
           back={back}
+          initialDate={navDate}
         />
       ) : view === 'month' ? (
         <MonthView t={t} who={who} setWho={setWho} back={back} />
@@ -525,6 +536,7 @@ function WeekView({
   pickedNow,
   setPicked,
   back,
+  initialDate,
 }: {
   t: TrackerResult;
   who: string;
@@ -538,19 +550,24 @@ function WeekView({
   pickedNow: string[];
   setPicked: (fn: (p: string[]) => string[]) => void;
   back: Back | null;
+  initialDate?: string;
 }) {
   const { data } = useStore();
   const logSession = useLogSession();
   const nav = useNav();
-  const td = todayISO();
-  const thisMonday = toISO(mondayOf(today()));
+  const now = today();
+  const td = toISO(now);
+  const thisMonday = toISO(mondayOf(now));
+  const initialTarget = back ? null : resolveSessionWeekDate(initialDate, now);
   /** Weeks before (negative) or after (positive) this one; the arrows and Left / Right keys step through them. */
-  const [offset, setOffset] = useState(back?.week.offset ?? 0);
+  const [offset, setOffset] = useState(() => back?.week.offset ?? initialTarget?.offset ?? 0);
   const monday = addDaysISO(thisMonday, offset * 7);
   const [day, setDay] = useState(() => {
-    if (!back) return td;
-    const { landed, week } = back;
-    return landed >= monday && landed <= addDaysISO(monday, 4) ? landed : week.day || td;
+    if (back) {
+      const { landed, week } = back;
+      return landed >= monday && landed <= addDaysISO(monday, 4) ? landed : week.day || td;
+    }
+    return initialTarget?.day ?? td;
   });
   useEffect(() => {
     place.week = { offset, day };
