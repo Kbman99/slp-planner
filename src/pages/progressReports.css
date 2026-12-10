@@ -1,14 +1,5 @@
 /* Scoped styles for Progress Reports (uses shared tokens from styles.css). */
 
-.pr-strip {
-  margin-bottom: 16px;
-}
-
-.pr-qtile-main {
-  padding: 13px 15px;
-  border-radius: calc(var(--radius-l) - 1px);
-}
-
 .pr-qtile-main:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 3px var(--accent-soft);
@@ -168,10 +159,6 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.pr-list {
-  border-top: 0;
-}
-
 .pr-student-btn:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -181,16 +168,6 @@
   outline: none;
   box-shadow: 0 0 0 3px var(--accent-soft);
   border-radius: var(--radius-s);
-}
-
-@media (max-width: 1080px) {
-  .pr-strip {
-    gap: 10px;
-  }
-  .pr-qtile-main {
-    padding: 11px 13px;
-    gap: 6px;
-  }
 }
 
 @media (max-width: 900px) {
