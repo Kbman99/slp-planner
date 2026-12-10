@@ -1,5 +1,5 @@
-import { FileDown, Printer, Search, Sheet } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { FileDown, Printer, Search, Sheet, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LineChart } from '../components/charts';
 import { EmptyState } from '../components/Mascot';
 import { Page } from '../components/Page';
@@ -11,7 +11,10 @@ import {
   REPORT_GROUPS,
   buildReport,
   reportDef,
+  splitPersonLabel,
   toCsv,
+  toggleShownIds,
+  whoSummary,
   type Report,
   type ReportBlock,
   type ReportId,
@@ -257,53 +260,161 @@ function WhoPicker({ kind, picked, onChange }: { kind: 'student' | 'caseload' | 
   const must = kind === 'student';
   const [open, setOpen] = useState(must && !picked.length);
   const [q, setQ] = useState('');
+  const toggleBtnRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const noun = kind === 'staff' ? 'staff' : 'students';
   const people = useMemo(() => {
     if (kind === 'staff')
       return data.staff.filter((s) => s.name).sort((a, b) => a.name.localeCompare(b.name)).map((s) => ({ value: s.id, label: s.position ? `${s.name} (${s.position})` : s.name }));
     return kind === 'person' ? personOptions(data) : studentOptions(data);
   }, [data, kind]);
-  const shown = people.filter((p) => nameMatches(p.label, q));
-  const names = people.filter((p) => picked.includes(p.value)).map((p) => p.label);
-  const toggle = (id: string) => onChange(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
-  const summary = names.length
-    ? names.length <= 3 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
-    : must ? 'Nobody picked yet' : kind === 'caseload' ? 'All active students' : `All ${noun}`;
+  const pickedSet = useMemo(() => new Set(picked), [picked]);
+  const shown = useMemo(() => people.filter((p) => nameMatches(p.label, q)), [people, q]);
+  const shownIds = useMemo(() => shown.map((p) => p.value), [shown]);
+  const allShownPicked = shownIds.length > 0 && shownIds.every((id) => pickedSet.has(id));
+  const activeIds = useMemo(() => (must ? activeStudents(data).map((s) => s.id) : []), [data, must]);
+  const allActivePicked = must && activeIds.length > 0 && picked.length === activeIds.length && activeIds.every((id) => pickedSet.has(id));
+  const names = useMemo(() => people.filter((p) => pickedSet.has(p.value)).map((p) => p.label), [people, pickedSet]);
+  const toggle = (id: string) => onChange(pickedSet.has(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+  const summary = whoSummary(kind, names);
+  const query = q.trim();
+  const closePanel = (returnFocus = false) => {
+    setOpen(false);
+    setQ('');
+    if (returnFocus) requestAnimationFrame(() => toggleBtnRef.current?.focus());
+  };
+  const toggleOpen = () => {
+    if (open) {
+      closePanel(false);
+    } else {
+      setOpen(true);
+      if (people.length) requestAnimationFrame(() => searchRef.current?.focus());
+    }
+  };
   return (
     <div className="rp-who">
       <div className="rp-who-line">
         <span className="rp-who-label">{kind === 'staff' ? 'Staff' : 'Students'}</span>
-        <strong>{summary}</strong>
-        <button type="button" className="link-btn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? 'Done' : names.length ? 'Change' : must ? 'Choose' : 'Narrow it down'}
-        </button>
+        <strong className="rp-who-summary">{summary}</strong>
+        <div className="rp-who-line-actions">
+          <button ref={toggleBtnRef} type="button" className="link-btn" aria-expanded={open} onClick={toggleOpen}>
+            {open ? 'Done' : names.length ? 'Change' : must ? 'Choose' : 'Narrow it down'}
+          </button>
+          {!open && names.length > 0 && (
+            <button type="button" className="link-btn rp-who-reset" onClick={() => onChange([])}>
+              {must ? 'Clear' : `All ${noun}`}
+            </button>
+          )}
+        </div>
       </div>
       {open && (
-        <div className="rp-who-panel">
+        <div
+          className="rp-who-panel"
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            if (q && document.activeElement === searchRef.current) {
+              setQ('');
+            } else {
+              closePanel(true);
+            }
+          }}
+        >
           <div className="rp-who-tools">
-            <label className="goal-search">
+            <div className="goal-search rp-who-search">
               <Search size={15} strokeWidth={2.4} aria-hidden />
-              <input type="search" className="search" placeholder={`Search ${noun}…`} aria-label={`Search ${noun}`} value={q} onChange={(e) => setQ(e.target.value)} />
-            </label>
-            {must && (
-              <button type="button" className="btn btn-small" onClick={() => onChange(activeStudents(data).map((s) => s.id))}>
-                All active students
+              <input
+                ref={searchRef}
+                type="search"
+                className="search"
+                placeholder={`Search ${noun}…`}
+                aria-label={`Search ${noun}`}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+              {q && (
+                <button
+                  type="button"
+                  className="rp-who-search-clear"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setQ('');
+                    searchRef.current?.focus();
+                  }}
+                >
+                  <X size={14} strokeWidth={2.4} aria-hidden />
+                </button>
+              )}
+            </div>
+            <div className="rp-who-actions">
+              {query && shown.length > 0 && (
+                <button type="button" className="btn btn-small" onClick={() => onChange(toggleShownIds(picked, shownIds))}>
+                  {allShownPicked ? `Deselect shown (${shown.length})` : `Select shown (${shown.length})`}
+                </button>
+              )}
+              {must && (
+                <button type="button" className="btn btn-small" disabled={!activeIds.length || allActivePicked} onClick={() => onChange(activeIds)}>
+                  All active students
+                </button>
+              )}
+              <button type="button" className="btn btn-small" disabled={!picked.length} onClick={() => onChange([])}>
+                {must ? 'Clear' : `Back to all ${noun}`}
               </button>
+            </div>
+            {people.length > 0 && (
+              <span className="rp-who-count" aria-live="polite">
+                {query ? (
+                  <>
+                    <strong>{shown.length}</strong> of {people.length} shown
+                    {names.length > 0 && <> · <strong>{names.length}</strong> selected</>}
+                  </>
+                ) : names.length > 0 ? (
+                  <><strong>{names.length}</strong> of {people.length} selected</>
+                ) : (
+                  <><strong>{people.length}</strong> {noun}</>
+                )}
+              </span>
             )}
-            <button type="button" className="btn btn-small" disabled={!picked.length} onClick={() => onChange([])}>
-              {must ? 'Clear' : `Back to all ${noun}`}
-            </button>
           </div>
-          <ul>
-            {shown.map((p) => (
-              <li key={p.value}>
-                <label>
-                  <input type="checkbox" checked={picked.includes(p.value)} onChange={() => toggle(p.value)} /> {p.label}
-                </label>
-              </li>
-            ))}
-          </ul>
-          {!shown.length && <p className="muted">{people.length ? 'Nobody matches that search.' : `No ${noun} added yet.`}</p>}
+          {shown.length > 0 ? (
+            <ul className="rp-who-grid" aria-label={kind === 'staff' ? 'Staff list' : 'Student list'}>
+              {shown.map((p) => {
+                const checked = pickedSet.has(p.value);
+                const { name, tag } = splitPersonLabel(p.label);
+                return (
+                  <li key={p.value}>
+                    <label className={`rp-who-item${checked ? ' is-picked' : ''}`}>
+                      <input type="checkbox" checked={checked} onChange={() => toggle(p.value)} />
+                      <span className="rp-who-name">
+                        {name}
+                        {tag && <span className="rp-who-tag"> {tag}</span>}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="rp-who-empty muted">
+              {people.length ? (
+                <>
+                  Nobody matches “{query}”.{' '}
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setQ('');
+                      searchRef.current?.focus();
+                    }}
+                  >
+                    Clear search
+                  </button>
+                </>
+              ) : (
+                `No ${noun} added yet.`
+              )}
+            </p>
+          )}
         </div>
       )}
     </div>

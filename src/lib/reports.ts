@@ -539,3 +539,34 @@ export function toCsv(table: ReportTable): string {
   };
   return `﻿${[table.columns.map((c) => c.label), ...table.rows].map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`;
 }
+
+/** Split a trailing parenthetical disambiguation tag: "Emma Garcia (5th, dismissed)" → { name: "Emma Garcia", tag: "(5th, dismissed)" }. */
+export function splitPersonLabel(label: string): { name: string; tag: string } {
+  const m = /^(.*?)\s+(\([^()]+\))$/.exec(label.trim());
+  return m ? { name: m[1], tag: m[2] } : { name: label, tag: '' };
+}
+
+/** One-line summary of who is picked for a report. */
+export function whoSummary(kind: ReportDef['who'], names: string[]): string {
+  const noun = kind === 'staff' ? 'staff' : 'students';
+  if (!names.length) {
+    if (kind === 'student') return 'Nobody picked yet';
+    if (kind === 'caseload') return 'All active students';
+    return `All ${noun}`;
+  }
+  if (names.length <= 3) return names.join(', ');
+  return `${names.length} selected · ${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+}
+
+/** Select all currently shown ids (preserving existing picks), or deselect them if every shown id is already picked. */
+export function toggleShownIds(picked: string[], shownIds: string[]): string[] {
+  if (!shownIds.length) return picked;
+  const set = new Set(picked);
+  if (shownIds.every((id) => set.has(id))) {
+    const drop = new Set(shownIds);
+    return picked.filter((id) => !drop.has(id));
+  }
+  const next = [...picked];
+  for (const id of shownIds) if (!set.has(id)) next.push(id);
+  return next;
+}

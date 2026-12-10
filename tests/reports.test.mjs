@@ -108,3 +108,28 @@ test('the gradient partner suits any accent, including custom and malformed ones
   assert.equal(washPartner('#808080'), of('Slate'));
   assert.equal(washPartner(''), of('Violet'));
 });
+
+test('who-picker helpers format short, wide, and duplicate labels and selection summaries', () => {
+  assert.deepEqual(reports.splitPersonLabel('Li Wu'), { name: 'Li Wu', tag: '' });
+  assert.deepEqual(reports.splitPersonLabel('Emma Garcia (5th)'), { name: 'Emma Garcia', tag: '(5th)' });
+  assert.deepEqual(reports.splitPersonLabel('Alexandria Montgomery-Vasquez (5th, dismissed)'), {
+    name: 'Alexandria Montgomery-Vasquez',
+    tag: '(5th, dismissed)',
+  });
+  assert.deepEqual(reports.splitPersonLabel('Dana Fox (Teacher)'), { name: 'Dana Fox', tag: '(Teacher)' });
+
+  assert.equal(reports.whoSummary('student', []), 'Nobody picked yet');
+  assert.equal(reports.whoSummary('caseload', []), 'All active students');
+  assert.equal(reports.whoSummary('person', []), 'All students');
+  assert.equal(reports.whoSummary('staff', []), 'All staff');
+  assert.equal(reports.whoSummary('student', ['Li Wu', 'Bo Kim']), 'Li Wu, Bo Kim');
+  assert.equal(
+    reports.whoSummary('student', ['Li Wu', 'Bo Kim', 'Emma Garcia (3rd)', 'Emma Garcia (5th)']),
+    '4 selected · Li Wu, Bo Kim and 2 more',
+  );
+
+  // Selecting shown preserves existing picks; repeating deselects only the shown subset.
+  assert.deepEqual(reports.toggleShownIds(['s1'], ['s2', 's3']), ['s1', 's2', 's3']);
+  assert.deepEqual(reports.toggleShownIds(['s1', 's2', 's3'], ['s2', 's3']), ['s1']);
+  assert.deepEqual(reports.toggleShownIds(['s1'], []), ['s1']);
+});
