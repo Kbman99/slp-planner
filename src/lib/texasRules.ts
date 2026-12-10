@@ -68,7 +68,7 @@ export interface InitialArdRule {
 }
 
 /**
- * Statutory deadline for the initial ARD (19 TAC §89.1011(d) & (e)(1)):
+ * Statutory deadline for the initial ARD (19 TAC §89.1011(e)(1) and (g)):
  * - In the 35-44 school-day June 30 special case, the 15th school day of the following school year,
  *   even if the written report is completed early (TEA Evaluation FAQ).
  * - Otherwise, 30 calendar days after the written report; if that 30th calendar day falls in summer
@@ -118,23 +118,6 @@ export function initialArdRule(
     summerEsy: false,
     estimated: false,
   };
-}
-
-/**
- * The initial ARD deadline: statutory rule (30 calendar days, or 15th school day of the following year
- * in the June 30 special case or when the 30th calendar day falls in summer), optionally capped by a
- * shorter district target `days` (< 30) which never triggers the summer fallback.
- */
-export function initialArdLimit(
-  t: TrackerSettings,
-  reportDate: string,
-  days = 30,
-  reportRule?: Pick<EvalReportRule, 'date' | 'june30'>,
-): string {
-  const legal = initialArdRule(t, reportDate, reportRule).date;
-  if (!legal || !(days > 0 && days < 30)) return legal;
-  const target = addDaysISO(reportDate, days);
-  return target && target < legal ? target : legal;
 }
 
 /** The parent's copy of an initial report: 5 school days before the initial ARD, or June 30 in the end-of-year case. */

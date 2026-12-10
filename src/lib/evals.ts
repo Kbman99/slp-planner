@@ -12,7 +12,7 @@ import type {
   Settings,
   Student,
 } from './types';
-import { addDays, addDaysISO, parseISO, toISO, todayISO } from './dates';
+import { addDaysISO, parseISO, toISO, todayISO } from './dates';
 import { findPerson } from './people';
 import {
   evalReportDue,
@@ -142,7 +142,7 @@ export function pastInitialTarget(ev: InitialEval, settings: Settings, today = t
 /** The written report is finished (ticked) and dated. */
 export const reportFinished = (ev: InitialEval | CaseloadEval) => (ev.checklist.report && ev.reportDate) || '';
 
-/** Statutory legal deadline for an initial ARD (19 TAC §89.1011(d) & (e)(1)). */
+/** Statutory deadline for an initial ARD (19 TAC §89.1011(e)(1) and (g)). */
 export function initialArdLegal(ev: InitialEval, settings: Settings, today = todayISO()): InitialArdRule {
   const reportRule = initialEvalLimit(ev, settings);
   const from = reportFinished(ev) || initialEvalDue(ev, settings, today);
@@ -275,16 +275,6 @@ export function iepMeetingDue(data: AppData, m: IepMeeting, today = todayISO()):
   }
   if (p.kind !== 'student') return '';
   return m.meetingType === 'Triennial' ? p.rec.triennialDue : p.rec.annualDue;
-}
-
-/** True when `date` is set and on or before today + n days (the sheet's "<= TODAY()+n" rules). */
-export function dueWithin(date: string, today: Date, n: number): boolean {
-  return date !== '' && date <= toISO(addDays(today, n));
-}
-
-/** Open evals (not done) with a peer-review date on or before today + `days`. */
-export function peerReviewDueCount(evals: (CaseloadEval | InitialEval)[], today: Date, days = 60): number {
-  return evals.filter((e) => !evalDone(e) && dueWithin(e.peerReviewBy, today, days)).length;
 }
 
 /** Evals by derived stage. */

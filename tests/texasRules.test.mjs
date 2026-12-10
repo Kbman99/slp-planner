@@ -79,10 +79,15 @@ test('initial report near the end of the year: June 30, or into next year', () =
 
 test('initial ARD: 30 calendar days, or the 15th school day after summer', () => {
   const t = cal({ nextFirstDay: '2027-08-16' });
-  assert.equal(rules.initialArdLimit(t, '2026-11-10'), '2026-12-10');
-  assert.equal(rules.initialArdLimit(t, '2027-06-30'), '2027-09-03');
-  assert.equal(rules.initialArdLimit(t, '2026-11-10', 20), '2026-11-30');
-  assert.equal(rules.initialArdLimit(t, '2026-11-10', 60), '2026-12-10');
+  assert.equal(rules.initialArdRule(t, '2026-11-10').date, '2026-12-10');
+  assert.equal(rules.initialArdRule(t, '2027-06-30').date, '2027-09-03');
+
+  const { settings } = dataWith(t);
+  const ev = defaults.newInitialEval();
+  ev.reportDate = '2026-11-10';
+  ev.checklist.report = true;
+  assert.equal(evals.initialArdDue(ev, { ...settings, initialIepDays: 20 }, '2026-11-10'), '2026-11-30');
+  assert.equal(evals.initialArdDue(ev, { ...settings, initialIepDays: 60 }, '2026-11-10'), '2026-12-10');
 });
 
 test('report copy, REED, transfer, IEP copy and the next annual', () => {
@@ -166,7 +171,6 @@ test('shorter district ARD target never triggers the summer 15th-school-day fall
   const d = dataWith(t);
   d.settings.initialIepDays = 20;
   // Report written 7/25: legal 30th day is 8/24 (school in session), while 20-day target is 8/14 (in summer).
-  assert.equal(rules.initialArdLimit(t, '2027-07-25', 20), '2027-08-14');
   const summerReport = {
     ...defaults.newInitialEval(),
     consentDate: '2027-05-03',
