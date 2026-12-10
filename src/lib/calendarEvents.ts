@@ -1,0 +1,392 @@
+// Shared dated-event sources for ICS calendar export and the in-app Schedule/Calendar view.
+// All IEP meetings, assessments, and compliance deadlines are untimed (all-day) dates;
+// only PlannedSessions carry clock start times and durations.
+
+import { addDays, mondayOf, parseISO, toISO } from './dates';
+import {
+  caseloadEvalIepDue,
+  evalDone,
+  iepCopyOwed,
+  iepMeetingDue,
+  initialArdDue,
+  initialEvalDue,
+  initialReportCopyDue,
+  noticeBy,
+  reportFinished,
+  transferIepDue,
+} from './evals';
+import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
+import type { NavParams, PageId } from './nav';
+import { findPerson, listName } from './people';
+import { conflictLines, occurrences, planConflicts, plansOn, weekdayOf } from './schedule';
+import { isSchoolDay, summerEnds } from './schoolDays';
+import {
+  QUARTERS,
+  type AppData,
+  type InitialEval,
+  type PlannedSession,
+  type Quarter,
+  type Student,
+  type TrackerSettings,
+  type Weekday,
+} from './types';
+
+export type CalendarEventKind = 'meeting' | 'appointment' | 'milestone';
+
+/** One untimed (all-day) calendar event: scheduled ARD, eval assessment, or dated milestone. */
+export interface CalendarEvent {
+  uid: string;
+  date: string;
+  summary: string;
+  description?: string;
+  tentative?: boolean;
+  kind: CalendarEventKind;
+  timed: false;
+  page: PageId;
+  params?: NavParams;
+  statusLabel?: string;
+}
+
+export interface CollectCalendarOptions {
+  /** Write 'A.G.' instead of full student names (default true for privacy in ICS exports). */
+  initialsOnly?: boolean;
+  /** Exclude events strictly before this ISO date; default is 30 days before `today`. Pass '' for no cutoff. */
+  cutoff?: string | null;
+  /** Include scheduled eval assessment dates (used in-app; omitted from ICS to preserve export semantics). */
+  includeAssessments?: boolean;
+  /** Include initial eval report parent-copy due dates (used in-app; omitted from ICS). */
+  includeInitialReportCopy?: boolean;
+}
+
+function initials(p: { firstName: string; lastName: string }): string {
+  return [p.firstName, p.lastName]
+    .map((n) => n.trim()[0])
+    .filter(Boolean)
+    .map((c) => `${c!.toUpperCase()}.`)
+    .join('');
+}
+
+/**
+ * Collect untimed dated events (scheduled ARDs and outstanding dated milestones).
+ * With default options this produces the exact event set used by ICS export.
+ */
+export function collectCalendarEvents(data: AppData, today: Date, opts: CollectCalendarOptions = {}): CalendarEvent[] {
+  const initialsOnly = opts.initialsOnly ?? true;
+  const cutoff = opts.cutoff === undefined ? toISO(addDays(today, -30)) : (opts.cutoff ?? '');
+  const includeAssessments = opts.includeAssessments ?? false;
+  const includeInitialReportCopy = opts.includeInitialReportCopy ?? false;
+
+  const name = (p: Student | InitialEval) => (initialsOnly ? initials(p) : listName(data, p));
+  const events: CalendarEvent[] = [];
+  const push = (e: CalendarEvent) => {
+    if (!parseISO(e.date)) return;
+    if (cutoff && e.date < cutoff) return;
+    events.push(e);
+  };
+
+  for (const m of data.iepMeetings) {
+    if (m.done || !m.date) continue;
+    const p = m.person ? findPerson(data, m.person) : null;
+    if (p?.kind === 'student' && p.rec.dismissed) continue;
+    const tentative = m.status === 'Tentative';
+    const due = iepMeetingDue(data, m);
+    const desc = [m.status && `Status: ${m.status}`, due && `IEP due: ${due}`, m.notes].filter(Boolean).join('\n');
+    push({
+      uid: `iep-${m.id}`,
+      date: m.date,
+      summary: `ARD (${m.meetingType || 'IEP'})${p ? ` – ${name(p.rec)}` : ''}`,
+      description: desc || undefined,
+      tentative,
+      kind: 'meeting',
+      timed: false,
+      page: 'iep',
+      statusLabel: m.status || undefined,
+    });
+    const notice = noticeBy(data, m).date;
+    if (notice && p) {
+      push({
+        uid: `notice-${m.id}`,
+        date: notice,
+        summary: `Send ARD notice – ${name(p.rec)}`,
+        kind: 'milestone',
+        timed: false,
+        page: 'iep',
+      });
+    }
+  }
+  for (const m of data.iepMeetings) {
+    const copy = iepCopyOwed(data, m)?.due;
+    const p = copy && m.person ? findPerson(data, m.person) : null;
+    if (copy && p) {
+      push({
+        uid: `iepcopy-${m.id}`,
+        date: copy,
+        summary: `Send parents the finished IEP – ${name(p.rec)}`,
+        kind: 'milestone',
+        timed: false,
+        page: 'iep',
+      });
+    }
+  }
+
+  for (const s of data.students) {
+    if (s.dismissed) continue;
+    const params: NavParams = { studentId: s.id };
+    push({ uid: `annual-${s.id}`, date: s.annualDue, summary: `Annual IEP due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
+    push({ uid: `triennial-${s.id}`, date: s.triennialDue, summary: `Triennial due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
+    push({ uid: `transfer-${s.id}`, date: transferIepDue(s, data.settings), summary: `Transfer IEP due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
+  }
+
+  for (const { student, reedBy } of buildCaseloadEvalAgenda(data, toISO(today)).needs) {
+    push({
+      uid: `reed-${student.id}`,
+      date: reedBy,
+      summary: `Finish REED – ${name(student)}`,
+      kind: 'milestone',
+      timed: false,
+      page: 'caseloadEvals',
+    });
+  }
+
+  for (const ev of data.caseloadEvals) {
+    if (evalDone(ev)) continue;
+    const s = data.students.find((x) => x.id === ev.studentId);
+    if (!s || s.dismissed) continue;
+    const params: NavParams = { evalId: ev.id };
+    if (includeAssessments && ev.assessmentDate) {
+      push({ uid: `celassess-${ev.id}`, date: ev.assessmentDate, summary: `Eval assessment – ${name(s)}`, kind: 'appointment', timed: false, page: 'caseloadEvals', params });
+    }
+    push({ uid: `celpeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send eval to peer review – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseloadEvals', params });
+    if (ev.consentDate) {
+      push({ uid: `celiep-${ev.id}`, date: caseloadEvalIepDue(ev, data), summary: `Eval IEP due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseloadEvals', params });
+    }
+  }
+
+  for (const ev of data.initialEvals) {
+    if (evalDone(ev) || ev.addedStudentId) continue;
+    const params: NavParams = { evalId: ev.id };
+    if (includeAssessments && ev.assessmentDate) {
+      push({ uid: `iniassess-${ev.id}`, date: ev.assessmentDate, summary: `Initial eval assessment – ${name(ev)}`, kind: 'appointment', timed: false, page: 'initialEvals', params });
+    }
+    push({ uid: `inipeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send initial eval to peer review – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
+    if (reportFinished(ev)) {
+      push({ uid: `iniard-${ev.id}`, date: initialArdDue(ev, data.settings), summary: `Initial ARD due – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
+    } else {
+      push({ uid: `inidue-${ev.id}`, date: initialEvalDue(ev, data.settings), summary: `Initial eval due – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
+    }
+    if (includeInitialReportCopy && !ev.reportSentDate) {
+      const copy = initialReportCopyDue(data, ev);
+      if (copy) {
+        push({ uid: `inicopy-${ev.id}`, date: copy, summary: `Give parents the eval report – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
+      }
+    }
+  }
+
+  for (const q of QUARTERS as Quarter[]) {
+    push({
+      uid: `progress-${q}`,
+      date: data.settings.progressDue[q],
+      summary: `${q.toUpperCase()} progress reports due`,
+      kind: 'milestone',
+      timed: false,
+      page: 'progressReports',
+    });
+  }
+
+  events.sort((a, b) => a.date.localeCompare(b.date));
+  return events;
+}
+
+export type SchoolClosureReason = '' | 'weekend' | 'no-school-week' | 'no-school-day' | 'summer';
+
+export function schoolClosureReason(t: TrackerSettings, iso: string): SchoolClosureReason {
+  const d = parseISO(iso);
+  if (!d) return '';
+  const wd = d.getDay();
+  if (wd === 0 || wd === 6) return 'weekend';
+  if (t.noSchoolWeeks.includes(toISO(mondayOf(d)))) return 'no-school-week';
+  if (t.noSchoolDays.includes(iso)) return 'no-school-day';
+  if (summerEnds(t, iso)) return 'summer';
+  return '';
+}
+
+export function schoolClosureLabel(reason: SchoolClosureReason): string {
+  switch (reason) {
+    case 'no-school-week':
+      return 'No school week';
+    case 'no-school-day':
+      return 'No school';
+    case 'summer':
+      return 'Summer break';
+    case 'weekend':
+      return 'Weekend';
+    default:
+      return '';
+  }
+}
+
+export interface CalendarSessionItem {
+  /** Plan occurrence on this date, with only enrolled students included. */
+  plan: PlannedSession;
+  /** Original stored plan record (so editing preserves pending-enrollment students). */
+  sourcePlan: PlannedSession;
+  /** Students on `sourcePlan` not yet enrolled on this date. */
+  omittedCount: number;
+  /** Conflict warnings on this exact date. */
+  conflicts: string[];
+}
+
+export interface CalendarDay {
+  iso: string;
+  weekday: Weekday | null;
+  isToday: boolean;
+  isWeekend: boolean;
+  isSchoolDay: boolean;
+  closure: SchoolClosureReason;
+  closureLabel: string;
+  sessions: CalendarSessionItem[];
+  /** Untimed scheduled ARDs and eval assessments on this date. */
+  meetings: CalendarEvent[];
+  /** Untimed dated compliance milestones/deadlines on this date. */
+  milestones: CalendarEvent[];
+}
+
+export interface WeekSchedule {
+  weekStart: string;
+  weekEnd: string;
+  sundayEnd: string;
+  isIndirectWeek: boolean;
+  isNoSchoolWeek: boolean;
+  days: CalendarDay[];
+  schoolDays: CalendarDay[];
+  weekendWithEvents: CalendarDay[];
+  counts: {
+    sessions: number;
+    meetings: number;
+    milestones: number;
+    overdue: number;
+  };
+}
+
+/** Build a 7-day (Mon–Sun) schedule combining exact-date planned sessions, scheduled ARDs/assessments, and dated milestones. */
+export function buildWeekSchedule(data: AppData, anchorISO: string, todayDate: Date): WeekSchedule {
+  const anchor = parseISO(anchorISO) ?? todayDate;
+  const mon = mondayOf(anchor);
+  const weekStart = toISO(mon);
+  const weekEnd = toISO(addDays(mon, 4));
+  const sundayEnd = toISO(addDays(mon, 6));
+  const todayIso = toISO(todayDate);
+  const tracker = data.settings.tracker;
+
+  const allEvents = collectCalendarEvents(data, todayDate, {
+    initialsOnly: false,
+    cutoff: '',
+    includeAssessments: true,
+    includeInitialReportCopy: true,
+  });
+  const byDate = new Map<string, CalendarEvent[]>();
+  for (const e of allEvents) {
+    if (e.date < weekStart || e.date > sundayEnd) continue;
+    const list = byDate.get(e.date);
+    if (list) list.push(e);
+    else byDate.set(e.date, [e]);
+  }
+
+  const sourceById = new Map(data.plannedSessions.map((p) => [p.id, p]));
+  const days: CalendarDay[] = [];
+  let sessionCount = 0;
+  let meetingCount = 0;
+  let milestoneCount = 0;
+  let overdueCount = 0;
+
+  for (let offset = 0; offset < 7; offset++) {
+    const iso = toISO(addDays(mon, offset));
+    const wd = weekdayOf(iso);
+    const closure = schoolClosureReason(tracker, iso);
+    const schoolOpen = isSchoolDay(tracker, iso);
+    const dayEvents = byDate.get(iso) ?? [];
+    const meetings = dayEvents.filter((e) => e.kind === 'meeting' || e.kind === 'appointment');
+    const milestones = dayEvents.filter((e) => e.kind === 'milestone');
+
+    // Only show planned sessions on actual open school days (respects summer break as well as no-school weeks/days).
+    const sessions: CalendarSessionItem[] =
+      wd && schoolOpen
+        ? plansOn(data, iso).map((plan) => {
+            const sourcePlan = sourceById.get(plan.id) ?? plan;
+            const omittedCount = Math.max(0, sourcePlan.studentIds.length - plan.studentIds.length);
+            const conflicts = conflictLines(data, planConflicts(data, plan, wd, iso));
+            return { plan, sourcePlan, omittedCount, conflicts };
+          })
+        : [];
+
+    sessionCount += sessions.length;
+    meetingCount += meetings.length;
+    milestoneCount += milestones.length;
+    if (iso < todayIso) overdueCount += meetings.length + milestones.length;
+
+    days.push({
+      iso,
+      weekday: wd,
+      isToday: iso === todayIso,
+      isWeekend: offset >= 5,
+      isSchoolDay: schoolOpen,
+      closure,
+      closureLabel: schoolClosureLabel(closure),
+      sessions,
+      meetings,
+      milestones,
+    });
+  }
+
+  return {
+    weekStart,
+    weekEnd,
+    sundayEnd,
+    isIndirectWeek: tracker.indirectWeeks.includes(weekStart),
+    isNoSchoolWeek: tracker.noSchoolWeeks.includes(weekStart),
+    days,
+    schoolDays: days.slice(0, 5),
+    weekendWithEvents: days.slice(5).filter((d) => d.meetings.length > 0 || d.milestones.length > 0),
+    counts: {
+      sessions: sessionCount,
+      meetings: meetingCount,
+      milestones: milestoneCount,
+      overdue: overdueCount,
+    },
+  };
+}
+
+/** Find the earliest scheduled session or dated event strictly after `afterISO` (bounded to 120 days). */
+export function findNextScheduledDate(data: AppData, afterISO: string, todayDate: Date): string {
+  const start = parseISO(afterISO);
+  if (!start) return '';
+  const from = toISO(addDays(start, 1));
+  const limit = toISO(addDays(start, 120));
+  let best = '';
+
+  for (const e of collectCalendarEvents(data, todayDate, {
+    initialsOnly: false,
+    cutoff: from,
+    includeAssessments: true,
+    includeInitialReportCopy: true,
+  })) {
+    if (e.date >= from && e.date <= limit) {
+      best = e.date;
+      break;
+    }
+  }
+
+  const tracker = data.settings.tracker;
+  for (const p of data.plannedSessions) {
+    const endCap = best && best < limit ? best : limit;
+    const dates = occurrences(data, p, from, endCap);
+    for (const iso of dates) {
+      if (!isSchoolDay(tracker, iso)) continue;
+      if (!plansOn(data, iso).some((x) => x.id === p.id)) continue;
+      if (!best || iso < best) best = iso;
+      break;
+    }
+  }
+
+  return best;
+}

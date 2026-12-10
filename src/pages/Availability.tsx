@@ -1,6 +1,7 @@
 import { AlertTriangle, CalendarPlus, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { AvailabilityBrushes, catColor, catName, RESET_BRUSH } from '../components/AvailabilityBrushes';
+import { AvailabilityCalendar } from '../components/AvailabilityCalendar';
 import { useDialogs } from '../components/Dialog';
 import { EmptyState } from '../components/Mascot';
 import { Page } from '../components/Page';
@@ -168,6 +169,9 @@ export default function Availability() {
 
   const [daySaved, setDay] = useSessionState<Day>('day', 'all');
   const day: Day = daySaved === 'all' || WEEKDAYS.includes(daySaved) ? daySaved : 'all';
+  const [viewModeSaved, setViewMode] = useSessionState<'editor' | 'calendar'>('view', 'editor');
+  const viewMode: 'editor' | 'calendar' = viewModeSaved === 'calendar' ? 'calendar' : 'editor';
+  const [calDate, setCalDate] = useSessionState<string>('calDate', todayISO());
   const [brushSaved, setBrush] = useSessionState<string>('brush', cats[0]?.id ?? FREE_SLOT);
   const brush = brushSaved === FREE_SLOT || brushSaved === RESET_BRUSH || catById.has(brushSaved) ? brushSaved : FREE_SLOT;
   const [pickedSaved, setPicked] = useSessionState<string[]>('picked', []);
@@ -530,34 +534,78 @@ export default function Availability() {
   return (
     <Page
       title="Availability"
-      subtitle="Paint each grade's school day; students follow their grade unless you paint what's different for them."
+      subtitle={
+        viewMode === 'calendar'
+          ? 'Week-by-week schedule of planned sessions, scheduled ARDs, and dated milestones.'
+          : "Paint each grade's school day; students follow their grade unless you paint what's different for them."
+      }
       actions={
         <>
-          <div className="seg av-days" role="group" aria-label="Day">
-            {(['all', ...WEEKDAYS] as Day[]).map((d) => (
-              <button
-                key={d}
-                type="button"
-                className={day === d ? 'on' : undefined}
-                aria-pressed={day === d}
-                title={d !== 'all' && changedDays.has(d) ? `${WEEKDAY_LABEL[d]} has changes from every day` : undefined}
-                onClick={() => {
-                  setDay(d);
-                  setAnchor(null);
-                  track('feature', 'availability', 'day');
-                }}
-              >
-                {d === 'all' ? 'Every day' : WEEKDAY_LABEL[d]}
-                {d !== 'all' && changedDays.has(d) && <span className="av-day-dot" aria-label="(has changes)" />}
-              </button>
-            ))}
+          <div className="seg" role="group" aria-label="Availability view">
+            <button
+              type="button"
+              className={viewMode === 'editor' ? 'on' : undefined}
+              aria-pressed={viewMode === 'editor'}
+              onClick={() => {
+                setViewMode('editor');
+                track('feature', 'availability', 'view_editor');
+              }}
+            >
+              Availability
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'calendar' ? 'on' : undefined}
+              aria-pressed={viewMode === 'calendar'}
+              onClick={() => {
+                setViewMode('calendar');
+                track('feature', 'availability', 'view_calendar');
+              }}
+            >
+              Calendar
+            </button>
           </div>
-          <button type="button" className="btn btn-primary" onClick={() => openPlan()}>
+          {viewMode === 'editor' && (
+            <div className="seg av-days" role="group" aria-label="Day">
+              {(['all', ...WEEKDAYS] as Day[]).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={day === d ? 'on' : undefined}
+                  aria-pressed={day === d}
+                  title={d !== 'all' && changedDays.has(d) ? `${WEEKDAY_LABEL[d]} has changes from every day` : undefined}
+                  onClick={() => {
+                    setDay(d);
+                    setAnchor(null);
+                    track('feature', 'availability', 'day');
+                  }}
+                >
+                  {d === 'all' ? 'Every day' : WEEKDAY_LABEL[d]}
+                  {d !== 'all' && changedDays.has(d) && <span className="av-day-dot" aria-label="(has changes)" />}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => openPlan(viewMode === 'calendar' ? { date: calDate || nextSchoolDay() } : {})}
+          >
             <CalendarPlus size={17} strokeWidth={2.2} aria-hidden /> Plan session
           </button>
         </>
       }
     >
+      {viewMode === 'calendar' ? (
+        <AvailabilityCalendar
+          data={named}
+          anchorDate={calDate}
+          onAnchorChange={setCalDate}
+          onOpenPlan={(dateISO, wd) => openPlan({ date: dateISO, weekdays: [wd] })}
+          onEditPlan={(plan) => setDrawer({ plan, isNew: false })}
+        />
+      ) : (
+      <>
       <div className="av-toolbar">
         <AvailabilityBrushes brush={brush} onBrush={setBrush} resetLabel={day === 'all' ? 'Use grade' : 'Same as every day'} />
         {picked.length > 0 && (
@@ -814,6 +862,8 @@ export default function Availability() {
           </EmptyState>
         )}
       </section>
+      </>
+      )}
 
       {drawer && (
         <PlanSessionDrawer

@@ -1,0 +1,378 @@
+/* Scoped styles for AvailabilityCalendar — uses only shared CSS tokens from styles.css. */
+
+.avcal {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.avcal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.avcal-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.avcal-range {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.avcal-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.avcal-jump input[type='date'] {
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.avcal-jump input[type='date']:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.avcal-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0;
+}
+
+.avcal-summary strong {
+  font-weight: 800;
+  color: var(--text);
+}
+
+.avcal-summary .tone-danger strong,
+.avcal-summary .tone-danger {
+  color: var(--danger-ink);
+}
+
+.avcal-week-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.avcal-days {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.avcal-day {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 12px 20px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.avcal-day:last-child {
+  border-bottom: none;
+}
+
+.avcal-day.is-today {
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+
+.avcal-day.is-closed {
+  background: color-mix(in srgb, var(--sunken) 65%, var(--surface));
+}
+
+.avcal-day-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.avcal-day-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.avcal-day.is-today .avcal-day-title {
+  color: var(--accent-ink);
+}
+
+.avcal-today-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.avcal-closed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.avcal-day-add {
+  margin-top: 4px;
+}
+
+.avcal-day-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.avcal-day-empty {
+  margin: 2px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--faint);
+}
+
+.avcal-closed-note {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.avcal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.avcal-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+
+.avcal-item:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+.avcal-item:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.avcal-item.is-untimed {
+  background: var(--sunken);
+}
+
+.avcal-item.is-untimed:hover {
+  background: var(--hover);
+}
+
+.avcal-item.is-overdue {
+  border-color: color-mix(in srgb, var(--danger-ink) 32%, var(--line));
+  background: var(--danger-soft);
+}
+
+.avcal-item.is-overdue:hover {
+  background: color-mix(in srgb, var(--danger-soft) 80%, var(--hover));
+}
+
+.avcal-item.is-warn {
+  border-color: color-mix(in srgb, var(--warning-ink) 35%, var(--line));
+}
+
+.avcal-time {
+  flex: 0 0 112px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.avcal-untimed-tag {
+  flex: 0 0 112px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.avcal-item.is-overdue .avcal-untimed-tag {
+  color: var(--danger-ink);
+}
+
+.avcal-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.avcal-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.avcal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.avcal-warn-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warning-ink);
+  font-weight: 700;
+}
+
+.avcal-overdue-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--surface);
+  color: var(--danger-ink);
+}
+
+.avcal-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.avcal-row-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.avcal-row-wrap .avcal-item {
+  flex: 1 1 auto;
+}
+
+.avcal-log-btn {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+.avcal-chev {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+
+.avcal-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.avcal-weekend-head {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+@media (max-width: 780px) {
+  .avcal-day {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .avcal-time,
+  .avcal-untimed-tag {
+    flex-basis: auto;
+  }
+}
