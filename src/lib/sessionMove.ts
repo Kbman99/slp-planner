@@ -18,6 +18,7 @@ import {
   type Conflict,
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
+import { effectivePlannedSetting } from './sessionSetting';
 import type { AppData, ISODate, PlannedSession, PlannedSessionParticipantException } from './types';
 
 export interface MoveToNewOneOffDestination {
@@ -27,7 +28,7 @@ export interface MoveToNewOneOffDestination {
   start: number;
   /** Optional explicit duration in minutes; defaults to the source plan's duration. */
   minutes?: number;
-  /** Optional explicit setting; defaults to 'Individual' when splitting from 'Group', else inherits source setting. */
+  /** Optional explicit setting; defaults to effectivePlannedSetting(sourcePlan.setting, 1) (Individual for Group/Individual/blank, preserving Push-In/Evaluation/custom). */
   setting?: string;
   /** Optional notes for the new one-off; defaults to ''. */
   notes?: string;
@@ -203,13 +204,16 @@ function setDateException(
 
 /**
  * Remove `studentId` from `plan` on occurrence date `iso`.
- * For a one-off plan, updates `studentIds` directly and returns `null` if no participants remain.
+ * For a one-off plan, updates `studentIds` directly, updates stored `setting` for the surviving
+ * eligible roster via `effectivePlannedSetting`, and returns `null` if no participants remain.
  * For a repeating plan, updates only `participantExceptions[iso]` and never mutates the recurring template.
  */
 function removeStudentFromOccurrence(
+  data: Pick<AppData, 'students' | 'dismissals'>,
   plan: PlannedSession,
   iso: ISODate,
   studentId: string,
+  asOf: ISODate,
 ): PlannedSession | null {
   if (plan.everyWeeks === 0) {
     const studentIds = plan.studentIds.filter((id) => id !== studentId);
@@ -224,6 +228,11 @@ function removeStudentFromOccurrence(
     }
     const remainingAdd = updated.participantExceptions?.[iso]?.add?.length ?? 0;
     if (updated.studentIds.length === 0 && remainingAdd === 0) return null;
+    const eligibleCount = effectivePlanStudentIds(data, updated, iso, asOf).length;
+    const nextSetting = effectivePlannedSetting(updated.setting, eligibleCount);
+    if (nextSetting !== updated.setting) {
+      updated = { ...updated, setting: nextSetting };
+    }
     return updated;
   }
 
@@ -239,13 +248,16 @@ function removeStudentFromOccurrence(
 
 /**
  * Add `studentId` to `plan` on occurrence date `iso`.
- * For a one-off plan, updates `studentIds` directly (and clears any stale removal exception).
+ * For a one-off plan, updates `studentIds` directly (clearing any stale removal exception)
+ * and updates stored `setting` for the updated eligible roster via `effectivePlannedSetting`.
  * For a repeating plan, updates only `participantExceptions[iso]` and never mutates the recurring template.
  */
 function addStudentToOccurrence(
+  data: Pick<AppData, 'students' | 'dismissals'>,
   plan: PlannedSession,
   iso: ISODate,
   studentId: string,
+  asOf: ISODate,
 ): PlannedSession {
   if (plan.everyWeeks === 0) {
     const studentIds = plan.studentIds.includes(studentId) ? plan.studentIds : [...plan.studentIds, studentId];
@@ -257,6 +269,11 @@ function addStudentToOccurrence(
         remove: prevEx.remove?.filter((id) => id !== studentId),
       });
       updated = setDateException(updated, iso, nextEx);
+    }
+    const eligibleCount = effectivePlanStudentIds(data, updated, iso, asOf).length;
+    const nextSetting = effectivePlannedSetting(updated.setting, eligibleCount);
+    if (nextSetting !== updated.setting) {
+      updated = { ...updated, setting: nextSetting };
     }
     return updated;
   }
@@ -544,9 +561,9 @@ function evaluateInternal(
 
   for (const p of data.plannedSessions) {
     if (p.id === sourcePlan.id) {
-      let updated = removeStudentFromOccurrence(p, sourceDate, student.id);
+      let updated = removeStudentFromOccurrence(data, p, sourceDate, student.id, asOf);
       if (samePlanDifferentDate && updated) {
-        updated = addStudentToOccurrence(updated, targetDate, student.id);
+        updated = addStudentToOccurrence(data, updated, targetDate, student.id, asOf);
         updatedTargetPlan = updated;
       }
       if (updated) {
@@ -557,7 +574,7 @@ function evaluateInternal(
       continue;
     }
     if (targetPlan && p.id === targetPlan.id) {
-      updatedTargetPlan = addStudentToOccurrence(p, targetDate, student.id);
+      updatedTargetPlan = addStudentToOccurrence(data, p, targetDate, student.id, asOf);
       nextPlannedSessions.push(updatedTargetPlan);
       continue;
     }
@@ -567,7 +584,7 @@ function evaluateInternal(
   if (destination.kind === 'new-one-off') {
     const makeId = opts.newId ?? uid;
     const inheritedSetting =
-      destination.setting ?? (sourcePlan.setting === 'Group' ? 'Individual' : sourcePlan.setting);
+      destination.setting ?? effectivePlannedSetting(sourcePlan.setting, 1);
     createdPlan = {
       id: makeId(),
       studentIds: [student.id],

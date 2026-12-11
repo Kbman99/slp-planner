@@ -9,6 +9,7 @@ import { findPerson, listName, listShortName } from './people';
 import { fmtClock, fmtRange, plansOn } from './schedule';
 import { summerEnds } from './schoolDays';
 import { liveDrafts, plannedOccurrenceKey, samePlannedOccurrence } from './sessionDraft';
+import { effectivePlanSetting } from './sessionSetting';
 import type {
   SessionWeekDay,
   SessionWeekDayClosure,
@@ -524,7 +525,7 @@ export function projectSessionWeek(options: ProjectSessionWeekOptions): SessionW
           kind: isPast ? 'missed' : 'planned',
           statusLabel: isPast ? 'Not logged' : 'Planned',
           statusTone: isPast ? 'owed' : 'neutral',
-          settingLabel: plan.setting || undefined,
+          settingLabel: effectivePlanSetting(plan) || undefined,
           participants,
           actions: [
             { id: 'log', label: 'Log session', primary: true },
@@ -718,7 +719,7 @@ export function projectSessionWeek(options: ProjectSessionWeekOptions): SessionW
         kind: 'mixed',
         statusLabel,
         statusTone,
-        settingLabel: plan.setting || undefined,
+        settingLabel: effectivePlanSetting(plan) || undefined,
         participants,
         actions,
         actionTargets,

@@ -23,6 +23,7 @@ import { addDaysISO, fmtDowMD, fmtMD, MONTH_NAMES, parseISO, todayISO } from '..
 import { useNav } from '../lib/nav';
 import { listShortName } from '../lib/people';
 import { fmtRange, WEEKDAY_LABEL } from '../lib/schedule';
+import { effectivePlanSetting } from '../lib/sessionSetting';
 import { track } from '../lib/telemetry';
 import type { AppData, PlannedSession, Weekday } from '../lib/types';
 import './AvailabilityCalendar.css';
@@ -172,7 +173,7 @@ export function AvailabilityCalendar({
                     <span className="avcal-main">
                       <span className="avcal-title">{studentNames(item.plan.studentIds)}</span>
                       <span className="avcal-meta">
-                        <span>{item.plan.setting || 'Planned session'}</span>
+                        <span>{effectivePlanSetting(item.plan) || 'Planned session'}</span>
                         <span>{item.plan.minutes} min</span>
                         {item.plan.everyWeeks === 0 ? <span>One-off</span> : <span>{item.plan.everyWeeks === 1 ? 'Weekly' : `Every ${item.plan.everyWeeks} wks`}</span>}
                         {item.omittedCount > 0 && (

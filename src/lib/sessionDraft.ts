@@ -1,6 +1,7 @@
 import { emptyGoalScore, normalizePlannedOccurrence, normalizeStartMinute } from './defaults';
 import { todayISO } from './dates';
 import { plansOn } from './schedule';
+import { effectivePlannedSetting } from './sessionSetting';
 import type {
   AppData,
   Goal,
@@ -67,8 +68,7 @@ export function plannedSessionDefaults(
   studentCount: number,
   fallbackMinutes: number | null,
 ): { setting: string; minutes: number | null } {
-  const savedSetting = typeof plan.setting === 'string' ? plan.setting.trim() : '';
-  const setting = savedSetting || (studentCount > 1 ? 'Group' : 'Individual');
+  const setting = effectivePlannedSetting(plan.setting, studentCount);
   const minutes =
     typeof plan.minutes === 'number' && Number.isFinite(plan.minutes) && plan.minutes > 0
       ? plan.minutes
@@ -169,16 +169,30 @@ export function lastSetting(
   return last && { setting: last.setting, date: last.date };
 }
 
-/** Build an OpenRequest for starting a session from a specific dated planned row (honoring its effective participant list). */
+export interface PlannedOpenRequestOptions {
+  /** Subset of students to open in the logger (e.g., remaining unlogged students in a partial group). Defaults to `plan.studentIds`. */
+  studentIds?: readonly string[];
+  /** Effective full occurrence participant count used for the prefilled setting. Defaults to `plan.studentIds.length`. */
+  occurrenceParticipantCount?: number;
+}
+
+/**
+ * Build an OpenRequest for starting a session from a specific dated planned row.
+ * Uses the effective full occurrence roster count for setting defaults even when `options.studentIds`
+ * opens only a partial remaining subset (so a student logging later from a group stays Group).
+ */
 export function plannedOpenRequest(
   plan: Pick<PlannedSession, 'studentIds' | 'setting' | 'minutes'> & Partial<Pick<PlannedSession, 'id' | 'start'>>,
   date: string,
+  options?: PlannedOpenRequestOptions,
 ): OpenRequest {
-  const { setting, minutes } = plannedSessionDefaults(plan, plan.studentIds.length, null);
+  const openStudentIds = options?.studentIds ? [...options.studentIds] : [...plan.studentIds];
+  const settingParticipantCount = options?.occurrenceParticipantCount ?? plan.studentIds.length;
+  const { setting, minutes } = plannedSessionDefaults(plan, settingParticipantCount, null);
   const startMinute = normalizeStartMinute(plan.start);
   const plannedOccurrence = plan.id ? plannedOccurrenceRef({ id: plan.id, start: plan.start }, date) : null;
   return {
-    studentIds: [...plan.studentIds],
+    studentIds: openStudentIds,
     date,
     ...(startMinute !== null ? { startMinute } : {}),
     setting,
