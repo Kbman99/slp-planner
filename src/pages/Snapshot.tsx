@@ -15,7 +15,8 @@ import { ContactForm } from '../components/ContactForm';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { taskEnd } from '../lib/telemetry';
-import { useNav } from '../lib/nav';
+import { focusOnReturn, studentOrder, studentOrigin, useNav, useVisitState } from '../lib/nav';
+import { PAGE_META } from '../lib/navModel';
 import { ageNow, daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, today, todayISO } from '../lib/dates';
 import { isTransfer, transferIepDue } from '../lib/evals';
 import { stampMastered } from '../lib/goalProgress';
@@ -592,7 +593,8 @@ function facts(s: Student): string {
 
 /**
  * One student's page, shown inside the Caseload page (nav params: studentId, period, tab).
- * Back returns to the caseload table; the arrows and arrow keys step through students, keeping the report period & tab.
+ * Back returns to the page the student was opened from, as it was; the arrows and arrow keys step through the students
+ * that page's filters left (or the whole caseload), keeping the report period & tab.
  */
 export function StudentSnapshot({ studentId }: { studentId: string }) {
   const { data } = useStore();
@@ -600,21 +602,21 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const logSession = useLogSession();
   const { patch, remove, add, setData } = useStore();
   const { confirm } = useDialogs();
-  const [editing, setEditing] = useState(params.edit === '1');
+  const [editing, setEditing] = useVisitState('editing', params.edit === '1');
   const [focusFreq, setFocusFreq] = useState(params.setup === 'frequency');
   const [goalDrawer, setGoalDrawer] = useState<{ goal: Goal; isNew: boolean } | null>(null);
-  const [goalsView, setGoalsView] = useState<'progress' | 'table'>('progress');
+  const [goalsView, setGoalsView] = useVisitState<'progress' | 'table'>('goalsView', 'progress');
   const [contactOpen, setContactOpen] = useState(false);
   // No student's name in the file name: it shows in folders, print queues and synced drives.
   const { print, preparing, preview } = usePrintPreview(`Student page ${todayISO()}`, 'student');
   const [dismissOpen, setDismissOpen] = useState(false);
-  const [sessionQuery, setSessionQuery] = useState('');
-  const [sessionAtt, setSessionAtt] = useState('');
+  const [sessionQuery, setSessionQuery] = useVisitState('sessionQuery', '');
+  const [sessionAtt, setSessionAtt] = useVisitState('sessionAttendance', '');
 
   const initialTab: StudentTab = (STUDENT_TABS as readonly string[]).includes(params.tab)
     ? (params.tab as StudentTab)
     : 'overview';
-  const [tab, setTab] = useState<StudentTab>(initialTab);
+  const [tab, setTab] = useVisitState<StudentTab>('tab', initialTab);
 
   const period = (SNAP_PERIODS as readonly string[]).includes(params.period)
     ? (params.period as SnapPeriod)
@@ -665,7 +667,22 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     [data.caregiverContacts, data.students, data.initialEvals, studentId],
   );
 
-  const order = useMemo(() => browseOrder(data), [data]);
+  const origin = studentOrigin(params);
+  const back = () => {
+    if (!origin) return go('caseload');
+    focusOnReturn(origin.params, studentId);
+    go(origin.page, origin.params);
+  };
+
+  const caseloadOrder = useMemo(() => browseOrder(data), [data]);
+  /** The filtered list the student was opened from. As it was then, so logging a makeup can't drop them out of it mid-way. */
+  const listed = useMemo(() => {
+    const ids = origin && studentOrder(origin.params);
+    if (!ids?.includes(studentId)) return null;
+    const existing = new Set(data.students.map((s) => s.id));
+    return ids.filter((id) => existing.has(id));
+  }, [origin, studentId, data.students]);
+  const order = listed ?? caseloadOrder;
   const idx = order.indexOf(studentId);
   const prevId = idx > 0 ? order[idx - 1] : '';
   const nextId = idx >= 0 && idx < order.length - 1 ? order[idx + 1] : '';
@@ -677,21 +694,21 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       if (t.closest('input, select, textarea, [contenteditable]') || document.querySelector('dialog[open]')) return;
       if (e.key === 'ArrowLeft' && prevId) go('caseload', { studentId: prevId, period, tab });
       if (e.key === 'ArrowRight' && nextId) go('caseload', { studentId: nextId, period, tab });
-      if (e.key === 'Escape') go('caseload');
+      if (e.key === 'Escape') back();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [prevId, nextId, period, tab, go]);
+  }, [prevId, nextId, period, tab, go]); // `back` only changes with `go`
 
   const nameOf = (id: string) => {
     const s = data.students.find((x) => x.id === id);
-    return s ? listName(data, s) : '';
+    return (s && listName(data, s)) || 'no name';
   };
 
   const bar = (
     <div className="snap-bar no-print">
-      <button type="button" className="btn btn-quiet snap-back" onClick={() => go('caseload')}>
-        <ArrowLeft {...ICON} /> Caseload
+      <button type="button" className="btn btn-quiet snap-back" onClick={back}>
+        <ArrowLeft {...ICON} /> {PAGE_META[origin?.page ?? 'caseload'].label}
       </button>
       <div className="snap-browse">
         <button
@@ -706,6 +723,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
         </button>
         <span className="muted">
           <b>{idx + 1}</b> of <b>{order.length}</b>
+          {listed && listed.length < caseloadOrder.length && ' filtered'}
         </span>
         <button
           type="button"
@@ -772,7 +790,8 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     if (isNew) {
       taskEnd('add_student', 'cancel');
       remove('students', studentId);
-      go('caseload', params.setup === 'student' ? { setup: 'student' } : undefined);
+      if (params.setup === 'student') go('caseload', { setup: 'student' });
+      else back();
     } else if (params.setup === 'frequency') {
       go('dashboard');
     }
@@ -791,7 +810,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       (d) => deleteStudentData(d, studentId),
       `Deleted ${`${s.firstName} ${s.lastName}`.trim() || 'student'} and their records`,
     );
-    go('caseload');
+    back();
   };
 
   const usedNumbers = new Set(
@@ -894,6 +913,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
           <button
             type="button"
             className="btn btn-primary no-print"
+            data-return-id="log-session"
             disabled={isPendingEnrollment}
             title={!pending ? undefined : s.enrolled === false ? 'Mark student as enrolled in Edit info before logging sessions' : `${pending}. Sessions can be logged from that day.`}
             onClick={() => logSession({ studentIds: [studentId] })}

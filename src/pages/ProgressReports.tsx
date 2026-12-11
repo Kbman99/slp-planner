@@ -5,7 +5,7 @@ import { EmptyState, Mascot } from '../components/Mascot';
 import { DataTable, type Column } from '../components/DataTable';
 import { DateInput, TextInput } from '../components/cells';
 import { openLink, useStore } from '../lib/store';
-import { useNav } from '../lib/nav';
+import { useNav, useVisitState } from '../lib/nav';
 import { daysUntil, fmtDate, fmtDowMD, today } from '../lib/dates';
 import { fullName, sortStudents } from '../lib/people';
 import { quarterSummary, reportNotExpected, type QuarterSummary } from '../lib/evals';
@@ -55,15 +55,13 @@ export default function ProgressReports() {
   const { data, setData, setSettings, patch } = useStore();
   const nav = useNav();
   const due = data.settings.progressDue;
-  const [activeQ, setActiveQ] = useState<Quarter>(() =>
+  // A `quarter` param opens that quarter (the page remounts for new params); returning keeps the one picked since.
+  const [activeQ, setActiveQ] = useVisitState<Quarter>('quarter', () =>
     isQuarter(nav.params.quarter) ? nav.params.quarter : defaultProgressQuarter(due, today()),
   );
-  useEffect(() => {
-    if (isQuarter(nav.params.quarter)) setActiveQ(nav.params.quarter);
-  }, [nav.params.quarter]);
-  const [view, setView] = useState<'checklist' | 'table'>('checklist');
-  const [filter, setFilter] = useState<'all' | 'write' | 'send' | 'done'>('all');
-  const [query, setQuery] = useState('');
+  const [view, setView] = useVisitState<'checklist' | 'table'>('view', 'checklist');
+  const [filter, setFilter] = useVisitState<'all' | 'write' | 'send' | 'done'>('filter', 'all');
+  const [query, setQuery] = useVisitState('query', '');
 
   // A quarter is done when every expected report is written and sent. Pip pops in when that happens on this page.
   const summaries = useMemo(() => QUARTERS.map((q) => quarterSummary(data, q)), [data]);
@@ -442,6 +440,7 @@ export default function ProgressReports() {
                           <button
                             type="button"
                             className="pr-student-btn"
+                            data-return-id={r.id}
                             title={`Open ${fullName(r.student)}'s ${QUARTER_INFO[activeQ].short} report`}
                             onClick={() => nav.go('caseload', { studentId: r.id, period: activeQ })}
                           >
@@ -501,6 +500,7 @@ export default function ProgressReports() {
             columns={columns}
             onPatch={onPatch}
             rowClass={(r) => (r.student.dismissed ? 'row-grey' : undefined)}
+            viewKey="progressReports"
             emptyText="No students yet. Add students on the Caseload page and they show up here."
           />
         </>

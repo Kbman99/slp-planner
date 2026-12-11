@@ -148,7 +148,7 @@ function columns(data: AppData, edit: (id: string) => void): Column<SessionLog>[
       width: 70,
       cellClass: () => 'sl-edit',
       render: (r) => (
-        <button type="button" className="btn btn-small" title="Open in the session form" onClick={() => edit(r.id)}>
+        <button type="button" className="btn btn-small" title="Open in the session form" data-return-id={r.id} onClick={() => edit(r.id)}>
           <Pencil size={14} strokeWidth={2.4} aria-hidden /> Edit
         </button>
       ),
@@ -487,6 +487,7 @@ export default function SessionLogs() {
           pageSize={50}
           pageSizeOptions={[50, 100, 200]}
           resetPageKey={who}
+          viewKey="sessions"
           toolbar={<Select value={who} options={opts} onCommit={setWho} className="filter" placeholder="All students" />}
           emptyText="No sessions logged yet. Use Log session to add the first one."
         />

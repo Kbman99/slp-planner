@@ -13,7 +13,7 @@ import { Select, toOpts } from '../components/cells';
 import { fmtMD, todayISO } from '../lib/dates';
 import { newGoal } from '../lib/defaults';
 import { goalProgress, goalTitle, isClosedGoal, stampMastered, type GoalProgress } from '../lib/goalProgress';
-import { useNav } from '../lib/nav';
+import { useNav, useVisitState } from '../lib/nav';
 import { activeStudents, canHaveSessions, firstNameOf, fullName, listName, nameMatches, personName, studentOptions } from '../lib/people';
 import { useStore } from '../lib/store';
 import { taskEnd, track } from '../lib/telemetry';
@@ -56,10 +56,12 @@ const MOMENT_MS = 7000;
 export default function Goals() {
   const { data, add, patch, remove } = useStore();
   const { confirm } = useDialogs();
-  const [who, setWho] = useState('');
-  const [query, setQuery] = useState('');
-  const searched = useRef(false);
-  const [view, setView] = useState<'progress' | 'table'>('progress');
+  const [whoPick, setWho] = useVisitState('who', '');
+  // The student can have been deleted from their page before coming back.
+  const who = data.students.some((s) => s.id === whoPick) ? whoPick : '';
+  const [query, setQuery] = useVisitState('query', '');
+  const searched = useRef(query !== '');
+  const [view, setView] = useVisitState<'progress' | 'table'>('view', 'progress');
   const [editor, setEditor] = useState<{ goal: Goal; isNew: boolean } | null>(null);
   const [moment, setMoment] = useState<Moment | null>(null);
   const [confetti, setConfetti] = useState(false);
@@ -221,6 +223,7 @@ export default function Goals() {
           onDelete={(r) => remove('goals', r.id, deletedLabel('goal', personName(data, r.studentId)))}
           rowClass={(r) => (isClosedGoal(r) ? 'row-grey' : undefined)}
           defaultSort={{ key: 'studentId', dir: 1 }}
+          viewKey="goals"
           emptyText="No goals yet. Use Add goal to write the first one."
         />
       )}
@@ -346,7 +349,7 @@ function GoalBoard({ data, keep, query, progress, fresh, onEdit, onAdd, onMaster
           <section key={group.id || 'none'} className="goal-student" aria-label={group.name}>
             <header className="goal-student-head">
               {group.id && data.students.some((s) => s.id === group.id) ? (
-                <h2><button type="button" className="link-btn" onClick={() => nav.go('caseload', { studentId: group.id }, 'link')}>{group.name}</button></h2>
+                <h2><button type="button" className="link-btn" data-return-id={group.id} onClick={() => nav.go('caseload', { studentId: group.id }, 'link')}>{group.name}</button></h2>
               ) : (
                 <h2>{group.name}</h2>
               )}

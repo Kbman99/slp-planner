@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ComponentType } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ComponentType } from 'react';
 import { DataProvider, useStore } from './lib/store';
 import { LogSessionPage, LogSessionProvider } from './components/LogSession';
 import { WelcomeTour } from './components/WelcomeTour';
@@ -10,7 +10,7 @@ import { UndoToast } from './components/UndoToast';
 import { EaseToast } from './components/EaseToast';
 import { SaveErrorBanner } from './components/SaveErrorBanner';
 import { effectivePalette, washPartner } from './lib/defaults';
-import { NavCtx, type Nav, type NavParams, type NavVia, type PageId } from './lib/nav';
+import { NavCtx, enterVisit, leaveVisit, leftAt, type Nav, type NavVia, type PageId, type Place } from './lib/nav';
 import { deferredPage, loadWhenIdle, type DeferredPage } from './lib/deferredPage';
 import Dashboard from './pages/Dashboard';
 import { ReportProvider } from './components/Feedback';
@@ -80,10 +80,25 @@ function enterPage(page: PageId, via: NavVia) {
   setTelemetryPage(page);
 }
 
+/** Back on a page that was left earlier: the same spot, with focus on the control that led away. */
+function returnToVisit({ params }: Place) {
+  const left = leftAt(params);
+  const main = document.querySelector('.main');
+  if (!left || !main) return;
+  main.scrollTop = left.scroll;
+  const target = left.focus.map((id) => main.querySelector<HTMLElement>(`[data-return-id="${CSS.escape(id)}"]`)).find(Boolean);
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  const { top, bottom } = target.getBoundingClientRect();
+  if (top < 0 || bottom > window.innerHeight) target.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+}
+
 function Shell() {
   const { data } = useStore();
   const { enabled: lockEnabled } = useAppLock();
-  const [state, setState] = useState<{ page: PageId; params: NavParams }>({ page: 'dashboard', params: {} });
+  const [state, setState] = useState<Place>(() => ({ page: 'dashboard', params: enterVisit(null, 'dashboard', {}) }));
+  // The page on screen, for callers holding on to an earlier `go`.
+  const current = useRef(state);
   // Recorded when navigating (not in an effect) so the page view comes before anything the new page records.
   if (!firstViewTracked) {
     firstViewTracked = true;
@@ -100,8 +115,11 @@ function Shell() {
         const show = (nextParams = params) => {
           if (turn !== latestGo.current) return;
           enterPage(page, via);
-          setState({ page, params: nextParams });
-          document.querySelector('.main')?.scrollTo(0, 0);
+          const main = document.querySelector('.main');
+          leaveVisit(current.current.params, main?.scrollTop ?? 0, document.activeElement);
+          current.current = { page, params: enterVisit(current.current, page, nextParams) };
+          setState(current.current);
+          main?.scrollTo(0, 0);
         };
         // A tour step points at something on its page, so it waits for the page rather than open pointing at nothing.
         const target = deferred(page);
@@ -116,6 +134,7 @@ function Shell() {
     }),
     [state],
   );
+  useLayoutEffect(() => returnToVisit(state), [state]);
   const dark = useDarkTheme(data.settings.theme);
   // The loading screen in index.html uses this to start in the right theme next time.
   useEffect(() => {

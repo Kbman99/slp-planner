@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Phone, Plus } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
@@ -8,7 +8,7 @@ import { EmptyState } from '../components/Mascot';
 import { newStudent } from '../lib/defaults';
 import { daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, relDays, today, todayISO } from '../lib/dates';
 import { transferIepDue } from '../lib/evals';
-import { useNav } from '../lib/nav';
+import { setStudentOrder, useNav, useVisitState } from '../lib/nav';
 import {
   canHaveSessions,
   deleteStudentData,
@@ -55,7 +55,7 @@ function buildColumns(data: AppData, go: (id: string) => void): Column<Student>[
       kind: 'computed',
       width: 64,
       render: (r) => (
-        <button type="button" className="btn btn-small" title="Open student snapshot" onClick={() => go(r.id)}>
+        <button type="button" className="btn btn-small" title="Open student snapshot" data-return-id={r.id} onClick={() => go(r.id)}>
           View
         </button>
       ),
@@ -104,6 +104,7 @@ function CaseloadTable() {
     setViewState(v);
     track('feature', 'view', 'caseload', v);
   };
+  const showOrder = useCallback((ids: string[] | null) => setStudentOrder(nav.params, ids), [nav.params]);
   const columns = useMemo(
     () => buildColumns(data, (studentId) => nav.go('caseload', { studentId })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -174,6 +175,8 @@ function CaseloadTable() {
           onDelete={(r) => setData((d) => deleteStudentData(d, r.id), `Deleted ${fullName(r) || 'student'} and their records`)}
           rowClass={(r) => (r.dismissed ? 'row-grey' : undefined)}
           emptyText="No students yet. Use Add student to start your caseload."
+          viewKey="caseload"
+          onOrder={showOrder}
         />
       )}
     </Page>
@@ -237,10 +240,10 @@ function service(s: Student): string {
 function Roster({ onAdd }: { onAdd: () => void }) {
   const { data } = useStore();
   const nav = useNav();
-  const [q, setQ] = useState('');
-  const [grade, setGrade] = useState('');
-  const [onlyOwed, setOnlyOwed] = useState(false);
-  const [showDismissed, setShowDismissed] = useState(false);
+  const [q, setQ] = useVisitState('roster.query', '');
+  const [gradePick, setGrade] = useVisitState('roster.grade', '');
+  const [onlyOwed, setOnlyOwed] = useVisitState('roster.owed', false);
+  const [showDismissed, setShowDismissed] = useVisitState('roster.dismissed', false);
   const searchRef = useRef<HTMLInputElement>(null);
   const tracker = useMemo(() => new Map(computeTracker(data, today()).rows.map((r) => [r.studentId, r])), [data]);
 
@@ -257,6 +260,8 @@ function Roster({ onAdd }: { onAdd: () => void }) {
     });
   }, [data.students, data.settings.lists.grade]);
 
+  // The last student in the grade can have been moved or dismissed meanwhile; the filter goes with them.
+  const grade = grades.length > 1 && grades.includes(gradePick) ? gradePick : '';
   const needle = q.trim().toLowerCase();
   const match = (s: Student) => {
     if (grade && s.grade !== grade) return false;
@@ -269,6 +274,10 @@ function Roster({ onAdd }: { onAdd: () => void }) {
   const unnamed = list.filter((s) => !s.firstName && !s.lastName);
   const open = (id: string) => nav.go('caseload', { studentId: id });
   const hasFilters = Boolean(needle || grade || onlyOwed);
+  // Previous and next on the student page step through the rows listed here.
+  useEffect(() =>
+    setStudentOrder(nav.params, hasFilters ? [...active, ...unnamed, ...(showDismissed ? dismissed : [])].map((s) => s.id) : null),
+  );
 
   const row = (s: Student) => {
     const t = tracker.get(s.id);
@@ -281,6 +290,7 @@ function Roster({ onAdd }: { onAdd: () => void }) {
             <button
               type="button"
               className="ro-name-btn"
+              data-return-id={s.id}
               onClick={(e) => {
                 e.stopPropagation();
                 open(s.id);

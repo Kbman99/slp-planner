@@ -3,7 +3,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { Check, DateInput, LinkInput, MultiSelect, NumberInput, Select, TextArea, TextInput, type Opt } from './cells';
 import { useDialogs } from './Dialog';
 import { EmptyState } from './Mascot';
-import { NavCtx } from '../lib/nav';
+import { NavCtx, keepScroll, useVisitState } from '../lib/nav';
 import { track } from '../lib/telemetry';
 import './DataTable.css';
 
@@ -89,6 +89,10 @@ interface Props<T extends { id: string }> {
   pageSizeOptions?: readonly number[];
   /** Changing this key (e.g. an external filter) resets pagination to page 1. */
   resetPageKey?: string | number;
+  /** Keeps the search, sort, page and scroll position under this name when the user leaves the page and returns to the same visit. */
+  viewKey?: string;
+  /** Told the row ids in the order shown, on every page, while a search or sort applies; null otherwise. Keep it stable. */
+  onOrder?: (ids: string[] | null) => void;
 }
 
 export interface PaginationState {
@@ -190,15 +194,18 @@ export function DataTable<T extends { id: string }>({
   pageSize,
   pageSizeOptions,
   resetPageKey,
+  viewKey,
+  onOrder,
 }: Props<T>) {
   const { confirm } = useDialogs();
-  const [sort, setSort] = useState(defaultSort ?? null);
-  const [ownQuery, setOwnQuery] = useState('');
+  const [sort, setSort] = useVisitState(viewKey && `${viewKey}.sort`, defaultSort ?? null);
+  const [ownQuery, setOwnQuery] = useVisitState(viewKey && `${viewKey}.query`, '');
   const q = pageSearch ? pageSearch.query : ownQuery;
-  const [pageIndex, setPageIndex] = useState(0);
-  const [activePageSize, setActivePageSize] = useState<number | undefined>(pageSize);
+  // A page number only means something for the filter it was reached in.
+  const [pageIndex, setPageIndex] = useVisitState(viewKey && `${viewKey}.page.${resetPageKey ?? ''}`, 0);
+  const [activePageSize, setActivePageSize] = useVisitState<number | undefined>(viewKey && `${viewKey}.pageSize`, pageSize);
   const page = useContext(NavCtx)?.page ?? 'other';
-  const searched = useRef(false);
+  const searched = useRef(ownQuery !== '');
   const scrollRef = useRef<HTMLDivElement>(null);
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -207,7 +214,10 @@ export function DataTable<T extends { id: string }>({
   const pendingNavFocus = useRef<'prev' | 'next' | null>(null);
   const pendingDeleteFocus = useRef<number | null>(null);
 
+  const prevPageSize = useRef(pageSize);
   useEffect(() => {
+    if (prevPageSize.current === pageSize) return;
+    prevPageSize.current = pageSize;
     setActivePageSize(pageSize);
     setPageIndex(0);
   }, [pageSize]);
@@ -258,6 +268,9 @@ export function DataTable<T extends { id: string }>({
     }
     return list;
   }, [matches, columns, sort]);
+
+  const reordered = Boolean(sort || q.trim());
+  useEffect(() => onOrder?.(reordered ? shown.map((r) => r.id) : null), [onOrder, reordered, shown]);
 
   const pagination = useMemo(
     () => computePagination(shown.length, pageIndex, activePageSize),
@@ -326,7 +339,7 @@ export function DataTable<T extends { id: string }>({
 
   // A search that finds nothing (counted once per search; the search text is never sent).
   const noResults = q.trim() !== '' && shown.length === 0;
-  const reportedNoResults = useRef(false);
+  const reportedNoResults = useRef(ownQuery !== '' && noResults);
   useEffect(() => {
     if (noResults && !reportedNoResults.current) track('friction', 'search_empty', page);
     reportedNoResults.current = noResults;
@@ -385,6 +398,15 @@ export function DataTable<T extends { id: string }>({
     for (const th of cells) if (th) observer.observe(th, { box: 'border-box' });
     return () => observer.disconnect();
   }, [stickyCount, stickyCells]);
+
+  // Runs after the frozen columns are measured, so the restored scroll position lands where it was.
+  const params = useContext(NavCtx)?.params;
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    if (!viewKey || !params || !box) return;
+    return keepScroll(params, `${viewKey}.scroll`, box);
+  }, [viewKey, params]);
+
   const stickyStyle = (i: number) => (i < stickyCount ? { left: lefts[i] ?? 0 } : undefined);
   const stickyClass = (i: number) => (i >= stickyCount ? '' : i === stickyCount - 1 ? 'sticky sticky-edge' : 'sticky');
 
