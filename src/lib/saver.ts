@@ -21,8 +21,8 @@ export function createSaver<T>({ write, onResult }: SaverOptions<T>) {
   /** What was shown when the saved data couldn't be opened: edits to it have nowhere to go. */
   let placeholder: T | null = null;
 
-  /** True from the moment replace() is called until it settles: edits in that window would be overwritten or lost. */
-  let replacing = false;
+  /** Count of pending replace() calls: edits in that window would be overwritten or lost. */
+  let replacing = 0;
 
   const pending = () => latest !== (saved ?? placeholder);
 
@@ -55,11 +55,11 @@ export function createSaver<T>({ write, onResult }: SaverOptions<T>) {
     },
     /** False when the edit was refused because a replacement is in progress; it was not kept. */
     edited(next: T): boolean {
-      if (replacing) return false;
+      if (replacing > 0) return false;
       latest = next;
       return true;
     },
-    replacing: () => replacing,
+    replacing: () => replacing > 0,
     /** Write everything that is waiting. False when some of it still isn't on disk. */
     flush: () => enqueue(writeAll),
     /**
@@ -68,7 +68,7 @@ export function createSaver<T>({ write, onResult }: SaverOptions<T>) {
      */
     replace: <R>(all: T, replaceAll: () => Promise<R>): Promise<R> => {
       // Refuse edits from now on, so none can land between the final write and the swap and be overwritten.
-      replacing = true;
+      replacing += 1;
       return enqueue(async () => {
         if (saved !== null && !(await writeAll())) throw new Error(UNSAVED_EDITS);
         const result = await replaceAll();
@@ -77,7 +77,7 @@ export function createSaver<T>({ write, onResult }: SaverOptions<T>) {
         onResult(null);
         return result;
       }).finally(() => {
-        replacing = false;
+        replacing -= 1;
       });
     },
   };
