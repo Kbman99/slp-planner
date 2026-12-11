@@ -126,11 +126,20 @@ test('planned-row defaults prefill setting and minutes, honor effective particip
   assert.deepEqual(eff2?.studentIds, ['s1']);
   assert.deepEqual(eff3?.studentIds, ['s1']);
 
-  // Explicit setting & minutes override student's default 30m serviceMinutes, and plan notes never enter clinical notes
+  // Explicit setting & minutes override student's default 30m serviceMinutes, carry startMinute & plannedOccurrence, and exclude plan notes
   const req1 = lib.plannedOpenRequest(eff1, '2026-12-10');
-  assert.deepEqual(req1, { studentIds: ['s1'], date: '2026-12-10', setting: 'Push-In', minutes: 20 });
+  assert.deepEqual(req1, {
+    studentIds: ['s1'],
+    date: '2026-12-10',
+    startMinute: 540,
+    setting: 'Push-In',
+    minutes: 20,
+    plannedOccurrence: { planId: 'plan-1', date: '2026-12-10', start: 540 },
+  });
   const d1 = lib.draftFor(data, req1, undefined);
   assert.equal(d1.date, '2026-12-10');
+  assert.equal(d1.startMinute, 540);
+  assert.deepEqual(d1.plannedOccurrence, { planId: 'plan-1', date: '2026-12-10', start: 540 });
   assert.equal(d1.setting, 'Push-In');
   assert.equal(d1.minutes, 20);
   assert.equal(d1.groupNotes, '');
@@ -139,8 +148,17 @@ test('planned-row defaults prefill setting and minutes, honor effective particip
 
   // Blank plan setting falls back to 'Individual' for 1 effective student (same as Use plan)
   const req2 = lib.plannedOpenRequest(eff2, '2026-12-10');
-  assert.deepEqual(req2, { studentIds: ['s1'], date: '2026-12-10', setting: 'Individual', minutes: 25 });
+  assert.deepEqual(req2, {
+    studentIds: ['s1'],
+    date: '2026-12-10',
+    startMinute: 600,
+    setting: 'Individual',
+    minutes: 25,
+    plannedOccurrence: { planId: 'plan-2', date: '2026-12-10', start: 600 },
+  });
   const d2 = lib.draftFor(data, req2, undefined);
+  assert.equal(d2.startMinute, 600);
+  assert.deepEqual(d2.plannedOccurrence, { planId: 'plan-2', date: '2026-12-10', start: 600 });
   assert.equal(d2.setting, 'Individual');
   assert.equal(d2.minutes, 25);
   assert.equal(d2.groupNotes, '');
@@ -149,8 +167,16 @@ test('planned-row defaults prefill setting and minutes, honor effective particip
   // Zero/invalid planned minutes falls back to student's serviceMinutes
   const req3 = lib.plannedOpenRequest(eff3, '2026-12-10');
   assert.equal(lib.plannedOpenRequest({ ...eff3, setting: undefined }, '2026-12-10').setting, 'Individual');
-  assert.deepEqual(req3, { studentIds: ['s1'], date: '2026-12-10', setting: 'Individual' });
+  assert.deepEqual(req3, {
+    studentIds: ['s1'],
+    date: '2026-12-10',
+    startMinute: 660,
+    setting: 'Individual',
+    plannedOccurrence: { planId: 'plan-3', date: '2026-12-10', start: 660 },
+  });
   const d3 = lib.draftFor(data, req3, undefined);
+  assert.equal(d3.startMinute, 660);
+  assert.deepEqual(d3.plannedOccurrence, { planId: 'plan-3', date: '2026-12-10', start: 660 });
   assert.equal(d3.setting, 'Individual');
   assert.equal(d3.minutes, 30);
 
@@ -159,7 +185,14 @@ test('planned-row defaults prefill setting and minutes, honor effective particip
   const eff2Hist = dec03Plans.find((p) => p.id === 'plan-2');
   assert.deepEqual(eff2Hist?.studentIds, ['s1', 's2']);
   const req2Hist = lib.plannedOpenRequest(eff2Hist, '2026-12-03');
-  assert.deepEqual(req2Hist, { studentIds: ['s1', 's2'], date: '2026-12-03', setting: 'Group', minutes: 25 });
+  assert.deepEqual(req2Hist, {
+    studentIds: ['s1', 's2'],
+    date: '2026-12-03',
+    startMinute: 600,
+    setting: 'Group',
+    minutes: 25,
+    plannedOccurrence: { planId: 'plan-2', date: '2026-12-03', start: 600 },
+  });
   const d2Hist = lib.draftFor(data, req2Hist, undefined);
   assert.equal(d2Hist.setting, 'Group');
   assert.equal(d2Hist.minutes, 25);
@@ -396,4 +429,180 @@ test("the last setting offered is the student's latest one-on-one session up to 
   ] };
   assert.deepEqual(lib.lastSetting(data, 's1', '2026-12-10'), { setting: 'Push-In', date: '2026-12-03' });
   assert.equal(lib.lastSetting(data, 's1', '2026-11-30'), null);
+});
+
+test('normalizeData preserves valid startMinute and plannedOccurrence, strips malformed ones, and leaves legacy logs timeless', () => {
+  const legacyLog = { ...defaults.newSessionLog(), id: 'legacy-1', studentId: 's1', date: '2026-12-10' };
+  const validLog = {
+    ...defaults.newSessionLog(),
+    id: 'timed-1',
+    studentId: 's1',
+    date: '2026-12-11',
+    startMinute: 555,
+    plannedOccurrence: { planId: 'plan-1', date: '2026-12-10', start: 540 },
+  };
+  const badLog = {
+    ...defaults.newSessionLog(),
+    id: 'bad-1',
+    studentId: 's1',
+    date: '2026-12-10',
+    startMinute: 1500,
+    plannedOccurrence: { planId: '   ', date: 'not-a-date', start: -5 },
+  };
+  const raw = {
+    sessionLogs: [legacyLog, validLog, badLog],
+    sessionDrafts: [
+      draft('d-valid', [entry('s1')], { startMinute: 615, plannedOccurrence: { planId: 'plan-1', date: '2026-12-10', start: 600 } }),
+      draft('d-bad', [entry('s1')], { startMinute: Number.NaN, plannedOccurrence: { planId: 'plan-1', date: '2026-99-99' } }),
+    ],
+  };
+
+  assert.equal(defaults.needsMigration(raw), false);
+  const norm = defaults.normalizeData(raw);
+  assert.equal('startMinute' in norm.sessionLogs[0], false);
+  assert.equal('plannedOccurrence' in norm.sessionLogs[0], false);
+  assert.equal(norm.sessionLogs[1].startMinute, 555);
+  assert.deepEqual(norm.sessionLogs[1].plannedOccurrence, { planId: 'plan-1', date: '2026-12-10', start: 540 });
+  assert.equal('startMinute' in norm.sessionLogs[2], false);
+  assert.equal('plannedOccurrence' in norm.sessionLogs[2], false);
+  assert.equal(norm.sessionDrafts[0].draft.startMinute, 615);
+  assert.deepEqual(norm.sessionDrafts[0].draft.plannedOccurrence, { planId: 'plan-1', date: '2026-12-10', start: 600 });
+  assert.equal('startMinute' in norm.sessionDrafts[1].draft, false);
+  assert.equal('plannedOccurrence' in norm.sessionDrafts[1].draft, false);
+});
+
+test('two same-day plans for same student/time and same-day makeups never conflate drafts or completion', () => {
+  const data = defaults.emptyData();
+  data.students = [student('s1', { serviceMinutes: 30 }), student('s2', { serviceMinutes: 30 })];
+  const planA = {
+    ...defaults.newPlannedSession(),
+    id: 'plan-a',
+    studentIds: ['s1'],
+    start: 540,
+    minutes: 20,
+    date: '2026-12-10',
+    everyWeeks: 0,
+    setting: 'Individual',
+  };
+  const planB = {
+    ...defaults.newPlannedSession(),
+    id: 'plan-b',
+    studentIds: ['s1'],
+    start: 540,
+    minutes: 30,
+    date: '2026-12-10',
+    everyWeeks: 0,
+    setting: 'Push-In',
+  };
+  data.plannedSessions = [planA, planB];
+
+  // Explicit draft for planA must not match planB, ad-hoc, or same-day makeup requests
+  const draftA = draft('draft-a', [entry('s1', { notes: 'Plan A notes' })], {
+    startMinute: 540,
+    plannedOccurrence: { planId: 'plan-a', date: '2026-12-10', start: 540 },
+  });
+  const makeupDraft = draft('draft-makeup', [entry('s1', { attendance: 'Makeup', notes: 'Makeup notes' })]);
+  data.sessionDrafts = [draftA, makeupDraft];
+
+  assert.equal(lib.matchingDraft(data, lib.plannedOpenRequest(planA, '2026-12-10'))?.id, 'draft-a');
+  assert.equal(lib.matchingDraft(data, lib.plannedOpenRequest(planB, '2026-12-10')), undefined);
+  assert.equal(lib.matchingDraft(data, { studentIds: ['s1'], date: '2026-12-10', attendance: 'Makeup' })?.id, 'draft-makeup');
+  assert.equal(lib.matchingDraft(data, { studentIds: ['s1'], date: '2026-12-10' }), undefined);
+
+  // Ambiguous legacy draft (no plannedOccurrence) when two same-day plans exist must NOT be stolen by either plan
+  data.sessionDrafts = [draft('legacy-ambiguous', [entry('s1')])];
+  assert.equal(lib.matchingDraft(data, lib.plannedOpenRequest(planA, '2026-12-10')), undefined);
+  assert.equal(lib.matchingDraft(data, lib.plannedOpenRequest(planB, '2026-12-10')), undefined);
+
+  // Completion: logging planA explicitly marks only planA complete, never planB; a same-day makeup marks neither complete
+  data.sessionLogs = [
+    { ...defaults.newSessionLog(), id: 'log-makeup', studentId: 's1', date: '2026-12-10', attendance: 'Makeup' },
+  ];
+  assert.equal(lib.isPlannedOccurrenceLogged(data, planA, '2026-12-10'), false);
+  assert.equal(lib.isPlannedOccurrenceLogged(data, planB, '2026-12-10'), false);
+
+  data.sessionLogs.push({
+    ...defaults.newSessionLog(),
+    id: 'log-a',
+    studentId: 's1',
+    date: '2026-12-10',
+    attendance: 'Present',
+    startMinute: 540,
+    plannedOccurrence: { planId: 'plan-a', date: '2026-12-10', start: 540 },
+  });
+  assert.equal(lib.isPlannedOccurrenceLogged(data, planA, '2026-12-10'), true);
+  assert.equal(lib.isPlannedOccurrenceLogged(data, planB, '2026-12-10'), false);
+});
+
+test('safe legacy draft resume works when unambiguous and rejects makeup or conflicting-time drafts', () => {
+  const data = defaults.emptyData();
+  data.students = [student('s1', { serviceMinutes: 30 })];
+  const planA = {
+    ...defaults.newPlannedSession(),
+    id: 'plan-a',
+    studentIds: ['s1'],
+    start: 540,
+    minutes: 20,
+    date: '2026-12-10',
+    everyWeeks: 0,
+    setting: 'Push-In',
+  };
+  data.plannedSessions = [planA];
+
+  // Unambiguous legacy draft resumes when launching the single plan on that day
+  data.sessionDrafts = [draft('legacy-ok', [entry('s1', { notes: 'Saved earlier' })])];
+  assert.equal(lib.matchingDraft(data, lib.plannedOpenRequest(planA, '2026-12-10'))?.id, 'legacy-ok');
+
+  // Same-day makeup draft is never resumed by a planned launch
+  data.sessionDrafts = [draft('makeup', [entry('s1', { attendance: 'Makeup' })])];
+  assert.equal(lib.matchingDraft(data, lib.plannedOpenRequest(planA, '2026-12-10')), undefined);
+
+  // Conflicting startMinute on an unlinked draft is never resumed by a different-time plan
+  data.sessionDrafts = [draft('other-time', [entry('s1')], { startMinute: 840 })];
+  assert.equal(lib.matchingDraft(data, lib.plannedOpenRequest(planA, '2026-12-10')), undefined);
+});
+
+test('date edits keep plannedOccurrence anchored to its original date and never mark another occurrence complete', () => {
+  const data = defaults.emptyData();
+  data.students = [student('s1', { serviceMinutes: 30 })];
+  const repeating = {
+    ...defaults.newPlannedSession(),
+    id: 'plan-rep',
+    studentIds: ['s1'],
+    start: 540,
+    minutes: 20,
+    date: '2026-12-07',
+    everyWeeks: 1,
+    weekdays: ['thu', 'fri'],
+    setting: 'Individual',
+  };
+  data.plannedSessions = [repeating];
+
+  // Logged on actual service date Friday 12/11 for Thursday 12/10's planned occurrence
+  data.sessionLogs = [
+    {
+      ...defaults.newSessionLog(),
+      id: 'log-moved',
+      studentId: 's1',
+      date: '2026-12-11',
+      attendance: 'Present',
+      startMinute: 570,
+      plannedOccurrence: { planId: 'plan-rep', date: '2026-12-10', start: 540 },
+    },
+  ];
+  assert.equal(lib.isPlannedOccurrenceLogged(data, repeating, '2026-12-10'), true);
+  assert.equal(lib.isPlannedOccurrenceLogged(data, repeating, '2026-12-11'), false);
+
+  // Editing that saved log restores both edited startMinute and original plannedOccurrence
+  const edited = lib.draftFor(data, { logId: 'log-moved' }, undefined);
+  assert.equal(edited.date, '2026-12-11');
+  assert.equal(edited.startMinute, 570);
+  assert.deepEqual(edited.plannedOccurrence, { planId: 'plan-rep', date: '2026-12-10', start: 540 });
+
+  // Ad-hoc session never invents startMinute or plannedOccurrence even when planFor supplies heuristic defaults
+  const adhoc = lib.draftFor(data, { studentIds: ['s1'], date: '2026-12-11' }, undefined);
+  assert.equal(adhoc.setting, 'Individual');
+  assert.equal(adhoc.minutes, 20);
+  assert.equal('startMinute' in adhoc, false);
+  assert.equal('plannedOccurrence' in adhoc, false);
 });

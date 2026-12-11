@@ -338,7 +338,7 @@
       gap: 12px;
     }
     .app .ls-details-bar {
-      grid-template-columns: 150px 150px auto minmax(0, 1fr);
+      grid-template-columns: 150px 132px 150px auto minmax(0, 1fr);
     }
     .app .ls-details-bar .ls-source {
       grid-column: auto;

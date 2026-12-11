@@ -6959,12 +6959,15 @@ select:not([multiple]) option {
 }
 .ls-details-bar {
   display: grid;
-  grid-template-columns: 160px 160px minmax(220px, 1fr);
+  grid-template-columns: 160px 140px 160px minmax(220px, 1fr);
   gap: 12px 16px;
   padding: 14px 0;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   align-items: end;
+}
+.ls-time-field input[type="time"] {
+  font-variant-numeric: tabular-nums;
 }
 .ls-source {
   display: flex;

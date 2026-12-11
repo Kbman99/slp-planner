@@ -321,11 +321,27 @@ export interface GoalScore {
   objectives?: ObjectiveScore[];
 }
 
+/**
+ * Explicit link from a session log or draft back to the specific planned occurrence it came from.
+ * Keyed by `planId` + `date` (original scheduled occurrence date, distinct from actual service date if edited).
+ * `start` optionally snapshots the plan's start minute (0–1439) for display/context even if the plan later changes.
+ */
+export interface PlannedOccurrenceRef {
+  /** PlannedSession.id */
+  planId: string;
+  /** Original scheduled occurrence date ('YYYY-MM-DD'). */
+  date: ISODate;
+  /** Optional snapshot of the plan's original start minute (0–1439, minutes after midnight). */
+  start?: number;
+}
+
 /** SESSION LOGS tab. */
 export interface SessionLog {
   id: string;
   billed: boolean;
   date: ISODate;
+  /** Optional local start time in minutes after midnight (0–1439, e.g. 615 = 10:15 AM). Omitted when unknown/unset. */
+  startMinute?: number | null;
   studentId: string;
   attendance: string;
   setting: string;
@@ -337,6 +353,8 @@ export interface SessionLog {
   groupNotes: string;
   /** Shared by the per-student logs of one group session; '' for individual sessions. */
   groupId: string;
+  /** Explicit planned occurrence this session fulfills, when started from a scheduled plan. */
+  plannedOccurrence?: PlannedOccurrenceRef | null;
 }
 
 export interface AgeCalcRow {
@@ -480,12 +498,16 @@ export interface SessionDraftEntry {
 export interface SessionDraftBody {
   groupId: string;
   date: ISODate;
+  /** Optional local start time in minutes after midnight (0–1439). Omitted when unset. */
+  startMinute?: number | null;
   setting: string;
   minutes: number | null;
   groupNotes: string;
   entries: SessionDraftEntry[];
   /** Logs being edited; any missing from entries on save are removed. */
   originalIds: string[];
+  /** Explicit planned occurrence selected for this session, kept distinct from heuristic defaults and actual service date. */
+  plannedOccurrence?: PlannedOccurrenceRef | null;
 }
 
 /** An unfinished session, saved as it is typed so it can be picked up again. */

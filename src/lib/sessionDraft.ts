@@ -1,4 +1,4 @@
-import { emptyGoalScore } from './defaults';
+import { emptyGoalScore, normalizePlannedOccurrence, normalizeStartMinute } from './defaults';
 import { todayISO } from './dates';
 import { plansOn } from './schedule';
 import type {
@@ -6,12 +6,15 @@ import type {
   Goal,
   GoalScore,
   ObjectiveScore,
+  PlannedOccurrenceRef,
   PlannedSession,
   SessionDraft,
   SessionDraftBody as Draft,
   SessionDraftEntry as Entry,
   SessionLog,
 } from './types';
+
+export { normalizePlannedOccurrence, normalizeStartMinute };
 
 /** How a session being logged starts: what was asked for, the unfinished session it would duplicate, and its first contents. */
 
@@ -24,12 +27,38 @@ export interface OpenRequest {
   logId?: string;
   /** Date for a new session (ISO); default today. */
   date?: string;
+  /** Optional local start time in minutes after midnight (0–1439) for a new session. */
+  startMinute?: number | null;
   /** Default setting for a new session (e.g. from a planned row). */
   setting?: string;
   /** Default minutes for a new session (e.g. from a planned row). */
   minutes?: number | null;
+  /** Explicit planned occurrence ref (plan ID + original scheduled date + optional start snapshot). */
+  plannedOccurrence?: PlannedOccurrenceRef | null;
   /** Pick up this unfinished session. */
   draftId?: string;
+}
+
+/** Stable lookup key for a planned occurrence: plan ID + original occurrence date. */
+export const plannedOccurrenceKey = (ref: Pick<PlannedOccurrenceRef, 'planId' | 'date'>): string =>
+  `${ref.planId}\0${ref.date}`;
+
+/** True when two refs identify the same planned occurrence (same plan ID and original occurrence date). */
+export function samePlannedOccurrence(
+  a: PlannedOccurrenceRef | null | undefined,
+  b: PlannedOccurrenceRef | null | undefined,
+): boolean {
+  const na = normalizePlannedOccurrence(a);
+  const nb = normalizePlannedOccurrence(b);
+  return Boolean(na && nb && na.planId === nb.planId && na.date === nb.date);
+}
+
+/** Build an explicit PlannedOccurrenceRef for a scheduled plan on `date`. */
+export function plannedOccurrenceRef(
+  plan: Pick<PlannedSession, 'id'> & Partial<Pick<PlannedSession, 'start'>>,
+  date: string,
+): PlannedOccurrenceRef | null {
+  return normalizePlannedOccurrence({ planId: plan.id, date, start: plan.start });
 }
 
 /** Default setting and minutes derived from a planned session (plan notes are intentionally excluded). */
@@ -51,19 +80,69 @@ export function plannedSessionDefaults(
 export const loggedOn = (data: Pick<AppData, 'sessionLogs'>, date: string): Set<string> =>
   new Set(data.sessionLogs.filter((l) => l.date === date).map((l) => l.studentId));
 
+/** Explicit planned occurrence keys already fulfilled by saved session logs (regardless of edited actual service date). */
+export function loggedPlannedOccurrenceKeys(data: Pick<AppData, 'sessionLogs'>): Set<string> {
+  const keys = new Set<string>();
+  for (const l of data.sessionLogs) {
+    const ref = normalizePlannedOccurrence(l.plannedOccurrence);
+    if (ref) keys.add(plannedOccurrenceKey(ref));
+  }
+  return keys;
+}
+
+/** Students with an unlinked (legacy/ad-hoc) non-makeup log on `date`. */
+export function unlinkedNonMakeupLoggedOn(data: Pick<AppData, 'sessionLogs'>, date: string): Set<string> {
+  const ids = new Set<string>();
+  for (const l of data.sessionLogs) {
+    if (l.date === date && l.attendance !== 'Makeup' && !normalizePlannedOccurrence(l.plannedOccurrence)) {
+      ids.add(l.studentId);
+    }
+  }
+  return ids;
+}
+
+/**
+ * True when a specific planned occurrence `(plan, date)` is already logged:
+ * - Always true when a saved log explicitly references `(plan.id, date)` (even if its actual service date was edited).
+ * - For legacy/unlinked logs (no `plannedOccurrence`): only non-makeup logs on `date` for a student who belongs
+ *   exclusively to this plan on `date`, so same-day makeups and multiple same-day plans never conflate completion.
+ */
+export function isPlannedOccurrenceLogged(
+  data: AppData,
+  plan: Pick<PlannedSession, 'id' | 'studentIds'>,
+  date: string,
+  plansOnDate?: readonly PlannedSession[],
+): boolean {
+  if (!date || !plan.id) return false;
+  const target = normalizePlannedOccurrence({ planId: plan.id, date });
+  if (target && data.sessionLogs.some((l) => samePlannedOccurrence(l.plannedOccurrence, target))) {
+    return true;
+  }
+  const unlinked = unlinkedNonMakeupLoggedOn(data, date);
+  if (!unlinked.size) return false;
+  const plans = plansOnDate ?? plansOn(data, date);
+  const counts = new Map<string, number>();
+  for (const p of plans) {
+    for (const id of p.studentIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const hasSelf = plans.some((p) => p.id === plan.id);
+  const uniqueCount = hasSelf ? 1 : 0;
+  return plan.studentIds.some((id) => (counts.get(id) ?? 0) === uniqueCount && unlinked.has(id));
+}
+
 /**
  * The one plan on `date` that is clearly this session: exactly these students, none of them in another plan or
- * already logged that day. Anything less certain returns null, so nothing is filled in on a guess.
+ * already logged for that occurrence. Anything less certain returns null, so nothing is filled in on a guess.
  */
 export function planFor(data: AppData, studentIds: string[], date: string): PlannedSession | null {
   if (!studentIds.length || !date) return null;
   const ids = new Set(studentIds);
-  const theirs = plansOn(data, date).filter((p) => p.studentIds.some((id) => ids.has(id)));
+  const plans = plansOn(data, date);
+  const theirs = plans.filter((p) => p.studentIds.some((id) => ids.has(id)));
   if (theirs.length !== 1) return null;
   const planned = new Set(theirs[0].studentIds);
   if (planned.size !== ids.size || studentIds.some((id) => !planned.has(id))) return null;
-  const logged = loggedOn(data, date);
-  return studentIds.some((id) => logged.has(id)) ? null : theirs[0];
+  return isPlannedOccurrenceLogged(data, theirs[0], date, plans) ? null : theirs[0];
 }
 
 /** Setting and minutes a new session starts with: its plan's, else Group for a group and the first student's usual minutes. */
@@ -92,15 +171,19 @@ export function lastSetting(
 
 /** Build an OpenRequest for starting a session from a specific dated planned row (honoring its effective participant list). */
 export function plannedOpenRequest(
-  plan: Pick<PlannedSession, 'studentIds' | 'setting' | 'minutes'>,
+  plan: Pick<PlannedSession, 'studentIds' | 'setting' | 'minutes'> & Partial<Pick<PlannedSession, 'id' | 'start'>>,
   date: string,
 ): OpenRequest {
   const { setting, minutes } = plannedSessionDefaults(plan, plan.studentIds.length, null);
+  const startMinute = normalizeStartMinute(plan.start);
+  const plannedOccurrence = plan.id ? plannedOccurrenceRef({ id: plan.id, start: plan.start }, date) : null;
   return {
     studentIds: [...plan.studentIds],
     date,
+    ...(startMinute !== null ? { startMinute } : {}),
     setting,
     ...(minutes !== null ? { minutes } : {}),
+    ...(plannedOccurrence ? { plannedOccurrence } : {}),
   };
 }
 
@@ -115,19 +198,68 @@ export function liveDrafts(data: AppData): SessionDraft[] {
   return data.sessionDrafts.filter((x) => x.draft.entries.some((e) => ids.has(e.studentId)));
 }
 
-/** The unfinished session a request would otherwise duplicate: same saved log, or same students on the same day. */
+/**
+ * The unfinished session a request would otherwise duplicate:
+ * - Same saved log being edited (`logId`).
+ * - Exact planned occurrence (`plannedOccurrence`: planId + original occurrence date), with a safe legacy fallback
+ *   only when provably unambiguous (single plan for these students on that day, single matching non-makeup legacy draft).
+ * - For ad-hoc / makeup requests (no `plannedOccurrence`): same students, date, attendance compatibility, and time,
+ *   never conflating with an explicit planned-occurrence draft or a same-day makeup.
+ */
 export function matchingDraft(data: AppData, r: OpenRequest): SessionDraft | undefined {
   const drafts = liveDrafts(data);
   if (r.logId) return drafts.find((x) => x.draft.originalIds.includes(r.logId!));
+
+  const reqRef = normalizePlannedOccurrence(r.plannedOccurrence);
+  const reqStart = normalizeStartMinute(r.startMinute ?? reqRef?.start);
+
+  if (reqRef) {
+    const exact = drafts.find(
+      (x) => !x.draft.originalIds.length && samePlannedOccurrence(x.draft.plannedOccurrence, reqRef),
+    );
+    if (exact) return exact;
+
+    // Safe legacy draft resume: only when provably unambiguous on that occurrence date.
+    if (!r.studentIds?.length || r.attendance === 'Makeup') return undefined;
+    const reqIds = new Set(r.studentIds);
+    const overlappingPlans = plansOn(data, reqRef.date).filter((p) => p.studentIds.some((id) => reqIds.has(id)));
+    if (overlappingPlans.length > 1) return undefined;
+
+    const key = [...r.studentIds].sort().join();
+    const legacyMatches = drafts.filter((x) => {
+      if (x.draft.originalIds.length || normalizePlannedOccurrence(x.draft.plannedOccurrence)) return false;
+      if (x.draft.date !== reqRef.date) return false;
+      if (x.draft.entries.some((e) => e.attendance === 'Makeup')) return false;
+      if (r.attendance && !x.draft.entries.every((e) => e.attendance === r.attendance)) return false;
+      if (x.draft.entries.map((e) => e.studentId).sort().join() !== key) return false;
+      const draftStart = normalizeStartMinute(x.draft.startMinute);
+      if (draftStart !== null && reqStart !== null && draftStart !== reqStart) return false;
+      return true;
+    });
+    return legacyMatches.length === 1 ? legacyMatches[0] : undefined;
+  }
+
   if (!r.studentIds?.length) return undefined;
+  const targetDate = r.date ?? todayISO();
   const key = [...r.studentIds].sort().join();
-  return drafts.find(
-    (x) =>
-      !x.draft.originalIds.length &&
-      x.draft.date === (r.date ?? todayISO()) &&
-      (!r.attendance || x.draft.entries.every((e) => e.attendance === r.attendance)) &&
-      x.draft.entries.map((e) => e.studentId).sort().join() === key,
-  );
+  const wantMakeup = r.attendance === 'Makeup';
+  const matches = drafts.filter((x) => {
+    if (x.draft.originalIds.length || normalizePlannedOccurrence(x.draft.plannedOccurrence)) return false;
+    if (x.draft.date !== targetDate) return false;
+    if (x.draft.entries.map((e) => e.studentId).sort().join() !== key) return false;
+    if (wantMakeup) {
+      if (!x.draft.entries.every((e) => e.attendance === 'Makeup')) return false;
+    } else if (r.attendance) {
+      if (!x.draft.entries.every((e) => e.attendance === r.attendance)) return false;
+    } else if (x.draft.entries.some((e) => e.attendance === 'Makeup')) {
+      return false;
+    }
+    const draftStart = normalizeStartMinute(x.draft.startMinute);
+    if (reqStart !== null && draftStart !== reqStart) return false;
+    return true;
+  });
+  if (reqStart === null && matches.length > 1) return undefined;
+  return matches[0];
 }
 
 /** An objective row with anything entered. */
@@ -179,19 +311,36 @@ export function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | 
   if (saved) {
     const d = saved.draft;
     const ids = draftPersonIds(data);
-    return {
-      ...d,
+    const startMinute = normalizeStartMinute(d.startMinute);
+    const plannedOccurrence = normalizePlannedOccurrence(d.plannedOccurrence);
+    const out: Draft = {
+      groupId: d.groupId,
+      date: d.date,
+      setting: d.setting,
+      minutes: d.minutes,
+      groupNotes: d.groupNotes,
       originalIds: d.originalIds.filter((id) => data.sessionLogs.some((l) => l.id === id)),
       // Goals, objectives or the student may have changed since the draft was left.
       entries: d.entries
         .filter((e) => ids.has(e.studentId))
         .map((e) => ({ ...e, goals: syncGoals(data, e.goals, e.studentId, d.date) })),
     };
+    if (startMinute !== null) out.startMinute = startMinute;
+    if (plannedOccurrence) out.plannedOccurrence = plannedOccurrence;
+    return out;
   }
   const existing = req.logId ? data.sessionLogs.find((l) => l.id === req.logId) : undefined;
   if (existing) {
     const logs = existing.groupId ? data.sessionLogs.filter((l) => l.groupId === existing.groupId) : [existing];
-    return {
+    const startMinute =
+      normalizeStartMinute(existing.startMinute) ??
+      logs.map((l) => normalizeStartMinute(l.startMinute)).find((m): m is number => m !== null) ??
+      null;
+    const plannedOccurrence =
+      normalizePlannedOccurrence(existing.plannedOccurrence) ??
+      logs.map((l) => normalizePlannedOccurrence(l.plannedOccurrence)).find((p): p is PlannedOccurrenceRef => p !== null) ??
+      null;
+    const out: Draft = {
       groupId: existing.groupId,
       date: existing.date,
       setting: existing.setting,
@@ -207,15 +356,24 @@ export function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | 
         notes: l.notes,
       })),
     };
+    if (startMinute !== null) out.startMinute = startMinute;
+    if (plannedOccurrence) out.plannedOccurrence = plannedOccurrence;
+    return out;
   }
   const date = req.date ?? todayISO();
   const ids = req.studentIds ?? [];
+  const plannedOccurrence = normalizePlannedOccurrence(req.plannedOccurrence);
+  const startMinute = normalizeStartMinute(req.startMinute);
   // A makeup stands in for a session missed another day, not for this day's plan.
-  const plan = req.setting === undefined && (req.attendance ?? 'Present') === 'Present' ? planFor(data, ids, date) : null;
+  // Heuristic planFor defaults stay strictly distinct from an explicit plannedOccurrence.
+  const plan =
+    !plannedOccurrence && req.setting === undefined && (req.attendance ?? 'Present') === 'Present'
+      ? planFor(data, ids, date)
+      : null;
   const start = startingDefaults(data, ids, plan);
   const plannedMinutes =
     typeof req.minutes === 'number' && Number.isFinite(req.minutes) && req.minutes > 0 ? req.minutes : null;
-  return {
+  const out: Draft = {
     groupId: '',
     date,
     setting: req.setting ?? start.setting,
@@ -224,4 +382,7 @@ export function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | 
     originalIds: [],
     entries: ids.map((id) => newEntry(data, id, date, req.attendance)),
   };
+  if (startMinute !== null) out.startMinute = startMinute;
+  if (plannedOccurrence) out.plannedOccurrence = plannedOccurrence;
+  return out;
 }

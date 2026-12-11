@@ -9,12 +9,14 @@ import type {
   IepMeeting,
   InitialEval,
   Palette,
+  PlannedOccurrenceRef,
   PlannedSession,
+  SessionDraft,
   Settings,
   SessionLog,
   Student,
 } from './types';
-import { addDays, schoolYearStart, toISO, today } from './dates';
+import { addDays, schoolYearStart, toISO, today, validISO } from './dates';
 import { DEFAULT_SCHOOL_DAY, defaultGradeRows, isLegacyAvailability, migrateAvailability, type LegacyAvailabilityRow } from './schedule';
 
 export function uid(): string {
@@ -377,6 +379,42 @@ export function newGoal(): Goal {
   };
 }
 
+/** Valid local start time in minutes after midnight (0–1439); null when unset or invalid. */
+export function normalizeStartMinute(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const rounded = Math.round(value);
+  return rounded >= 0 && rounded < 1440 ? rounded : null;
+}
+
+/** Valid explicit planned occurrence ref (planId + original ISO date + optional start snapshot); null when absent or invalid. */
+export function normalizePlannedOccurrence(value: unknown): PlannedOccurrenceRef | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as { planId?: unknown; date?: unknown; start?: unknown };
+  const planId = typeof raw.planId === 'string' ? raw.planId.trim() : '';
+  const date = typeof raw.date === 'string' ? validISO(raw.date.trim()) : '';
+  if (!planId || !date) return null;
+  const start = normalizeStartMinute(raw.start);
+  return start !== null ? { planId, date, start } : { planId, date };
+}
+
+function normalizeSessionMeta<T extends { startMinute?: number | null; plannedOccurrence?: PlannedOccurrenceRef | null }>(rec: T): T {
+  const hasStart = 'startMinute' in rec;
+  const hasRef = 'plannedOccurrence' in rec;
+  if (!hasStart && !hasRef) return rec;
+  const startMinute = normalizeStartMinute(rec.startMinute);
+  const plannedOccurrence = normalizePlannedOccurrence(rec.plannedOccurrence);
+  const { startMinute: _s, plannedOccurrence: _p, ...rest } = rec;
+  const out = rest as T;
+  if (startMinute !== null) out.startMinute = startMinute;
+  if (plannedOccurrence) out.plannedOccurrence = plannedOccurrence;
+  return out;
+}
+
+function normalizeSessionDraft(rec: SessionDraft): SessionDraft {
+  if (!rec?.draft || (!('startMinute' in rec.draft) && !('plannedOccurrence' in rec.draft))) return rec;
+  return { ...rec, draft: normalizeSessionMeta(rec.draft) };
+}
+
 /**
  * Fill in anything missing from older saved files (new settings keys, new list names).
  * Saved values always win over defaults.
@@ -415,9 +453,9 @@ export function normalizeData(raw: Partial<AppData>): AppData {
         ? migrateAvailability(raw.availability as unknown as LegacyAvailabilityRow[], raw.students ?? [])
         : raw.availability,
     plannedSessions: raw.plannedSessions ?? [],
-    sessionDrafts: raw.sessionDrafts ?? [],
-    sessionLogs: (raw.sessionLogs ?? []).map((l) =>
-      isLegacyLog(l)
+    sessionDrafts: (raw.sessionDrafts ?? []).map(normalizeSessionDraft),
+    sessionLogs: (raw.sessionLogs ?? []).map((l) => {
+      const migrated = isLegacyLog(l)
         ? {
             ...l,
             groupId: l.groupId ?? '',
@@ -428,7 +466,8 @@ export function normalizeData(raw: Partial<AppData>): AppData {
           }
         : l.groupNotes === undefined
           ? { ...l, groupNotes: '' }
-          : l,
-    ),
+          : l;
+      return normalizeSessionMeta(migrated);
+    }),
   };
 }

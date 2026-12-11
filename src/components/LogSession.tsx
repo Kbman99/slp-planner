@@ -43,7 +43,7 @@ import { canHaveSessions, findPerson, listName, listShortName, parseScore, score
 import { goalCriterion, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
 import { nextUp, stillToSee } from '../lib/sessionNext';
-import { canParticipateInPlans, plansOn } from '../lib/schedule';
+import { canParticipateInPlans, fromTimeInput, plansOn, toTimeInput } from '../lib/schedule';
 import {
   activeGoals,
   draftFor,
@@ -53,8 +53,10 @@ import {
   liveDrafts,
   matchingDraft,
   newEntry,
+  normalizePlannedOccurrence,
+  normalizeStartMinute,
   planFor,
-  plannedSessionDefaults,
+  plannedOpenRequest,
   startingDefaults,
   syncGoals,
   type OpenRequest,
@@ -91,13 +93,14 @@ import { GoalDrawer } from './GoalDrawer';
 
 type RemovedStudent = SessionDraft['removed'][number];
 
-/** "Ana R., Leo M. · 12/10" */
+/** "Ana R., Leo M. · 12/10" (includes local start time when set). */
 function draftLabel(data: AppData, x: SessionDraft): string {
   const names = x.draft.entries
     .map((e) => findPerson(data, e.studentId)?.rec)
     .filter((s) => s !== undefined)
     .map((s) => listShortName(data, s));
-  return [names.join(', '), x.draft.date && fmtMD(x.draft.date)].filter(Boolean).join(' · ');
+  const start = normalizeStartMinute(x.draft.startMinute);
+  return [names.join(', '), x.draft.date && fmtMD(x.draft.date), start !== null && fmtTime(start)].filter(Boolean).join(' · ');
 }
 
 /** The page the logger was opened from: where closing returns to, and what its usage count is credited to. */
@@ -170,6 +173,42 @@ function cleanGoalScoreFor(
   if (g.notes?.trim()) out.notes = g.notes.trim();
   if (filledObjs.length) out.objectives = filledObjs;
   return hasData(out) ? out : null;
+}
+
+/** Build saved SessionLog records from the current logger draft, preserving billed state, optional startMinute, and explicit plannedOccurrence. */
+export function buildSessionLogsFromDraft(
+  data: Pick<AppData, 'sessionLogs'>,
+  d: Draft,
+  skippedGoals: ReadonlySet<string>,
+  skippedObjectives: ReadonlySet<string>,
+): SessionLog[] {
+  const groupId = d.entries.length > 1 ? d.groupId || uid() : '';
+  const startMinute = normalizeStartMinute(d.startMinute);
+  const plannedOccurrence = normalizePlannedOccurrence(d.plannedOccurrence);
+  return d.entries.map((e) => {
+    const log: SessionLog = {
+      ...newSessionLog(),
+      id: e.logId ?? uid(),
+      // It may have been marked billed while this draft sat unfinished.
+      billed: (e.logId ? data.sessionLogs.find((l) => l.id === e.logId)?.billed : undefined) ?? e.billed,
+      date: d.date,
+      studentId: e.studentId,
+      attendance: e.attendance,
+      setting: d.setting,
+      minutes: d.minutes,
+      goals: WORKED(e.attendance)
+        ? e.goals
+            .map((g, gi) => cleanGoalScoreFor(e.studentId, g, gi, skippedGoals, skippedObjectives))
+            .filter((g): g is GoalScore => g !== null)
+        : [],
+      notes: e.notes,
+      groupNotes: d.groupNotes,
+      groupId,
+    };
+    if (startMinute !== null) log.startMinute = startMinute;
+    if (plannedOccurrence) log.plannedOccurrence = plannedOccurrence;
+    return log;
+  });
 }
 
 /** Lazy per-student session log index for O(1) bucket lookup and on-demand descending date/id sorting. */
@@ -553,6 +592,7 @@ export function LogSessionEditor({
   const goalById = useMemo(() => new Map(data.goals.map((g) => [g.id, g])), [data.goals]);
   const sessionLogIndex = useMemo(() => createSessionLogIndex(data.sessionLogs), [data.sessionLogs]);
   const entryIdsKey = d.entries.map((e) => e.studentId).join('\0');
+  const entryAttendanceKey = d.entries.map((e) => `${e.studentId}:${e.attendance}`).join('\0');
   const inDraft = useMemo(
     () => new Set(d.entries.length ? entryIdsKey.split('\0') : []),
     [entryIdsKey, d.entries.length],
@@ -593,22 +633,28 @@ export function LogSessionEditor({
 
   // Students still to see in the session's week (for quick-start picks and Save & next).
   const toSee = useMemo(() => stillToSee(data, d.date), [data.students, data.sessionLogs, data.settings, d.date]); // eslint-disable-line react-hooks/exhaustive-deps
+  const explicitRef = useMemo(() => normalizePlannedOccurrence(d.plannedOccurrence), [d.plannedOccurrence]);
+  const explicitPlan = useMemo(
+    () => (explicitRef ? data.plannedSessions.find((p) => p.id === explicitRef.planId) ?? null : null),
+    [explicitRef, data.plannedSessions],
+  );
+  const explicitStart = explicitRef ? normalizeStartMinute(explicitRef.start ?? explicitPlan?.start) : null;
   const next = useMemo(
     () => (editing ? null : nextUp(data, toSee, d, draftId)),
-    // nextUp only reads d.date and each entry's studentId; other drafts can't change while this one is open.
+    // nextUp reads d.date, d.plannedOccurrence, and each entry's studentId/attendance; other drafts can't change while this one is open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [toSee, todayPlans, data.sessionLogs, editing, d.date, entryIdsKey, draftId],
+    [toSee, todayPlans, data.sessionLogs, editing, d.date, entryAttendanceKey, explicitRef?.planId, explicitRef?.date, draftId],
   );
-  /** The plan behind this session's setting and minutes. */
+  /** Heuristic plan behind an ad-hoc session's setting and minutes (kept distinct from explicit plannedOccurrence). */
   const plan = useMemo(
-    () => (auto.setting || auto.minutes ? planFor(data, d.entries.map((e) => e.studentId), d.date) : null),
+    () => (!explicitRef && (auto.setting || auto.minutes) ? planFor(data, d.entries.map((e) => e.studentId), d.date) : null),
     // planFor only reads what todayPlans does, plus the logs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [auto, todayPlans, data.sessionLogs, d.date, entryIdsKey],
+    [explicitRef, auto, todayPlans, data.sessionLogs, d.date, entryIdsKey],
   );
   const fromPlan = plan
     ? [
-        auto.setting && d.setting === plannedSessionDefaults(plan, d.entries.length, null).setting && 'setting',
+        auto.setting && d.setting === startingDefaults(data, d.entries.map((e) => e.studentId), plan).setting && 'setting',
         auto.minutes && plan.minutes === d.minutes && 'minutes',
       ].filter(Boolean)
     : [];
@@ -737,10 +783,23 @@ export function LogSessionEditor({
   const setDate = (date: string) =>
     setD((x) => {
       const moved = { ...x, date, entries: x.entries.map((e) => ({ ...e, goals: syncGoals(data, e.goals, e.studentId, date) })) };
+      // An explicit plannedOccurrence stays anchored to its original scheduled occurrence date.
+      if (normalizePlannedOccurrence(x.plannedOccurrence)) return moved;
       const to = planOf(x.entries, date);
       // Leaving a planned day takes that plan's setting and minutes with it.
       return to || planFor(data, x.entries.map((e) => e.studentId), x.date) ? fill(moved, to) : moved;
     });
+  const setStartMinute = (startMinute: number | null) => {
+    const normalized = normalizeStartMinute(startMinute);
+    setD((x) => {
+      if (normalized === null) {
+        if (x.startMinute === undefined || x.startMinute === null) return x;
+        const { startMinute: _removed, ...rest } = x;
+        return rest;
+      }
+      return { ...x, startMinute: normalized };
+    });
+  };
   const setSetting = (setting: string) => {
     setAuto((a) => ({ ...a, setting: false }));
     setD((x) => ({ ...x, setting }));
@@ -760,13 +819,14 @@ export function LogSessionEditor({
         setting: entries.length > 1 && (!x.setting || x.setting === 'Individual') ? 'Group' : x.setting,
         minutes: x.minutes ?? s?.serviceMinutes ?? null,
       };
+      if (normalizePlannedOccurrence(x.plannedOccurrence)) return added;
       const p = planOf(entries, x.date);
       return p ? fill(added, p) : added;
     });
     setActiveIdx(d.entries.length);
   };
 
-  /** Load an entire scheduled plan (solo or group) in one click. */
+  /** Load an entire scheduled plan (solo or group) in one click, carrying its exact occurrence ref and start time. */
   const loadPlannedSession = (plan: PlannedSession) => {
     const targetDate = d.date || todayISO();
     const validIds = plan.studentIds.filter((id) => {
@@ -774,17 +834,7 @@ export function LogSessionEditor({
       return s && canParticipateInPlans(data, s, targetDate);
     });
     if (!validIds.length) return;
-    setD((x) => {
-      const first = data.students.find((s) => s.id === validIds[0]);
-      const defaults = plannedSessionDefaults(plan, validIds.length, x.minutes ?? first?.serviceMinutes ?? null);
-      return {
-        ...x,
-        ...defaults,
-        entries: validIds.map((id) => newEntry(data, id, x.date)),
-      };
-    });
-    setAuto({ setting: true, minutes: true });
-    setActiveIdx(0);
+    onOpen(plannedOpenRequest({ ...plan, studentIds: validIds }, targetDate));
   };
 
   /** Deliberate, undoable removal from the active student header; confirms first if scores or notes exist. */
@@ -841,28 +891,7 @@ export function LogSessionEditor({
       return n;
     });
 
-  const buildLogs = (): SessionLog[] => {
-    const groupId = d.entries.length > 1 ? d.groupId || uid() : '';
-    return d.entries.map((e) => ({
-      ...newSessionLog(),
-      id: e.logId ?? uid(),
-      // It may have been marked billed while this draft sat unfinished.
-      billed: (e.logId ? data.sessionLogs.find((l) => l.id === e.logId)?.billed : undefined) ?? e.billed,
-      date: d.date,
-      studentId: e.studentId,
-      attendance: e.attendance,
-      setting: d.setting,
-      minutes: d.minutes,
-      goals: WORKED(e.attendance)
-        ? e.goals
-            .map((g, gi) => cleanGoalScoreFor(e.studentId, g, gi, skippedGoals, skippedObjectives))
-            .filter((g): g is GoalScore => g !== null)
-        : [],
-      notes: e.notes,
-      groupNotes: d.groupNotes,
-      groupId,
-    }));
-  };
+  const buildLogs = (): SessionLog[] => buildSessionLogsFromDraft(data, d, skippedGoals, skippedObjectives);
 
   const canSave = d.entries.length > 0 && Boolean(d.date);
 
@@ -1151,11 +1180,20 @@ export function LogSessionEditor({
         </p>
       )}
 
-      {/* Flat session details strip with quick-tap Minutes presets */}
+      {/* Flat session details strip with optional Start time and quick-tap Minutes presets */}
       <section className="ls-details-bar" aria-label="Session details">
         <label className="field">
           <span>Date</span>
           <input type="date" value={d.date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        <label className="field ls-time-field">
+          <span>Start time</span>
+          <input
+            type="time"
+            aria-label="Start time"
+            value={d.startMinute != null ? toTimeInput(d.startMinute) : ''}
+            onChange={(e) => setStartMinute(fromTimeInput(e.target.value))}
+          />
         </label>
         <label className={`field${blankIds.has('setting') ? ' is-blank' : ''}`} data-gap="setting">
           <span>Setting{blankIds.has('setting') && <BlankTag />}</span>
@@ -1163,7 +1201,7 @@ export function LogSessionEditor({
             className=""
             value={d.setting}
             options={toOpts(SETTING_OPTIONS)}
-            describedBy={plan && fromPlan.length ? sourceId : undefined}
+            describedBy={explicitRef || (plan && fromPlan.length) ? sourceId : undefined}
             onCommit={setSetting}
           />
         </label>
@@ -1191,7 +1229,16 @@ export function LogSessionEditor({
             </div>
           </div>
         </div>
-        {plan && fromPlan.length > 0 ? (
+        {explicitRef ? (
+          <p id={sourceId} className="ls-source">
+            <CalendarClock size={14} strokeWidth={2.2} aria-hidden />
+            {explicitRef.date !== d.date
+              ? `Planned for ${fmtMD(explicitRef.date)}${explicitStart !== null ? ` · ${fmtTime(explicitStart)}` : ''}`
+              : explicitStart !== null
+                ? `From the ${fmtTime(explicitStart)} plan`
+                : 'From scheduled plan'}
+          </p>
+        ) : plan && fromPlan.length > 0 ? (
           <p id={sourceId} className="ls-source">
             <CalendarClock size={14} strokeWidth={2.2} aria-hidden />
             {fromPlan.join(' and ').replace(/^./, (c) => c.toUpperCase())} from the {fmtTime(plan.start)} plan
@@ -1911,6 +1958,7 @@ export function LogSessionEditor({
                 <p className="muted">
                   {[
                     fmtDate(d.date),
+                    d.startMinute != null ? fmtTime(d.startMinute) : '',
                     d.setting || 'No setting',
                     d.minutes !== null ? `${d.minutes} min` : '',
                     `${d.entries.length} ${d.entries.length === 1 ? 'student' : 'students'}`,

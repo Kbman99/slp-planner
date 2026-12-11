@@ -316,6 +316,8 @@ test('LogSessionEditor shows planned defaults in editable controls', () => {
     ),
   );
   assert.match(html, /value="2026-12-10"/);
+  assert.match(html, /type="time"[^>]*value="09:00"/);
+  assert.match(html, /From the 9:00 AM plan/);
   assert.match(html, /<option value="Push-In" selected=""/);
   assert.match(html, /value="20"/);
   assert.doesNotMatch(html, /Bring board game and visual schedule/);
@@ -380,4 +382,78 @@ test('only a new session is filled in from its plan; a saved or resumed one keep
   untouched(html({ draftId: 'draft' }));
   data.sessionLogs = [{ ...defaults.newSessionLog(), id: 'log', studentId: 's1', date: '2026-12-10', attendance: 'Present', setting: '', minutes: 30 }];
   untouched(html({ logId: 'log' }));
+  // Ad-hoc and legacy/imported logs never invent a Start time
+  assert.match(html({ studentIds: ['s1'], date: '2026-12-10' }), /type="time"[^>]*value=""/);
+  assert.match(html({ logId: 'log' }), /type="time"[^>]*value=""/);
+});
+
+test('LogSessionEditor distinguishes explicit plannedOccurrence date from edited service date and persists logs cleanly', () => {
+  const data = defaults.emptyData();
+  data.students = [
+    { ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', dateAdded: '2026-08-17', serviceMinutes: 30 },
+    { ...defaults.newStudent(), id: 's2', firstName: 'Theo', lastName: 'Nguyen', dateAdded: '2026-08-17', serviceMinutes: 30 },
+  ];
+  data.sessionLogs = [
+    { ...defaults.newSessionLog(), id: 'log-1', studentId: 's1', date: '2026-12-10', billed: true, groupId: 'grp-1' },
+    { ...defaults.newSessionLog(), id: 'log-2', studentId: 's2', date: '2026-12-10', billed: false, groupId: 'grp-1' },
+  ];
+  const movedDraft = {
+    id: 'draft-moved',
+    activeIdx: 0,
+    skippedGoals: [],
+    skippedObjectives: [],
+    removed: [],
+    draft: {
+      groupId: 'grp-1',
+      date: '2026-12-11',
+      startMinute: 570,
+      setting: 'Group',
+      minutes: 25,
+      groupNotes: 'Shared activity',
+      originalIds: ['log-1', 'log-2'],
+      plannedOccurrence: { planId: 'plan-1', date: '2026-12-10', start: 540 },
+      entries: [
+        { logId: 'log-1', billed: false, studentId: 's1', attendance: 'Present', goals: [], notes: 'Maya note' },
+        { logId: 'log-2', billed: false, studentId: 's2', attendance: 'Present', goals: [], notes: 'Theo note' },
+      ],
+    },
+  };
+  data.sessionDrafts = [movedDraft];
+  globalThis.__TEST_LOG_SESSION_STORE__.data = data;
+
+  const html = renderToStaticMarkup(
+    React.createElement(
+      dialogMod.DialogProvider,
+      null,
+      React.createElement(
+        navMod.NavCtx.Provider,
+        { value: { page: 'logSession', params: {}, go: () => {} } },
+        React.createElement(logMod.LogSessionEditor, { req: { draftId: 'draft-moved' }, onClose: () => {}, onOpen: () => {} }),
+      ),
+    ),
+  );
+  assert.match(html, /value="2026-12-11"/);
+  assert.match(html, /type="time"[^>]*value="09:30"/);
+  assert.match(html, /Planned for 12\/10 · 9:00 AM/);
+
+  // Finalize preserves edited startMinute, original plannedOccurrence, groupId, groupNotes, and live billed flag
+  const savedLogs = logMod.buildSessionLogsFromDraft(data, movedDraft.draft, new Set(), new Set());
+  assert.equal(savedLogs.length, 2);
+  assert.equal(savedLogs[0].billed, true);
+  assert.equal(savedLogs[1].billed, false);
+  assert.equal(savedLogs[0].date, '2026-12-11');
+  assert.equal(savedLogs[0].startMinute, 570);
+  assert.deepEqual(savedLogs[0].plannedOccurrence, { planId: 'plan-1', date: '2026-12-10', start: 540 });
+  assert.equal(savedLogs[1].startMinute, 570);
+  assert.deepEqual(savedLogs[1].plannedOccurrence, { planId: 'plan-1', date: '2026-12-10', start: 540 });
+
+  // Clearing startMinute and omitting plannedOccurrence produces clean timeless logs
+  const timelessLogs = logMod.buildSessionLogsFromDraft(
+    data,
+    { ...movedDraft.draft, startMinute: null, plannedOccurrence: null },
+    new Set(),
+    new Set(),
+  );
+  assert.equal('startMinute' in timelessLogs[0], false);
+  assert.equal('plannedOccurrence' in timelessLogs[0], false);
 });
