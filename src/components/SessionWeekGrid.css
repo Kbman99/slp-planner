@@ -1,0 +1,913 @@
+/* Scoped styles for SessionWeekGrid — uses only shared CSS tokens from styles.css. */
+
+.swg {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.swg-scroll {
+  position: relative;
+  overflow-y: auto;
+  overflow-x: hidden;
+  max-height: var(--swg-max-height, min(68vh, 620px));
+  min-height: 260px;
+  overscroll-behavior: contain;
+  background: var(--surface);
+}
+
+/* ---------- sticky weekday header ---------- */
+
+.swg-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 54px repeat(5, minmax(0, 1fr));
+  background: var(--sunken);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.swg-corner {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 8px 8px 9px 4px;
+  border-right: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  user-select: none;
+}
+
+.swg-day-head {
+  min-width: 0;
+  border-right: 1px solid var(--line);
+  background: var(--sunken);
+}
+
+.swg-day-head:last-child {
+  border-right: none;
+}
+
+.swg-day-head.is-today {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.swg-day-head.is-selected:not(.is-today) {
+  background: color-mix(in srgb, var(--accent) 6%, var(--sunken));
+}
+
+.swg-day-head.is-closed {
+  background: color-mix(in srgb, var(--sunken) 85%, var(--bg));
+}
+
+.swg-day-head-inner,
+.swg-day-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: var(--text);
+}
+
+.swg-day-btn {
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out);
+}
+
+.swg-day-btn:hover {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.swg-day-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.swg-day-top {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.swg-day-dow {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.swg-day-date {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  line-height: 1.2;
+}
+
+.swg-day-head.is-today .swg-day-dow,
+.swg-day-head.is-today .swg-day-date {
+  color: var(--accent-ink);
+}
+
+.swg-today-pill,
+.swg-closed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.swg-today-pill {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border: 1px solid var(--accent-line);
+}
+
+.swg-closed-pill {
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+}
+
+.swg-day-summary {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* ---------- untimed tray ("No time recorded") ---------- */
+
+.swg-untimed {
+  display: grid;
+  grid-template-columns: 54px repeat(5, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--sunken) 55%, var(--surface));
+}
+
+.swg-untimed-rail {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 8px 6px 8px 4px;
+  border-right: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: right;
+  color: var(--muted);
+}
+
+.swg-untimed-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px;
+  border-right: 1px solid var(--line);
+}
+
+.swg-untimed-cell:last-child {
+  border-right: none;
+}
+
+.swg-untimed-cell.is-today {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.swg-untimed-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.swg-untimed-chip:hover {
+  background: var(--hover);
+  border-color: var(--accent-line);
+}
+
+.swg-untimed-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.swg-untimed-chip.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.swg-untimed-chip-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.swg-untimed-chip-who {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
+/* ---------- timed grid body ---------- */
+
+.swg-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: 54px repeat(5, minmax(0, 1fr));
+}
+
+.swg-rail {
+  position: relative;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+  user-select: none;
+}
+
+.swg-hour-label {
+  position: absolute;
+  left: 0;
+  right: 7px;
+  transform: translateY(-50%);
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.swg-hour-label.is-first {
+  transform: translateY(3px);
+}
+
+.swg-day-col {
+  position: relative;
+  min-width: 0;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.swg-day-col:last-child {
+  border-right: none;
+}
+
+.swg-day-col.is-today {
+  background: color-mix(in srgb, var(--accent) 3.5%, var(--surface));
+}
+
+.swg-day-col.is-selected:not(.is-today) {
+  background: color-mix(in srgb, var(--accent) 2%, var(--surface));
+}
+
+.swg-day-col.is-closed {
+  background: color-mix(in srgb, var(--sunken) 70%, var(--surface));
+}
+
+.swg-day-col.is-slot-interactive {
+  cursor: pointer;
+}
+
+.swg-grid-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.swg-hour-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--line);
+}
+
+.swg-half-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.swg-closure-banner {
+  position: sticky;
+  top: 60px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 92%, var(--sunken));
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  pointer-events: none;
+}
+
+.swg-closure-banner svg {
+  flex: none;
+}
+
+.swg-now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 8;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.swg-now-line::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* ---------- timed session events ---------- */
+
+.swg-event {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.swg-event:hover {
+  z-index: 12;
+  background: var(--hover);
+  border-color: var(--accent-line);
+}
+
+.swg-event:focus-visible {
+  z-index: 14;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.swg-event.is-selected {
+  z-index: 13;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* Semantic status tones — full border + soft tint (no one-sided bars). */
+.swg-tone-neutral {
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+
+.swg-tone-accent {
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--surface));
+  border-color: var(--accent-line);
+}
+
+.swg-tone-done {
+  background: color-mix(in srgb, var(--success-soft) 75%, var(--surface));
+  border-color: color-mix(in srgb, var(--success) 38%, var(--line));
+}
+
+.swg-tone-owed {
+  background: color-mix(in srgb, var(--warning-soft) 80%, var(--surface));
+  border-color: color-mix(in srgb, var(--warning) 44%, var(--line));
+}
+
+.swg-tone-danger {
+  background: color-mix(in srgb, var(--danger-soft) 80%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--line));
+}
+
+.swg-event.swg-tone-done:hover,
+.swg-untimed-chip.swg-tone-done:hover {
+  background: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 55%, var(--line));
+}
+
+.swg-event.swg-tone-owed:hover,
+.swg-untimed-chip.swg-tone-owed:hover {
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 62%, var(--line));
+}
+
+.swg-event.swg-tone-danger:hover,
+.swg-untimed-chip.swg-tone-danger:hover {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 58%, var(--line));
+}
+
+.swg-event.swg-tone-accent:hover,
+.swg-untimed-chip.swg-tone-accent:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.swg-event-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.swg-event-time {
+  flex: none;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.swg-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+
+.swg-status-badge > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.swg-status-badge svg {
+  flex: none;
+}
+
+.swg-status-neutral {
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.swg-status-accent {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.swg-status-done {
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.swg-status-owed {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.swg-status-danger {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.swg-event-roster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 5px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.swg-event-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.swg-event-person-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swg-person-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.swg-person-dot.is-done {
+  background: var(--success);
+}
+
+.swg-person-dot.is-owed {
+  background: var(--warning);
+}
+
+.swg-person-dot.is-danger {
+  background: var(--danger);
+}
+
+.swg-person-dot.is-accent {
+  background: var(--accent);
+}
+
+.swg-person-dot.is-neutral {
+  background: var(--muted);
+}
+
+.swg-event-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+
+.swg-event-note {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Compact density inside narrow overlap lanes or short blocks */
+.swg-event.is-compact {
+  padding: 3px 5px;
+  gap: 1px;
+}
+
+.swg-event.is-compact .swg-event-meta {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.swg-event.is-compact .swg-event-time {
+  font-size: 10.5px;
+}
+
+.swg-event.is-compact .swg-status-badge {
+  padding: 0 4px;
+  font-size: 10px;
+  gap: 2px;
+}
+
+.swg-event.is-compact .swg-event-person {
+  font-size: 11px;
+}
+
+/* ---------- empty state ---------- */
+
+.swg-empty {
+  position: absolute;
+  inset: 0 16px 0 70px;
+  z-index: 6;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 28px;
+  pointer-events: none;
+}
+
+.swg-empty-card {
+  position: sticky;
+  top: 72px;
+  pointer-events: auto;
+  max-width: 380px;
+  padding: 16px 20px;
+  border-radius: var(--radius-l);
+  border: 1px solid var(--line-strong);
+  background: var(--wash-panel);
+  text-align: center;
+}
+
+.swg-empty-title {
+  margin: 0 0 4px;
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.swg-empty-body {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.swg-empty-action {
+  margin-top: 12px;
+}
+
+/* ---------- named focusable details popover ---------- */
+
+.swg-detail {
+  position: fixed;
+  z-index: 60;
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-l);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  overflow-y: auto;
+  animation: swg-pop-in 150ms var(--ease-out);
+}
+
+.swg-detail:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.swg-detail:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.swg-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.swg-detail-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.swg-detail-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.swg-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.swg-detail-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.swg-detail-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.swg-detail-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.swg-detail-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.swg-detail-roster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.swg-detail-roster {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.swg-detail-student {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+}
+
+.swg-detail-student-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.swg-detail-student-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.swg-detail-student-detail {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.swg-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.swg-detail-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.swg-detail-btn:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--accent-line);
+}
+
+.swg-detail-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.swg-detail-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.swg-detail-btn.is-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.swg-detail-btn.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 88%, var(--text));
+  border-color: color-mix(in srgb, var(--primary) 88%, var(--text));
+}
+
+@keyframes swg-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swg-day-btn,
+  .swg-untimed-chip,
+  .swg-event,
+  .swg-detail-close,
+  .swg-detail-btn {
+    transition: none;
+  }
+
+  .swg-detail {
+    animation: none;
+  }
+}
