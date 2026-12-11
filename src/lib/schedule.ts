@@ -189,9 +189,60 @@ export function canParticipateInPlans(
 }
 
 /**
+ * Raw participant IDs on `plan` for occurrence date `iso`, applying any single-date `participantExceptions[iso]`
+ * without checking student existence or enrollment/dismissal eligibility.
+ * Preserves template order, removes any IDs in `remove`, then appends unique IDs from `add`.
+ */
+export function occurrenceStudentIds(plan: PlannedSession, iso: string): string[] {
+  const ex = iso ? plan.participantExceptions?.[iso] : undefined;
+  if (!ex) return plan.studentIds;
+  const remove = ex.remove?.length ? new Set(ex.remove) : null;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of plan.studentIds) {
+    if (!id || seen.has(id) || remove?.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  if (ex.add?.length) {
+    for (const id of ex.add) {
+      if (!id || seen.has(id) || remove?.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+/**
+ * Effective eligible student IDs for `plan` on occurrence date `iso`:
+ * applies any single-date participant exception and filters to known students eligible to participate on `iso`.
+ */
+export function effectivePlanStudentIds(
+  data: Pick<AppData, 'students' | 'dismissals'>,
+  plan: PlannedSession,
+  iso: string,
+  asOf = todayISO(),
+): string[] {
+  const rawIds = occurrenceStudentIds(plan, iso);
+  if (!rawIds.length) return [];
+  const studentsById = new Map(data.students.map((s) => [s.id, s]));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of rawIds) {
+    if (seen.has(id)) continue;
+    const s = studentsById.get(id);
+    if (!s || !canParticipateInPlans(data, s, iso, asOf)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/**
  * Plans with a session on `iso`, by start time, listing only known students eligible to participate by then
- * (enrolled and before any effective dismissal cutoff).
- * A plan with no eligible students (unenrolled, dismissed, or dangling IDs from older data) isn't included.
+ * (applying single-date participant exceptions, enrollment, and any effective dismissal cutoff).
+ * A plan with no eligible students on `iso` (moved out, unenrolled, dismissed, or dangling IDs) isn't included.
  */
 export function plansOn(data: AppData, iso: string, asOf = todayISO()): PlannedSession[] {
   const t = data.settings.tracker;
@@ -200,9 +251,16 @@ export function plansOn(data: AppData, iso: string, asOf = todayISO()): PlannedS
   return data.plannedSessions
     .filter((p) => (schoolOpen || p.everyWeeks === 0) && occursOn(p, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays))
     .flatMap((p) => {
-      const studentIds = p.studentIds.filter((id) => eligible.has(id));
+      const seen = new Set<string>();
+      const studentIds: string[] = [];
+      for (const id of occurrenceStudentIds(p, iso)) {
+        if (seen.has(id) || !eligible.has(id)) continue;
+        seen.add(id);
+        studentIds.push(id);
+      }
       if (!studentIds.length) return [];
-      return [studentIds.length === p.studentIds.length ? p : { ...p, studentIds }];
+      const same = studentIds.length === p.studentIds.length && studentIds.every((id, i) => id === p.studentIds[i]);
+      return [same ? p : { ...p, studentIds }];
     })
     .sort((a, b) => a.start - b.start);
 }
@@ -223,14 +281,19 @@ export interface Conflict {
 
 /**
  * Where a plan runs into a student's schedule or another plan (including disjoint groups booking the clinician), on `day`.
- * Other plans are matched by the exact date and enrollment.
+ * Other plans are matched by the exact date, single-date participant exceptions, and enrollment.
  * Warnings only: nothing here blocks saving.
  */
 export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday, iso: string, asOf = todayISO()): Conflict[] {
   const out: Conflict[] = [];
-  const participants = plan.studentIds
-    .map((id) => data.students.find((x) => x.id === id))
-    .filter((s): s is Student => !!s && canParticipateInPlans(data, s, iso, asOf));
+  const seen = new Set<string>();
+  const participants: Student[] = [];
+  for (const id of occurrenceStudentIds(plan, iso)) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const s = data.students.find((x) => x.id === id);
+    if (s && canParticipateInPlans(data, s, iso, asOf)) participants.push(s);
+  }
   if (!participants.length) return out;
   const from = slotOf(plan.start);
   const to = slotOf(plan.start + plan.minutes - 1) + 1;
@@ -292,12 +355,15 @@ export function conflictLines(data: AppData, conflicts: Conflict[]): string[] {
 export function recurringPlanWarnings(data: AppData, plan: PlannedSession, from: string, asOf = todayISO()): string[] {
   const start = plan.date > from ? plan.date : from;
   const end = addDaysISO(start, PLAN_CHECK_DAYS);
-  const students = data.students.filter((s) => plan.studentIds.includes(s.id));
+  const studentsById = new Map(data.students.map((s) => [s.id, s]));
   const firstOccurrence = new Map<string, string>();
   for (const date of occurrences(data, plan, start, end)) {
     const weekday = weekdayOf(date);
     if (!weekday || !isSchoolDay(data.settings.tracker, date)) continue;
-    const studentIds = students.filter((s) => canParticipateInPlans(data, s, date, asOf)).map((s) => s.id);
+    const studentIds = occurrenceStudentIds(plan, date).filter((id) => {
+      const s = studentsById.get(id);
+      return !!s && canParticipateInPlans(data, s, date, asOf);
+    });
     if (!studentIds.length) continue;
     for (const line of conflictLines(data, planConflicts(data, { ...plan, studentIds }, weekday, date, asOf))) {
       if (!firstOccurrence.has(line)) firstOccurrence.set(line, date);

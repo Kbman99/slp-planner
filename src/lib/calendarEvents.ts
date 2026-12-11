@@ -18,7 +18,7 @@ import {
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import type { NavParams, PageId } from './nav';
 import { initials, listName, type Person } from './people';
-import { canParticipateInPlans, conflictLines, occurrences, planConflicts, plansOn, weekdayOf } from './schedule';
+import { canParticipateInPlans, conflictLines, occurrenceStudentIds, occurrences, planConflicts, plansOn, weekdayOf } from './schedule';
 import { isSchoolDay, summerEnds } from './schoolDays';
 import {
   QUARTERS,
@@ -333,7 +333,7 @@ function firstDateOnOrAfter(dates: readonly string[], target: string): string {
   return lo < dates.length ? dates[lo]! : '';
 }
 
-/** Earliest date `>= from` on which at least one student on `plan` can have sessions, or '' if none can ever. */
+/** Earliest date `>= from` on which at least one student on `plan` (template or dated exception) can have sessions, or '' if none can ever. */
 function earliestEligibleDate(data: AppData, plan: PlannedSession, from: string, studentsById: ReadonlyMap<string, Student>, asOf: string): string {
   let earliest = '';
   for (const id of plan.studentIds) {
@@ -344,6 +344,19 @@ function earliestEligibleDate(data: AppData, plan: PlannedSession, from: string,
     if (!canParticipateInPlans(data, s, first, asOf)) continue;
     if (first === from) return from;
     if (!earliest || first < earliest) earliest = first;
+  }
+  if (plan.participantExceptions) {
+    for (const [exDate, ex] of Object.entries(plan.participantExceptions)) {
+      if (!validISO(exDate) || exDate < from || !ex.add?.length) continue;
+      const removed = ex.remove?.length ? new Set(ex.remove) : null;
+      for (const id of ex.add) {
+        if (removed?.has(id)) continue;
+        const s = studentsById.get(id);
+        if (!s || !canParticipateInPlans(data, s, exDate, asOf)) continue;
+        if (exDate === from) return from;
+        if (!earliest || exDate < earliest) earliest = exDate;
+      }
+    }
   }
   return earliest;
 }
@@ -403,7 +416,8 @@ export function buildWeekSchedule(
       .filter((plan) => schoolOpen || plan.everyWeeks === 0)
       .map((plan) => {
         const sourcePlan = sourceById.get(plan.id) ?? plan;
-        const omittedCount = Math.max(0, sourcePlan.studentIds.length - plan.studentIds.length);
+        const occurrenceIds = occurrenceStudentIds(sourcePlan, iso);
+        const omittedCount = Math.max(0, occurrenceIds.length - plan.studentIds.length);
         const conflicts = wd ? conflictLines(data, planConflicts(data, plan, wd, iso, todayIso)) : [];
         return { plan, sourcePlan, omittedCount, conflicts };
       });
@@ -476,7 +490,7 @@ export function findNextScheduledDate(
   const tracker = data.settings.tracker;
   const studentsById = index ? index.studentsById : new Map(data.students.map((s) => [s.id, s]));
   const asOf = toISO(todayDate);
-  const hasEligibleStudentOn = (plan: PlannedSession, iso: string) => plan.studentIds.some((id) => {
+  const hasEligibleStudentOn = (plan: PlannedSession, iso: string) => occurrenceStudentIds(plan, iso).some((id) => {
     const student = studentsById.get(id);
     return !!student && canParticipateInPlans(data, student, iso, asOf);
   });

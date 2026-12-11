@@ -393,6 +393,14 @@ export interface AvailabilityRow {
   days: Partial<Record<Weekday, string[]>>;
 }
 
+/** Per-occurrence participant overrides on a PlannedSession, keyed by occurrence ISO date ('YYYY-MM-DD'). */
+export interface PlannedSessionParticipantException {
+  /** Student IDs added to this single occurrence date only (does not alter the recurring template). */
+  add?: string[];
+  /** Student IDs removed from this single occurrence date only (does not alter the recurring template). */
+  remove?: string[];
+}
+
 /** A session planned ahead: one date, or repeating every N weeks on the given weekdays. */
 export interface PlannedSession {
   id: string;
@@ -410,6 +418,11 @@ export interface PlannedSession {
   until: ISODate;
   setting: string;
   notes: string;
+  /**
+   * Optional per-occurrence participant overrides keyed by occurrence ISO date ('YYYY-MM-DD').
+   * Omitted when a plan has no single-date exceptions so older data and template-only plans stay unchanged.
+   */
+  participantExceptions?: Record<ISODate, PlannedSessionParticipantException>;
 }
 
 export interface DropdownLists {

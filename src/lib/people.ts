@@ -291,13 +291,48 @@ export function deleteStudentData(data: AppData, studentId: string): AppData {
   let plannedChanged = false;
   const nextPlannedSessions: PlannedSession[] = [];
   for (const p of data.plannedSessions) {
-    if (!p.studentIds.includes(studentId)) {
+    const inTemplate = p.studentIds.includes(studentId);
+    let inExceptions = false;
+    if (p.participantExceptions) {
+      for (const ex of Object.values(p.participantExceptions)) {
+        if (ex.add?.includes(studentId) || ex.remove?.includes(studentId)) {
+          inExceptions = true;
+          break;
+        }
+      }
+    }
+    if (!inTemplate && !inExceptions) {
       nextPlannedSessions.push(p);
       continue;
     }
     plannedChanged = true;
-    const studentIds = p.studentIds.filter((id) => id !== studentId);
-    if (studentIds.length > 0) nextPlannedSessions.push({ ...p, studentIds });
+    const studentIds = inTemplate ? p.studentIds.filter((id) => id !== studentId) : p.studentIds;
+    let nextExceptions = p.participantExceptions;
+    let hasAddedExceptions = false;
+    if (p.participantExceptions) {
+      const cleaned: NonNullable<PlannedSession['participantExceptions']> = {};
+      for (const [iso, ex] of Object.entries(p.participantExceptions)) {
+        const add = ex.add?.filter((id) => id !== studentId);
+        const remove = ex.remove?.filter((id) => id !== studentId);
+        const hasAdd = !!add?.length;
+        const hasRemove = !!remove?.length;
+        if (!hasAdd && !hasRemove) continue;
+        if (hasAdd) hasAddedExceptions = true;
+        cleaned[iso] = {
+          ...(hasAdd ? { add } : {}),
+          ...(hasRemove ? { remove } : {}),
+        };
+      }
+      nextExceptions = Object.keys(cleaned).length > 0 ? cleaned : undefined;
+    }
+    if (studentIds.length > 0 || hasAddedExceptions) {
+      if (nextExceptions) {
+        nextPlannedSessions.push({ ...p, studentIds, participantExceptions: nextExceptions });
+      } else {
+        const { participantExceptions: _dropped, ...rest } = p;
+        nextPlannedSessions.push({ ...rest, studentIds });
+      }
+    }
   }
 
   let draftsChanged = false;
