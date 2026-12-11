@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ComponentType } from 'react';
 import { DataProvider, useStore } from './lib/store';
 import { LogSessionPage, LogSessionProvider } from './components/LogSession';
+import { QuickJumpProvider } from './components/QuickJump';
 import { WelcomeTour } from './components/WelcomeTour';
 import { DialogProvider } from './components/Dialog';
 import { AutoBackup } from './components/AutoBackup';
@@ -182,6 +183,7 @@ function Shell() {
         <DialogProvider>
         <ReportProvider>
         <LogSessionProvider>
+        <QuickJumpProvider>
         <Sidebar brand={<Brand />} />
         <main className="main">
           <UpdateBanner />
@@ -193,6 +195,7 @@ function Shell() {
         </main>
         <ProblemToast />
         <WelcomeTour />
+        </QuickJumpProvider>
         </LogSessionProvider>
         </ReportProvider>
         </DialogProvider>

@@ -5,6 +5,7 @@ import { GROUPS, PAGE_META, PINNED, SETTINGS_ENTRY, groupOf, tabsFor, type NavEn
 import { useAppLock } from './AppLock';
 import { useReports } from './Feedback';
 import { useSessionDrafts } from './LogSession';
+import { QuickJumpButton } from './QuickJump';
 
 const OPEN_KEY = 'slp-nav-open';
 
@@ -62,6 +63,7 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
     <nav className="sidebar" data-area="sidebar" aria-label="Main">
       <div className="nav-scroll">
         {brand}
+        <QuickJumpButton />
         <div className="nav-section">
           {PINNED.map((e) => (
             <EntryButton key={e.label} entry={e} />

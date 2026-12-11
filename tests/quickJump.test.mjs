@@ -1,7 +1,7 @@
 // Quick jump (Ctrl/Cmd+K), with invented students: what it lists, its markup, then real keys in an invisible Electron window.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,7 +16,6 @@ const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const root = fileURLToPath(new URL('..', import.meta.url));
 const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-const mounted = (await readFile(path.join(root, 'src', 'App.tsx'), 'utf8')).includes('<QuickJumpProvider>');
 
 let loader, defaults, dates, jump, nav, logSession;
 before(async () => {
@@ -141,7 +140,7 @@ test('the dialog is a labelled search field over a list, with the first row sele
 
 test('keys, focus, blocking dialogs and the way back work in the app', {
   timeout: 120_000,
-  skip: !mounted ? 'QuickJumpProvider is not mounted in App.tsx yet' : needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-quick-jump-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
