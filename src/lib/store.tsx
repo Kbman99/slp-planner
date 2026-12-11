@@ -172,7 +172,7 @@ export interface Store {
    * Replace data via a pure function of the previous state. Records must be replaced, never mutated.
    * Pass `undoLabel` for destructive changes to offer an Undo toast.
    */
-  setData(fn: (d: AppData) => AppData, undoLabel?: string): void;
+  setData(fn: (d: AppData) => AppData, undoLabel?: string): boolean;
   setSettings(fn: (s: Settings) => Settings): void;
   add<K extends CollectionKey>(key: K, rec: Rec<K>): void;
   patch<K extends CollectionKey>(key: K, id: string, patch: Partial<Rec<K>>): void;
@@ -250,7 +250,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setSaveError(LOAD_FAILED_MESSAGE);
         setLoadFailed(true);
         trackError('load_failed');
-        setDataState(emptyData());
+        const fallback = emptyData();
+        latest.current = fallback;
+        setDataState(fallback);
       });
   }, []);
 
@@ -283,20 +285,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const setData = useCallback(
     (fn: (d: AppData) => AppData, undoLabel?: string) => {
-      // Same `prev` → same result, so StrictMode's double-invoked updater can't record a discarded object.
-      let memo: { prev: AppData; next: AppData } | undefined;
-      setDataState((prev) => {
-        if (!prev) return prev;
-        if (memo?.prev === prev) return memo.next;
-        const next = fn(prev);
-        memo = { prev, next };
-        if (undoLabel) undoRec.current = { before: prev, after: next };
-        latest.current = next;
-        window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(flush, SAVE_DELAY_MS);
-        return next;
-      });
-      if (undoLabel) setUndo({ label: undoLabel, id: ++undoSeq.current });
+      // Include earlier edits in the same event, even before React renders them.
+      const prev = latest.current;
+      if (!prev) return false;
+      const next = fn(prev);
+      if (next === prev) return false;
+      latest.current = next;
+      setDataState(next);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(flush, SAVE_DELAY_MS);
+      if (undoLabel) {
+        undoRec.current = { before: prev, after: next };
+        setUndo({ label: undoLabel, id: ++undoSeq.current });
+      }
+      return true;
     },
     [flush],
   );

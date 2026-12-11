@@ -182,6 +182,29 @@ if (process.type === 'renderer') {
     await key('F', ['control']);
     await eq(`document.activeElement === ${SEARCH}`, true);
 
+    step('a completed ARD updates Caseload with immediate Undo and a Goals handoff');
+    await click('Agenda');
+    await key('F', ['control']);
+    await type('leo');
+    await js(`document.querySelector('[data-area="completed-meetings"] .iep-row').click()`);
+    await until(DRAWER);
+    await click('Update Leo’s dates', DRAWER);
+    await until(`!${DRAWER} && document.querySelector('.undo-toast')`);
+    await click('Undo', "document.querySelector('.undo-toast')");
+    await js(`document.querySelector('[data-area="completed-meetings"] .iep-row').click()`);
+    await until(DRAWER);
+    await eq(`[...${DRAWER}.querySelectorAll('button')].find((b) => b.textContent.includes('Update Leo')).disabled`, false);
+    await click('Review goals', DRAWER);
+    const onGoals = `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim().startsWith('Goals')`;
+    await until(onGoals);
+    await click('Paperwork', "document.querySelector('[role=tablist]')");
+    await until(`document.querySelector('.pw-item.pw-done .pw-summary')`);
+    await js(`document.querySelector('.pw-item.pw-done .pw-summary').click()`);
+    await click('Update Leo’s dates');
+    await until(`document.querySelector('.undo-toast .undo-btn')`);
+    await click('Review goals');
+    await until(onGoals);
+
     if (process.env.SLP_IEP_SHOTS) {
       await click('Agenda');
       await key('F', ['control']);

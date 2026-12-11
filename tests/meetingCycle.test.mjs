@@ -295,6 +295,20 @@ test('triennial requires affirmative anchor: REED-only with attestation vs incom
   assert.equal(mixed.next.students[0].triennialDue, '2029-12-07');
   assert.equal(mixed.next.students[0].triennialStatutoryDue, '2029-12-08');
 
+  const annualWithReevaluation = meetingCycle.applyPostMeetingUpdate(
+    data,
+    { ...meeting, meetingType: 'Annual' },
+    {
+      includeAnnual: true,
+      includeTriennial: true,
+      triennialAnchorKind: 'report',
+      triennialAnchorDate: '2026-12-08',
+      triennialEvalId: 'ev-rep',
+    },
+    { today: '2026-12-10' },
+  );
+  assert.deepEqual(annualWithReevaluation.patch, mixed.patch);
+
   // Caseload eval agenda respects statutory triennial limit on 2029-12-08 (not overdue on statutory anniversary).
   const triAgenda = caseloadAgenda.buildCaseloadEvalAgenda(
     { ...mixed.next, caseloadEvals: [] },

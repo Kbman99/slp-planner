@@ -248,14 +248,15 @@ export default function IepMeetings() {
           onApplyCycleUpdate={(meeting, selection, plan) => {
             if (!plan.canApply || !plan.student) return false;
             const label = `Updated ${personName(data, plan.student.id)}’s IEP dates`;
-            const editingNow = editor.editing;
             // Validate and apply meeting + student cycle dates atomically so Undo reverses both together.
-            setData(
-              (d) => applyPostMeetingUpdate(d, meeting, selection, { saveMeeting: true, editing: editingNow }).next,
-              label,
-            );
+            const applied = setData((d) => {
+              const liveMeeting = d.iepMeetings.find((row) => row.id === meeting.id);
+              if (liveMeeting !== (editor.editing ? editor.meeting : undefined)) return d;
+              return applyPostMeetingUpdate(d, meeting, selection, { saveMeeting: true, editing: editor.editing }).next;
+            }, label);
+            if (!applied) return false;
             if (!nameMatches(nameOf(meeting.person), query)) setQuery('');
-            setEditor({ meeting, editing: true });
+            setEditor(null);
             return true;
           }}
         />

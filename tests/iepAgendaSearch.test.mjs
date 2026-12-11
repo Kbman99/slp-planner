@@ -117,7 +117,7 @@ test('the form links to the student, the initial eval or the open re-eval behind
   assert.deepEqual(links('emma-a'), both.slice(0, 1));
 });
 
-test('search keys, focus and unsaved-change guards work in the app', {
+test('IEP agenda search, date updates, Undo, and goal navigation work in the app', {
   timeout: 120_000,
   skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
 }, async (t) => {

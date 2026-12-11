@@ -137,7 +137,7 @@ export function classifyMeetingType(meetingType: string): MeetingTypeQualificati
     };
   }
   if (t === 'annual') {
-    return { annualAllowed: true, annualRequiresConfirm: false, triennialAllowed: false, reason: '' };
+    return { annualAllowed: true, annualRequiresConfirm: false, triennialAllowed: true, reason: '' };
   }
   if (t === 'initial') {
     return { annualAllowed: true, annualRequiresConfirm: false, triennialAllowed: true, reason: '' };

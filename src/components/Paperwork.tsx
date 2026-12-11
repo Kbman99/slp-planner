@@ -127,8 +127,10 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
                 onApplyCycleUpdate={(selection, plan) => {
                   if (!plan.canApply || !plan.student) return false;
                   const label = `Updated ${student.firstName || 'student'}’s IEP dates`;
-                  setData((d) => applyPostMeetingUpdate(d, m, selection).next, label);
-                  return true;
+                  return setData((d) => {
+                    const liveMeeting = d.iepMeetings.find((meeting) => meeting.id === m.id);
+                    return liveMeeting === m ? applyPostMeetingUpdate(d, liveMeeting, selection).next : d;
+                  }, label);
                 }}
                 onReviewGoals={(studentId) =>
                   onReviewGoals ? onReviewGoals() : go('caseload', { studentId, tab: 'goals' }, 'link')
