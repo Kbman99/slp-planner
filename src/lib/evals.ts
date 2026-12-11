@@ -18,10 +18,8 @@ import {
   evalReportDue,
   iepCopyDue,
   initialArdRule,
-  nextAnnualDue,
   noticeDue,
   reportCopyDue,
-  threeYearsAfter,
   transferIepLimit,
   type EvalReportRule,
   type InitialArdRule,
@@ -203,9 +201,42 @@ export function initialReportCopyDue(data: AppData, ev: InitialEval): string {
   return reportCopyDue(data.settings.tracker, ard?.date ?? '', initialEvalLimit(ev, data.settings));
 }
 
+/**
+ * Statutory annual review limit for a student: uses `annualStatutoryDue` when it pairs with the
+ * 1-day-earlier planner target in `annualDue`, otherwise falls back to `annualDue`.
+ */
+export function annualStatutoryLimit(s: Pick<Student, 'annualDue' | 'annualStatutoryDue'>): string {
+  const target = validISO(s.annualDue);
+  if (!target) return '';
+  const limit = validISO(s.annualStatutoryDue);
+  return limit && limit === addDaysISO(target, 1) ? limit : target;
+}
+
+/**
+ * Statutory three-year reevaluation limit for a student: uses `triennialStatutoryDue` when it pairs with the
+ * 1-day-earlier planner target in `triennialDue`, otherwise falls back to `triennialDue`.
+ */
+export function triennialStatutoryLimit(s: Pick<Student, 'triennialDue' | 'triennialStatutoryDue'>): string {
+  const target = validISO(s.triennialDue);
+  if (!target) return '';
+  const limit = validISO(s.triennialStatutoryDue);
+  return limit && limit === addDaysISO(target, 1) ? limit : target;
+}
+
+/** Active annual due date: planner target while ahead, then the 365-day statutory limit so a target is not called statutory overdue. */
+export function effectiveAnnualDue(s: Pick<Student, 'annualDue' | 'annualStatutoryDue'>, today = todayISO()): string {
+  return activeDue(validISO(s.annualDue), annualStatutoryLimit(s), today);
+}
+
+/** Active triennial due date: planner target while ahead, then the 3-year statutory limit so a target is not called statutory overdue. */
+export function effectiveTriennialDue(s: Pick<Student, 'triennialDue' | 'triennialStatutoryDue'>, today = todayISO()): string {
+  return activeDue(validISO(s.triennialDue), triennialStatutoryLimit(s), today);
+}
+
 /** The triennial this re-eval is for: due within a year of consent, or any time when Triennial is the reason. */
 export function reevalTriennial(data: AppData, ev: CaseloadEval, asOf = todayISO()): string {
-  const due = validISO(data.students.find((s) => s.id === ev.studentId)?.triennialDue);
+  const student = data.students.find((s) => s.id === ev.studentId);
+  const due = student ? triennialStatutoryLimit(student) : '';
   if (!due) return '';
   const consent = validISO(ev.consentDate);
   // Moved ahead to the next cycle already: not this re-eval's deadline.
@@ -230,35 +261,6 @@ export function iepCopyOwed(data: AppData, m: IepMeeting): { due: string } | nul
   return { due: iepCopyDue(data.settings.tracker, m.finalizedDate) };
 }
 
-type IepDates = Partial<Pick<Student, 'annualDue' | 'triennialDue' | 'transferIepDone'>>;
-
-/**
- * What a finished meeting changes on the student's record: the annual moves to 365 days after it, a triennial
- * to three years after the latest report (or REED, when no new data were needed), and a transfer deadline closes.
- * Null when nothing changes.
- */
-export function nextIepDates(data: AppData, m: IepMeeting): { studentId: string; dates: IepDates } | null {
-  const p = m.person ? findPerson(data, m.person) : null;
-  if (!m.done || !validISO(m.date) || p?.kind !== 'student') return null;
-  const s = p.rec;
-  const dates: IepDates = {};
-  const annual = nextAnnualDue(m.date);
-  if (['Annual', 'Triennial', 'Initial'].includes(m.meetingType) && annual > validISO(s.annualDue)) dates.annualDue = annual;
-  if (m.meetingType === 'Triennial') {
-    const from = data.caseloadEvals
-      .filter((e) => e.studentId === s.id)
-      .map((e) => reportFinished(e) || validISO(e.reedDate))
-      .filter((d) => d && d <= m.date && d > addDaysISO(m.date, -365))
-      .sort()
-      .pop();
-    const next = threeYearsAfter(from || m.date);
-    if (next > validISO(s.triennialDue)) dates.triennialDue = next;
-  }
-  const verified = validISO(s.transferVerified);
-  if (isTransfer(s) && verified && !s.transferIepDone && m.date >= verified) dates.transferIepDone = m.date;
-  return Object.keys(dates).length ? { studentId: s.id, dates } : null;
-}
-
 export const isTransfer = (s: Student) => s.howAdded.startsWith('Transfer');
 
 /** A transfer student's IEP deadline while it is still open ('' otherwise). */
@@ -267,8 +269,8 @@ export const transferIepDue = (s: Student, settings: Settings) =>
 
 /**
  * IEP MEETINGS "IEP due date": Initial → initialArdDue; Triennial → the
- * student's triennial due; otherwise the student's annual due. Works for people added to the
- * caseload from an initial eval (the eval is still found through addedStudentId).
+ * student's active triennial date; otherwise the student's active annual date.
+ * Works for people added to the caseload from an initial eval (the eval is still found through addedStudentId).
  */
 export function iepMeetingDue(data: AppData, m: IepMeeting, today = todayISO()): string {
   if (!m.person) return '';
@@ -282,7 +284,26 @@ export function iepMeetingDue(data: AppData, m: IepMeeting, today = todayISO()):
     return ev ? initialArdDue(ev, data.settings, today) : '';
   }
   if (p.kind !== 'student') return '';
-  return m.meetingType === 'Triennial' ? p.rec.triennialDue : p.rec.annualDue;
+  return m.meetingType === 'Triennial' ? effectiveTriennialDue(p.rec, today) : effectiveAnnualDue(p.rec, today);
+}
+
+/**
+ * Statutory deadline for an IEP meeting (used for late-meeting checks so scheduling on the 365th day
+ * or 3-year anniversary is not flagged as past the legal deadline when a 1-day-earlier planner target is stored).
+ */
+export function iepMeetingStatutoryDue(data: AppData, m: IepMeeting, today = todayISO()): string {
+  if (!m.person) return '';
+  const p = findPerson(data, m.person);
+  if (!p) return '';
+  if (m.meetingType === 'Initial') {
+    const ev =
+      p.kind === 'initialEval'
+        ? p.rec
+        : data.initialEvals.find((e) => e.id === m.person || e.addedStudentId === p.rec.id);
+    return ev ? initialArdLegal(ev, data.settings, today).date : '';
+  }
+  if (p.kind !== 'student') return '';
+  return m.meetingType === 'Triennial' ? triennialStatutoryLimit(p.rec) : annualStatutoryLimit(p.rec);
 }
 
 /** Evals by derived stage. */

@@ -24,6 +24,18 @@ export interface Student {
   meetingType: string;
   annualDue: ISODate;
   triennialDue: ISODate;
+  /**
+   * Optional statutory annual review limit (365 days after the held annual review, 19 TAC §89.1055(b)).
+   * Stored alongside the 1-day-earlier planner target in `annualDue` so reports/agenda/dashboard
+   * don't treat the planner target as statutory overdue on the 365th day.
+   */
+  annualStatutoryDue?: ISODate;
+  /**
+   * Optional statutory three-year reevaluation limit (IDEA 34 CFR §300.303).
+   * Stored alongside the 1-day-earlier planner target in `triennialDue` so reports/agenda/dashboard
+   * don't treat the planner target as statutory overdue on the 3-year anniversary.
+   */
+  triennialStatutoryDue?: ISODate;
   serviceMinutes: number | null;
   /** settings.lists.perPeriod: Weekly | Monthly | Yearly | 3:1 Model | Consult only */
   perPeriod: string;

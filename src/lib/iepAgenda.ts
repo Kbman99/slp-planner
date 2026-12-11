@@ -1,5 +1,19 @@
 import { addDaysISO, fmtDate, mondayOf, parseISO, toISO, validISO } from './dates';
-import { caseloadEvalIepDue, evalDone, iepCopyOwed, iepMeetingDue, initialArdDue, initialArdLegal, reevalTriennial, transferIepDue } from './evals';
+import {
+  annualStatutoryLimit,
+  caseloadEvalIepDue,
+  effectiveAnnualDue,
+  effectiveTriennialDue,
+  evalDone,
+  iepCopyOwed,
+  iepMeetingDue,
+  iepMeetingStatutoryDue,
+  initialArdDue,
+  initialArdLegal,
+  reevalTriennial,
+  transferIepDue,
+  triennialStatutoryLimit,
+} from './evals';
 import { reedBy } from './texasRules';
 import type { AppData, IepMeeting } from './types';
 
@@ -74,10 +88,12 @@ export function buildIepAgenda(data: AppData, today: string) {
       if (owed) copies.push({ meeting: m, due: owed.due });
     } else if (date) {
       const meetingDue = validISO(iepMeetingDue(data, m, today));
+      const statutoryDue = validISO(iepMeetingStatutoryDue(data, m, today)) || meetingDue;
       const due = transferDue && (!meetingDue || transferDue < meetingDue) ? transferDue : meetingDue;
+      const lateLimit = transferDue && (!statutoryDue || transferDue < statutoryDue) ? transferDue : statutoryDue;
       const past = m.date < today;
-      const late = Boolean(due && m.date > due);
-      if (past || late) attention.push({ meeting: m, due, past, late });
+      const late = Boolean(lateLimit && m.date > lateLimit);
+      if (past || late) attention.push({ meeting: m, due: late ? lateLimit : due, past, late });
       else {
         const week = toISO(mondayOf(date));
         const group = upcoming.get(week);
@@ -103,8 +119,12 @@ export function buildIepAgenda(data: AppData, today: string) {
       continue;
     }
     // Historical meetings from a previous cycle do not satisfy the current deadline.
-    addNeed(s.id, 'Annual', s.annualDue, addDaysISO(s.annualDue, -365));
-    addNeed(s.id, 'Triennial', s.triennialDue, addDaysISO(s.triennialDue, -365));
+    const annualDue = effectiveAnnualDue(s, today);
+    const annualLimit = annualStatutoryLimit(s);
+    const triennialDue = effectiveTriennialDue(s, today);
+    const triennialLimit = triennialStatutoryLimit(s);
+    addNeed(s.id, 'Annual', annualDue, addDaysISO(annualLimit || annualDue, -365));
+    addNeed(s.id, 'Triennial', triennialDue, addDaysISO(triennialLimit || triennialDue, -365));
   }
   for (const [studentId, { due }] of openTransfers) {
     // The 20 days are short, so a transfer shows here from the day eligibility is verified.

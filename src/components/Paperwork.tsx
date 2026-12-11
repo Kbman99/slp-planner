@@ -13,7 +13,6 @@ import {
   EVAL_STAGE_LABEL,
   IEP_CHECKLIST_ITEMS,
   iepChecklistProgress,
-  nextIepDates,
   slpSendsIepNotice,
   caseloadEvalIepDue,
   caseloadEvalStage,
@@ -22,8 +21,10 @@ import {
   iepMeetingDue,
   reportNotExpected,
 } from '../lib/evals';
-import { DISMISSAL_REASONS, QUARTERS, type CaseloadEval, type IepMeeting, type Quarter, type Settings, type Student } from '../lib/types';
+import { applyPostMeetingUpdate, type PostMeetingPlan, type PostMeetingSelection } from '../lib/meetingCycle';
+import { DISMISSAL_REASONS, QUARTERS, type AppData, type CaseloadEval, type IepMeeting, type Quarter, type Settings, type Student } from '../lib/types';
 import { Card, Modal } from './Page';
+import { MeetingCycleUpdate } from './MeetingCycleUpdate';
 import { MeetingFollowUp } from './MeetingFollowUp';
 import { MultiSelect, ProgressBar, Select, TextArea, toOpts } from './cells';
 import { datedItemPatch, tickPatch } from './evalChecklistDates';
@@ -32,7 +33,7 @@ import { datedItemPatch, tickPatch } from './evalChecklistDates';
  * One student's paperwork: IEP meetings, re-evaluations and progress-report checkboxes.
  * Edits write to the same records the IEP Meetings, Caseload Evals and Progress Reports tabs use.
  */
-export function PaperworkCard({ student }: { student: Student }) {
+export function PaperworkCard({ student, onReviewGoals }: { student: Student; onReviewGoals?: () => void }) {
   const { data, add, patch, remove, setData } = useStore();
   const { confirm } = useDialogs();
   const { go } = useNav();
@@ -97,7 +98,6 @@ export function PaperworkCard({ student }: { student: Student }) {
       {meetings.map((m) => {
         const p = iepChecklistProgress(data, m);
         const due = iepMeetingDue(data, m);
-        const next = nextIepDates(data, m);
         const set = (x: Partial<IepMeeting>) => patch('iepMeetings', m.id, x);
         return (
           <div key={m.id} className={`pw-item${m.done ? ' pw-done' : ''}`}>
@@ -119,53 +119,25 @@ export function PaperworkCard({ student }: { student: Student }) {
               </button>
             </div>
             {open === m.id && (
-              <div className="pw-detail">
-                <div className="pw-fields">
-                  <Field label="Meeting date">
-                    <input type="date" value={m.date} onChange={(e) => set({ date: e.target.value })} />
-                  </Field>
-                  <Field label="Meeting type">
-                    <Select className="" value={m.meetingType} options={toOpts(data.settings.lists.meetingType)} onCommit={(meetingType) => set({ meetingType })} />
-                  </Field>
-                  <Field label="Status">
-                    <Select className="" value={m.status} options={toOpts(data.settings.lists.iepStatus)} onCommit={(status) => set({ status })} />
-                  </Field>
-                </div>
-                <div className="pw-chips">
-                  {IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice' || slpSendsIepNotice(data, m.person)).map(([k, label]) => (
-                    <Chip key={k} on={m.checklist[k]} onClick={() => set({ checklist: { ...m.checklist, [k]: !m.checklist[k] } })}>
-                      {label}
-                    </Chip>
-                  ))}
-                  <Chip on={m.ready} ready onClick={() => set({ ready: !m.ready })}>
-                    I'm ready
-                  </Chip>
-                </div>
-                {m.done && (
-                  <MeetingFollowUp data={data} meeting={m} onChange={set}>
-                    {next && (
-                      <p className="field-hint iep-after-note">
-                        After this meeting: {[next.dates.annualDue && `annual ${fmtDate(next.dates.annualDue)}`, next.dates.triennialDue && `triennial ${fmtDate(next.dates.triennialDue)}`, next.dates.transferIepDone && 'transfer IEP done'].filter(Boolean).join(', ')}.{' '}
-                        <button type="button" className="link-btn" onClick={() => patch('students', next.studentId, next.dates)}>
-                          Update {student.firstName || 'the student'}’s dates
-                        </button>
-                      </p>
-                    )}
-                  </MeetingFollowUp>
-                )}
-                <Field label="Notes">
-                  <TextArea className="" rows={2} value={m.notes} onCommit={(notes) => set({ notes })} />
-                </Field>
-                <div className="pw-actions">
-                  <button
-                    type="button"
-                    className="btn btn-small btn-danger"
-                    onClick={async () => (await confirm({ title: 'Delete this IEP meeting?', confirmLabel: 'Delete', danger: true })) && remove('iepMeetings', m.id, deletedLabel('IEP meeting', student.firstName))}
-                  >
-                    Delete meeting
-                  </button>
-                </div>
-              </div>
+              <MeetingPaperworkDetail
+                data={data}
+                student={student}
+                meeting={m}
+                onPatch={set}
+                onApplyCycleUpdate={(selection, plan) => {
+                  if (!plan.canApply || !plan.student) return false;
+                  const label = `Updated ${student.firstName || 'student'}’s IEP dates`;
+                  setData((d) => applyPostMeetingUpdate(d, m, selection).next, label);
+                  return true;
+                }}
+                onReviewGoals={(studentId) =>
+                  onReviewGoals ? onReviewGoals() : go('caseload', { studentId, tab: 'goals' }, 'link')
+                }
+                onDelete={async () =>
+                  (await confirm({ title: 'Delete this IEP meeting?', confirmLabel: 'Delete', danger: true })) &&
+                  remove('iepMeetings', m.id, deletedLabel('IEP meeting', student.firstName))
+                }
+              />
             )}
           </div>
         );
@@ -324,6 +296,72 @@ export function reactivate(setData: Store['setData'], studentId: string) {
     dismissals: d.dismissals.filter((x) => x.studentId !== studentId),
   }));
   track('feature', 'reactivate');
+}
+
+/** Expanded IEP meeting controls inside the Snapshot Paperwork card. */
+export function MeetingPaperworkDetail({
+  data,
+  student,
+  meeting,
+  today,
+  onPatch,
+  onApplyCycleUpdate,
+  onReviewGoals,
+  onDelete,
+}: {
+  data: AppData;
+  student: Student;
+  meeting: IepMeeting;
+  today?: string;
+  onPatch: (patch: Partial<IepMeeting>) => void;
+  onApplyCycleUpdate: (selection: PostMeetingSelection, plan: PostMeetingPlan) => boolean;
+  onReviewGoals?: (studentId: string) => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="pw-detail">
+      <div className="pw-fields">
+        <Field label="Meeting date">
+          <input type="date" value={meeting.date} onChange={(e) => onPatch({ date: e.target.value })} />
+        </Field>
+        <Field label="Meeting type">
+          <Select className="" value={meeting.meetingType} options={toOpts(data.settings.lists.meetingType)} onCommit={(meetingType) => onPatch({ meetingType })} />
+        </Field>
+        <Field label="Status">
+          <Select className="" value={meeting.status} options={toOpts(data.settings.lists.iepStatus)} onCommit={(status) => onPatch({ status })} />
+        </Field>
+      </div>
+      <div className="pw-chips">
+        {IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice' || slpSendsIepNotice(data, meeting.person)).map(([k, label]) => (
+          <Chip key={k} on={meeting.checklist[k]} onClick={() => onPatch({ checklist: { ...meeting.checklist, [k]: !meeting.checklist[k] } })}>
+            {label}
+          </Chip>
+        ))}
+        <Chip on={meeting.ready} ready onClick={() => onPatch({ ready: !meeting.ready })}>
+          I'm ready
+        </Chip>
+      </div>
+      {meeting.done && (
+        <MeetingFollowUp data={data} meeting={meeting} onChange={onPatch}>
+          <MeetingCycleUpdate
+            data={data}
+            meeting={meeting}
+            today={today}
+            onApply={onApplyCycleUpdate}
+            onReviewGoals={onReviewGoals ?? (() => void student.id)}
+          />
+        </MeetingFollowUp>
+      )}
+      <Field label="Notes">
+        <TextArea className="" rows={2} value={meeting.notes} onCommit={(notes) => onPatch({ notes })} />
+      </Field>
+      <div className="pw-actions">
+        <button type="button" className="btn btn-small btn-danger" onClick={onDelete}>
+          Delete meeting
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /** Expanded re-evaluation controls inside the Snapshot Paperwork card. */

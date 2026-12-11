@@ -138,10 +138,16 @@ export function transferIepLimit(t: TrackerSettings, verified: string, absences?
 export const iepCopyDue = (t: TrackerSettings, finalized: string) =>
   finalized >= RULES_2027 && parseISO(finalized) ? addSchoolDays(t, finalized, 10) : '';
 
-/** The annual review is due no later than 365 days after the last one. */
+/** Statutory annual review limit (19 TAC §89.1055(b)): no later than 365 days after the last annual review. */
 export const nextAnnualDue = (review: string) => addDaysISO(review, 365);
 
-/** Same day three years later ('' when unset; Feb 29 clamps to Feb 28 in non-leap years). */
+/**
+ * Planner target for the next annual review: 364 days after the held annual review (one day before the
+ * 365-day statutory limit, e.g. 2026-12-10 → 2027-12-09; across a leap year 2027-12-10 → 2028-12-08).
+ */
+export const annualPlanningTarget = (review: string) => addDaysISO(review, 364);
+
+/** Statutory three-year reevaluation limit (IDEA 34 CFR §300.303): same day three years later (Feb 29 clamps to Feb 28). */
 export function threeYearsAfter(iso: string): string {
   const d = parseISO(iso);
   if (!d) return '';
@@ -149,4 +155,16 @@ export function threeYearsAfter(iso: string): string {
   d.setFullYear(d.getFullYear() + 3);
   if (d.getMonth() !== origMonth) d.setDate(0);
   return toISO(d);
+}
+
+/**
+ * Planner target for the next triennial reevaluation: three calendar years minus one day from the
+ * qualifying evaluation anchor (e.g. 2026-12-10 → 2029-12-09).
+ * Leap-day behavior: anchors on Feb 29 clamp to Feb 28 for the 3-year statutory limit and target Feb 27
+ * (2024-02-29 → statutory 2027-02-28 → target 2027-02-27); anchors on Mar 1 before a leap year target Feb 29
+ * (2025-03-01 → statutory 2028-03-01 → target 2028-02-29).
+ */
+export function triennialPlanningTarget(anchor: string): string {
+  const statutory = threeYearsAfter(anchor);
+  return statutory ? addDaysISO(statutory, -1) : '';
 }

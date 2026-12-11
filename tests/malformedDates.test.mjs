@@ -8,13 +8,14 @@ const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-let loader, defaults, evals, agenda, caseloadAgenda, snapshot, navMod, dialogMod, formMod;
+let loader, defaults, evals, meetingCycle, agenda, caseloadAgenda, snapshot, navMod, dialogMod, formMod;
 
 before(async () => {
   loader = await createTestLoader({ react: true });
-  [defaults, evals, agenda, caseloadAgenda, snapshot, navMod, dialogMod, formMod] = await Promise.all([
+  [defaults, evals, meetingCycle, agenda, caseloadAgenda, snapshot, navMod, dialogMod, formMod] = await Promise.all([
     loader.loadLib('defaults'),
     loader.loadLib('evals'),
+    loader.loadLib('meetingCycle'),
     loader.loadLib('initialEvalAgenda'),
     loader.loadLib('caseloadEvalAgenda'),
     loader.loadLib('snapshot'),
@@ -45,7 +46,7 @@ function baseData() {
   return d;
 }
 
-test('invalid old evaluation dates do not hide or prevent advancing a triennial deadline', () => {
+test('invalid old evaluation dates are ignored safely without falling back to the meeting date', () => {
   const data = baseData();
   data.students = [{ ...defaults.newStudent(), id: 'student', triennialDue: '2026-05-15' }];
   const reeval = {
@@ -58,7 +59,33 @@ test('invalid old evaluation dates do not hide or prevent advancing a triennial 
   data.caseloadEvals = [reeval];
   assert.equal(evals.reevalTriennial(data, reeval, '2026-03-01'), '2026-05-15');
   const meeting = { ...defaults.newIepMeeting(), done: true, person: 'student', meetingType: 'Triennial', date: '2026-03-01' };
-  assert.equal(evals.nextIepDates(data, meeting).dates.triennialDue, '2029-03-01');
+
+  // Malformed reedDate is never offered as an anchor and never falls back to meeting.date.
+  const withoutAnchor = meetingCycle.planPostMeetingUpdate(
+    data,
+    meeting,
+    { includeAnnual: false, includeTriennial: true },
+    '2026-03-01',
+  );
+  assert.equal(withoutAnchor.triennial.candidates.length, 0);
+  assert.equal(withoutAnchor.triennial.status, 'needs_anchor');
+  assert.equal(withoutAnchor.canApply, false);
+
+  // Explicit completed report date still advances the triennial target cleanly while preserving the raw legacy record.
+  const withExplicitReport = meetingCycle.planPostMeetingUpdate(
+    data,
+    meeting,
+    {
+      includeAnnual: false,
+      includeTriennial: true,
+      triennialAnchorKind: 'report',
+      triennialAnchorDate: '2026-03-01',
+    },
+    '2026-03-01',
+  );
+  assert.equal(withExplicitReport.canApply, true);
+  assert.equal(withExplicitReport.patch.triennialDue, '2029-02-28');
+  assert.equal(withExplicitReport.patch.triennialStatutoryDue, '2029-03-01');
   assert.equal(reeval.reedDate, '2026-02-30');
 });
 

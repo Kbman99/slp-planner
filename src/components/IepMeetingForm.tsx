@@ -3,14 +3,16 @@ import { ArrowRight } from 'lucide-react';
 import { useDialogs } from './Dialog';
 import { FormDrawer } from './FormDrawer';
 import { Select, toOpts } from './cells';
+import { MeetingCycleUpdate } from './MeetingCycleUpdate';
 import { MeetingFollowUp } from './MeetingFollowUp';
 import { fmtDate, fmtDowMD, toISO, today } from '../lib/dates';
 import { withCurrent } from '../lib/evalColumns';
-import { IEP_CHECKLIST_ITEMS, evalDone, iepMeetingDue, initialArdLegal, initialReportCopyDue, nextIepDates, noticeBy, slpSendsIepNotice } from '../lib/evals';
+import { IEP_CHECKLIST_ITEMS, evalDone, iepMeetingDue, initialArdLegal, initialReportCopyDue, noticeBy, slpSendsIepNotice } from '../lib/evals';
+import type { PostMeetingPlan, PostMeetingSelection } from '../lib/meetingCycle';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { findPerson, personName, personOptions } from '../lib/people';
 import { openReedBy, reevalDueNote } from '../lib/iepAgenda';
-import type { AppData, IepMeeting, Student } from '../lib/types';
+import type { AppData, IepMeeting } from '../lib/types';
 
 /** Where the form can go for the person picked: their page, or the evaluation behind this meeting. */
 export function meetingLinks(data: AppData, meeting: IepMeeting): { label: string; page: PageId; params: NavParams }[] {
@@ -29,20 +31,21 @@ export function meetingLinks(data: AppData, meeting: IepMeeting): { label: strin
   ];
 }
 
-export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onCancel }: {
+export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApplyCycleUpdate, onCancel }: {
   data: AppData;
   initial: IepMeeting;
   editing: boolean;
   /** Fuller names for people the usual ones can't tell apart, by person id. */
   nameOf: (person: string) => string;
-  /** `student` holds the next due dates to save on the student's record, when they were accepted. */
-  onSave: (meeting: IepMeeting, student?: { id: string; patch: Partial<Student> }) => void;
+  /** Saves only the meeting record itself (never silently mutates student cycle dates). */
+  onSave: (meeting: IepMeeting) => void;
+  /** Atomically saves the meeting and validated student cycle update in one undoable transaction. */
+  onApplyCycleUpdate?: (meeting: IepMeeting, selection: PostMeetingSelection, plan: PostMeetingPlan) => boolean;
   onCancel: () => void;
 }) {
   const { confirm } = useDialogs();
   const { go } = useNav();
   const [meeting, setMeeting] = useState(initial);
-  const [moveDates, setMoveDates] = useState(true);
   const set = (patch: Partial<IepMeeting>) => setMeeting((m) => ({ ...m, ...patch }));
   const people = useMemo(() => {
     const options = personOptions(data);
@@ -58,8 +61,8 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onCance
   const sendsNotice = slpSendsIepNotice(data, meeting.person);
   const student = data.students.find((s) => s.id === meeting.person);
   const notice = noticeBy(data, meeting);
-  const next = nextIepDates(data, meeting);
   const reed = openReedBy(data, meeting.person);
+  const dirty = JSON.stringify(meeting) !== JSON.stringify(initial);
   // The parent's copy of the report is tied to this ARD's date, saved or not.
   const ev = meeting.meetingType === 'Initial' && !meeting.done
     ? data.initialEvals.find((e) => e.id === meeting.person || (!!e.addedStudentId && e.addedStudentId === meeting.person))
@@ -71,13 +74,12 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onCance
   const checklistItems = sendsNotice ? IEP_CHECKLIST_ITEMS : IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice');
   const links = meetingLinks(data, meeting);
   const leaveFor = async (page: PageId, params: NavParams) => {
-    const dirty = JSON.stringify(meeting) !== JSON.stringify(initial);
     if (dirty && !(await confirm({ title: 'Leave without saving this meeting?', confirmLabel: 'Leave', cancelLabel: 'Keep editing', danger: true }))) return;
     go(page, params, 'link');
   };
   return (
     <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} onCancel={onCancel}
-      onSubmit={() => onSave(meeting, next && moveDates ? { id: next.studentId, patch: next.dates } : undefined)} submit={{ label: 'Save meeting', disabled: !meeting.person }}>
+      onSubmit={() => onSave(meeting)} submit={{ label: 'Save meeting', disabled: !meeting.person }}>
       <div className="drawer-fields">
         <label className="field">
           Student
@@ -150,21 +152,14 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onCance
         <label className="iep-done"><input type="checkbox" checked={meeting.done} onChange={(e) => set({ done: e.target.checked })} /> Meeting complete</label>
         {meeting.done && (
           <MeetingFollowUp data={data} meeting={meeting} onChange={set}>
-            {next && (
-              <label className="iep-done iep-after-next">
-                <input type="checkbox" checked={moveDates} onChange={(e) => setMoveDates(e.target.checked)} />
-                <span>
-                  Update {student?.firstName || 'the student'}’s dates
-                  <span className="field-hint">
-                    {[
-                      next.dates.annualDue && `Annual ${fmtDate(next.dates.annualDue)} (365 days after this meeting)`,
-                      next.dates.triennialDue && `Triennial ${fmtDate(next.dates.triennialDue)}`,
-                      next.dates.transferIepDone && 'Transfer IEP done',
-                    ].filter(Boolean).join(' · ')}
-                  </span>
-                </span>
-              </label>
-            )}
+            <MeetingCycleUpdate
+              data={data}
+              meeting={meeting}
+              today={todayStr}
+              applyLabel={dirty || !editing ? 'Save meeting & update dates' : undefined}
+              onApply={(selection, plan) => (onApplyCycleUpdate ? onApplyCycleUpdate(meeting, selection, plan) : false)}
+              onReviewGoals={(studentId) => void leaveFor('caseload', { studentId, tab: 'goals' })}
+            />
           </MeetingFollowUp>
         )}
       </div>

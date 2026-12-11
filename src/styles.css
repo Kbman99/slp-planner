@@ -6335,6 +6335,85 @@ select:not([multiple]) option {
 .iep-after-next .field-hint {
   display: block;
 }
+.iep-cycle {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  border: 1px solid var(--line);
+}
+.iep-cycle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.iep-cycle-head h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+}
+.iep-cycle-head .link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.iep-cycle-messages,
+.iep-cycle-rows,
+.iep-cycle-row,
+.iep-cycle-tri-controls,
+.iep-cycle-preview {
+  display: grid;
+  gap: 6px;
+}
+.iep-cycle-rows {
+  gap: 12px;
+}
+.iep-cycle-preview {
+  padding-left: 24px;
+  gap: 2px;
+}
+.iep-cycle-tri-controls {
+  padding-left: 24px;
+  gap: 8px;
+}
+.iep-cycle-dates {
+  font-size: 13.5px;
+  color: var(--text);
+}
+.iep-cycle-dates strong {
+  font-weight: 800;
+}
+.iep-cycle-attest {
+  align-items: flex-start;
+  font-size: 13.5px;
+}
+.iep-cycle-attest input {
+  margin-top: 3px;
+}
+.iep-cycle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.iep-cycle-applied {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.iep-cycle-applied svg {
+  flex: none;
+  margin-top: 3px;
+}
 /* ===== end IEP meetings agenda ===== */
 
 /* ===== Goals progress ===== */

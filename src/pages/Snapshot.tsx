@@ -18,7 +18,7 @@ import { taskEnd } from '../lib/telemetry';
 import { focusOnReturn, studentOrder, studentOrigin, useNav, useVisitState } from '../lib/nav';
 import { PAGE_META } from '../lib/navModel';
 import { ageNow, daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, today, todayISO } from '../lib/dates';
-import { isTransfer, transferIepDue } from '../lib/evals';
+import { effectiveAnnualDue, effectiveTriennialDue, isTransfer, transferIepDue } from '../lib/evals';
 import { stampMastered } from '../lib/goalProgress';
 import {
   deleteStudentData,
@@ -979,11 +979,11 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             <dl className="snap-overview-grid">
               <div>
                 <dt>Annual IEP</dt>
-                <dd><Due iso={s.annualDue} /></dd>
+                <dd><Due iso={effectiveAnnualDue(s)} /></dd>
               </div>
               <div>
                 <dt>Triennial</dt>
-                <dd><Due iso={s.triennialDue} /></dd>
+                <dd><Due iso={effectiveTriennialDue(s)} /></dd>
               </div>
               {transferDue && (
                 <div>
@@ -1047,8 +1047,8 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                   <Info
                     rows={[
                       ['Meeting type', s.meetingType],
-                      ['Annual IEP', <Due iso={s.annualDue} />],
-                      ['Triennial', <Due iso={s.triennialDue} />],
+                      ['Annual IEP', <Due iso={effectiveAnnualDue(s)} />],
+                      ['Triennial', <Due iso={effectiveTriennialDue(s)} />],
                       ...(isTransfer(s) ? ([['Transfer IEP', s.transferIepDone ? `Done ${fmtDate(s.transferIepDone)}` : <Due iso={transferDue} />]] as [string, ReactNode][]) : []),
                       ['Date added', s.dateAdded ? `${fmtDate(s.dateAdded)}${s.howAdded ? ` (${s.howAdded})` : ''}` : 'Start of year'],
                       ['Next progress report', <span className={progressActionTone(snap.progressAction)}>{snap.nextProgressDue}</span>],
@@ -1384,7 +1384,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       )}
 
       {/* PAPERWORK TAB */}
-      {tab === 'paperwork' && <PaperworkCard student={s} />}
+      {tab === 'paperwork' && <PaperworkCard student={s} onReviewGoals={() => setTab('goals')} />}
 
       {editing && (
         <StudentForm

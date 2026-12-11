@@ -13,6 +13,7 @@ import { createPersonIndex, listName, nameMatches, personName, personOptions, sl
 import { IEP_CHECKLIST_ITEMS, iepChecklistProgress, iepMeetingDue, iepMeetingStats, monthOf, noticeBy, slpSendsIepNotice } from '../lib/evals';
 import { checklistColumns, progressColumn, withCurrent } from '../lib/evalColumns';
 import { buildIepAgenda, openReedBy, reevalDueNote, type SchedulingNeed } from '../lib/iepAgenda';
+import { applyPostMeetingUpdate } from '../lib/meetingCycle';
 import { track } from '../lib/telemetry';
 import type { AppData, IepChecklist, IepMeeting, InitialEval, Student } from '../lib/types';
 
@@ -229,18 +230,35 @@ export default function IepMeetings() {
         />
       )}
       {editor && (
-        <IepMeetingForm data={data} initial={editor.meeting} editing={editor.editing} nameOf={nameOf} onCancel={() => setEditor(null)}
-          onSave={(meeting, student) => {
-            // One change, so the meeting and the dates it moves are undone together.
+        <IepMeetingForm
+          data={data}
+          initial={editor.meeting}
+          editing={editor.editing}
+          nameOf={nameOf}
+          onCancel={() => setEditor(null)}
+          onSave={(meeting) => {
             setData((d) => ({
               ...d,
               iepMeetings: editor.editing ? d.iepMeetings.map((m) => (m.id === meeting.id ? meeting : m)) : [...d.iepMeetings, meeting],
-              students: student ? d.students.map((s) => (s.id === student.id ? { ...s, ...student.patch } : s)) : d.students,
-            }), student ? `Updated ${personName(data, student.id)}’s due dates` : undefined);
+            }));
             // A filter left on must not hide what was just saved.
             if (!nameMatches(nameOf(meeting.person), query)) setQuery('');
             setEditor(null);
-          }} />
+          }}
+          onApplyCycleUpdate={(meeting, selection, plan) => {
+            if (!plan.canApply || !plan.student) return false;
+            const label = `Updated ${personName(data, plan.student.id)}’s IEP dates`;
+            const editingNow = editor.editing;
+            // Validate and apply meeting + student cycle dates atomically so Undo reverses both together.
+            setData(
+              (d) => applyPostMeetingUpdate(d, meeting, selection, { saveMeeting: true, editing: editingNow }).next,
+              label,
+            );
+            if (!nameMatches(nameOf(meeting.person), query)) setQuery('');
+            setEditor({ meeting, editing: true });
+            return true;
+          }}
+        />
       )}
       {exporting && <CalendarExportDialog onClose={() => setExporting(false)} />}
     </Page>

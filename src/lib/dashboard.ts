@@ -7,6 +7,8 @@ import {
   caseloadEvalIepDue,
   caseloadEvalStage,
   checklistProgress,
+  effectiveAnnualDue,
+  effectiveTriennialDue,
   evalDone,
   iepChecklistProgress,
   iepMeetingStats,
@@ -210,10 +212,12 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   }
   for (const s of notDismissed) {
     const name = listName(data, s);
-    if (inRange(s.annualDue))
-      raw.push({ date: s.annualDue, text: `Annual IEP due – ${name}`, page: 'caseload', params: { studentId: s.id } });
-    if (inRange(s.triennialDue))
-      raw.push({ date: s.triennialDue, text: `Triennial due – ${name}`, page: 'caseload', params: { studentId: s.id } });
+    const annual = effectiveAnnualDue(s, t);
+    if (inRange(annual))
+      raw.push({ date: annual, text: `Annual IEP due – ${name}`, page: 'caseload', params: { studentId: s.id } });
+    const triennial = effectiveTriennialDue(s, t);
+    if (inRange(triennial))
+      raw.push({ date: triennial, text: `Triennial due – ${name}`, page: 'caseload', params: { studentId: s.id } });
     const transfer = transferIepDue(s, settings);
     if (inRange(transfer)) raw.push({ date: transfer, text: `Transfer IEP due – ${name}`, page: 'caseload', params: { studentId: s.id } });
   }

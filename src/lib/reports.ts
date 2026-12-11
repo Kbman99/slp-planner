@@ -2,7 +2,7 @@
 import { WEEKDAY_NAMES, ageNow, fmtDate, fmtDowMD, toISO } from './dates';
 import { progressNote } from './billing';
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
-import { caseloadEvalIepDue, evalDone, transferIepDue } from './evals';
+import { annualStatutoryLimit, caseloadEvalIepDue, evalDone, transferIepDue, triennialStatutoryLimit } from './evals';
 import { canHaveSessions, caregiverNames, findPerson, fullName, initials, listName, parseScore, personName, sortStudents } from './people';
 import { fmtClock, planDays } from './schedule';
 import { goalSummaries, type GoalSummary } from './snapshot';
@@ -417,7 +417,7 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
 
   dates(c) {
     const reed = new Map(buildCaseloadEvalAgenda(c.data, c.t).needs.map((n) => [n.student.id, n.reedBy]));
-    const due = (d: string) => (d ? `${fmtDate(d)}${d < c.t ? ' (overdue)' : ''}` : '');
+    const due = (d: string, limit = d) => (d ? `${fmtDate(d)}${(limit || d) < c.t ? ' (overdue)' : ''}` : '');
     const list = c.students.map((s) => {
       const ev = c.data.caseloadEvals.find((e) => e.studentId === s.id && !evalDone(e));
       const ard = c.data.iepMeetings.filter((m) => !m.done && m.date >= c.t && findPerson(c.data, m.person)?.rec.id === s.id).map((m) => m.date).sort()[0] ?? '';
@@ -433,7 +433,15 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
     const table: ReportTable = {
       columns: cols('Student', 'Grade', 'Annual IEP', 'Triennial', 'ARD date', 'Also open', 'Case manager'),
       rows: list.map(({ s, ard, open }) =>
-        [c.rowName(s), s.grade, due(s.annualDue), due(s.triennialDue), fmtDate(ard), open.join('\n'), c.manager(s)].map((v) => v || '—')),
+        [
+          c.rowName(s),
+          s.grade,
+          due(s.annualDue, annualStatutoryLimit(s)),
+          due(s.triennialDue, triennialStatutoryLimit(s)),
+          fmtDate(ard),
+          open.join('\n'),
+          c.manager(s),
+        ].map((v) => v || '—')),
     };
     return { title: 'IEP and eval dates', sheets: single(table, [['As of', fmtDate(c.today)], ['Students', String(list.length)]]), csv: table, none: 'No active students on your caseload yet.' };
   },

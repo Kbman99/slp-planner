@@ -7,7 +7,7 @@ import { toOpts } from '../components/cells';
 import { EmptyState } from '../components/Mascot';
 import { newStudent } from '../lib/defaults';
 import { daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, relDays, today, todayISO } from '../lib/dates';
-import { transferIepDue } from '../lib/evals';
+import { effectiveAnnualDue, effectiveTriennialDue, transferIepDue } from '../lib/evals';
 import { setStudentOrder, useNav, useVisitState } from '../lib/nav';
 import {
   canHaveSessions,
@@ -69,8 +69,8 @@ function buildColumns(data: AppData, go: (id: string) => void): Column<Student>[
     { key: 'homeLanguage', header: 'Home language', kind: 'text', width: 100 },
     { key: 'interpreter', header: 'Interpreter', kind: 'check' },
     { key: 'meetingType', header: 'Meeting type this year', kind: 'select', options: toOpts(l.meetingType) },
-    { key: 'annualDue', header: 'Annual IEP due', kind: 'date', cellClass: (r) => dueClass(r.annualDue) },
-    { key: 'triennialDue', header: 'Triennial IEP due', kind: 'date', cellClass: (r) => dueClass(r.triennialDue) },
+    { key: 'annualDue', header: 'Annual IEP due', kind: 'date', cellClass: (r) => dueClass(effectiveAnnualDue(r)) },
+    { key: 'triennialDue', header: 'Triennial IEP due', kind: 'date', cellClass: (r) => dueClass(effectiveTriennialDue(r)) },
     { key: 'serviceMinutes', header: 'Service minutes', kind: 'number', width: 80 },
     { key: 'perPeriod', header: 'Per period', kind: 'select', options: toOpts(l.perPeriod) },
     { key: 'sessionsPerPeriod', header: 'Sessions per period', kind: 'number', width: 80 },
@@ -195,8 +195,8 @@ function DueDatesCell({ s }: { s: Student }) {
   const { data } = useStore();
   const items = [
     { label: 'Transfer', date: transferIepDue(s, data.settings) },
-    { label: 'Annual', date: s.annualDue },
-    { label: 'Triennial', date: s.triennialDue },
+    { label: 'Annual', date: effectiveAnnualDue(s) },
+    { label: 'Triennial', date: effectiveTriennialDue(s) },
   ].flatMap((d) => {
     const days = daysUntil(d.date);
     return days === null ? [] : [{ ...d, days }];
