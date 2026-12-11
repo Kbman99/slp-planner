@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, ChevronDown, ChevronRight, Phone, Plus } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
@@ -98,6 +98,7 @@ export default function Caseload() {
 function CaseloadTable() {
   const { data, add, patch, setData } = useStore();
   const nav = useNav();
+  useFindShortcut();
   const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === 'sheet' ? 'sheet' : 'roster'));
   const setView = (v: View) => {
     localStorage.setItem(VIEW_KEY, v);
@@ -244,11 +245,8 @@ function Roster({ onAdd }: { onAdd: () => void }) {
   const [gradePick, setGrade] = useVisitState('roster.grade', '');
   const [onlyOwed, setOnlyOwed] = useVisitState('roster.owed', false);
   const [showDismissed, setShowDismissed] = useVisitState('roster.dismissed', false);
-  const searchRef = useRef<HTMLInputElement>(null);
   const tracker = useMemo(() => new Map(computeTracker(data, today()).rows.map((r) => [r.studentId, r])), [data]);
 
-  // Ctrl+F / Cmd+F focuses the caseload search box.
-  useFindShortcut(searchRef);
 
   const grades = useMemo(() => {
     const set = new Set(data.students.filter((s) => !s.dismissed && s.grade).map((s) => s.grade));
@@ -371,7 +369,6 @@ function Roster({ onAdd }: { onAdd: () => void }) {
         </button>
         <div className="spacer" />
         <input
-          ref={searchRef}
           type="search"
           className="search ro-search"
           placeholder="Search name, teacher, grade… (Ctrl+F)"

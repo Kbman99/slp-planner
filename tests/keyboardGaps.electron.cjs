@@ -138,6 +138,11 @@ if (process.type === 'renderer') {
     await key('Down');
     await eq(FOCUS, 'Zed Sample5');
 
+    await click('/^Spreadsheet$/');
+    await key('F', [CTRL]);
+    await eq(`document.activeElement.matches('.table-toolbar input.search')`, true);
+    await click('/^Roster$/');
+
     step('student page: arrows move between focused tabs, and between students elsewhere');
     await sidebar('Goals');
     await sidebar('Caseload');
@@ -175,6 +180,12 @@ if (process.type === 'renderer') {
 
     step('Progress Reports: focus moves to the same box of a row still listed');
     await sidebar('Progress Reports');
+    await key('F', [CTRL]);
+    await eq(`document.activeElement.matches('.pr-search-wrap input.search')`, true);
+    await click('/^All quarters$/');
+    await key('F', [CTRL]);
+    await eq(`document.activeElement.matches('.table-toolbar input.search')`, true);
+    await click('/^Checklist$/');
     const box = (name, what) => `document.querySelector('[aria-label$="${what} for ${name}"]')`;
     const rows = `[...document.querySelectorAll('.pr-student-name')].map((x) => x.innerText.split(' ')[0])`;
     await click('/^To write/');

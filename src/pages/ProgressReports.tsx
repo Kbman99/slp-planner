@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Check, ChevronRight, ExternalLink, X } from 'lucide-react';
-import { Page, Stat } from '../components/Page';
+import { Page, Stat, useFindShortcut } from '../components/Page';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { DataTable, type Column } from '../components/DataTable';
 import { DateInput, TextInput } from '../components/cells';
@@ -54,6 +54,7 @@ export function DataSheetLink({ url, name }: { url: string; name: string }) {
 export default function ProgressReports() {
   const { data, setData, setSettings, patch } = useStore();
   const nav = useNav();
+  useFindShortcut();
   const due = data.settings.progressDue;
   // A `quarter` param opens that quarter (the page remounts for new params); returning keeps the one picked since.
   const [activeQ, setActiveQ] = useVisitState<Quarter>('quarter', () =>
