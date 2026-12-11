@@ -101,6 +101,8 @@ export interface DragDropResolveContext {
 
 export interface ResolvedGridDropTarget {
   destination: StudentMoveDestination;
+  /** A timed card without a planned destination still occupies a whole-session drop. */
+  occupied?: boolean;
   /** Optional concise target summary shown in the floating drag preview. */
   label?: string;
   /** Optional grid highlight descriptor for the host timeline. */

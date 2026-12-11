@@ -22,6 +22,8 @@ import { BirthdayCake } from '../components/BirthdayCake';
 import { useDialogs } from '../components/Dialog';
 import { IconChip, Page, Stat, useFindShortcut } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
+import { MoveSessionActionButton, SessionOccurrenceMoveDialog, type PendingOccurrenceMoveConfirmation } from '../components/SessionOccurrenceMove';
+import { SessionDragAvailabilityLayer, SessionDragAvailabilityLegend, useDragAvailabilityMap } from '../components/SessionDragAvailabilityLayer';
 import {
   MoveStudentActionButton,
   SessionStudentDragHandle,
@@ -62,8 +64,9 @@ import { DEFAULT_SCHOOL_DAY, SLOT_MIN, conflictLines, effectivePlanStudentIds, f
 import { liveDrafts, plannedOpenRequest } from '../lib/sessionDraft';
 import { effectivePlanSetting } from '../lib/sessionSetting';
 import type { StudentMoveDestination } from '../lib/sessionMove';
+import { checkSourceOccurrenceReadiness, type OccurrenceMoveSource, type OccurrenceMoveTargetSummary } from '../lib/sessionOccurrenceMove';
 import { checkSourceParticipantReadiness } from '../lib/sessionMoveReadiness';
-import { DEFAULT_HOUR_HEIGHT_PX } from '../lib/sessionWeekGridGeometry';
+import { computeWeekTimeRange, DEFAULT_EVENT_DURATION_MIN, DEFAULT_HOUR_HEIGHT_PX } from '../lib/sessionWeekGridGeometry';
 import {
   patchGroupSessionLogs,
   projectSessionWeek,
@@ -735,6 +738,9 @@ function WeekView({
     returnFocusTo?: HTMLElement | null;
   } | null>(null);
   const [moveBlockedMsg, setMoveBlockedMsg] = useState<string | null>(null);
+  const [occurrenceMove, setOccurrenceMove] = useState<Pick<PendingOccurrenceMoveConfirmation, 'source' | 'returnFocusTo'> & {
+    initialDestination?: PendingOccurrenceMoveConfirmation['initialDestination'];
+  } | null>(null);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -827,6 +833,23 @@ function WeekView({
 
   const plansById = useMemo(() => new Map(data.plannedSessions.map((p) => [p.id, p])), [data.plannedSessions]);
 
+  const resolveOccurrenceSource = (event: SessionWeekEvent): OccurrenceMoveSource | null => {
+    const projected = projectedById.get(event.id);
+    if (!projected?.inWeekdayGrid || !projected.planId || !projected.planDate || event.startMin == null) return null;
+    if (event.id !== `plan:${projected.planId}:${projected.planDate}` || !plansById.has(projected.planId)) return null;
+    return { sourcePlanId: projected.planId, sourceDate: projected.planDate };
+  };
+
+  const finishOccurrenceMove = (target?: OccurrenceMoveTargetSummary) => {
+    setSelectedEventId(null);
+    setMoveBlockedMsg(null);
+    if (!target?.planId) return;
+    const eventId = `plan:${target.planId}:${target.date}`;
+    requestAnimationFrame(() => {
+      gridScrollRef.current?.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(eventId)}"]`)?.focus({ preventScroll: true });
+    });
+  };
+
   const resolveMoveSource = (event: SessionWeekEvent, participant: SessionWeekParticipant): StudentMoveSource | null => {
     const projected = projectedById.get(event.id);
     if (!projected || !projected.inWeekdayGrid || !projected.planId || !projected.planDate) return null;
@@ -886,16 +909,34 @@ function WeekView({
     onMoveBlocked: (evaluation) => {
       setMoveBlockedMsg(evaluation.blockers[0]?.message ?? 'Cannot move student to that slot.');
     },
+    onOccurrenceMoveCommitted: (result) => finishOccurrenceMove(result.target),
+    onRequestOccurrenceConfirmation: (pending) => {
+      setMoveBlockedMsg(null);
+      setOccurrenceMove(pending);
+    },
+    onOccurrenceMoveBlocked: (evaluation) => {
+      setMoveBlockedMsg(evaluation.blockers[0]?.message ?? 'Cannot move this session to that slot.');
+    },
   });
 
-  const dropTargetEventId = drag.dragState?.resolvedTarget?.highlight?.targetEventId ?? null;
-  const dropTargetTone: 'join' | 'warn' | 'blocked' | null = !dropTargetEventId
-    ? null
-    : drag.dragState?.evaluation?.status === 'blocked'
-      ? 'blocked'
-      : drag.dragState?.evaluation?.status === 'needs-confirmation'
-        ? 'warn'
-        : 'join';
+  const dragRange = useMemo(
+    () => computeWeekTimeRange(
+      projection.events.flatMap((event) => event.startMin == null
+        ? []
+        : [{ startMin: event.startMin, durationMin: event.durationMin ?? DEFAULT_EVENT_DURATION_MIN }]),
+      schoolDay.start,
+      schoolDay.end,
+    ),
+    [projection.events, schoolDay.start, schoolDay.end],
+  );
+  const availabilityMap = useDragAvailabilityMap({
+    data,
+    source: drag.activeDragSource,
+    dayIsos: week,
+    rangeStartMin: dragRange.startMin,
+    rangeEndMin: dragRange.endMin,
+    asOf: td,
+  });
 
   const renderCardParticipantHandle = (event: SessionWeekEvent, participant: SessionWeekParticipant) => {
     const source = resolveMoveSource(event, participant);
@@ -1139,17 +1180,43 @@ function WeekView({
         onSelectSlot={({ date, startMin }) => openNewPlan({ date, start: startMin })}
         renderCardParticipantHandle={renderCardParticipantHandle}
         renderParticipantActions={renderDetailParticipantActions}
+        getSessionDragTriggerProps={(event) => {
+          const source = resolveOccurrenceSource(event);
+          return source && checkSourceOccurrenceReadiness(data, source).canMove
+            ? drag.getOccurrenceDragHandleProps(source, { eventId: event.id })
+            : null;
+        }}
+        renderAdditionalEventActions={(event) => {
+          const source = resolveOccurrenceSource(event);
+          return source && (
+            <MoveSessionActionButton
+              data={data}
+              source={source}
+              className="swg-detail-btn"
+              onOpenMove={(src, returnFocusTo) => setOccurrenceMove({ source: src, returnFocusTo })}
+            />
+          );
+        }}
         renderDayOverlay={(dayIso, rangeStartMin, hourHeightPx) => (
-          <SessionStudentSlotHighlight
-            dragState={drag.dragState}
-            dayIso={dayIso}
-            rangeStartMin={rangeStartMin}
-            hourHeightPx={hourHeightPx}
-          />
+          <>
+            <SessionDragAvailabilityLayer
+              map={availabilityMap}
+              dayIso={dayIso}
+              rangeStartMin={rangeStartMin}
+              hourHeightPx={hourHeightPx}
+              activeStartMin={drag.hoveredSlot?.date === dayIso ? drag.hoveredSlot.startMin : undefined}
+            />
+            <SessionStudentSlotHighlight
+              dragState={drag.dragState}
+              dayIso={dayIso}
+              rangeStartMin={rangeStartMin}
+              hourHeightPx={hourHeightPx}
+            />
+          </>
         )}
         isDragging={drag.isDragging}
-        dropTargetEventId={dropTargetEventId}
-        dropTargetTone={dropTargetTone}
+        dropTargetEventId={drag.dropTargetEventId}
+        dropTargetTone={drag.dropTargetTone}
         shouldIgnoreClick={drag.wasRecentlyDragged}
         scrollRef={gridScrollRef}
         emptyState={{
@@ -1169,7 +1236,8 @@ function WeekView({
         }}
       />
 
-      <SessionStudentDragPreview dragState={drag.dragState} />
+      <SessionDragAvailabilityLegend map={availabilityMap} hoveredSlot={drag.hoveredSlot} />
+      <SessionStudentDragPreview dragState={drag.dragState} availabilityMap={availabilityMap} />
 
       {hasExtras && (
         <section className="sw-extras" aria-label="Weekend and undated sessions" data-area="week_extras">
@@ -1414,6 +1482,18 @@ function WeekView({
             }
           }}
           onClose={() => setMoveModal(null)}
+        />
+      )}
+      {occurrenceMove && (
+        <SessionOccurrenceMoveDialog
+          data={data}
+          source={occurrenceMove.source}
+          initialDestination={occurrenceMove.initialDestination}
+          returnFocusTo={occurrenceMove.returnFocusTo}
+          asOf={td}
+          setData={setData}
+          onMoved={(result) => finishOccurrenceMove(result.target)}
+          onClose={() => setOccurrenceMove(null)}
         />
       )}
     </div>

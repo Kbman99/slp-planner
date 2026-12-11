@@ -21,7 +21,7 @@ const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !pr
 async function fixture() {
   const loader = await createTestLoader();
   try {
-    const { defaults, dates } = await loader.loadLibs(['defaults', 'dates']);
+    const { defaults, dates, schedule } = await loader.loadLibs(['defaults', 'dates', 'schedule']);
     const data = defaults.emptyData();
     const now = dates.today();
     const monday = dates.toISO(dates.mondayOf(now));
@@ -64,6 +64,13 @@ async function fixture() {
       mkStudent('s5', 'Priya', 'Nair', '5th'),
       mkStudent('s6', 'Eli', 'Park', '5th'),
     ];
+    const fridaySlots = schedule.blankSlots();
+    fridaySlots[schedule.slotOf(8 * 60)] = 'test-lunch';
+    data.availabilityCategories = [{ id: 'test-lunch', name: 'Lunch', color: '#4c8fd6' }];
+    data.availability = [{
+      id: 'test-grade-availability', kind: 'grade', grade: '3rd', studentId: '',
+      slots: schedule.blankSlots(), days: { fri: fridaySlots },
+    }];
     data.goals = data.students.map((s, i) => ({
       ...defaults.newGoal(),
       id: `g${i + 1}`,
@@ -138,6 +145,16 @@ async function fixture() {
     ];
 
     data.sessionLogs = [
+      {
+        ...defaults.newSessionLog(),
+        id: 'log-wed-unlinked',
+        date: wed,
+        startMinute: 10 * 60 + 30,
+        studentId: 's4',
+        attendance: 'Present',
+        setting: 'Individual',
+        minutes: 30,
+      },
       // Exact-occurrence log on p-thu-logged (makes target read-only).
       {
         ...defaults.newSessionLog(),
@@ -207,7 +224,7 @@ async function fixture() {
 }
 
 test(
-  'Sessions Week live moves: drag, Undo, dense roster pass-through, keyboard precise/join, blocked guard, Availability parity',
+  'Sessions Week live moves: student and whole-session drag, shading, Undo, keyboard moves, and Availability parity',
   { skip: needsDisplay && 'no display server', timeout: 120_000 },
   async (t) => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-week-moves-'));

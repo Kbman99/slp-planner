@@ -135,10 +135,13 @@ if (process.type === 'renderer') {
       // 8:00 start, 96px/hr -> 10:15 is 2.25hr = 216px; drop at 220px -> snaps to 10:15 (615 min).
       handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 20, pointerType: 'mouse', button: 0, clientX: hr.left + 4, clientY: hr.top + 4 }));
       window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 20, pointerType: 'mouse', clientX: cr.left + 40, clientY: cr.top + 220 }));
-      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 20, pointerType: 'mouse', clientX: cr.left + 40, clientY: cr.top + 220 }));
-      // Trailing click right after drop must NOT open PlanSessionDrawer or LogSession
-      col.click();
+      window.__releaseStudentDrag = () => {
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 20, pointerType: 'mouse', clientX: cr.left + 40, clientY: cr.top + 220 }));
+        col.click();
+      };
     `);
+    await until(`document.querySelector('[data-drag-availability-mode="student"] [data-availability-status="free"]')`, 'free shading for the dragged student');
+    await js(`window.__releaseStudentDrag(); delete window.__releaseStudentDrag`);
     await until(`document.querySelector('[data-day-col="${meta.tue}"] .swg-event')`, 'moved one-off on Tuesday');
     const afterDrag = await js(`
       const monCard = document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"]')?.innerText || '';
@@ -196,6 +199,57 @@ if (process.type === 'renderer') {
     const afterUndoMon = await js(`return document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"]').innerText`);
     assert.match(afterUndoMon, /Maya/, 'Maya restored to Mon 9:00');
     assert.match(afterUndoMon, /Owen/, 'Owen still in Mon 9:00');
+
+    step('Move a whole bubble with availability shading, then Undo');
+    await js(`
+      const card = document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"]');
+      const col = document.querySelector('[data-day-col="${meta.tue}"]');
+      const cardRect = card.getBoundingClientRect();
+      const colRect = col.getBoundingClientRect();
+      const grab = cardRect.height - 4;
+      const x = colRect.left + colRect.width / 2;
+      const y = colRect.top + 216 + grab;
+      card.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 30, pointerType: 'mouse', button: 0, clientX: cardRect.right - 4, clientY: cardRect.top + grab }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 30, pointerType: 'mouse', clientX: x, clientY: y }));
+      window.__releaseOccurrenceDrag = () => window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 30, pointerType: 'mouse', clientX: x, clientY: y }));
+    `);
+    await until(`document.querySelector('[data-drag-availability-mode="occurrence"] [data-availability-status="free"]') && document.querySelector('[data-drag-availability-mode="occurrence"] [data-availability-status="busy"]')`, 'free and busy shading for the whole group');
+    await js(`window.__releaseOccurrenceDrag(); delete window.__releaseOccurrenceDrag`);
+    await until(`document.querySelector('[data-day-col="${meta.tue}"] .swg-event') && !document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"]')`, 'whole repeating occurrence moved to Tuesday');
+    const movedGroup = await js(`
+      const card = document.querySelector('[data-day-col="${meta.tue}"] .swg-event');
+      return { label: card.getAttribute('aria-label'), start: Number(card.dataset.startMin) };
+    `);
+    assert.match(movedGroup.label, /Maya Lopez/);
+    assert.match(movedGroup.label, /Owen Torres/);
+    assert.equal(movedGroup.start, 615, 'whole-card drop preserves the grab offset');
+    await js(`document.querySelector('.undo-toast .undo-btn').click()`);
+    await until(`document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"]') && !document.querySelector('[data-day-col="${meta.tue}"] .swg-event')`, 'whole occurrence move undone');
+    await sleep(400);
+    await js(`document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"]').click()`);
+    await until(`document.querySelector('.swg-detail [data-move-occurrence-plan-id="p-repeat"]')`, 'whole session action in details');
+    await js(`document.querySelector('.swg-detail [data-move-occurrence-plan-id="p-repeat"]').click()`);
+    await until(`document.querySelector('dialog[open].som-drawer')`, 'whole session keyboard move dialog');
+    await key('Escape');
+    await until(`!document.querySelector('dialog[open].som-drawer')`, 'whole session keyboard move dialog closed');
+    await key('Escape');
+
+    step('A timed logged card cannot receive a whole-session drop');
+    await js(`
+      const card = document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"]');
+      const logged = document.querySelector('[data-day-col="${meta.wed}"] [data-start-min="630"]');
+      const cardRect = card.getBoundingClientRect();
+      const loggedRect = logged.getBoundingClientRect();
+      const x = loggedRect.left + loggedRect.width / 2;
+      const y = loggedRect.top + loggedRect.height / 2;
+      card.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 31, pointerType: 'mouse', button: 0, clientX: cardRect.right - 4, clientY: cardRect.bottom - 4 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 31, pointerType: 'mouse', clientX: x, clientY: y }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 31, pointerType: 'mouse', clientX: x, clientY: y }));
+    `);
+    await until(`document.querySelector('.sw-move-alert')`, 'occupied drop alert');
+    assert.equal(await js(`return Boolean(document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"]'))`), true, 'blocked drop leaves the source in place');
+    await sleep(400);
+    await js(`document.querySelector('.sw-move-alert button')?.click()`);
 
     step('6. Dense 5-student card exposes every student handle in details roster, and details popover passes through drops');
     await js(`document.querySelector('[data-event-id="plan:p-dense:${meta.wed}"]').click()`);

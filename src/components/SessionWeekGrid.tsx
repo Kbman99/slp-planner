@@ -115,6 +115,8 @@ export interface SessionWeekGridProps {
   onSelectDay?: (iso: string) => void;
   /** Optional custom action renderer for the named focusable details panel (e.g. Log / Resume / Edit). */
   renderEventActions?: (event: SessionWeekEvent) => ReactNode;
+  /** Supplements the event's standard actions in the details panel. */
+  renderAdditionalEventActions?: (event: SessionWeekEvent) => ReactNode;
   /** Optional per-participant action renderer inside the details roster (e.g. Move student button + drag handle). */
   renderParticipantActions?: (event: SessionWeekEvent, participant: SessionWeekParticipant) => ReactNode;
   /** Optional inline drag handle renderer for visible participants on uncrowded timed cards (must not render nested buttons). */
@@ -329,9 +331,16 @@ const TimedEventCard = memo(function TimedEventCard({
       data-lane-count={laneCount}
       data-dense={isDense ? 'true' : 'false'}
       data-cramped={canHoverExpand ? 'true' : 'false'}
+      data-can-drag-session={sessionDragProps ? 'true' : undefined}
       aria-label={eventAriaLabel(event)}
       aria-expanded={isSelected}
       aria-haspopup="dialog"
+      onPointerDown={(e) => {
+        // Touch keeps the card surface scrollable. Its time grip handles touch dragging.
+        if (!sessionDragProps || e.pointerType === 'touch') return;
+        if (e.target instanceof Element && e.target.closest('[data-drag-student-id], [data-session-drag-handle]')) return;
+        sessionDragProps.onPointerDown?.(e);
+      }}
       onPointerEnter={(e) => {
         if (canHoverExpand && e.pointerType !== 'touch') {
           onHoverStart(placement, e.currentTarget);
@@ -427,6 +436,7 @@ export function SessionWeekGrid({
   onSelectSlot,
   onSelectDay,
   renderEventActions,
+  renderAdditionalEventActions,
   renderParticipantActions,
   renderCardParticipantHandle,
   renderDayOverlay,
@@ -1207,7 +1217,7 @@ export function SessionWeekGrid({
             </>
           )}
 
-          {(renderEventActions || activeActions.length > 0) && (
+          {(renderEventActions || renderAdditionalEventActions || activeActions.length > 0) && (
             <div className="swg-detail-actions">
               {renderEventActions
                 ? renderEventActions(activeEvent)
@@ -1228,6 +1238,7 @@ export function SessionWeekGrid({
                       {action.label}
                     </button>
                   ))}
+              {renderAdditionalEventActions?.(activeEvent)}
             </div>
           )}
         </div>

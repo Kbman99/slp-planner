@@ -738,7 +738,8 @@ export function createWeekGridDropResolver(options: WeekGridDropResolverOptions)
     }
 
     const dayIso = dayCol?.dataset.dayCol ?? '';
-    if (resolveEventTarget && eventEls.length > 0) {
+    let occupiedEventId: string | undefined;
+    if (dayIso && eventEls.length > 0) {
       for (const ev of eventEls) {
         const eventId = ev.dataset.eventId ?? '';
         // Ignore ONLY the actual dragging card when resolving same-source hits so nudging or
@@ -747,8 +748,14 @@ export function createWeekGridDropResolver(options: WeekGridDropResolverOptions)
         if (mode === 'occurrence' && sourceEventId && eventId === sourceEventId) {
           continue;
         }
-        const target = resolveEventTarget(eventId, dayIso);
-        if (!target) continue;
+        const target = resolveEventTarget?.(eventId, dayIso);
+        if (!target) {
+          if (mode === 'occurrence' && ev.hasAttribute('data-start-min')) {
+            occupiedEventId = eventId;
+            break;
+          }
+          continue;
+        }
         if (
           mode === 'occurrence' &&
           !sourceEventId &&
@@ -814,10 +821,12 @@ export function createWeekGridDropResolver(options: WeekGridDropResolverOptions)
         minutes: durationMin,
       },
       label: `${fmtDowMD(dayIso) || dayIso} · ${fmtRange(snappedStart, durationMin)}`,
+      occupied: Boolean(occupiedEventId),
       highlight: {
         date: dayIso,
         startMin: snappedStart,
         durationMin,
+        targetEventId: occupiedEventId,
       },
     };
   };
@@ -1130,7 +1139,7 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
 
         if (sess.mode === 'occurrence' && sess.occurrenceSource) {
           if (resolved) {
-            if (resolved.destination.kind === 'existing-occurrence') {
+            if (resolved.occupied || resolved.destination.kind === 'existing-occurrence') {
               evaluation = buildOccupiedOccurrenceBlockResult(sess.occurrenceReadiness);
             } else {
               evaluation = evaluateOccurrenceMove(
@@ -1236,7 +1245,8 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
         ev.preventDefault();
         const point = makePoint(ev);
         const live = latestRef.current;
-        const resolved = live.resolveDestination(point, sess.source, resolveContext) ?? sess.lastResolved;
+        const resolved = live.resolveDestination(point, sess.source, resolveContext) ??
+          (sess.mode === 'student' ? sess.lastResolved : null);
         const triggerForFocus = sess.triggerEl;
         teardownSession(true);
 
@@ -1275,6 +1285,10 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
             sourceDate: occSource.sourceDate,
             destination: occDest,
           };
+          if (resolved.occupied) {
+            live.onOccurrenceMoveBlocked?.(buildOccupiedOccurrenceBlockResult(freshReadiness), request);
+            return;
+          }
           const evaluation = evaluateOccurrenceMove(live.data, request, {
             asOf: live.asOf,
             readinessGuard: live.occurrenceReadinessGuard,
