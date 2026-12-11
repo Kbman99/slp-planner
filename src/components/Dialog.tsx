@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { track } from '../lib/telemetry';
 
 /** In-app replacement for window.confirm / alert / prompt, styled like the rest of the app. */
@@ -32,15 +32,26 @@ export function useDialogs(): Dialogs {
 
 type Kind = 'confirm' | 'alert' | 'password';
 
-interface Pending extends ConfirmOptions {
+export interface Pending extends ConfirmOptions {
+  /** Unique per enqueued dialog; keys the open box so it only remounts when its own dialog changes. */
+  id: number;
   kind: Kind;
   /** ok + typed text (password dialogs) */
   resolve: (ok: boolean, text: string) => void;
 }
 
+/** Appends a dialog to the queue with the id it was given at enqueue time. */
+export function enqueueDialog(queue: readonly Pending[], p: Omit<Pending, 'id'>, id: number): Pending[] {
+  return [...queue, { ...p, id }];
+}
+
 export function DialogProvider({ children }: { children: ReactNode }) {
   const [queue, setQueue] = useState<Pending[]>([]);
-  const enqueue = useCallback((p: Pending) => setQueue((q) => [...q, p]), []);
+  const nextId = useRef(0);
+  const enqueue = useCallback((p: Omit<Pending, 'id'>) => {
+    const id = ++nextId.current;
+    setQueue((q) => enqueueDialog(q, p, id));
+  }, []);
 
   const [api] = useState<Dialogs>(() => ({
     confirm(opts) {
@@ -70,17 +81,19 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={api}>
       {children}
-      {current && <ConfirmBox key={queue.length} p={current} onDone={finish} />}
+      {current && <ConfirmBox key={current.id} p={current} onDone={finish} />}
     </Ctx.Provider>
   );
 }
 
-function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, text: string) => void }) {
+export function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, text: string) => void }) {
   const okRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDialogElement>(null);
   const [text, setText] = useState('');
+  const titleId = useId();
+  const msgId = useId();
   // A modal <dialog>, so the confirm sits above (and stays usable over) any open drawer, which is modal too.
   useLayoutEffect(() => {
     const dialog = box.current!;
@@ -96,6 +109,9 @@ function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, text: str
     <dialog
       ref={box}
       className="dlg-overlay"
+      role="alertdialog"
+      aria-labelledby={titleId}
+      aria-describedby={p.message ? msgId : undefined}
       onMouseDown={(e) => e.target === e.currentTarget && onDone(false, '')}
       onCancel={(e) => {
         e.preventDefault();
@@ -112,16 +128,17 @@ function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, text: str
       <form
         className="dlg"
         data-area="confirm_dialog"
-        role="alertdialog"
-        aria-modal="true"
-        aria-label={p.title}
         onSubmit={(e) => {
           e.preventDefault();
           if (p.kind !== 'password' || text) onDone(true, text);
         }}
       >
-        <h2>{p.title}</h2>
-        {p.message && <div className="dlg-msg">{p.message}</div>}
+        <h2 id={titleId}>{p.title}</h2>
+        {p.message && (
+          <div id={msgId} className="dlg-msg">
+            {p.message}
+          </div>
+        )}
         {p.kind === 'password' && (
           <input
             ref={inputRef}
