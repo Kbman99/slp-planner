@@ -164,6 +164,18 @@
   max-width: 100%;
 }
 
+.swg-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ---------- untimed tray ("No time recorded") ---------- */
 
 .swg-untimed {
@@ -173,17 +185,84 @@
   background: color-mix(in srgb, var(--sunken) 55%, var(--surface));
 }
 
+.swg-untimed.is-expanded {
+  max-height: min(26vh, 168px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .swg-untimed-rail {
   display: flex;
   align-items: flex-start;
-  justify-content: flex-end;
-  padding: 8px 6px 8px 4px;
+  justify-content: stretch;
+  padding: 4px;
   border-right: 1px solid var(--line);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.2;
-  text-align: right;
+}
+
+.swg-untimed-toggle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  background: transparent;
   color: var(--muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.swg-untimed-toggle:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.swg-untimed-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.swg-untimed-toggle svg {
+  flex: none;
+}
+
+.swg-untimed-toggle-label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.swg-untimed-total {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.swg-untimed-days {
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  min-width: 0;
 }
 
 .swg-untimed-cell {
@@ -193,6 +272,53 @@
   min-width: 0;
   padding: 6px;
   border-right: 1px solid var(--line);
+}
+
+.swg-untimed.is-collapsed .swg-untimed-cell {
+  justify-content: center;
+  padding: 4px 6px;
+}
+
+.swg-untimed-count-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 7px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.swg-untimed-count-btn:hover {
+  background: var(--hover);
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+.swg-untimed-count-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.swg-untimed-count-num {
+  font-weight: 800;
+  color: var(--text);
+}
+
+.swg-untimed-count-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .swg-untimed-cell:last-child {
@@ -490,14 +616,40 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 3px;
+  gap: 4px;
   width: 100%;
   min-width: 0;
   line-height: 1.15;
 }
 
+.swg-session-drag-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 3px 0 1px;
+  margin-left: -2px;
+  border-radius: 4px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.swg-session-drag-trigger:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-ink);
+}
+
+.swg-session-drag-trigger:active {
+  cursor: grabbing;
+}
+
 .swg-event-time {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   font-weight: 800;
   color: var(--muted);
@@ -507,6 +659,7 @@
 .swg-status-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   flex: 0 1 auto;
   min-width: 0;
@@ -517,6 +670,13 @@
   white-space: nowrap;
   padding: 1px 5px;
   border-radius: 999px;
+}
+
+.swg-status-badge.is-icon-only {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  padding: 0;
 }
 
 .swg-status-badge > span {
@@ -567,7 +727,15 @@
 }
 
 .swg-event-roster.has-handles {
-  gap: 2px 4px;
+  gap: 2px 3px;
+}
+
+.swg-event-roster.has-handles.is-single-row {
+  flex-wrap: nowrap;
+}
+
+.swg-event-roster.has-handles.is-single-row > .swg-event-person {
+  flex: 0 1 auto;
 }
 
 .swg-event-person {
@@ -663,28 +831,191 @@
 
 /* Compact density inside narrow overlap lanes or short blocks */
 .swg-event.is-compact {
-  padding: 3px 5px;
+  padding: 2px 4px;
   gap: 1px;
 }
 
 .swg-event.is-compact .swg-event-meta {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
 }
 
 .swg-event.is-compact .swg-event-time {
-  font-size: 10.5px;
+  font-size: 10px;
 }
 
-.swg-event.is-compact .swg-status-badge {
+.swg-event.is-compact .swg-status-badge:not(.is-icon-only) {
   padding: 0 4px;
   font-size: 10px;
   gap: 2px;
 }
 
 .swg-event.is-compact .swg-event-person {
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 1.15;
+}
+
+.swg-event.is-compact .swg-event-more {
+  font-size: 10px;
+  line-height: 1.1;
+}
+
+.swg-event.is-narrow .swg-event-person.has-handle {
+  padding: 0 3px 0 0;
+  gap: 1px;
+}
+
+.swg-event.is-narrow .swg-event-person .swg-card-handle {
+  min-width: 14px;
+  min-height: 16px;
+}
+
+/* ---------- hover-expanded interactive roster for cramped cards ---------- */
+
+.swg-hover-card {
+  position: fixed;
+  z-index: 45;
+  max-width: min(300px, calc(100vw - 20px));
+  max-height: calc(100vh - 20px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-m);
+  border: 1px solid var(--accent-line);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  overflow-y: auto;
+  cursor: pointer;
+  animation: swg-pop-in 120ms var(--ease-out);
+  transition: opacity 100ms var(--ease-out);
+}
+
+.swg-hover-card.is-drag-passthrough {
+  pointer-events: none;
+  opacity: 0;
+}
+
+.swg-hover-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.swg-hover-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.swg-hover-person {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 72%, var(--sunken));
+  border: 1px solid color-mix(in srgb, var(--line-strong) 72%, transparent);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.swg-hover-person.has-handle {
+  padding-left: 2px;
+}
+
+.swg-hover-person .swg-card-handle {
+  min-width: 20px;
+  min-height: 22px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--muted);
+}
+
+.swg-hover-person .swg-card-handle:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-ink);
+}
+
+.swg-hover-person .swg-event-person-name {
+  flex: 1;
+}
+
+.swg-hover-person-status {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+.swg-hover-person-status.is-done {
+  color: var(--success-ink);
+}
+
+.swg-hover-person-status.is-owed {
+  color: var(--warning-ink);
+}
+
+.swg-hover-person-status.is-danger {
+  color: var(--danger-ink);
+}
+
+.swg-hover-person-status.is-accent {
+  color: var(--accent-ink);
+}
+
+.swg-hover-note {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--muted);
+}
+
+.swg-hover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.swg-hover-open-btn {
+  padding: 3px 9px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.swg-hover-open-btn:hover {
+  background: var(--hover);
+  border-color: var(--accent-line);
+}
+
+.swg-hover-open-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* ---------- empty state ---------- */
@@ -770,6 +1101,13 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+}
+
+.swg-detail-head-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .swg-detail-titles {
@@ -964,13 +1302,18 @@
 
 @media (prefers-reduced-motion: reduce) {
   .swg-day-btn,
+  .swg-untimed-toggle,
+  .swg-untimed-count-btn,
   .swg-untimed-chip,
   .swg-event,
+  .swg-hover-card,
+  .swg-hover-open-btn,
   .swg-detail-close,
   .swg-detail-btn {
     transition: none;
   }
 
+  .swg-hover-card,
   .swg-detail {
     animation: none;
   }

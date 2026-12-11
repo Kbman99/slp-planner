@@ -130,6 +130,10 @@ export interface WeekGridLayout {
   days: Record<string, DayColumnLayout>;
   hasAnyUntimed: boolean;
   hasAnyEvents: boolean;
+  /** Total untimed events across the displayed week. */
+  totalUntimedCount: number;
+  /** Maximum number of untimed events in any single displayed day column. */
+  maxUntimedInDay: number;
 }
 
 export interface ComputeWeekGridOptions {
@@ -420,11 +424,16 @@ export function computeWeekGridLayout(options: ComputeWeekGridOptions): WeekGrid
   const range = computeWeekTimeRange(allTimedForRange, schoolStartMin, schoolEndMin, hourHeightPx);
 
   const dayLayouts: Record<string, DayColumnLayout> = {};
+  let totalUntimedCount = 0;
+  let maxUntimedInDay = 0;
   for (const day of days) {
+    const dayUntimed = untimedByDay.get(day.iso) ?? [];
+    totalUntimedCount += dayUntimed.length;
+    if (dayUntimed.length > maxUntimedInDay) maxUntimedInDay = dayUntimed.length;
     dayLayouts[day.iso] = {
       iso: day.iso,
       timed: layoutDayTimedEvents(timedByDay.get(day.iso) ?? [], range.startMin, hourHeightPx, minEventHeightPx),
-      untimed: untimedByDay.get(day.iso) ?? [],
+      untimed: dayUntimed,
     };
   }
 
@@ -433,5 +442,7 @@ export function computeWeekGridLayout(options: ComputeWeekGridOptions): WeekGrid
     days: dayLayouts,
     hasAnyUntimed,
     hasAnyEvents,
+    totalUntimedCount,
+    maxUntimedInDay,
   };
 }

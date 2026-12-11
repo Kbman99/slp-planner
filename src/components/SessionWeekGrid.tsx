@@ -9,6 +9,7 @@ import {
   useState,
   type CSSProperties,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -16,8 +17,11 @@ import {
   AlertTriangle,
   CalendarOff,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
   FileEdit,
+  GripVertical,
   Users,
   X,
 } from 'lucide-react';
@@ -60,6 +64,20 @@ export interface SessionWeekEmptyState {
   title: string;
   body?: string;
   action?: ReactNode;
+}
+
+/**
+ * Pointer-drag trigger props returned by `getSessionDragTriggerProps` for moving
+ * a whole timed session. Attached to a non-button grip/header trigger on the card
+ * and its hover-expanded card without nesting buttons or colliding with per-student handles.
+ */
+export interface SessionWeekEventDragTriggerProps {
+  onPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
+  title?: string;
+  'data-drag-session-id'?: string;
+  'data-drag-plan-id'?: string;
+  'data-drag-date'?: string;
+  [dataAttr: `data-${string}`]: string | undefined;
 }
 
 export interface SessionWeekGridProps {
@@ -113,11 +131,27 @@ export interface SessionWeekGridProps {
   shouldIgnoreClick?: () => boolean;
   /** Optional ref attached to the internal vertical scroll container for restoring scroll position. */
   scrollRef?: RefObject<HTMLDivElement | null>;
+  /** Controlled expanded state for the "No time" untimed tray. Omit to let the grid manage collapse automatically. */
+  untimedExpanded?: boolean;
+  /** Fires when the user toggles the "No time" tray or when selecting an untimed event opens a hidden tray. */
+  onUntimedExpandedChange?: (expanded: boolean) => void;
+  /**
+   * Optional pointer-drag trigger props for moving a whole timed session.
+   * Attached to a non-button grip/header zone on the card and its hover-expanded card.
+   */
+  getSessionDragTriggerProps?: (event: SessionWeekEvent) => SessionWeekEventDragTriggerProps | null | undefined;
 }
 
 interface PopoverPosition {
   top: number;
   left: number;
+}
+
+interface HoverCardState {
+  eventId: string;
+  anchorRect: { top: number; left: number; width: number; height: number };
+  pos: PopoverPosition;
+  minWidth: number;
 }
 
 const DOW_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -219,34 +253,64 @@ function computePopoverPosition(rect: DOMRect, popoverWidth = 340, popoverHeight
   return { top, left };
 }
 
+function computeHoverCardPosition(
+  rect: { top: number; left: number; width: number; height: number },
+  cardWidth = 236,
+  cardHeight = 180,
+): PopoverPosition {
+  const margin = 10;
+  const width = Math.min(Math.max(cardWidth, rect.width), window.innerWidth - margin * 2);
+  const height = Math.min(cardHeight, window.innerHeight - margin * 2);
+  const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
+  const top = Math.max(margin, Math.min(rect.top, window.innerHeight - height - margin));
+  return { top, left };
+}
+
+function shouldDefaultCollapseUntimed(totalUntimedCount: number, maxUntimedInDay: number): boolean {
+  return maxUntimedInDay >= 2 || totalUntimedCount >= 4;
+}
+
 interface TimedEventCardProps {
   placement: TimedEventPlacement;
   isSelected: boolean;
+  isHoverExpanded: boolean;
   dropTone?: 'join' | 'warn' | 'blocked' | null;
   renderCardParticipantHandle?: (event: SessionWeekEvent, participant: SessionWeekParticipant) => ReactNode;
+  getSessionDragTriggerProps?: (event: SessionWeekEvent) => SessionWeekEventDragTriggerProps | null | undefined;
   onSelect: (event: SessionWeekEvent, triggerEl: HTMLButtonElement, isKeyboard: boolean) => void;
+  onHoverStart: (placement: TimedEventPlacement, triggerEl: HTMLButtonElement) => void;
+  onHoverEnd: (eventId: string) => void;
 }
 
 const TimedEventCard = memo(function TimedEventCard({
   placement,
   isSelected,
+  isHoverExpanded,
   dropTone,
   renderCardParticipantHandle,
+  getSessionDragTriggerProps,
   onSelect,
+  onHoverStart,
+  onHoverEnd,
 }: TimedEventCardProps) {
   const { event, topPx, heightPx, laneIndex, laneCount, laneSpan, isDense, inlineNameLimit } = placement;
   const tone = resolveStatusTone(event);
-  const compact = laneCount > 1 || heightPx < 46;
+  const isNarrow = laneCount > 1;
+  const compact = isNarrow || heightPx < 46;
   const timeText = event.timeLabel || fmtClock(placement.startMin);
   const mixedTones = hasMixedParticipantTones(event.participants);
   const visibleParticipants = event.participants.slice(0, inlineNameLimit);
   const hiddenCount = Math.max(0, event.participants.length - visibleParticipants.length);
   const showCardHandles =
     Boolean(renderCardParticipantHandle) &&
-    !compact &&
-    !isDense &&
     hiddenCount === 0 &&
-    (event.participants.length <= 2 || heightPx >= 68);
+    ((!compact && !isDense && (event.participants.length <= 2 || heightPx >= 68)) ||
+      (event.participants.length === 1 && laneCount <= 2 && heightPx >= 38));
+  const canHoverExpand =
+    isNarrow ||
+    hiddenCount > 0 ||
+    (Boolean(renderCardParticipantHandle) && !showCardHandles && event.participants.length > 0);
+  const sessionDragProps = getSessionDragTriggerProps?.(event) ?? null;
 
   const style: CSSProperties = {
     top: `${topPx}px`,
@@ -258,30 +322,57 @@ const TimedEventCard = memo(function TimedEventCard({
   return (
     <button
       type="button"
-      className={`swg-event swg-tone-${tone}${compact ? ' is-compact' : ''}${isSelected ? ' is-selected' : ''}${dropTone ? ` is-drop-${dropTone}` : ''}`}
+      className={`swg-event swg-tone-${tone}${compact ? ' is-compact' : ''}${isNarrow ? ' is-narrow' : ''}${isSelected ? ' is-selected' : ''}${isHoverExpanded ? ' is-hover-source' : ''}${dropTone ? ` is-drop-${dropTone}` : ''}`}
       style={style}
       data-event-id={event.id}
       data-start-min={placement.startMin}
       data-lane-count={laneCount}
       data-dense={isDense ? 'true' : 'false'}
+      data-cramped={canHoverExpand ? 'true' : 'false'}
       aria-label={eventAriaLabel(event)}
       aria-expanded={isSelected}
       aria-haspopup="dialog"
+      onPointerEnter={(e) => {
+        if (canHoverExpand && e.pointerType !== 'touch') {
+          onHoverStart(placement, e.currentTarget);
+        }
+      }}
+      onPointerLeave={(e) => {
+        if (canHoverExpand && e.pointerType !== 'touch') {
+          onHoverEnd(event.id);
+        }
+      }}
       onClick={(e) => {
         e.stopPropagation();
         onSelect(event, e.currentTarget, e.nativeEvent.isTrusted && e.detail === 0);
       }}
     >
       <span className="swg-event-meta">
-        <span className="swg-event-time">{timeText}</span>
-        <span className={`swg-status-badge swg-status-${tone}`}>
+        {sessionDragProps ? (
+          <span
+            role="presentation"
+            className="swg-session-drag-trigger"
+            data-session-drag-handle="true"
+            {...sessionDragProps}
+          >
+            {!isNarrow && <GripVertical size={11} strokeWidth={2.3} aria-hidden="true" />}
+            <span className="swg-event-time">{timeText}</span>
+          </span>
+        ) : (
+          <span className="swg-event-time">{timeText}</span>
+        )}
+        <span
+          className={`swg-status-badge swg-status-${tone}${isNarrow ? ' is-icon-only' : ''}`}
+          title={isNarrow ? event.statusLabel : undefined}
+          aria-label={isNarrow ? event.statusLabel : undefined}
+        >
           <StatusIcon tone={tone} kind={event.kind} isDraft={event.isDraft} />
-          <span>{event.statusLabel}</span>
+          <span className={isNarrow ? 'swg-sr-only' : undefined}>{event.statusLabel}</span>
         </span>
       </span>
 
       {visibleParticipants.length > 0 ? (
-        <ul className={`swg-event-roster${showCardHandles ? ' has-handles' : ''}`}>
+        <ul className={`swg-event-roster${showCardHandles ? ' has-handles' : ''}${showCardHandles && visibleParticipants.length === 2 && heightPx < 64 ? ' is-single-row' : ''}`}>
           {visibleParticipants.map((p, idx) => {
             const handle = showCardHandles ? renderCardParticipantHandle?.(event, p) : null;
             return (
@@ -344,17 +435,41 @@ export function SessionWeekGrid({
   dropTargetTone = null,
   shouldIgnoreClick,
   scrollRef,
+  untimedExpanded,
+  onUntimedExpandedChange,
+  getSessionDragTriggerProps,
 }: SessionWeekGridProps) {
   const detailTitleId = useId();
+  const untimedTrayId = useId();
   const isControlled = selectedEventId !== undefined;
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
   const activeEventId = isControlled ? selectedEventId : internalSelectedId;
 
+  const internalScrollRef = useRef<HTMLDivElement | null>(null);
+  const setScrollNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      internalScrollRef.current = node;
+      if (scrollRef) {
+        (scrollRef as { current: HTMLDivElement | null }).current = node;
+      }
+    },
+    [scrollRef],
+  );
+
   const detailRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const hoverCardRef = useRef<HTMLDivElement | null>(null);
+  const hoverTriggerElRef = useRef<HTMLButtonElement | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
   const isDraggingRef = useRef(isDragging);
   isDraggingRef.current = isDragging;
+
   const [popoverPos, setPopoverPos] = useState<PopoverPosition | null>(null);
+  const [hoverCard, setHoverCard] = useState<HoverCardState | null>(null);
+  const [dragPinnedHoverId, setDragPinnedHoverId] = useState<string | null>(null);
+  const dragPinnedHoverIdRef = useRef<string | null>(null);
+  dragPinnedHoverIdRef.current = dragPinnedHoverId;
+  const [untimedOverride, setUntimedOverride] = useState<boolean | null>(null);
 
   const layout = useMemo(
     () =>
@@ -370,18 +485,167 @@ export function SessionWeekGrid({
     [days, events, schoolStartMin, schoolEndMin, hourHeightPx],
   );
 
-  const eventsById = useMemo(() => {
-    const map = new Map<string, SessionWeekEvent>();
+  const { eventsById, timedPlacementsById, untimedEventIds } = useMemo(() => {
+    const byId = new Map<string, SessionWeekEvent>();
+    const timedMap = new Map<string, TimedEventPlacement>();
+    const untimedSet = new Set<string>();
     for (const day of days) {
       const col = layout.days[day.iso];
       if (!col) continue;
-      for (const p of col.timed) map.set(p.event.id, p.event);
-      for (const u of col.untimed) map.set(u.id, u);
+      for (const p of col.timed) {
+        byId.set(p.event.id, p.event);
+        timedMap.set(p.event.id, p);
+      }
+      for (const u of col.untimed) {
+        byId.set(u.id, u);
+        untimedSet.add(u.id);
+      }
     }
-    return map;
+    return { eventsById: byId, timedPlacementsById: timedMap, untimedEventIds: untimedSet };
   }, [days, layout]);
 
   const activeEvent = activeEventId ? (eventsById.get(activeEventId) ?? null) : null;
+
+  const isUntimedControlled = untimedExpanded !== undefined;
+  const defaultUntimedExpanded = !shouldDefaultCollapseUntimed(layout.totalUntimedCount, layout.maxUntimedInDay);
+  const isSelectedEventUntimed = Boolean(activeEventId && untimedEventIds.has(activeEventId));
+  const baseUntimedExpanded = isUntimedControlled
+    ? Boolean(untimedExpanded)
+    : (untimedOverride ?? defaultUntimedExpanded);
+  const effectiveUntimedExpanded = baseUntimedExpanded || isSelectedEventUntimed;
+
+  useEffect(() => {
+    if (!isSelectedEventUntimed || baseUntimedExpanded) return;
+    if (!isUntimedControlled) setUntimedOverride(true);
+    onUntimedExpandedChange?.(true);
+  }, [isSelectedEventUntimed, baseUntimedExpanded, isUntimedControlled, onUntimedExpandedChange]);
+
+  const setUntimedExpandedState = useCallback(
+    (next: boolean) => {
+      if (!isUntimedControlled) setUntimedOverride(next);
+      onUntimedExpandedChange?.(next);
+    },
+    [isUntimedControlled, onUntimedExpandedChange],
+  );
+
+  const cancelHoverClose = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const clearHoverCard = useCallback(() => {
+    cancelHoverClose();
+    setHoverCard(null);
+  }, [cancelHoverClose]);
+
+  const handleHoverStart = useCallback(
+    (placement: TimedEventPlacement, triggerEl: HTMLButtonElement) => {
+      if (isDraggingRef.current || activeEventId === placement.event.id) return;
+      cancelHoverClose();
+      hoverTriggerElRef.current = triggerEl;
+      const r = triggerEl.getBoundingClientRect();
+      const anchorRect = { top: r.top, left: r.left, width: r.width, height: r.height };
+      const minWidth = Math.max(Math.round(r.width), 228);
+      setHoverCard({
+        eventId: placement.event.id,
+        anchorRect,
+        pos: computeHoverCardPosition(anchorRect, minWidth),
+        minWidth,
+      });
+    },
+    [activeEventId, cancelHoverClose],
+  );
+
+  const handleHoverEnd = useCallback(
+    (eventId: string) => {
+      if (isDraggingRef.current || dragPinnedHoverIdRef.current === eventId) return;
+      cancelHoverClose();
+      hoverCloseTimerRef.current = window.setTimeout(() => {
+        hoverCloseTimerRef.current = null;
+        if (isDraggingRef.current || dragPinnedHoverIdRef.current === eventId) return;
+        setHoverCard((prev) => (prev && prev.eventId === eventId ? null : prev));
+      }, 90);
+    },
+    [cancelHoverClose],
+  );
+
+  useEffect(() => () => cancelHoverClose(), [cancelHoverClose]);
+
+  // Keep hover card open while a drag originating from it is active; clear once drag ends.
+  const prevIsDraggingRef = useRef(isDragging);
+  useEffect(() => {
+    const wasDragging = prevIsDraggingRef.current;
+    prevIsDraggingRef.current = isDragging;
+    if (wasDragging && !isDragging && dragPinnedHoverIdRef.current) {
+      setDragPinnedHoverId(null);
+      setHoverCard(null);
+    }
+  }, [isDragging]);
+
+  // Dismiss hover card if its event opens in details or is no longer present (unless pinned by an active drag).
+  const liveHoverPlacement = hoverCard ? (timedPlacementsById.get(hoverCard.eventId) ?? null) : null;
+  const hoverCardEventId = hoverCard?.eventId ?? null;
+  useEffect(() => {
+    if (!hoverCardEventId) return;
+    if (activeEventId === hoverCardEventId && !isDraggingRef.current && !dragPinnedHoverIdRef.current) {
+      clearHoverCard();
+    } else if (!liveHoverPlacement && !isDraggingRef.current && !dragPinnedHoverIdRef.current) {
+      clearHoverCard();
+    }
+  }, [hoverCardEventId, activeEventId, liveHoverPlacement, clearHoverCard]);
+
+  // Re-clamp hover card position after render so it never clips off bottom/right edges.
+  useLayoutEffect(() => {
+    if (!hoverCard || !hoverCardRef.current || typeof window === 'undefined') return;
+    const rect = hoverCardRef.current.getBoundingClientRect();
+    const next = computeHoverCardPosition(
+      hoverCard.anchorRect,
+      Math.max(rect.width || hoverCard.minWidth, hoverCard.minWidth),
+      rect.height || 180,
+    );
+    setHoverCard((prev) =>
+      prev && prev.pos.top === next.top && prev.pos.left === next.left ? prev : prev ? { ...prev, pos: next } : null,
+    );
+  }, [hoverCard?.eventId, hoverCard?.anchorRect.top, hoverCard?.anchorRect.left, hoverCard?.minWidth]);
+
+  // Close non-pinned hover card on vertical scroll or Escape.
+  useEffect(() => {
+    if (!hoverCardEventId) return;
+    const scrollEl = internalScrollRef.current;
+    const onScroll = () => {
+      if (isDraggingRef.current || dragPinnedHoverIdRef.current) return;
+      clearHoverCard();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isDraggingRef.current && !activeEventId) {
+        clearHoverCard();
+      }
+    };
+    scrollEl?.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      scrollEl?.removeEventListener('scroll', onScroll);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [hoverCardEventId, activeEventId, clearHoverCard]);
+
+  const pinHoverCardForPointerDrag = useCallback((eventId: string) => {
+    cancelHoverClose();
+    setDragPinnedHoverId(eventId);
+    const onEnd = () => {
+      window.removeEventListener('pointerup', onEnd, true);
+      window.removeEventListener('pointercancel', onEnd, true);
+      queueMicrotask(() => {
+        if (!isDraggingRef.current) {
+          setDragPinnedHoverId((cur) => (cur === eventId ? null : cur));
+        }
+      });
+    };
+    window.addEventListener('pointerup', onEnd, true);
+    window.addEventListener('pointercancel', onEnd, true);
+  }, [cancelHoverClose]);
 
   const setActiveEventId = useCallback(
     (nextId: string | null) => {
@@ -523,7 +787,7 @@ export function SessionWeekGrid({
 
   return (
     <section className="swg" aria-label={ariaLabel}>
-      <div ref={scrollRef} className="swg-scroll" style={scrollStyle}>
+      <div ref={setScrollNode} className="swg-scroll" style={scrollStyle}>
         <div className="swg-head" role="row">
           <div className="swg-corner" role="columnheader">
             <span>Time</span>
@@ -572,50 +836,89 @@ export function SessionWeekGrid({
         </div>
 
         {layout.hasAnyUntimed && (
-          <div className="swg-untimed" role="region" aria-label={untimedLabel}>
-            <div className="swg-untimed-rail">{untimedLabel}</div>
-            {days.map((day) => {
-              const untimed = layout.days[day.iso]?.untimed ?? [];
-              return (
-                <div
-                  key={day.iso}
-                  className={`swg-untimed-cell${day.isToday ? ' is-today' : ''}`}
-                  data-untimed-day={day.iso}
-                >
-                  {untimed.map((ev) => {
-                    const tone = resolveStatusTone(ev);
-                    const isSelected = activeEvent?.id === ev.id;
-                    const label =
-                      ev.participants.length > 2
-                        ? `${ev.participants[0].shortName || ev.participants[0].name} +${ev.participants.length - 1}`
-                        : ev.participants.length > 0
-                          ? ev.participants.map((p) => p.shortName || p.name).join(', ')
-                          : deriveEventTitle(ev);
-                    return (
+          <div
+            className={`swg-untimed${effectiveUntimedExpanded ? ' is-expanded' : ' is-collapsed'}`}
+            role="region"
+            aria-label={untimedLabel}
+            data-untimed-expanded={effectiveUntimedExpanded ? 'true' : 'false'}
+          >
+            <div className="swg-untimed-rail">
+              <button
+                type="button"
+                className="swg-untimed-toggle"
+                aria-expanded={effectiveUntimedExpanded}
+                aria-controls={untimedTrayId}
+                aria-label={`${effectiveUntimedExpanded ? 'Collapse' : 'Expand'} ${untimedLabel} (${layout.totalUntimedCount})`}
+                onClick={() => setUntimedExpandedState(!effectiveUntimedExpanded)}
+              >
+                {effectiveUntimedExpanded ? (
+                  <ChevronDown size={12} strokeWidth={2.5} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={12} strokeWidth={2.5} aria-hidden="true" />
+                )}
+                <span className="swg-untimed-toggle-label">{untimedLabel}</span>
+                <span className="swg-untimed-total">{layout.totalUntimedCount}</span>
+              </button>
+            </div>
+            <div id={untimedTrayId} className="swg-untimed-days">
+              {days.map((day) => {
+                const untimed = layout.days[day.iso]?.untimed ?? [];
+                return (
+                  <div
+                    key={day.iso}
+                    className={`swg-untimed-cell${day.isToday ? ' is-today' : ''}`}
+                    data-untimed-day={day.iso}
+                  >
+                    {effectiveUntimedExpanded ? (
+                      untimed.map((ev) => {
+                        const tone = resolveStatusTone(ev);
+                        const isSelected = activeEvent?.id === ev.id;
+                        const label =
+                          ev.participants.length > 2
+                            ? `${ev.participants[0].shortName || ev.participants[0].name} +${ev.participants.length - 1}`
+                            : ev.participants.length > 0
+                              ? ev.participants.map((p) => p.shortName || p.name).join(', ')
+                              : deriveEventTitle(ev);
+                        return (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            className={`swg-untimed-chip swg-tone-${tone}${isSelected ? ' is-selected' : ''}`}
+                            data-event-id={ev.id}
+                            data-untimed="true"
+                            aria-label={eventAriaLabel(ev)}
+                            aria-expanded={isSelected}
+                            aria-haspopup="dialog"
+                            onClick={(e) => handleSelectEvent(ev, e.currentTarget, e.nativeEvent.isTrusted && e.detail === 0)}
+                          >
+                            <span className="swg-untimed-chip-head">
+                              <span className="swg-untimed-chip-who">{label}</span>
+                              <span className={`swg-status-badge swg-status-${tone}`}>
+                                <StatusIcon tone={tone} kind={ev.kind} isDraft={ev.isDraft} />
+                                <span>{ev.statusLabel}</span>
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })
+                    ) : untimed.length > 0 ? (
                       <button
-                        key={ev.id}
                         type="button"
-                        className={`swg-untimed-chip swg-tone-${tone}${isSelected ? ' is-selected' : ''}`}
-                        data-event-id={ev.id}
-                        data-untimed="true"
-                        aria-label={eventAriaLabel(ev)}
-                        aria-expanded={isSelected}
-                        aria-haspopup="dialog"
-                        onClick={(e) => handleSelectEvent(ev, e.currentTarget, e.nativeEvent.isTrusted && e.detail === 0)}
+                        className="swg-untimed-count-btn"
+                        data-untimed-count-day={day.iso}
+                        aria-label={`Show ${untimed.length} ${untimed.length === 1 ? 'session' : 'sessions'} with ${untimedLabel.toLowerCase()} on ${deriveWeekdayLabel(day)} ${deriveDateLabel(day)}`}
+                        onClick={() => setUntimedExpandedState(true)}
                       >
-                        <span className="swg-untimed-chip-head">
-                          <span className="swg-untimed-chip-who">{label}</span>
-                          <span className={`swg-status-badge swg-status-${tone}`}>
-                            <StatusIcon tone={tone} kind={ev.kind} isDraft={ev.isDraft} />
-                            <span>{ev.statusLabel}</span>
-                          </span>
+                        <span className="swg-untimed-count-num">{untimed.length}</span>
+                        <span className="swg-untimed-count-text">
+                          {untimed.length === 1 ? 'session' : 'sessions'}
                         </span>
                       </button>
-                    );
-                  })}
-                </div>
-              );
-            })}
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -678,9 +981,13 @@ export function SessionWeekGrid({
                     key={placement.event.id}
                     placement={placement}
                     isSelected={activeEvent?.id === placement.event.id}
+                    isHoverExpanded={hoverCard?.eventId === placement.event.id}
                     dropTone={dropTargetEventId === placement.event.id ? dropTargetTone : null}
                     renderCardParticipantHandle={renderCardParticipantHandle}
+                    getSessionDragTriggerProps={getSessionDragTriggerProps}
                     onSelect={handleSelectEvent}
+                    onHoverStart={handleHoverStart}
+                    onHoverEnd={handleHoverEnd}
                   />
                 ))}
               </div>
@@ -705,6 +1012,116 @@ export function SessionWeekGrid({
           )}
         </div>
       </div>
+
+      {hoverCard && liveHoverPlacement && (() => {
+        const hoverEvent = liveHoverPlacement.event;
+        const hoverTone = resolveStatusTone(hoverEvent);
+        const hoverMixed = hasMixedParticipantTones(hoverEvent.participants);
+        const hoverSessionDragProps = getSessionDragTriggerProps?.(hoverEvent) ?? null;
+        const openDetailsFromHover = (isKeyboard: boolean) => {
+          if (isDraggingRef.current || (!isKeyboard && shouldIgnoreClick?.())) return;
+          const cardEl =
+            hoverTriggerElRef.current?.isConnected && hoverTriggerElRef.current.dataset.eventId === hoverEvent.id
+              ? hoverTriggerElRef.current
+              : internalScrollRef.current?.querySelector<HTMLButtonElement>(
+                  `button[data-event-id="${typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(hoverEvent.id) : hoverEvent.id.replace(/"/g, '\\"')}"]`,
+                );
+          clearHoverCard();
+          if (cardEl) {
+            handleSelectEvent(hoverEvent, cardEl, isKeyboard);
+          } else {
+            setActiveEventId(hoverEvent.id);
+          }
+        };
+
+        return (
+          <div
+            ref={hoverCardRef}
+            className={`swg-hover-card swg-tone-${hoverTone}${isDragging ? ' is-drag-passthrough' : ''}`}
+            style={{
+              top: `${hoverCard.pos.top}px`,
+              left: `${hoverCard.pos.left}px`,
+              minWidth: `${hoverCard.minWidth}px`,
+            }}
+            data-hover-event-id={hoverEvent.id}
+            onPointerEnter={cancelHoverClose}
+            onPointerLeave={() => handleHoverEnd(hoverEvent.id)}
+            onPointerDownCapture={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('[data-drag-student-id], [data-session-drag-handle]')) {
+                pinHoverCardForPointerDrag(hoverEvent.id);
+              }
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('[data-drag-student-id], [data-session-drag-handle], .swg-hover-open-btn')) return;
+              openDetailsFromHover(false);
+            }}
+          >
+            <div className="swg-hover-meta">
+              {hoverSessionDragProps ? (
+                <span
+                  role="presentation"
+                  className="swg-session-drag-trigger"
+                  data-session-drag-handle="true"
+                  {...hoverSessionDragProps}
+                >
+                  <GripVertical size={11} strokeWidth={2.3} aria-hidden="true" />
+                  <span className="swg-event-time">{formatEventTime(hoverEvent)}</span>
+                </span>
+              ) : (
+                <span className="swg-event-time">{formatEventTime(hoverEvent)}</span>
+              )}
+              <span className={`swg-status-badge swg-status-${hoverTone}`}>
+                <StatusIcon tone={hoverTone} kind={hoverEvent.kind} isDraft={hoverEvent.isDraft} />
+                <span>{hoverEvent.statusLabel}</span>
+              </span>
+            </div>
+
+            {hoverEvent.participants.length > 0 ? (
+              <ul className="swg-hover-roster">
+                {hoverEvent.participants.map((p) => {
+                  const handle = renderCardParticipantHandle?.(hoverEvent, p) ?? null;
+                  return (
+                    <li key={p.id} className={`swg-hover-person${handle ? ' has-handle' : ''}`}>
+                      {handle}
+                      {hoverMixed && (
+                        <span className={`swg-person-dot is-${p.status.tone}`} aria-hidden="true" />
+                      )}
+                      <span className="swg-event-person-name">{p.name}</span>
+                      {hoverMixed && (
+                        <span className={`swg-hover-person-status is-${p.status.tone}`}>
+                          {p.status.label}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <span className="swg-event-person">
+                <span className="swg-event-person-name">{deriveEventTitle(hoverEvent)}</span>
+              </span>
+            )}
+
+            {hoverEvent.note && <p className="swg-hover-note">{hoverEvent.note}</p>}
+
+            <div className="swg-hover-foot">
+              <button
+                type="button"
+                className="swg-hover-open-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openDetailsFromHover(e.nativeEvent.isTrusted && e.detail === 0);
+                }}
+              >
+                Details
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {activeEvent && (
         <div
@@ -738,21 +1155,20 @@ export function SessionWeekGrid({
                 )}
               </p>
             </div>
-            <button
-              type="button"
-              className="swg-detail-close"
-              aria-label="Close session details"
-              onClick={() => closeDetail(true)}
-            >
-              <X size={16} strokeWidth={2.3} aria-hidden="true" />
-            </button>
-          </div>
-
-          <div>
-            <span className={`swg-status-badge swg-status-${activeTone}`}>
-              <StatusIcon tone={activeTone} kind={activeEvent.kind} isDraft={activeEvent.isDraft} />
-              <span>{activeEvent.statusLabel}</span>
-            </span>
+            <div className="swg-detail-head-right">
+              <span className={`swg-status-badge swg-status-${activeTone}`}>
+                <StatusIcon tone={activeTone} kind={activeEvent.kind} isDraft={activeEvent.isDraft} />
+                <span>{activeEvent.statusLabel}</span>
+              </span>
+              <button
+                type="button"
+                className="swg-detail-close"
+                aria-label="Close session details"
+                onClick={() => closeDetail(true)}
+              >
+                <X size={16} strokeWidth={2.3} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           {activeEvent.note && (
