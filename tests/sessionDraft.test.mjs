@@ -352,3 +352,48 @@ test('a new session carries the requested attendance and ignores unusable minute
   }
   assert.equal(lib.draftFor(data, { studentIds: ['s1'], attendance: 'Makeup' }, undefined).entries[0].attendance, 'Makeup');
 });
+
+test('a new session takes its setting and minutes from a plan only when it is clearly that plan', () => {
+  const base = () => {
+    const data = defaults.emptyData();
+    data.students = [student('s1', { serviceMinutes: 30 }), student('s2', { serviceMinutes: 30 })];
+    return data;
+  };
+  const plan = (id, studentIds, start, x = {}) => ({
+    ...defaults.newPlannedSession(), id, studentIds, start, minutes: 20, date: '2026-12-10', everyWeeks: 0, weekdays: [], setting: 'Push-In', ...x,
+  });
+  const start = (data, studentIds, x = {}) => {
+    const d = lib.draftFor(data, { studentIds, date: '2026-12-10', ...x }, undefined);
+    return [d.setting, d.minutes];
+  };
+  const solo = { ...base(), plannedSessions: [plan('p', ['s1'], 540)] };
+  const pair = { ...base(), plannedSessions: [plan('p', ['s1', 's2'], 540)] };
+  assert.deepEqual(start(solo, ['s1']), ['Push-In', 20]);
+  assert.deepEqual(start(pair, ['s2', 's1']), ['Push-In', 20]);
+  // Not that plan: another day, other students, a makeup, or values asked for.
+  assert.deepEqual(start(solo, ['s1'], { date: '2026-12-11' }), ['', 30]);
+  assert.deepEqual(start(solo, ['s1', 's2']), ['Group', 30]);
+  assert.deepEqual(start(pair, ['s1']), ['', 30]);
+  assert.deepEqual(start(solo, ['s1'], { attendance: 'Makeup' }), ['', 30]);
+  assert.deepEqual(start(solo, ['s1'], { setting: 'Evaluation', minutes: 45 }), ['Evaluation', 45]);
+  // Uncertain: planned twice that day, or already logged.
+  assert.deepEqual(start({ ...solo, plannedSessions: [...solo.plannedSessions, plan('q', ['s1', 's2'], 780)] }, ['s1']), ['', 30]);
+  assert.deepEqual(start({ ...solo, sessionLogs: [{ ...defaults.newSessionLog(), id: 'l', studentId: 's1', date: '2026-12-10' }] }, ['s1']), ['', 30]);
+  // A resumed session keeps even a blank setting.
+  const saved = draft('d', [entry('s1')]);
+  assert.equal(lib.draftFor(solo, { draftId: 'd' }, saved).setting, '');
+});
+
+test("the last setting offered is the student's latest one-on-one session up to the date", () => {
+  const log = (id, studentId, date, setting, groupId = '') => ({ ...defaults.newSessionLog(), id, studentId, date, setting, groupId });
+  const data = { sessionLogs: [
+    log('1', 's1', '2026-12-01', 'Individual'),
+    log('2', 's1', '2026-12-03', 'Push-In'),
+    log('3', 's1', '2026-12-04', ''),
+    log('4', 's1', '2026-12-07', 'Group', 'g'),
+    log('5', 's1', '2026-12-15', 'Evaluation'),
+    log('6', 's2', '2026-12-08', 'Individual'),
+  ] };
+  assert.deepEqual(lib.lastSetting(data, 's1', '2026-12-10'), { setting: 'Push-In', date: '2026-12-03' });
+  assert.equal(lib.lastSetting(data, 's1', '2026-11-30'), null);
+});

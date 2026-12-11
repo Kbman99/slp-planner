@@ -42,17 +42,20 @@ import { fmtDate, fmtMD, mondayOf, parseISO, toISO, todayISO, today } from '../l
 import { canHaveSessions, findPerson, listName, listShortName, parseScore, scoreLabel, sortStudents } from '../lib/people';
 import { goalCriterion, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
-import { nextSession, stillToSee } from '../lib/sessionNext';
+import { nextUp, stillToSee } from '../lib/sessionNext';
 import { canParticipateInPlans, plansOn } from '../lib/schedule';
 import {
   activeGoals,
   draftFor,
   hasData,
   hasObjectiveData,
+  lastSetting,
   liveDrafts,
   matchingDraft,
   newEntry,
+  planFor,
   plannedSessionDefaults,
+  startingDefaults,
   syncGoals,
   type OpenRequest,
 } from '../lib/sessionDraft';
@@ -400,6 +403,7 @@ export function LogSessionProvider({ children }: { children: ReactNode }) {
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 const ALT = IS_MAC ? 'Option' : 'Alt';
+const CTRL = IS_MAC ? 'Cmd' : 'Ctrl';
 
 /** Dedicated full-page Session Logger route (`page: 'logSession'`). */
 export function LogSessionPage() {
@@ -456,6 +460,11 @@ export function LogSessionEditor({
   const [draftId] = useState(() => saved?.id ?? uid());
   const [d, setD] = useState<Draft>(() => draftFor(data, req, saved));
   const [activeIdx, setActiveIdx] = useState(saved?.activeIdx ?? 0);
+  /** Setting and minutes the logger filled in itself. Once they are typed, or the session is a resumed or saved one, they are left alone. */
+  const [auto, setAuto] = useState(() => {
+    const fresh = !saved && !d.originalIds.length && (req.attendance ?? 'Present') === 'Present';
+    return { setting: fresh, minutes: fresh };
+  });
   const uidBase = useId();
   const pageRef = useRef<HTMLDivElement>(null);
   const studentRef = useRef<HTMLSelectElement>(null);
@@ -585,11 +594,26 @@ export function LogSessionEditor({
   // Students still to see in the session's week (for quick-start picks and Save & next).
   const toSee = useMemo(() => stillToSee(data, d.date), [data.students, data.sessionLogs, data.settings, d.date]); // eslint-disable-line react-hooks/exhaustive-deps
   const next = useMemo(
-    () => (editing ? null : nextSession(toSee, d)),
-    // nextSession only reads d.date and each entry's studentId.
+    () => (editing ? null : nextUp(data, toSee, d, draftId)),
+    // nextUp only reads d.date and each entry's studentId; other drafts can't change while this one is open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [toSee, editing, d.date, entryIdsKey],
+    [toSee, todayPlans, data.sessionLogs, editing, d.date, entryIdsKey, draftId],
   );
+  /** The plan behind this session's setting and minutes. */
+  const plan = useMemo(
+    () => (auto.setting || auto.minutes ? planFor(data, d.entries.map((e) => e.studentId), d.date) : null),
+    // planFor only reads what todayPlans does, plus the logs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [auto, todayPlans, data.sessionLogs, d.date, entryIdsKey],
+  );
+  const fromPlan = plan
+    ? [
+        auto.setting && d.setting === plannedSessionDefaults(plan, d.entries.length, null).setting && 'setting',
+        auto.minutes && plan.minutes === d.minutes && 'minutes',
+      ].filter(Boolean)
+    : [];
+  const soloId = !editing && !d.setting && d.entries.length === 1 ? d.entries[0].studentId : '';
+  const last = useMemo(() => (soloId ? lastSetting(data, soloId, d.date) : null), [data.sessionLogs, soloId, d.date]); // eslint-disable-line react-hooks/exhaustive-deps
   const otherWeek = toISO(mondayOf(parseISO(d.date) ?? today())) !== toISO(mondayOf(today()));
 
   const gaps = useMemo(
@@ -702,23 +726,42 @@ export function LogSessionEditor({
     setGoalDrawer(null);
   };
 
+  /** The plan for these students on a date, unless one of them is making up another day's session. */
+  const planOf = (entries: Entry[], date: string) =>
+    entries.some((e) => e.attendance === 'Makeup') ? null : planFor(data, entries.map((e) => e.studentId), date);
+  /** Swap in a plan's setting and minutes, keeping whichever the user has set. */
+  const fill = (x: Draft, p: PlannedSession | null): Draft => {
+    const start = startingDefaults(data, x.entries.map((e) => e.studentId), p);
+    return { ...x, setting: auto.setting ? start.setting : x.setting, minutes: auto.minutes ? start.minutes : x.minutes };
+  };
   const setDate = (date: string) =>
-    setD((x) => ({
-      ...x,
-      date,
-      entries: x.entries.map((e) => ({ ...e, goals: syncGoals(data, e.goals, e.studentId, date) })),
-    }));
+    setD((x) => {
+      const moved = { ...x, date, entries: x.entries.map((e) => ({ ...e, goals: syncGoals(data, e.goals, e.studentId, date) })) };
+      const to = planOf(x.entries, date);
+      // Leaving a planned day takes that plan's setting and minutes with it.
+      return to || planFor(data, x.entries.map((e) => e.studentId), x.date) ? fill(moved, to) : moved;
+    });
+  const setSetting = (setting: string) => {
+    setAuto((a) => ({ ...a, setting: false }));
+    setD((x) => ({ ...x, setting }));
+  };
+  const setMinutes = (minutes: number | null) => {
+    setAuto((a) => ({ ...a, minutes: false }));
+    setD((x) => ({ ...x, minutes }));
+  };
   const addStudent = (id: string) => {
     if (!id) return;
     setD((x) => {
       const entries = [...x.entries, newEntry(data, id, x.date)];
       const s = data.students.find((y) => y.id === id);
-      return {
+      const added = {
         ...x,
         entries,
         setting: entries.length > 1 && (!x.setting || x.setting === 'Individual') ? 'Group' : x.setting,
         minutes: x.minutes ?? s?.serviceMinutes ?? null,
       };
+      const p = planOf(entries, x.date);
+      return p ? fill(added, p) : added;
     });
     setActiveIdx(d.entries.length);
   };
@@ -740,6 +783,7 @@ export function LogSessionEditor({
         entries: validIds.map((id) => newEntry(data, id, x.date)),
       };
     });
+    setAuto({ setting: true, minutes: true });
     setActiveIdx(0);
   };
 
@@ -823,7 +867,7 @@ export function LogSessionEditor({
   const canSave = d.entries.length > 0 && Boolean(d.date);
 
   const commitSave = (andNext: boolean) => {
-    if (!canSave) return;
+    if (!canSave || finished.current) return;
     const logs = buildLogs();
     const keep = new Set(logs.map((l) => l.id));
     const removed = new Set(d.originalIds.filter((id) => !keep.has(id)));
@@ -840,7 +884,7 @@ export function LogSessionEditor({
     taskEnd('log_session', andNext && next ? 'save_next' : 'done');
     void shouldAskEase().then((ask) => ask && askEase('log_session'));
     setFinalizeOpen(false);
-    if (andNext && next) onOpen({ studentIds: [next.studentId], date: next.date });
+    if (andNext && next) onOpen(next.req);
     else onClose();
   };
 
@@ -869,7 +913,7 @@ export function LogSessionEditor({
     onClose();
   };
 
-  // Esc leaves (the draft stays); Ctrl+Enter finalizes, then saves; Alt (Option) +1..9 / arrows switch students.
+  // Esc leaves (the draft stays); Ctrl+Enter finalizes, then saves (with Shift, saves and opens the next one); Alt (Option) +1..9 / arrows switch students.
   const handleShortcut = useEffectEvent((e: KeyboardEvent) => {
     if (confirming.current || goalDrawer) return;
     const submit = e.key === 'Enter' && (e.ctrlKey || e.metaKey);
@@ -877,7 +921,10 @@ export function LogSessionEditor({
       // The dialog itself handles Esc.
       if (submit) {
         e.preventDefault();
-        commitSave(false);
+        // A held key must not run on from Finalize into saving, nor a press meant for a dialog on top.
+        if (e.repeat || document.querySelectorAll('dialog[open]').length > 1) return;
+        if (!e.shiftKey) commitSave(false);
+        else if (next) commitSave(true);
       }
       return;
     }
@@ -888,7 +935,7 @@ export function LogSessionEditor({
     }
     if (submit && canSave) {
       e.preventDefault();
-      setFinalizeOpen(true);
+      if (!e.repeat) setFinalizeOpen(true);
     }
     if (e.altKey && !e.ctrlKey && !e.metaKey && d.entries.length > 1) {
       if (e.key === 'ArrowUp' && safeIdx > 0) {
@@ -949,9 +996,19 @@ export function LogSessionEditor({
     return s ? listShortName(data, s) : '';
   };
 
+  const nextIds = next?.req.studentIds ?? [];
+  const nextNames = nextIds.map(shortName).filter(Boolean);
+  const nextLabel = [
+    next?.plan && fmtTime(next.plan.start),
+    nextNames.length > 3 ? `${nextNames.slice(0, 2).join(', ')} +${nextNames.length - 2}` : nextNames.join(', '),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   const weekday = d.date ? new Date(`${d.date}T00:00`).getDay() : -1;
   const weekend = weekday === 0 || weekday === 6;
   const reasonId = `${uidBase}-reason`;
+  const sourceId = `${uidBase}-source`;
   const removable = d.entries.length > 1 || !editing;
 
   const activeEntry = d.entries[safeIdx];
@@ -1106,7 +1163,8 @@ export function LogSessionEditor({
             className=""
             value={d.setting}
             options={toOpts(SETTING_OPTIONS)}
-            onCommit={(setting) => setD((x) => ({ ...x, setting }))}
+            describedBy={plan && fromPlan.length ? sourceId : undefined}
+            onCommit={setSetting}
           />
         </label>
         <div className={`field ls-minutes-field${blankIds.has('minutes') ? ' is-blank' : ''}`} data-gap="minutes">
@@ -1116,7 +1174,7 @@ export function LogSessionEditor({
               id={`${uidBase}-mins`}
               className="ls-minutes-input"
               value={d.minutes}
-              onCommit={(minutes) => setD((x) => ({ ...x, minutes }))}
+              onCommit={setMinutes}
             />
             <div className="ls-minute-presets" role="group" aria-label="Quick minutes">
               {QUICK_MINUTES.map((m) => (
@@ -1125,7 +1183,7 @@ export function LogSessionEditor({
                   type="button"
                   className={`ls-preset-pill${d.minutes === m ? ' active' : ''}`}
                   aria-pressed={d.minutes === m}
-                  onClick={() => setD((x) => ({ ...x, minutes: m }))}
+                  onClick={() => setMinutes(m)}
                 >
                   {m}m
                 </button>
@@ -1133,6 +1191,28 @@ export function LogSessionEditor({
             </div>
           </div>
         </div>
+        {plan && fromPlan.length > 0 ? (
+          <p id={sourceId} className="ls-source">
+            <CalendarClock size={14} strokeWidth={2.2} aria-hidden />
+            {fromPlan.join(' and ').replace(/^./, (c) => c.toUpperCase())} from the {fmtTime(plan.start)} plan
+          </p>
+        ) : last ? (
+          <p className="ls-source">
+            <History size={14} strokeWidth={2.2} aria-hidden />
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                setSetting(last.setting);
+                // This offer goes away once taken; carry on from the field it filled.
+                pageRef.current?.querySelector<HTMLElement>('[data-gap="setting"] select')?.focus();
+              }}
+            >
+              Use last setting: {last.setting}
+            </button>
+            ({fmtMD(last.date)})
+          </p>
+        ) : null}
       </section>
       {weekend && (
         <p className="ls-warn" role="status">
@@ -1801,7 +1881,7 @@ export function LogSessionEditor({
           </span>
         ) : (
           <span className="muted ls-hint">
-            Draft saves automatically · {IS_MAC ? 'Cmd' : 'Ctrl'}+Enter to finalize
+            Draft saves automatically · {CTRL}+Enter to finalize
             {d.entries.length > 1 ? ` · ${ALT}+1–9 switches students` : ''}
           </span>
         )}
@@ -1831,7 +1911,7 @@ export function LogSessionEditor({
                 <p className="muted">
                   {[
                     fmtDate(d.date),
-                    d.setting || (d.entries.length > 1 ? 'Group' : 'Individual'),
+                    d.setting || 'No setting',
                     d.minutes !== null ? `${d.minutes} min` : '',
                     `${d.entries.length} ${d.entries.length === 1 ? 'student' : 'students'}`,
                   ]
@@ -1981,13 +2061,22 @@ export function LogSessionEditor({
               <button type="button" className="btn" onClick={startGuide}>
                 Back to session
               </button>
+              <span className="muted ls-hint">
+                {CTRL}+Enter to save{next ? ` · ${CTRL}+Shift+Enter for next` : ''}
+              </span>
               <span className="spacer" />
               {next && (
-                <button type="button" className="btn" onClick={() => commitSave(true)}>
-                  Save &amp; next: {shortName(next.studentId)}
+                <button
+                  type="button"
+                  className="btn"
+                  title={nextNames.join(', ')}
+                  aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
+                  onClick={() => commitSave(true)}
+                >
+                  Save &amp; next: {nextLabel}
                 </button>
               )}
-              <button type="button" className="btn btn-primary" onClick={() => commitSave(false)}>
+              <button type="button" className="btn btn-primary" aria-keyshortcuts="Control+Enter Meta+Enter" onClick={() => commitSave(false)}>
                 Save session
               </button>
             </footer>

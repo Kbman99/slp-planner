@@ -1,5 +1,6 @@
 import { emptyGoalScore } from './defaults';
 import { todayISO } from './dates';
+import { plansOn } from './schedule';
 import type {
   AppData,
   Goal,
@@ -9,6 +10,7 @@ import type {
   SessionDraft,
   SessionDraftBody as Draft,
   SessionDraftEntry as Entry,
+  SessionLog,
 } from './types';
 
 /** How a session being logged starts: what was asked for, the unfinished session it would duplicate, and its first contents. */
@@ -43,6 +45,49 @@ export function plannedSessionDefaults(
       ? plan.minutes
       : fallbackMinutes;
   return { setting, minutes };
+}
+
+/** Students with a session logged on `date`, whatever their attendance. */
+export const loggedOn = (data: Pick<AppData, 'sessionLogs'>, date: string): Set<string> =>
+  new Set(data.sessionLogs.filter((l) => l.date === date).map((l) => l.studentId));
+
+/**
+ * The one plan on `date` that is clearly this session: exactly these students, none of them in another plan or
+ * already logged that day. Anything less certain returns null, so nothing is filled in on a guess.
+ */
+export function planFor(data: AppData, studentIds: string[], date: string): PlannedSession | null {
+  if (!studentIds.length || !date) return null;
+  const ids = new Set(studentIds);
+  const theirs = plansOn(data, date).filter((p) => p.studentIds.some((id) => ids.has(id)));
+  if (theirs.length !== 1) return null;
+  const planned = new Set(theirs[0].studentIds);
+  if (planned.size !== ids.size || studentIds.some((id) => !planned.has(id))) return null;
+  const logged = loggedOn(data, date);
+  return studentIds.some((id) => logged.has(id)) ? null : theirs[0];
+}
+
+/** Setting and minutes a new session starts with: its plan's, else Group for a group and the first student's usual minutes. */
+export function startingDefaults(
+  data: AppData,
+  studentIds: string[],
+  plan: PlannedSession | null,
+): { setting: string; minutes: number | null } {
+  const usual = data.students.find((s) => s.id === studentIds[0])?.serviceMinutes ?? null;
+  return plan ? plannedSessionDefaults(plan, studentIds.length, usual) : { setting: studentIds.length > 1 ? 'Group' : '', minutes: usual };
+}
+
+/** The setting of a student's latest one-on-one session up to `date`, to offer (never fill in) when nothing is planned. */
+export function lastSetting(
+  data: Pick<AppData, 'sessionLogs'>,
+  studentId: string,
+  date: string,
+): { setting: string; date: string } | null {
+  let last: SessionLog | null = null;
+  for (const l of data.sessionLogs) {
+    if (l.studentId !== studentId || l.groupId || !l.setting || !l.date || l.date > date) continue;
+    if (!last || l.date > last.date || (l.date === last.date && l.id > last.id)) last = l;
+  }
+  return last && { setting: last.setting, date: last.date };
 }
 
 /** Build an OpenRequest for starting a session from a specific dated planned row (honoring its effective participant list). */
@@ -165,14 +210,16 @@ export function draftFor(data: AppData, req: OpenRequest, saved: SessionDraft | 
   }
   const date = req.date ?? todayISO();
   const ids = req.studentIds ?? [];
-  const first = data.students.find((s) => s.id === ids[0]);
+  // A makeup stands in for a session missed another day, not for this day's plan.
+  const plan = req.setting === undefined && (req.attendance ?? 'Present') === 'Present' ? planFor(data, ids, date) : null;
+  const start = startingDefaults(data, ids, plan);
   const plannedMinutes =
     typeof req.minutes === 'number' && Number.isFinite(req.minutes) && req.minutes > 0 ? req.minutes : null;
   return {
     groupId: '',
     date,
-    setting: req.setting !== undefined ? req.setting : ids.length > 1 ? 'Group' : '',
-    minutes: plannedMinutes ?? first?.serviceMinutes ?? null,
+    setting: req.setting ?? start.setting,
+    minutes: plannedMinutes ?? start.minutes,
     groupNotes: '',
     originalIds: [],
     entries: ids.map((id) => newEntry(data, id, date, req.attendance)),

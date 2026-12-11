@@ -356,3 +356,28 @@ test('editing an initial evaluation session shows the referral name in the logge
   assert.match(html, /Zora Quill/);
   assert.doesNotMatch(html, /\(unknown student\)/);
 });
+
+test('only a new session is filled in from its plan; a saved or resumed one keeps a blank setting', () => {
+  const data = defaults.emptyData();
+  data.students = [{ ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', dateAdded: '2026-08-17', serviceMinutes: 30 }];
+  data.plannedSessions = [{ ...defaults.newPlannedSession(), id: 'p', studentIds: ['s1'], start: 9 * 60, minutes: 20, date: '2026-12-10', everyWeeks: 0, setting: 'Push-In' }];
+  const entry = { logId: null, billed: false, studentId: 's1', attendance: 'Present', goals: [], notes: 'Synthetic' };
+  data.sessionDrafts = [{ id: 'draft', activeIdx: 0, skippedGoals: [], skippedObjectives: [], removed: [], draft: { groupId: '', date: '2026-12-10', setting: '', minutes: 30, groupNotes: '', originalIds: [], entries: [entry] } }];
+  const html = (req) => {
+    globalThis.__TEST_LOG_SESSION_STORE__.data = data;
+    return renderToStaticMarkup(
+      React.createElement(dialogMod.DialogProvider, null,
+        React.createElement(navMod.NavCtx.Provider, { value: { page: 'logSession', params: {}, go: () => {} } },
+          React.createElement(logMod.LogSessionEditor, { req, onClose: () => {}, onOpen: () => {} }))),
+    );
+  };
+  assert.match(html({ studentIds: ['s1'], date: '2026-12-10' }), /Setting and minutes from the 9:00 AM plan/);
+  const untouched = (page) => {
+    assert.doesNotMatch(page, /from the 9:00 AM plan/);
+    assert.doesNotMatch(page, /value="Push-In" selected/);
+    assert.match(page, /value="30"/);
+  };
+  untouched(html({ draftId: 'draft' }));
+  data.sessionLogs = [{ ...defaults.newSessionLog(), id: 'log', studentId: 's1', date: '2026-12-10', attendance: 'Present', setting: '', minutes: 30 }];
+  untouched(html({ logId: 'log' }));
+});

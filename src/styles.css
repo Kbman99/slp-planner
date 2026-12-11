@@ -6826,6 +6826,16 @@ select:not([multiple]) option {
   border-bottom: 1px solid var(--line);
   align-items: end;
 }
+.ls-source {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 6px;
+  margin: -2px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
 .ls-minutes-row {
   display: flex;
   align-items: center;
@@ -7484,6 +7494,12 @@ select:not([multiple]) option {
   padding: 14px 22px;
   border-top: 1px solid var(--line);
   background: var(--sunken);
+}
+.ls-finalize-foot .ls-hint {
+  order: 1;
+  flex-basis: 100%;
+  margin: 0;
+  text-align: right;
 }
 .ls-ws-step {
   display: inline-flex;
