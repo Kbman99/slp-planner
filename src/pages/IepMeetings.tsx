@@ -1,7 +1,7 @@
-import { CalendarDays, ChevronRight, Pencil, Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { CalendarDays, ChevronRight, Pencil, Plus, Search } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
 import { CalendarExportDialog } from '../components/CalendarExportDialog';
-import { Page, Stat } from '../components/Page';
+import { Page, Stat, useFindShortcut } from '../components/Page';
 import { DataTable, type Column } from '../components/DataTable';
 import { IepMeetingForm } from '../components/IepMeetingForm';
 import { Check, toOpts } from '../components/cells';
@@ -9,11 +9,12 @@ import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { newIepMeeting } from '../lib/defaults';
 import { MONTH_NAMES, addDaysISO, fmtDate, fmtDowMD, fmtMD, mondayOf, today, toISO } from '../lib/dates';
-import { personName, personOptions } from '../lib/people';
+import { createPersonIndex, listName, nameMatches, personName, personOptions, slugName } from '../lib/people';
 import { IEP_CHECKLIST_ITEMS, iepChecklistProgress, iepMeetingDue, iepMeetingStats, monthOf, noticeBy, slpSendsIepNotice } from '../lib/evals';
 import { checklistColumns, progressColumn, withCurrent } from '../lib/evalColumns';
 import { buildIepAgenda, openReedBy, reevalDueNote, type SchedulingNeed } from '../lib/iepAgenda';
-import type { AppData, IepChecklist, IepMeeting } from '../lib/types';
+import { track } from '../lib/telemetry';
+import type { AppData, IepChecklist, IepMeeting, InitialEval, Student } from '../lib/types';
 
 export function iepMeetingColumns(
   data: AppData,
@@ -97,10 +98,42 @@ export function iepMeetingColumns(
   ];
 }
 
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
+
+/**
+ * Names for the agenda, by person id ('' when nobody is picked). Where grade, teacher and ID number don't tell two people
+ * with one name apart, whether they're an initial eval or dismissed, or else their birthday, does.
+ */
+export function agendaNames(data: AppData): (person: string) => string {
+  const index = createPersonIndex(data);
+  const people: (Student | InitialEval)[] = [...data.students, ...data.initialEvals.filter((e) => index.find(e.id)?.rec === e)];
+  const groups = new Map<string, (Student | InitialEval)[]>();
+  for (const p of people) {
+    const key = slugName(listName(data, p));
+    const group = groups.get(key);
+    if (group) group.push(p);
+    else groups.set(key, [p]);
+  }
+  const traits: ((p: Student | InitialEval) => string)[] = [
+    (p) => ('qualifies' in p ? 'initial eval' : p.dismissed ? 'dismissed' : ''),
+    (p) => (p.dob ? `born ${fmtDate(p.dob)}` : ''),
+  ];
+  const names = new Map<string, string>();
+  for (const group of groups.values()) {
+    for (const p of group) {
+      const trait = group.length > 1 && traits.find((of) => of(p) && group.every((o) => o === p || of(o) !== of(p)));
+      names.set(p.id, trait ? listName(data, p, trait(p)) : listName(data, p));
+    }
+  }
+  return (person) => names.get(index.canonicalId(person)) ?? '';
+}
+
 export default function IepMeetings() {
   const { data, patch, remove, setData } = useStore();
   const [exporting, setExporting] = useState(false);
   const [view, setView] = useState<'agenda' | 'table'>('agenda');
+  const [query, setQuery] = useState('');
+  const searched = useRef(false);
   const [editor, setEditor] = useState<{ meeting: IepMeeting; editing: boolean } | null>(null);
   const edit = (meeting: IepMeeting) => setEditor({ meeting, editing: true });
   const create = (need?: SchedulingNeed) => {
@@ -113,6 +146,18 @@ export default function IepMeetings() {
   const now = today();
   const nowISO = toISO(now);
   const stats = iepMeetingStats(data.iepMeetings, now);
+  const nameOf = useMemo(() => agendaNames(data), [data]);
+
+  // Ctrl+F (Cmd+F on a Mac) jumps to the search box of whichever view is showing, unless a panel is open.
+  useFindShortcut();
+
+  const find = (v: string) => {
+    setQuery(v);
+    if (v && !searched.current) {
+      searched.current = true;
+      track('feature', 'iep_search');
+    }
+  };
 
   const columns = useMemo(
     () => iepMeetingColumns(data, (id, p) => patch('iepMeetings', id, p), edit, nowISO),
@@ -124,6 +169,32 @@ export default function IepMeetings() {
       title="IEP Meetings"
       actions={
         <>
+          {view === 'agenda' && (
+            <label className="goal-search">
+              <Search size={16} strokeWidth={2.4} aria-hidden />
+              <input
+                type="search"
+                className="search"
+                placeholder={`Find a student  (${IS_MAC ? 'Cmd' : 'Ctrl'}+F)`}
+                aria-label="Find a student on the agenda"
+                aria-keyshortcuts={IS_MAC ? 'Meta+F' : 'Control+F'}
+                value={query}
+                onChange={(e) => find(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Escape' && query) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setQuery('');
+                  } else if (e.key === 'Enter' && query) {
+                    // On to the results; Enter again opens the one in focus.
+                    e.preventDefault();
+                    document.querySelector<HTMLElement>('.iep-agenda .iep-row')?.focus();
+                  }
+                }}
+              />
+            </label>
+          )}
           <div className="seg" role="group" aria-label="Meeting view">
             <button type="button" className={view === 'agenda' ? 'on' : ''} aria-pressed={view === 'agenda'} onClick={() => setView('agenda')}>Agenda</button>
             <button type="button" className={view === 'table' ? 'on' : ''} aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button>
@@ -145,7 +216,7 @@ export default function IepMeetings() {
       }
     >
       {view === 'agenda' ? (
-        <IepAgenda data={data} now={now} onEdit={edit} onSchedule={create} />
+        <IepAgenda data={data} now={now} nameOf={nameOf} query={query} onClear={() => setQuery('')} onEdit={edit} onSchedule={create} />
       ) : (
         <DataTable
           rows={data.iepMeetings}
@@ -158,7 +229,7 @@ export default function IepMeetings() {
         />
       )}
       {editor && (
-        <IepMeetingForm data={data} initial={editor.meeting} editing={editor.editing} onCancel={() => setEditor(null)}
+        <IepMeetingForm data={data} initial={editor.meeting} editing={editor.editing} nameOf={nameOf} onCancel={() => setEditor(null)}
           onSave={(meeting, student) => {
             // One change, so the meeting and the dates it moves are undone together.
             setData((d) => ({
@@ -166,6 +237,8 @@ export default function IepMeetings() {
               iepMeetings: editor.editing ? d.iepMeetings.map((m) => (m.id === meeting.id ? meeting : m)) : [...d.iepMeetings, meeting],
               students: student ? d.students.map((s) => (s.id === student.id ? { ...s, ...student.patch } : s)) : d.students,
             }), student ? `Updated ${personName(data, student.id)}’s due dates` : undefined);
+            // A filter left on must not hide what was just saved.
+            if (!nameMatches(nameOf(meeting.person), query)) setQuery('');
             setEditor(null);
           }} />
       )}
@@ -174,16 +247,39 @@ export default function IepMeetings() {
   );
 }
 
-function IepAgenda({ data, now, onEdit, onSchedule }: {
+export function IepAgenda({ data, now, nameOf, query, onClear, onEdit, onSchedule }: {
   data: AppData;
   now: Date;
+  /** Display name by person id, from agendaNames; the search matches what it shows. */
+  nameOf: (person: string) => string;
+  query: string;
+  onClear: () => void;
   onEdit: (meeting: IepMeeting) => void;
   onSchedule: (need: SchedulingNeed) => void;
 }) {
   const iso = toISO(now);
   const thisWeek = toISO(mondayOf(now));
-  const { scheduling, attention, upcoming, copies, completed } = buildIepAgenda(data, iso);
-  const name = (person: string) => personName(data, person) || 'No student picked';
+  const agenda = useMemo(() => buildIepAgenda(data, iso), [data, iso]);
+  const [completedOpen, setCompletedOpen] = useState(false);
+  const searching = slugName(query) !== '';
+  const keep = (person: string) => {
+    if (!searching) return true;
+    const label = nameOf(person);
+    return label !== '' && nameMatches(label, query);
+  };
+  const scheduling = agenda.scheduling.filter((need) => keep(need.person));
+  const attention = agenda.attention.filter(({ meeting }) => keep(meeting.person));
+  const copies = agenda.copies.filter(({ meeting }) => keep(meeting.person));
+  const completed = agenda.completed.filter((m) => keep(m.person));
+  const upcoming = Array.from(agenda.upcoming, ([week, meetings]) => ({ week, meetings: meetings.filter((m) => keep(m.person)) }))
+    .filter(({ meetings }) => meetings.length > 0);
+  const found = scheduling.length + attention.length + copies.length + completed.length + upcoming.reduce((n, { meetings }) => n + meetings.length, 0);
+  const name = (person: string) => nameOf(person) || 'No student picked';
+  // Nothing found: the student may still be known, with nothing scheduled or due.
+  const known = searching && !found ? personOptions(data).map((p) => p.value).filter(keep) : [];
+  const only = known.length === 1 ? known[0] : '';
+  const canAdd = only && !data.students.some((s) => s.id === only && s.dismissed);
+  const typed = `“${query.trim()}”`;
   const row = (m: IepMeeting, note?: string, tone?: string) => {
     const sendsNotice = slpSendsIepNotice(data, m.person);
     const items = sendsNotice ? IEP_CHECKLIST_ITEMS : IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice');
@@ -218,6 +314,19 @@ function IepAgenda({ data, now, onEdit, onSchedule }: {
   };
   return (
     <div className="iep-agenda">
+      <p className="iep-search-status" role="status">
+        {!searching ? ''
+          : found ? `${found} ${found === 1 ? 'item' : 'items'} on the agenda for ${typed}`
+            : only ? `${name(only)} has no meetings and nothing to schedule right now.`
+              : known.length ? `${known.length} students match ${typed}, but none of them has a meeting or anything to schedule right now.`
+                : `No students match ${typed}.`}
+      </p>
+      {searching && !found && (
+        <div className="iep-search-empty" data-area="agenda-no-matches">
+          {canAdd && <button type="button" className="btn" onClick={() => onSchedule({ person: only, meetingType: '', due: '' })}>Add a meeting</button>}
+          <button type="button" className="btn btn-quiet" onClick={onClear}>Clear search</button>
+        </div>
+      )}
       {scheduling.length > 0 && (
         <section aria-labelledby="iep-scheduling" data-area="needs-scheduling">
           <h2 id="iep-scheduling">Needs scheduling</h2>
@@ -256,19 +365,29 @@ function IepAgenda({ data, now, onEdit, onSchedule }: {
           </ul>
         </section>
       )}
-      <section aria-labelledby="iep-upcoming" data-area="upcoming-meetings">
-        <h2 id="iep-upcoming">Upcoming meetings</h2>
-        {upcoming.size ? Array.from(upcoming, ([week, meetings]) => (
-          <div key={week} className="iep-week">
-            <h3>{week === thisWeek ? 'This week' : 'Week of'} <span>{fmtMD(week)}–{fmtMD(addDaysISO(week, 6))}</span></h3>
-            <ul className="iep-list">{meetings.map((m) => row(m))}</ul>
-          </div>
-        )) : <p className="muted">No upcoming meetings on the agenda.</p>}
-      </section>
-      <details className="iep-completed" data-area="completed-meetings">
-        <summary>Completed meetings <span className="muted">{completed.length}</span></summary>
-        {completed.length ? <ul className="iep-list">{completed.map((m) => row(m))}</ul> : <p className="muted">No completed meetings yet.</p>}
-      </details>
+      {(!searching || upcoming.length > 0) && (
+        <section aria-labelledby="iep-upcoming" data-area="upcoming-meetings">
+          <h2 id="iep-upcoming">Upcoming meetings</h2>
+          {upcoming.length ? upcoming.map(({ week, meetings }) => (
+            <div key={week} className="iep-week">
+              <h3>{week === thisWeek ? 'This week' : 'Week of'} <span>{fmtMD(week)}–{fmtMD(addDaysISO(week, 6))}</span></h3>
+              <ul className="iep-list">{meetings.map((m) => row(m))}</ul>
+            </div>
+          )) : <p className="muted">No upcoming meetings on the agenda.</p>}
+        </section>
+      )}
+      {searching ? completed.length > 0 && (
+        // Matches show without opening anything.
+        <section aria-labelledby="iep-completed" data-area="completed-meetings">
+          <h2 id="iep-completed">Completed meetings</h2>
+          <ul className="iep-list">{completed.map((m) => row(m))}</ul>
+        </section>
+      ) : (
+        <details className="iep-completed" data-area="completed-meetings" open={completedOpen} onToggle={(e) => setCompletedOpen(e.currentTarget.open)}>
+          <summary>Completed meetings <span className="muted">{completed.length}</span></summary>
+          {completed.length ? <ul className="iep-list">{completed.map((m) => row(m))}</ul> : <p className="muted">No completed meetings yet.</p>}
+        </details>
+      )}
     </div>
   );
 }

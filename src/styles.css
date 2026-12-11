@@ -6254,6 +6254,34 @@ select:not([multiple]) option {
   cursor: pointer;
   font-weight: 800;
 }
+.iep-search-status {
+  margin: 0 0 -12px;
+  color: var(--muted);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* Stays mounted so its next message is announced, without taking a row of the agenda. */
+.iep-search-status:empty {
+  position: absolute;
+}
+.iep-search-empty {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.iep-form-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  margin: -6px 0;
+}
+.iep-form-links .link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  font-size: 14px;
+}
 .iep-form-note {
   margin: 0;
   font-size: 13px;

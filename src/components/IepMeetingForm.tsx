@@ -1,26 +1,56 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { useDialogs } from './Dialog';
 import { FormDrawer } from './FormDrawer';
 import { Select, toOpts } from './cells';
 import { MeetingFollowUp } from './MeetingFollowUp';
 import { fmtDate, fmtDowMD, toISO, today } from '../lib/dates';
 import { withCurrent } from '../lib/evalColumns';
-import { IEP_CHECKLIST_ITEMS, iepMeetingDue, initialArdLegal, initialReportCopyDue, nextIepDates, noticeBy, slpSendsIepNotice } from '../lib/evals';
-import { personName, personOptions } from '../lib/people';
+import { IEP_CHECKLIST_ITEMS, evalDone, iepMeetingDue, initialArdLegal, initialReportCopyDue, nextIepDates, noticeBy, slpSendsIepNotice } from '../lib/evals';
+import { useNav, type NavParams, type PageId } from '../lib/nav';
+import { findPerson, personName, personOptions } from '../lib/people';
 import { openReedBy, reevalDueNote } from '../lib/iepAgenda';
 import type { AppData, IepMeeting, Student } from '../lib/types';
 
-export function IepMeetingForm({ data, initial, editing, onSave, onCancel }: {
+/** Where the form can go for the person picked: their page, or the evaluation behind this meeting. */
+export function meetingLinks(data: AppData, meeting: IepMeeting): { label: string; page: PageId; params: NavParams }[] {
+  const person = findPerson(data, meeting.person);
+  if (!person) return [];
+  const { id } = person.rec;
+  if (person.kind === 'initialEval') return [{ label: 'Open initial eval', page: 'initialEvals', params: { evalId: id } }];
+  const initial = meeting.person !== id
+    ? data.initialEvals.find((e) => e.id === meeting.person)
+    : meeting.meetingType === 'Initial' ? data.initialEvals.find((e) => e.addedStudentId === id) : undefined;
+  const reeval = data.caseloadEvals.find((e) => e.studentId === id && !evalDone(e));
+  return [
+    { label: 'Open student page', page: 'caseload', params: { studentId: id } },
+    ...(initial ? [{ label: 'Open initial eval', page: 'initialEvals' as const, params: { evalId: initial.id } }] : []),
+    ...(reeval ? [{ label: 'Open re-eval', page: 'caseloadEvals' as const, params: { evalId: reeval.id } }] : []),
+  ];
+}
+
+export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onCancel }: {
   data: AppData;
   initial: IepMeeting;
   editing: boolean;
+  /** Fuller names for people the usual ones can't tell apart, by person id. */
+  nameOf: (person: string) => string;
   /** `student` holds the next due dates to save on the student's record, when they were accepted. */
   onSave: (meeting: IepMeeting, student?: { id: string; patch: Partial<Student> }) => void;
   onCancel: () => void;
 }) {
+  const { confirm } = useDialogs();
+  const { go } = useNav();
   const [meeting, setMeeting] = useState(initial);
   const [moveDates, setMoveDates] = useState(true);
   const set = (patch: Partial<IepMeeting>) => setMeeting((m) => ({ ...m, ...patch }));
-  const people = withCurrent(personOptions(data), meeting.person, (id) => personName(data, id));
+  const people = useMemo(() => {
+    const options = personOptions(data);
+    const seen = new Map<string, number>();
+    for (const { label } of options) seen.set(label, (seen.get(label) ?? 0) + 1);
+    return options.map((p) => (seen.get(p.label) === 1 ? p : { ...p, label: nameOf(p.value) || p.label }));
+  }, [data, nameOf]);
+  const choices = withCurrent(people, meeting.person, (id) => personName(data, id));
   const todayStr = toISO(today());
   const due = iepMeetingDue(data, meeting, todayStr);
   const reeval = reevalDueNote(data, meeting.person);
@@ -39,6 +69,12 @@ export function IepMeetingForm({ data, initial, editing, onSave, onCancel }: {
     ? initialReportCopyDue({ ...data, iepMeetings: [meeting] }, ev)
     : '';
   const checklistItems = sendsNotice ? IEP_CHECKLIST_ITEMS : IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice');
+  const links = meetingLinks(data, meeting);
+  const leaveFor = async (page: PageId, params: NavParams) => {
+    const dirty = JSON.stringify(meeting) !== JSON.stringify(initial);
+    if (dirty && !(await confirm({ title: 'Leave without saving this meeting?', confirmLabel: 'Leave', cancelLabel: 'Keep editing', danger: true }))) return;
+    go(page, params, 'link');
+  };
   return (
     <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} onCancel={onCancel}
       onSubmit={() => onSave(meeting, next && moveDates ? { id: next.studentId, patch: next.dates } : undefined)} submit={{ label: 'Save meeting', disabled: !meeting.person }}>
@@ -47,9 +83,18 @@ export function IepMeetingForm({ data, initial, editing, onSave, onCancel }: {
           Student
           <select required data-initial-focus={!initial.person ? '' : undefined} value={meeting.person} onChange={(e) => set({ person: e.target.value })}>
             <option value="">Choose a student</option>
-            {people.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            {choices.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select>
         </label>
+        {links.length > 0 && (
+          <div className="iep-form-links">
+            {links.map(({ label, page, params }) => (
+              <button key={label} type="button" className="link-btn" onClick={() => leaveFor(page, params)}>
+                {label} <ArrowRight size={15} strokeWidth={2.4} aria-hidden />
+              </button>
+            ))}
+          </div>
+        )}
         <div className="drawer-field-pair">
           <label className="field">
             Meeting date
