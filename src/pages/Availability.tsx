@@ -1,11 +1,11 @@
-import { AlertTriangle, CalendarPlus, Plus, RotateCcw, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { AlertTriangle, ArrowDown, CalendarPlus, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { AvailabilityBrushes, catColor, catName } from '../components/AvailabilityBrushes';
 import { AvailabilityCalendar } from '../components/AvailabilityCalendar';
 import { TextInput } from '../components/cells';
 import { useDialogs } from '../components/Dialog';
 import { EmptyState } from '../components/Mascot';
-import { Page } from '../components/Page';
+import { Page, useFindShortcut } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
 import {
   applyPaint,
@@ -27,6 +27,7 @@ import {
   fmtRange,
   FREE_SLOT,
   gradeDay,
+  gradeKey,
   gradeRowFor,
   hasAvailabilityInfo,
   hasPaint,
@@ -100,6 +101,22 @@ function gradeTitle(g: string): string {
   return g || 'Unnamed grade';
 }
 
+const NO_GRADE = 'none';
+
+/** Lowercase without accents, so "jose" finds José. */
+const fold = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/** "3", "3rd" and "kinder" name a grade; a plain word doesn't. */
+const isGradeWord = (word: string, grade: string) => !!grade && (gradeKey(word) === gradeKey(grade) || (/^\d/.test(word) && fold(grade).startsWith(word)));
+
+/** What a grade filters by; NO_GRADE when blank. */
+const filterKey = (grade: string) => gradeKey(grade) || NO_GRADE;
+
+/** PreK, K, 1st, 2nd …, then anything else by name. */
+function gradeOrder(key: string): number {
+  return key === 'pk' ? -1 : key === 'k' ? 0 : /^\d+$/.test(key) ? Number(key) : key === NO_GRADE ? 1000 : 999;
+}
+
 /** The next date (today or later) falling on `day`. */
 function nextDate(day: Weekday): string {
   const want = WEEKDAYS.indexOf(day);
@@ -147,12 +164,28 @@ export default function Availability() {
   const brush = brushSaved === FREE_SLOT || brushSaved === RESET_BRUSH || catById.has(brushSaved) ? brushSaved : FREE_SLOT;
   const [pickedSaved, setPicked] = useSessionState<string[]>('picked', []);
 
-  const [drawer, setDrawer] = useState<{ plan: PlannedSession; isNew: boolean } | null>(null);
+  // The typed search is never stored: it is usually a student's name.
+  const [query, setQuery] = useState('');
+  const [gradeSaved, setGradeFilter] = useSessionState<string>('grade', '');
+  const [onlyPickedSaved, setOnlyPicked] = useSessionState<boolean>('onlyPicked', false);
+  /** What just happened to the picked group, once its bar is gone. */
+  const [groupNote, setGroupNote] = useState('');
+
+  const [drawer, setDrawer] = useState<{ plan: PlannedSession; isNew: boolean; fromGroup?: boolean } | null>(null);
   const [stroke, setStroke] = useState<Stroke | null>(null);
   const strokeRef = useRef<Stroke | null>(null);
-  const [focus, setFocus] = useState({ r: 0, c: 0 });
-  const [anchor, setAnchor] = useState<{ r: number; c: number } | null>(null);
+  // Kept by row, not position, so filtering can't hand the selection to someone else.
+  const [focus, setFocus] = useState({ key: '', c: 0 });
+  const [anchor, setAnchor] = useState<{ key: string; c: number } | null>(null);
   const moved = useRef(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const studentsHead = useRef<HTMLTableRowElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  /** The ticked row and where it was on screen, held there while the bars above the grid grow or shrink. */
+  const holdRow = useRef<{ id: string; top: number } | null>(null);
+  /** Where focus goes once the control it was on is gone. */
+  const nextFocus = useRef<(() => HTMLElement | null | undefined) | null>(null);
+  useFindShortcut(searchRef);
   const table = useRef<HTMLTableElement>(null);
   const [freshGrade, setFreshGrade] = useState('');
 
@@ -203,15 +236,38 @@ export default function Availability() {
     return out;
   };
 
+  // ----- which rows show -----
+  const gradeNames = new Map<string, string>();
+  for (const g of gradeRows) if (g.grade) gradeNames.set(filterKey(g.grade), gradeTitle(g.grade));
+  for (const s of students) {
+    const key = filterKey(s.grade);
+    if (!gradeNames.has(key)) gradeNames.set(key, s.grade ? gradeTitle(s.grade) : 'No grade set');
+  }
+  const gradeOptions = [...gradeNames].sort(([a], [b]) => gradeOrder(a) - gradeOrder(b) || a.localeCompare(b));
+  const gradeFilter = gradeNames.has(gradeSaved) ? gradeSaved : '';
+  const words = fold(query).split(/\s+/).filter((w) => w && w !== 'grade');
+  const onlyPicked = onlyPickedSaved && picked.length > 0;
+  const filtering = onlyPicked || !!gradeFilter || words.length > 0;
+  const shown = (r: GridRow): boolean => {
+    if (onlyPicked) return !!r.student && picked.includes(r.student.id);
+    const grade = r.student ? r.student.grade : (r.row?.grade ?? '');
+    if (gradeFilter && filterKey(grade) !== gradeFilter) return false;
+    const text = r.student ? fold(`${r.name} ${r.student.teacher}`) : '';
+    return words.every((w) => text.includes(w) || isGradeWord(w, grade));
+  };
+
   // While a stroke is in progress, show it on a draft; one change (and one Undo) lands on release.
-  const baseRows = buildRows(data);
+  const allRows = buildRows(data);
+  const baseRows = filtering ? allRows.filter(shown) : allRows;
   const strokeRow = stroke ? baseRows[stroke.r] : undefined;
   const view =
     stroke && strokeRow
       ? applyPaint(data, strokeRow.target, from + Math.min(stroke.anchor, stroke.cur), from + Math.max(stroke.anchor, stroke.cur), brushValue(brush, strokeRow.kind, day), day)
       : data;
-  const rows = view === data ? baseRows : buildRows(view);
-  const gradeCount = gradeRows.length;
+  const viewRows = view === data ? allRows : buildRows(view);
+  const rows = view === data ? baseRows : filtering ? viewRows.filter(shown) : viewRows;
+  const gradeCount = rows.filter((r) => r.kind === 'grade').length;
+  const studentCount = rows.length - gradeCount;
 
   // Overlay bookings for the date shown in the grid, while painted layers remain weekday templates.
   const now = todayISO();
@@ -225,7 +281,8 @@ export default function Availability() {
     ids.map((id) => data.students.find((s) => s.id === id)).map((s) => (s ? listShortName(data, s) : 'Unknown student')).join(', ');
 
   // ----- group finder -----
-  const pickedRows = rows.filter((r): r is GridRow & { student: Student } => !!r.student && picked.includes(r.student.id));
+  // Everyone picked counts, shown or not.
+  const pickedRows = viewRows.filter((r): r is GridRow & { student: Student } => !!r.student && picked.includes(r.student.id));
   const pickedSet = new Set(picked);
   const groupLimits = new Map(pickedRows.map(({ student: s }) => [
     s.id,
@@ -298,7 +355,7 @@ export default function Availability() {
     const s = { r, anchor: c, cur: c, pointerId: e.pointerId, left: first.left, width: (last.right - first.left) / n };
     strokeRef.current = s;
     setStroke(s);
-    setFocus({ r, c });
+    setFocus({ key: baseRows[r]!.key, c });
     setAnchor(null);
     cell.focus({ preventScroll: true });
   };
@@ -319,13 +376,15 @@ export default function Availability() {
   useEffect(() => {
     if (!moved.current) return;
     moved.current = false;
-    table.current?.querySelector<HTMLElement>(`td[data-r="${focus.r}"][data-c="${focus.c}"]`)?.focus();
+    table.current?.querySelector<HTMLElement>('td[data-c][tabindex="0"]')?.focus();
   }, [focus]);
 
-  const r0 = rows.length ? Math.min(focus.r, rows.length - 1) : 0;
+  const rowAt = (key: string) => rows.findIndex((r) => r.key === key);
+  const r0 = Math.max(0, rowAt(focus.key));
   const c0 = Math.min(focus.c, n - 1);
-  const sel = anchor
-    ? { r1: Math.min(anchor.r, r0), r2: Math.max(anchor.r, r0), c1: Math.min(anchor.c, c0), c2: Math.max(anchor.c, c0) }
+  const anchorRow = anchor ? rowAt(anchor.key) : -1;
+  const sel = anchor && anchorRow >= 0
+    ? { r1: Math.min(anchorRow, r0), r2: Math.max(anchorRow, r0), c1: Math.min(anchor.c, c0), c2: Math.max(anchor.c, c0) }
     : { r1: r0, r2: r0, c1: c0, c2: c0 };
 
   const paintSelection = (erase: boolean) => {
@@ -341,7 +400,14 @@ export default function Availability() {
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTableElement>) => {
-    if (!(e.target as HTMLElement).matches('td[data-c]')) return;
+    const at = e.target as HTMLElement;
+    if (at.matches('.av-pick input') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      const boxes = pickBoxes();
+      boxes[boxes.indexOf(at as HTMLInputElement) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+      return;
+    }
+    if (!at.matches('td[data-c]')) return;
     const moves: Record<string, [number, number]> = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
     let to: { r: number; c: number } | null = null;
     if (moves[e.key]) to = { r: r0 + moves[e.key]![0], c: c0 + moves[e.key]![1] };
@@ -349,10 +415,10 @@ export default function Availability() {
     else if (e.key === 'End') to = { r: e.ctrlKey ? rows.length - 1 : r0, c: n - 1 };
     if (to) {
       e.preventDefault();
-      if (e.shiftKey && !anchor) setAnchor({ r: r0, c: c0 });
+      if (e.shiftKey && !anchor) setAnchor({ key: rows[r0]!.key, c: c0 });
       if (!e.shiftKey) setAnchor(null);
       moved.current = true;
-      setFocus({ r: Math.max(0, Math.min(rows.length - 1, to.r)), c: Math.max(0, Math.min(n - 1, to.c)) });
+      setFocus({ key: rows[Math.max(0, Math.min(rows.length - 1, to.r))]!.key, c: Math.max(0, Math.min(n - 1, to.c)) });
       return;
     }
     if (e.key === ' ' || e.key === 'Enter') {
@@ -399,34 +465,113 @@ export default function Availability() {
     remove('availability', r.id, `Removed ${r.studentName || 'unmatched row'}`);
   };
 
-  const togglePick = (id: string, on: boolean) => {
-    setPicked(on ? [...picked, id] : picked.filter((x) => x !== id));
+  const pickBoxes = () => [...(table.current?.querySelectorAll<HTMLInputElement>('.av-pick input') ?? [])];
+
+  const changePicks = (next: string[]) => {
+    setPicked(next);
+    setGroupNote('');
+    // Nobody left to show: don't come back to a one-row grid on the next pick.
+    if (!next.length) setOnlyPicked(false);
+  };
+
+  const togglePick = (box: HTMLInputElement, id: string) => {
+    const on = box.checked;
+    holdRow.current = { id, top: box.getBoundingClientRect().top };
+    if (!on && onlyPicked) {
+      const i = pickBoxes().indexOf(box);
+      nextFocus.current = () => (picked.length > 1 ? pickBoxes()[Math.min(i, picked.length - 2)] : searchRef.current);
+    }
+    changePicks(on ? [...picked, id] : picked.filter((x) => x !== id));
     if (on) track('feature', 'availability', 'group_pick');
+  };
+
+  const unpickChip = (id: string) => {
+    const i = picked.indexOf(id);
+    nextFocus.current = () => {
+      const left = document.querySelectorAll<HTMLElement>('.av-chips button');
+      return left[Math.min(i, left.length - 1)] ?? searchRef.current;
+    };
+    changePicks(picked.filter((x) => x !== id));
+  };
+
+  const clearPicks = () => {
+    nextFocus.current = () => searchRef.current;
+    changePicks([]);
+  };
+
+  // Picking is done by going down the list, so a taller bar above must not slide another student under the pointer.
+  useLayoutEffect(() => {
+    const focusOn = nextFocus.current;
+    nextFocus.current = null;
+    focusOn?.()?.focus({ preventScroll: true });
+    const hold = holdRow.current;
+    holdRow.current = null;
+    const box = scroller.current;
+    const row = hold && pickBoxes().find((b) => b.dataset.student === hold.id)?.closest('tr');
+    if (!hold || !box || !row) return;
+    box.scrollTop += row.querySelector('.av-pick input')!.getBoundingClientRect().top - hold.top;
+    const hidden = headBottom() - row.getBoundingClientRect().top;
+    if (hidden > 0) box.scrollTop -= hidden;
+  });
+
+  // ----- filters -----
+  /** Bottom of the pinned header rows. */
+  const headBottom = () => table.current!.tHead!.rows[table.current!.tHead!.rows.length - 1]!.cells[0]!.getBoundingClientRect().bottom;
+
+  /** Search and grade narrow the whole caseload, so either one leaves the picked-only view. */
+  const filterBy = (next: { query?: string; grade?: string }) => {
+    if (next.query !== undefined) setQuery(next.query);
+    if (next.grade !== undefined) setGradeFilter(next.grade);
+    setOnlyPicked(false);
+    setGroupNote('');
+    setAnchor(null);
+    if (scroller.current) scroller.current.scrollTop = 0;
+  };
+  const toggleOnlyPicked = () => {
+    filterBy({ query: '', grade: '' });
+    setOnlyPicked(!onlyPicked);
+  };
+
+  const showAll = () => {
+    nextFocus.current = () => searchRef.current;
+    filterBy({ query: '', grade: '' });
+  };
+
+  const goToStudents = () => {
+    const box = scroller.current;
+    const head = studentsHead.current;
+    if (!box || !head) return;
+    box.scrollTop += head.getBoundingClientRect().top - headBottom();
+    box.scrollIntoView({ block: 'nearest' });
+    pickBoxes()[0]?.focus({ preventScroll: true });
   };
 
   // ----- planned sessions -----
   const schoolDay = data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY;
-  const openPlan = (prefill: Partial<PlannedSession> = {}) => {
+  const openPlan = (prefill: Partial<PlannedSession> = {}, fromGroup = false) => {
     const plan = { ...newPlannedSession(), date: iso || nextSchoolDay(), weekdays: day === 'all' ? [] : [day], start: Math.max(9 * 60, schoolDay.start), ...prefill };
-    setDrawer({ plan, isNew: true });
+    setDrawer({ plan, isNew: true, fromGroup });
   };
   const planFromGroup = () => {
     const first = iso && freeRanges
       .map(([a, b]) => ({ start: Math.max(minOf(a), schoolDay.start), end: Math.min(minOf(b), schoolDay.end) }))
       .find(({ start, end }) => end - start >= 30);
-    openPlan({
-      studentIds: picked,
-      ...(first ? { start: first.start } : {}),
-    });
+    openPlan({ studentIds: picked, ...(first ? { start: first.start } : {}) }, true);
   };
   const editPlan = (plan: PlannedSession) => {
     const original = data.plannedSessions.find((p) => p.id === plan.id) ?? plan;
     setDrawer({ plan: original, isNew: false });
   };
-  const savePlan = (plan: PlannedSession, isNew: boolean) => {
+  const savePlan = (plan: PlannedSession, isNew: boolean, fromGroup = false) => {
     if (isNew) add('plannedSessions', plan);
     else patch('plannedSessions', plan.id, plan);
     track('feature', 'plan_session', isNew ? 'add' : 'edit');
+    // The picked group is planned: start fresh. Any other plan leaves the picks for later.
+    if (fromGroup) {
+      clearPicks();
+      const when = plan.everyWeeks > 0 ? planDays(plan).map((wd) => WEEKDAY_LABEL[wd]).join(', ') : fmtDowMD(plan.date);
+      setGroupNote(`Group planned for ${when} ${fmtRange(plan.start, plan.minutes)}. Picks cleared.`);
+    }
     setDrawer(null);
   };
   const deletePlan = async (plan: PlannedSession) => {
@@ -528,8 +673,8 @@ export default function Availability() {
     return out;
   };
 
-  const section = (label: string) => (
-    <tr className="av-section">
+  const section = (label: string, ref?: RefObject<HTMLTableRowElement | null>) => (
+    <tr className="av-section" ref={ref}>
       <th scope="colgroup" colSpan={n + 2}>
         <span>{label}</span>
       </th>
@@ -582,6 +727,7 @@ export default function Availability() {
                   onClick={() => {
                     setDay(d);
                     setAnchor(null);
+                    setGroupNote('');
                     track('feature', 'availability', 'day');
                   }}
                 >
@@ -618,12 +764,51 @@ export default function Availability() {
       <>
       <div className="av-toolbar">
         <AvailabilityBrushes brush={brush} onBrush={setBrush} resetLabel={day === 'all' ? 'Use grade' : 'Same as every day'} />
-        <details className="av-layer-help">
-          <summary>How schedules work</summary>
-          <p><strong>Every day</strong> sets the usual schedule. Use a weekday tab for times that vary.</p>
-          <p>Students follow their grade schedule. Paint a student row only where that student needs a different schedule.</p>
-          <p>Tick students in the <strong>Group</strong> column, then choose a weekday to see conflicts with sessions already booked on that date.</p>
-        </details>
+        <div className="av-filters" data-area="filters">
+          <input
+            ref={searchRef}
+            type="search"
+            className="search"
+            placeholder="Find a student… (Ctrl+F)"
+            aria-label="Find a student by name, grade or teacher"
+            title="Enter goes to the first match"
+            value={query}
+            onChange={(e) => filterBy({ query: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Escape' && query) {
+                e.preventDefault();
+                filterBy({ query: '' });
+              } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+                e.preventDefault();
+                goToStudents();
+              }
+            }}
+          />
+          <select className="filter" aria-label="Filter by grade" value={gradeFilter} onChange={(e) => filterBy({ grade: e.target.value })}>
+            <option value="">All grades</option>
+            {gradeOptions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          </select>
+          {!filtering && gradeCount > 0 && students.length > 0 && (
+            <button type="button" className="btn btn-subtle btn-small" onClick={goToStudents}>
+              <ArrowDown size={15} strokeWidth={2.2} aria-hidden /> Go to students
+            </button>
+          )}
+          {filtering && !onlyPicked && (
+            <button type="button" className="btn btn-subtle btn-small" onClick={showAll}>
+              Show all
+            </button>
+          )}
+          <p className="av-filter-note" role="status">
+            {groupNote || (filtering && !onlyPicked && <><strong>{studentCount}</strong> of {students.length} students</>)}
+          </p>
+          <details className="av-layer-help">
+            <summary>How schedules work</summary>
+            <p><strong>Every day</strong> sets the usual schedule. Use a weekday tab for times that vary.</p>
+            <p>Students follow their grade schedule. Paint a student row only where that student needs a different schedule.</p>
+            <p>Tick students in the <strong>Group</strong> column, then choose a weekday to see conflicts with sessions already booked on that date. Picks stay while you search or change grade.</p>
+          </details>
+        </div>
         {picked.length > 0 && (
           <div className="av-group-bar" data-area="group">
             <p role="status">
@@ -643,17 +828,41 @@ export default function Availability() {
               )}
               {schoolOpen && !groupUnconfirmed && day !== 'all' && ` on ${fmtDowMD(iso)}`}
             </p>
+            {(picked.length > 1 || onlyPicked) && (
+              <button type="button" className={`btn btn-small${onlyPicked ? ' is-active-filter' : ''}`} aria-pressed={onlyPicked} onClick={toggleOnlyPicked}>
+                Show only picked
+              </button>
+            )}
             <button type="button" className="btn btn-quiet btn-small" onClick={planFromGroup}>
               <CalendarPlus size={15} strokeWidth={2.2} aria-hidden /> {day === 'all' ? 'Check dates' : 'Plan group session'}
             </button>
-            <button type="button" className="btn btn-subtle btn-small" onClick={() => setPicked([])}>
+            <button type="button" className="btn btn-subtle btn-small" onClick={clearPicks}>
               Clear
             </button>
+            <ul className="ls-chips av-chips" aria-label="Picked students">
+              {picked.map((id) => {
+                const s = students.find((x) => x.id === id)!;
+                const name = listShortName(data, s);
+                const limit = groupLimits.get(id);
+                return (
+                  <li key={id} className={`ls-chip${limit ? ' warn' : ''}`}>
+                    {limit && <AlertTriangle size={13} strokeWidth={2.4} aria-hidden />}
+                    <span>
+                      {name}
+                      {limit && ` · ${limit}`}
+                    </span>
+                    <button type="button" className="ls-chip-x" aria-label={`Unpick ${listName(data, s)}`} title="Unpick" onClick={() => unpickChip(id)}>
+                      <X size={14} strokeWidth={2.4} aria-hidden />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
       </div>
 
-      <div className="av-scroll" data-area="grid">
+      <div ref={scroller} className="av-scroll" data-area="grid">
         <table
           ref={table}
           className="av-grid"
@@ -696,7 +905,7 @@ export default function Availability() {
                   Open for all {picked.length}
                 </th>
                 <th className="av-pick">
-                  <button type="button" className="icon-btn" aria-label="Clear picked students" title="Clear" onClick={() => setPicked([])}>
+                  <button type="button" className="icon-btn" aria-label="Clear picked students" title="Clear" onClick={clearPicks}>
                     <X size={15} strokeWidth={2.2} aria-hidden />
                   </button>
                 </th>
@@ -724,7 +933,7 @@ export default function Availability() {
           </thead>
 
           <tbody>
-            {section('Grades')}
+            {(!filtering || gradeCount > 0) && section('Grades')}
             {rows.slice(0, gradeCount).map((r, ri) => {
               const g = r.row!;
               const count = students.filter((s) => gradeRowFor(data.availability, s.grade)?.id === g.id).length;
@@ -748,18 +957,20 @@ export default function Availability() {
                 </tr>
               );
             })}
-            <tr className="av-add">
-              <th scope="row" className="av-label">
-                <button type="button" className="btn btn-quiet btn-small" onClick={addGrade}>
-                  <Plus size={15} strokeWidth={2.2} aria-hidden /> Add grade
-                </button>
-              </th>
-              <td colSpan={n + 1} className="av-add-note">
-                {!gradeCount && 'Add a grade, then paint its lunch, recess and specials.'}
-              </td>
-            </tr>
+            {!filtering && (
+              <tr className="av-add">
+                <th scope="row" className="av-label">
+                  <button type="button" className="btn btn-quiet btn-small" onClick={addGrade}>
+                    <Plus size={15} strokeWidth={2.2} aria-hidden /> Add grade
+                  </button>
+                </th>
+                <td colSpan={n + 1} className="av-add-note">
+                  {!gradeCount && 'Add a grade, then paint its lunch, recess and specials.'}
+                </td>
+              </tr>
+            )}
 
-            {section('Students')}
+            {section(onlyPicked ? 'Picked students' : 'Students', studentsHead)}
             {rows.slice(gradeCount).map((r, k) => {
               const ri = gradeCount + k;
               const s = r.student!;
@@ -790,12 +1001,19 @@ export default function Availability() {
                     )}
                   </th>
                   <td className="av-pick">
-                    <input type="checkbox" checked={on} aria-label={`Pick ${r.name} for a group`} onChange={(e) => togglePick(s.id, e.target.checked)} />
+                    <input type="checkbox" checked={on} aria-label={`Pick ${r.name} for a group`} data-student={s.id} onChange={(e) => togglePick(e.target, s.id)} />
                   </td>
                   {slotCells(r, ri)}
                 </tr>
               );
             })}
+            {students.length > 0 && !studentCount && (
+              <tr>
+                <td colSpan={n + 2} className="av-empty">
+                  <p>No students match.</p>
+                </td>
+              </tr>
+            )}
             {!students.length && (
               <tr>
                 <td colSpan={n + 2} className="av-empty">
@@ -893,7 +1111,7 @@ export default function Availability() {
           data={named}
           initial={drawer.plan}
           isNew={drawer.isNew}
-          onSave={(p) => savePlan(p, drawer.isNew)}
+          onSave={(p) => savePlan(p, drawer.isNew, drawer.fromGroup)}
           onDelete={drawer.isNew ? undefined : () => void deletePlan(drawer.plan)}
           onCancel={() => setDrawer(null)}
         />

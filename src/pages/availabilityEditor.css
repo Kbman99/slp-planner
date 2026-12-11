@@ -22,3 +22,95 @@
   max-width: 70ch;
   margin: 4px 0 0 16px;
 }
+
+/* Find a student, by name or grade, and the help beside it. */
+.av-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.av-filters select.filter {
+  min-width: 130px;
+}
+
+.av-filter-note {
+  margin: 0 0 0 4px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.av-filter-note:empty {
+  display: none;
+}
+
+.av-filter-note strong {
+  color: var(--text);
+  font-weight: 800;
+}
+
+.av-filters .av-layer-help {
+  margin-left: auto;
+}
+
+.av-filters .av-layer-help[open] {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+
+/* The sentence keeps a readable line; the buttons drop below it in a narrow window. */
+.av-toolbar .av-group-bar p {
+  flex: 1 1 300px;
+}
+
+/* Everyone picked, whichever rows are showing. */
+.av-group-bar .av-chips {
+  flex-basis: 100%;
+  max-height: 88px;
+  margin: 0;
+  overflow-y: auto;
+}
+
+.av-chips .ls-chip {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.av-chips .ls-chip.warn {
+  color: var(--warning-ink);
+}
+
+.av-chips .ls-chip-x:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Keyboard focus stops clear of the pinned header rows and name column. */
+.av-grid {
+  --av-head: 38px;
+}
+
+.av-grid:has(.av-open) {
+  --av-head: 69px;
+}
+
+.av-cell {
+  scroll-margin: var(--av-head) 0 0 calc(var(--av-label) + var(--av-pick));
+}
+
+.av-pick input,
+.av-row-actions button,
+.av-label-in input {
+  scroll-margin-top: calc(var(--av-head) + 12px);
+}
+
+.av-empty > p {
+  position: sticky;
+  left: 0;
+  width: fit-content;
+  margin: 0;
+  color: var(--muted);
+  font-weight: 600;
+}

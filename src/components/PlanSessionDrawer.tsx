@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, Clock, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useDialogs } from './Dialog';
 import { FormDrawer } from './FormDrawer';
 import { fmtDowMD, fmtMD, todayISO } from '../lib/dates';
 import { activeStudents, listName } from '../lib/people';
@@ -28,9 +29,16 @@ const REPEATS = [
   { value: 4, label: 'Every 4 weeks' },
 ];
 
+/** What a save would change, so undoing an edit by hand counts as unchanged. */
+const meaning = (p: PlannedSession) =>
+  JSON.stringify([
+    [...p.studentIds].sort(), p.start, p.minutes, p.date, p.everyWeeks, p.everyWeeks > 0 ? planDays(p) : [], p.everyWeeks > 0 ? p.until : '', p.setting, p.notes,
+  ]);
+
 /**
  * Plan a session ahead (one date, or every N weeks on chosen weekdays).
  * Conflicts with the students' schedules or other plans are amber warnings; they never block saving.
+ * Closing with changes asks first; an untouched plan just closes.
  * `data` should carry display names for categories (warnings read them).
  */
 export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCancel }: {
@@ -41,6 +49,7 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
   onDelete?: () => void;
   onCancel: () => void;
 }) {
+  const { confirm } = useDialogs();
   const [d, setD] = useState(initial);
   const set = (p: Partial<PlannedSession>) => setD((x) => ({ ...x, ...p }));
   const day = data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY;
@@ -66,15 +75,46 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
     set({ everyWeeks, weekdays: everyWeeks > 0 && !d.weekdays.length && first ? [first] : d.weekdays });
   };
 
+  const requestCancel = async () => {
+    if (
+      meaning(d) !== meaning(initial) &&
+      !(await confirm({
+        title: isNew ? 'Discard this plan?' : 'Discard unsaved changes?',
+        message: isNew ? 'This session hasn’t been planned yet.' : 'Your edits to this planned session haven’t been saved yet.',
+        confirmLabel: isNew ? 'Discard plan' : 'Discard changes',
+        cancelLabel: 'Keep editing',
+        danger: true,
+      }))
+    )
+      return;
+    onCancel();
+  };
+
+  // Chromium shuts a dialog on a repeated Esc without asking, which would drop the edits after "Keep editing".
+  // Handling the key itself keeps every Esc on the path above.
+  const fields = useRef<HTMLDivElement>(null);
+  const onEscape = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+    const open = document.querySelectorAll('dialog[open]');
+    if (open[open.length - 1] !== fields.current?.closest('dialog')) return;
+    e.preventDefault();
+    void requestCancel();
+  });
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => onEscape(e);
+    window.addEventListener('keydown', listen);
+    return () => window.removeEventListener('keydown', listen);
+  }, []);
+
   return (
     <FormDrawer
       title={isNew ? 'Plan session' : 'Edit planned session'}
-      onCancel={onCancel}
+      onCancel={() => void requestCancel()}
       onSubmit={() => onSave({ ...d, weekdays: repeating ? d.weekdays : [], until: repeating ? d.until : '' })}
       submit={{ label: isNew ? 'Plan session' : 'Save plan', disabled: !valid }}
       footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete plan</button>}
     >
-      <div className="drawer-fields">
+      <div ref={fields} className="drawer-fields">
         <div className="field ls-students">
           <label htmlFor="plan-student">Students</label>
           <select
