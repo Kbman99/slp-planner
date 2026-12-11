@@ -41,6 +41,8 @@ npm run test-data  # write that caseload to .test-data/ as a backup you can rest
 npm run typecheck
 ```
 
+The made-up caseload has one realistic week behind it: plans and logs match, nothing overlaps, and lunch stays clear. To see double bookings and sessions that run into lunch, add `-- --edge` to either command (`npm run app:test -- --edge`, or `npm run test-data -- --edge`, which writes `edge-caseload.json` instead).
+
 ## Releasing an update
 
 ```sh

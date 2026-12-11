@@ -1,9 +1,14 @@
 // A made-up caseload: mostly students on track, plus one or two of every deadline, status and awkward case.
 // Dates are worked out from today, so "due in 9 days" stays true whenever it is built.
+// One weekly timetable makes both the planned sessions and the logs of the ones already held, so the two always agree.
 // `npm run app:test` opens it in its own data folder; `npm run test-data` writes it as a backup file to restore.
+// Add `-- --edge` to either for a timetable with clashes put in on purpose.
 
-/** Every person, school and phone number here is invented. */
-export function buildTestData({ defaults, dates, schoolDays, schedule, tracker }) {
+/**
+ * Every person, school and phone number here is invented.
+ * `edge` adds double-booked and lunch-time plans from this week on; without it nothing overlaps.
+ */
+export function buildTestData({ defaults, dates, schoolDays, schedule, tracker }, { edge = false } = {}) {
   const { addDaysISO, mondayOf, parseISO, toISO, todayISO, weekdayMon0 } = dates;
   const now = todayISO();
   const inDays = (n) => addDaysISO(now, n);
@@ -81,16 +86,16 @@ export function buildTestData({ defaults, dates, schoolDays, schedule, tracker }
 
   // Everyday students: seen every week, nothing urgent.
   const everyday = [
-    ['aiden', 'Aiden', 'Foster', 'K', 'Ms. Bloom', 5, 'Artic/Phono', 'final consonants', 0],
-    ['bella', 'Bella', 'Nguyen', '1st', 'Mr. Ruiz', 6, 'Language', 'answering yes/no questions', 1],
-    ['carter', 'Carter', 'Hughes', '1st', 'Mr. Ruiz', 7, 'Artic/Phono', '/f/ in words', 2],
-    ['delilah', 'Delilah', 'Simmons', '2nd', 'Ms. Alder', 8, 'Language', 'using pronouns', 3],
-    ['ezra', 'Ezra', 'Goldberg', '2nd', 'Ms. Alder', 7, 'Artic/Phono', '/l/ blends', 0],
-    ['farah', 'Farah', 'Aziz', '3rd', 'Mrs. Okoye', 9, 'Pragmatics', 'starting a conversation', 1],
-    ['gabriel', 'Gabriel', 'Santos', '3rd', 'Mrs. Okoye', 8, 'Language', 'sequencing a story', 2],
-    ['harlow', 'Harlow', 'Jensen', '4th', 'Mr. Tran', 10, 'Artic/Phono', '/r/ in words', 3],
-    ['ibrahim', 'Ibrahim', 'Yusuf', '5th', 'Mr. Tran', 10, 'Language', 'context clues', 0],
-    ['june', 'June', 'Holloway', '5th', 'Mr. Tran', 11, 'Fluency', 'using a slow rate', 2],
+    ['aiden', 'Aiden', 'Foster', 'K', 'Ms. Bloom', 5, 'Artic/Phono', 'final consonants'],
+    ['bella', 'Bella', 'Nguyen', '1st', 'Mr. Ruiz', 6, 'Language', 'answering yes/no questions'],
+    ['carter', 'Carter', 'Hughes', '1st', 'Mr. Ruiz', 7, 'Artic/Phono', '/f/ in words'],
+    ['delilah', 'Delilah', 'Simmons', '2nd', 'Ms. Alder', 8, 'Language', 'using pronouns'],
+    ['ezra', 'Ezra', 'Goldberg', '2nd', 'Ms. Alder', 7, 'Artic/Phono', '/l/ blends'],
+    ['farah', 'Farah', 'Aziz', '3rd', 'Mrs. Okoye', 9, 'Pragmatics', 'starting a conversation'],
+    ['gabriel', 'Gabriel', 'Santos', '3rd', 'Mrs. Okoye', 8, 'Language', 'sequencing a story'],
+    ['harlow', 'Harlow', 'Jensen', '4th', 'Mr. Tran', 10, 'Artic/Phono', '/r/ in words'],
+    ['ibrahim', 'Ibrahim', 'Yusuf', '5th', 'Mr. Tran', 10, 'Language', 'context clues'],
+    ['june', 'June', 'Holloway', '5th', 'Mr. Tran', 11, 'Fluency', 'using a slow rate'],
   ];
   everyday.forEach(([id, first, last, grade, teacher, age, area], i) =>
     student(id, first, last, { grade, teacher, dob: born(age, -35 - i * 23), goalAreas: [area], annualDue: inDays(70 + i * 24), triennialDue: inDays(260 + i * 70) }),
@@ -240,9 +245,34 @@ export function buildTestData({ defaults, dates, schoolDays, schedule, tracker }
   goal('dante', 1, 'pausing and phrasing', 'climbing');
   goal('caleb', 1, 'final consonants', 'unscored', { start: weekday(12) });
 
+  // ----- Availability: grade schedules, a day that differs, student exceptions and a leftover name -----
+  const paint = (row, from, to, value, day) => {
+    const slots = day ? (row.days[day] ??= schedule.blankSlots()) : row.slots;
+    for (let i = schedule.slotOf(from); i < schedule.slotOf(to); i++) slots[i] = value;
+  };
+  data.availability.forEach((row, i) => {
+    const lunch = 10 * 60 + 45 + i * 15;
+    paint(row, 8 * 60, 8 * 60 + 45, 'essential');
+    paint(row, lunch, lunch + 30, 'lunch');
+    paint(row, lunch + 30, lunch + 60, 'recess');
+    if (i < 2) paint(row, 13 * 60, 14 * 60, 'nap');
+  });
+  paint(data.availability.find((r) => r.grade === '3rd'), 14 * 60, 14 * 60 + 45, 'intervention', 'fri');
+  const exception = (studentId, studentName) => {
+    const row = { id: `avail-${studentId || 'leftover'}`, kind: 'student', grade: '', studentId, slots: schedule.blankSlots(), days: {}, ...(studentName ? { studentName } : {}) };
+    data.availability.push(row);
+    return row;
+  };
+  paint(exception('ana'), 13 * 60, 13 * 60 + 45, 'intervention');
+  paint(exception('emma2'), 8 * 60, 8 * 60 + 30, schedule.FREE_SLOT);
+  paint(exception('max'), 9 * 60, 9 * 60 + 30, 'intervention', 'thu');
+  paint(exception('', 'Old Student'), 9 * 60, 10 * 60, 'lunch');
+
   // ----- Session logs -----
   const weeks = tracker.trackerWeeks(data).filter((w) => w.monday <= thisMonday && w.type !== 'No School');
   const total = Math.max(1, weeks.length);
+  /** Which school week a date is in, counting from the first. */
+  const weekAt = (date) => weeks.findLastIndex((w) => w.monday <= date);
   const percent = (plan, i) => {
     const at = i / total;
     const base = { climbing: 45 + 33 * at, dipping: 82 - 34 * at, atTarget: 80 + 12 * at, early: 55, stale: 60 }[plan] ?? 66;
@@ -275,117 +305,220 @@ export function buildTestData({ defaults, dates, schoolDays, schedule, tracker }
   const log = (studentId, date, attendance, over = {}) =>
     data.sessionLogs.push({ ...defaults.newSessionLog(), id: `log-${data.sessionLogs.length + 1}`, date, studentId, attendance, billed: date < inDays(-21), ...over });
 
-  /**
-   * A student's weekly sessions up to yesterday. `days`: 0 = Monday. `misses`: attendance by how many school weeks
-   * ago, 0 being this week; 'skip' leaves no log at all.
-   */
-  const sees = (studentId, days, { setting = 'Individual', minutes = 30, every = 1, misses = {} } = {}) => {
+  // ----- Timetable: 8:00 to 2:45, Fridays light, with lunch kept clear and gaps left for makeups -----
+  const at = (h, m = 0) => h * 60 + m;
+  const LUNCH = { start: at(11, 30), end: at(12, 15) };
+  const DAY = ['mon', 'tue', 'wed', 'thu', 'fri'];
+  const firstDayFor = (studentId) => {
     const s = find(studentId);
-    const start = s.enrolledDate || s.dateAdded;
-    weeks.forEach((w, i) => {
-      const back = weeks.length - 1 - i;
-      if (back % every || (s.perPeriod === '3:1 Model' && w.type === 'Indirect')) return;
-      days.forEach((day, nth) => {
-        let date = addDaysISO(w.monday, day);
-        // A holiday moves that week's session to the next day.
-        if (t.noSchoolDays.includes(date)) date = addDaysISO(date, 1);
-        // Today and later this week stay open, so there is someone left to see.
-        if (date >= now || date < start || !schoolDays.isSchoolDay(t, date)) return;
-        const missed = nth === 0 ? misses[back] : undefined;
-        if (missed === 'skip') return;
-        if (missed && missed !== 'Makeup') log(studentId, date, missed, { notes: missed.startsWith('SLP') ? 'Needs a makeup.' : '' });
-        else log(studentId, date, missed ?? 'Present', { setting, minutes, goals: goalsFor(studentId, date, i), notes: (i + day) % 4 === 1 ? 'Stayed focused the whole time.' : '' });
-      });
+    return [t.firstMonday, s.enrolledDate || s.dateAdded || ''].sort().at(-1);
+  };
+  /**
+   * Attendance other than Present, by plan and then by how many school weeks ago (0 = this week): one word for the
+   * whole session, or a word per student. 'skip' leaves the session unlogged.
+   */
+  const misses = {};
+  /** A weekly plan from the day its first student started, plus how its past sessions went. */
+  const plan = (id, studentIds, day, start, { from = firstDayFor(studentIds[0]), missed = {}, ...over } = {}) => {
+    let date = from;
+    while (weekdayMon0(parseISO(date)) !== day) date = addDaysISO(date, 1);
+    data.plannedSessions.push({
+      ...defaults.newPlannedSession(), id, studentIds, start, date, weekdays: [DAY[day]], setting: studentIds.length > 1 ? 'Group' : 'Individual', ...over,
+    });
+    misses[id] = missed;
+  };
+  const [MON, TUE, WED, THU, FRI] = [0, 1, 2, 3, 4];
+
+  plan('plan-aiden', ['aiden'], MON, at(8, 45));
+  plan('plan-theo', ['theo'], MON, at(9, 15), { minutes: 15, missed: { 6: 'Early Release' } });
+  plan('plan-ezra', ['ezra'], MON, at(9, 45));
+  plan('plan-ibrahim', ['ibrahim'], MON, at(10, 15), { missed: { 5: 'SLP Unavailable' } });
+  // The last two on a Monday: the SLP went home sick that afternoon.
+  plan('plan-jose', ['jose'], MON, at(13), { missed: { 1: 'SLP Absent' } });
+  plan('plan-jonah', ['jonah'], MON, at(13, 30), { missed: { 1: 'SLP Absent', 2: 'skip', 4: 'SLP Unavailable', 5: 'skip', 7: 'skip' } });
+
+  plan('plan-group', ['ana', 'emma2'], TUE, at(9), {
+    notes: 'Meet at the library table.', missed: Object.fromEntries(weeks.flatMap((_, i) => (i % 7 === 3 ? [[weeks.length - 1 - i, { emma2: 'Student Absent' }]] : []))),
+  });
+  plan('plan-bella', ['bella'], TUE, at(9, 30), { missed: { 3: 'Student Absent' } });
+  plan('plan-marcus', ['marcus'], TUE, at(10), { missed: { 2: 'Student Testing', 5: 'Student Absent' } });
+  plan('plan-amara', ['amara'], TUE, at(10, 30));
+  plan('plan-twice', ['max'], TUE, at(13, 15), { weekdays: ['tue', 'wed'], missed: { 2: 'School Event' } });
+  plan('plan-hana', ['hana'], TUE, at(13, 45), { missed: { 1: 'Student Absent', 2: 'Student Absent', 4: 'Student Unavailable', 6: 'Early Release', 8: 'Student Absent' } });
+
+  // Emma's class is busy this early; her own schedule marks it free.
+  plan('plan-emma2', ['emma2'], WED, at(8), { minutes: 20 });
+  plan('plan-carter', ['carter'], WED, at(8, 45));
+  plan('plan-third-grade', ['farah', 'gabriel', 'jonah', 'lila'], WED, at(9, 15), { notes: 'Story retell group.', missed: { 2: { gabriel: 'Student Absent' }, 3: { lila: 'Student Unavailable' } } });
+  plan('plan-biweekly', ['grace'], WED, at(9, 45), { everyWeeks: 2, minutes: 60, setting: 'Push-In' });
+  plan('plan-june', ['june'], WED, at(14));
+
+  plan('plan-delilah', ['delilah'], THU, at(8, 45), { setting: 'Push-In', missed: { 6: 'School Event' } });
+  plan('plan-harlow', ['harlow'], THU, at(9, 15), { setting: 'Push-In' });
+  plan('plan-priya', ['priya'], THU, at(9, 45), { minutes: 20, setting: 'Push-In', missed: { 3: 'School Event' } });
+  plan('plan-zoe', ['zoe'], THU, at(10, 15), { missed: { 3: 'SLP Unavailable', 5: 'skip' } });
+  plan('plan-devon', ['devon'], THU, at(10, 45));
+  plan('plan-isaiah', ['isaiah'], THU, at(13, 15), { everyWeeks: 3 });
+  plan('plan-starts-later', ['wren', 'caleb'], THU, at(14), { notes: 'Caleb joins once enrolled.' });
+
+  plan('plan-eli', ['eli'], FRI, at(9));
+  plan('plan-dante', ['dante'], FRI, at(10, 30), { minutes: 45, setting: 'Push-In' });
+  // One Emma moved from Fridays to Tuesdays last week (or in the last full week, once school is out).
+  const lastWeek = [thisMonday, toISO(mondayOf(parseISO(t.lastDay)))].sort()[0];
+  const moved = [t.firstMonday, addDaysISO(lastWeek, -7)].sort().at(-1);
+  if (moved > t.firstMonday) plan('plan-ended', ['emma5'], FRI, at(9, 45), { until: addDaysISO(moved, -3), missed: { 2: 'Student Absent' } });
+  plan('plan-emma5', ['emma5'], TUE, at(14, 15), { from: moved });
+
+  // The 3:1 Model has no direct sessions in an indirect week, so those dates are left off the plan.
+  const threeToOne = data.plannedSessions.find((p) => p.id === 'plan-twice');
+  threeToOne.participantExceptions = Object.fromEntries(
+    t.indirectWeeks.flatMap((monday) => [TUE, WED].map((d) => [addDaysISO(monday, d), { remove: ['max'] }])),
+  );
+
+  // ----- Unfinished sessions: the latest group and the latest one-on-one that came due -----
+  const latest = (planId) => {
+    for (let d = now; d >= t.firstMonday; d = addDaysISO(d, -1)) {
+      const p = schedule.plansOn(data, d, now).find((x) => x.id === planId);
+      if (p) return { plan: p, date: d };
+    }
+    return null;
+  };
+  const occurrenceRef = (p, date) => ({ planId: p.id, date, start: p.start });
+  const settingFor = (p) => (p.setting === 'Push-In' ? p.setting : p.studentIds.length > 1 ? 'Group' : 'Individual');
+  const entry = (studentId, date) => ({
+    logId: null, billed: false, studentId, attendance: 'Present', notes: '',
+    goals: data.goals.filter((g) => g.studentId === studentId && g.status === 'Active' && g.start <= date && g.end >= date).map((g) => defaults.emptyGoalScore(g.id)),
+  });
+  const drafted = new Set();
+  const draft = (id, planId, over = () => ({})) => {
+    const due = latest(planId);
+    if (!due) return; // nothing to have started before the first day of school
+    const { plan: p, date } = due;
+    const { removed = [], first = {}, ...body } = over(date);
+    const entries = p.studentIds.map((s) => entry(s, date));
+    if (entries[0].goals[0]) Object.assign(entries[0].goals[0], first);
+    drafted.add(`${p.id} ${date}`);
+    data.sessionDrafts.push({
+      id, activeIdx: 0, skippedGoals: [], skippedObjectives: [], removed,
+      draft: { groupId: '', date, startMinute: p.start, setting: settingFor(p), minutes: p.minutes, groupNotes: '', originalIds: [], entries, plannedOccurrence: occurrenceRef(p, date), ...body },
     });
   };
-  // Nearly everyone is caught up; an ordinary absence here and there.
-  const usual = [{}, { 3: 'Student Absent' }, {}, { 6: 'School Event' }, {}, {}, { 2: 'Student Absent' }, {}, { 5: 'Makeup' }, {}];
-  everyday.forEach(([id, , , , , , , , day], i) => sees(id, [day], { misses: usual[i], setting: i % 4 === 3 ? 'Push-In' : 'Individual' }));
-  sees('marcus', [1], { misses: { 2: 'Student Testing', 5: 'Student Absent' } });
-  sees('priya', [2], { setting: 'Push-In', minutes: 20, misses: { 3: 'School Event' } });
-  sees('jose', [0], { misses: { 1: 'SLP Absent' } });
-  sees('zoe', [3], { misses: { 3: 'SLP Unavailable', 5: 'skip' } });
-  sees('theo', [0], { minutes: 15, misses: { 6: 'Early Release' } });
-  sees('lila', [2], { misses: { 3: 'Student Unavailable' } });
-  sees('devon', [1]);
-  sees('wren', [0]);
-  sees('max', [1, 2], { misses: { 2: 'School Event' } });
-  sees('grace', [2], { every: 2, setting: 'Push-In', minutes: 60 });
-  sees('isaiah', [2], { every: 3 });
-  sees('amara', [1]);
-  sees('emma5', [0], { misses: { 2: 'Student Absent' } });
-  sees('jonah', [0, 2], { misses: { 1: 'SLP Absent', 2: 'skip', 4: 'SLP Unavailable', 5: 'skip', 7: 'skip' } });
-  sees('hana', [1], { misses: { 1: 'Student Absent', 2: 'Student Absent', 4: 'Student Unavailable', 6: 'Early Release', 8: 'Student Absent' } });
-  sees('eli', [2]);
-  sees('dante', [0], { setting: 'Push-In', minutes: 45 });
+  draft('draft-group', 'plan-group', (date) => ({
+    groupId: 'group-draft', groupNotes: 'Picture cards.', first: { score: '7/10', level: 'Word' }, removed: [{ entry: entry('hana', date), index: 2, name: 'Hana Suzuki' }],
+  }));
+  draft('draft-solo', 'plan-starts-later');
 
-  // Ana and one Emma are seen together every Tuesday; Emma has a second session of her own.
+  // ----- Logs: one for every planned session before today, then makeups and one-offs in the gaps -----
+  /** What else the SLP's day holds besides the plans: makeups and evaluations, already placed. */
+  const extras = [];
+  const overlaps = (a, b) => a.start < b.end && b.start < a.end;
+  /** The first time on `date` that suits the SLP and everyone in `people` ({ id, grade }); null when there is none. */
+  const openStart = (people, date, minutes, prefer = []) => {
+    if (!schoolDays.isSchoolDay(t, date) || data.sessionLogs.some((l) => l.date === date && l.attendance === 'SLP Absent')) return null;
+    const taken = [LUNCH, ...extras.filter((x) => x.date === date), ...schedule.plansOn(data, date, now).map((p) => ({ start: p.start, end: p.start + p.minutes }))];
+    const busy = people.map((p) => schedule.studentDay(data, p, schedule.weekdayOf(date)).slots);
+    const starts = [...prefer];
+    for (let m = at(8, 45); m + minutes <= settings.schoolDay.end; m += schedule.SLOT_MIN) starts.push(m);
+    return starts.find((start) => {
+      const end = start + minutes;
+      if (taken.some((x) => overlaps({ start, end }, x))) return false;
+      return busy.every((slots) => !slots.slice(schedule.slotOf(start), schedule.slotOf(end - 1) + 1).some(Boolean));
+    }) ?? null;
+  };
+  const place = (date, start, minutes) => extras.push({ date, start, end: start + minutes });
+
+  const GROUP_NOTES = { 'plan-group': 'Board game with the group; each turn needed a target word.', 'plan-third-grade': 'Read a short story, then took turns retelling it.' };
+  const toMakeUp = [];
   weeks.forEach((w, i) => {
-    const date = addDaysISO(w.monday, 1);
-    if (date < now && schoolDays.isSchoolDay(t, date)) {
-      const group = { groupId: `group-${i + 1}`, setting: 'Group', minutes: 30, groupNotes: 'Board game with the group; each turn needed a target word.' };
-      log('ana', date, 'Present', { ...group, goals: goalsFor('ana', date, i), notes: i % 3 === 0 ? 'Worked hard today, ready for sentences next.' : '' });
-      if (i % 7 === 3) log('emma2', date, 'Student Absent', { ...group, minutes: null });
-      else log('emma2', date, 'Present', { ...group, goals: goalsFor('emma2', date, i) });
+    const back = weeks.length - 1 - i;
+    DAY.forEach((_, day) => {
+      const date = addDaysISO(w.monday, day);
+      // Today and later this week stay open, so there is someone left to see.
+      if (date >= now) return;
+      // A holiday takes the sessions off that day, so they are made up later.
+      if (t.noSchoolDays.includes(date)) {
+        data.plannedSessions
+          .filter((p) => schedule.occursOn(p, date, t.noSchoolWeeks, t.lastDay))
+          .forEach((p) => toMakeUp.push({ studentIds: schedule.effectivePlanStudentIds(data, p, date, now), date, minutes: p.minutes }));
+        return;
+      }
+      for (const p of schedule.plansOn(data, date, now)) {
+        // A student seen twice a week misses only the first one.
+        const missed = day === schedule.planDays(p).map((d) => DAY.indexOf(d))[0] ? misses[p.id][back] : undefined;
+        if (missed === 'skip' || drafted.has(`${p.id} ${date}`)) continue;
+        const grouped = p.studentIds.length > 1;
+        p.studentIds.forEach((id) => {
+          const attendance = (typeof missed === 'object' ? missed[id] : missed) ?? 'Present';
+          const came = attendance === 'Present';
+          log(id, date, attendance, {
+            startMinute: p.start, plannedOccurrence: occurrenceRef(p, date), setting: settingFor(p), minutes: p.minutes,
+            ...(grouped ? { groupId: `group-${p.id}-${date}`, groupNotes: GROUP_NOTES[p.id] ?? '' } : {}),
+            goals: came ? goalsFor(id, date, i) : [],
+            notes: attendance.startsWith('SLP') ? 'Needs a makeup.' : !came ? '' : id === 'ana' ? (i % 3 === 0 ? 'Worked hard today, ready for sentences next.' : '') : (i + day) % 4 === 1 ? 'Stayed focused the whole time.' : '',
+          });
+        });
+        // Most sessions the SLP missed are still owed; Ibrahim's was made up.
+        if (p.id === 'plan-ibrahim' && missed) toMakeUp.push({ studentIds: p.studentIds, date, minutes: p.minutes });
+      }
+    });
+  });
+
+  /** The school day nearest `wanted` with room for a long session; nothing before the first day of school or after yesterday. */
+  const evaluation = (person, wanted, minutes, notes = '') => {
+    for (let n = 0; n <= 14; n++) {
+      for (const date of n ? [addDaysISO(wanted, -n), addDaysISO(wanted, n)] : [wanted]) {
+        if (date < t.firstMonday || date >= now) continue;
+        const start = openStart([person], date, minutes);
+        if (start === null) continue;
+        place(date, start, minutes);
+        log(person.id, date, 'Present', { startMinute: start, setting: 'Evaluation', minutes, notes });
+        return date;
+      }
     }
-    const second = addDaysISO(w.monday, 2);
-    if (second < now && schoolDays.isSchoolDay(t, second)) log('emma2', second, 'Present', { setting: 'Individual', minutes: 20, goals: goalsFor('emma2', second, i) });
-  });
-  // One-offs: evaluation sessions, a score whose goal was never picked, a score in words, and a row left blank.
-  log('ie-target', weekday(-12), 'Present', { setting: 'Evaluation', minutes: 75, notes: 'Finished the articulation test.' });
-  log('jose', weekday(-9), 'Present', { setting: 'Evaluation', minutes: 60 });
-  log('ana', weekday(-16), 'Makeup', { setting: 'Individual', minutes: 25, goals: [{ ...defaults.emptyGoalScore(), score: '80%', level: 'Word' }] });
-  log('grace', weekday(-5), 'Makeup', { setting: 'Individual', minutes: 30, goals: [{ ...defaults.emptyGoalScore('goal-grace-1'), score: '4 requests, 1 prompt', support: 'Moderate' }], notes: 'Device battery died halfway through, so we used the paper board. Pressed "more" & laughed.' });
-  log('', weekday(-1), '');
-  data.sessionLogs.sort((a, b) => a.date.localeCompare(b.date));
-
-  // ----- Unfinished sessions -----
-  const entry = (studentId) => ({
-    logId: null, billed: false, studentId, attendance: 'Present', notes: '',
-    goals: data.goals.filter((g) => g.studentId === studentId && g.status === 'Active' && g.start <= now && g.end >= now).map((g) => defaults.emptyGoalScore(g.id)),
-  });
-  const draft = (id, body, removed = []) =>
-    data.sessionDrafts.push({ id, activeIdx: 0, skippedGoals: [], skippedObjectives: [], removed, draft: { groupId: '', date: now, setting: '', minutes: null, groupNotes: '', originalIds: [], ...body } });
-  const half = entry('ana');
-  half.goals[0] = { ...half.goals[0], score: '7/10', level: 'Word' };
-  draft('draft-group', { groupId: 'group-draft', setting: 'Group', groupNotes: 'Picture cards.', entries: [half, entry('emma2')] }, [{ entry: entry('hana'), index: 2, name: 'Hana Suzuki' }]);
-  draft('draft-solo', { minutes: 30, entries: [entry('wren')] });
-
-  // ----- Planned sessions -----
-  const plan = (id, studentIds, start, over = {}) => data.plannedSessions.push({ ...defaults.newPlannedSession(), id, studentIds, start, date: t.firstMonday, ...over });
-  const DAY = ['mon', 'tue', 'wed', 'thu', 'fri'];
-  everyday.forEach(([id, , , , , , , , day], i) => plan(`plan-${id}`, [id], 9 * 60 + 30 + (i % 2) * 30, { weekdays: [DAY[day]], setting: i % 4 === 3 ? 'Push-In' : 'Individual' }));
-  plan('plan-group', ['ana', 'emma2'], 9 * 60, { weekdays: ['tue'], setting: 'Group', notes: 'Meet at the library table.' });
-  plan('plan-twice', ['max'], 12 * 60 + 45, { weekdays: ['tue', 'wed'], setting: 'Individual' });
-  plan('plan-biweekly', ['grace'], 10 * 60, { weekdays: ['wed'], everyWeeks: 2, minutes: 60, setting: 'Push-In' });
-  plan('plan-lunch', ['jonah'], 11 * 60 + 45, { weekdays: ['mon', 'wed'], notes: 'Runs into lunch.' });
-  plan('plan-overlap', ['jonah', 'lila'], 12 * 60, { weekdays: ['wed'], setting: 'Group', notes: "Overlaps Jonah's other session." });
-  plan('plan-today', ['jose', 'theo'], 14 * 60 + 15, { date: weekday(0), everyWeeks: 0, minutes: 20, setting: 'Group', notes: 'One time only.' });
-  plan('plan-starts-later', ['caleb', 'wren'], 14 * 60, { weekdays: ['mon'], setting: 'Group', notes: 'Caleb joins once enrolled.' });
-  plan('plan-ended', ['emma5'], 9 * 60 + 45, { weekdays: ['fri'], until: weekday(-14) });
-
-  // ----- Availability: grade schedules, a day that differs, student exceptions and a leftover name -----
-  const paint = (row, from, to, value, day) => {
-    const slots = day ? (row.days[day] ??= schedule.blankSlots()) : row.slots;
-    for (let i = schedule.slotOf(from); i < schedule.slotOf(to); i++) slots[i] = value;
+    return wanted;
   };
-  data.availability.forEach((row, i) => {
-    const lunch = 10 * 60 + 45 + i * 15;
-    paint(row, 8 * 60, 8 * 60 + 45, 'essential');
-    paint(row, lunch, lunch + 30, 'lunch');
-    paint(row, lunch + 30, lunch + 60, 'recess');
-    if (i < 2) paint(row, 13 * 60, 14 * 60, 'nap');
-  });
-  paint(data.availability.find((r) => r.grade === '3rd'), 14 * 60, 14 * 60 + 45, 'intervention', 'fri');
-  const exception = (studentId, studentName) => {
-    const row = { id: `avail-${studentId || 'leftover'}`, kind: 'student', grade: '', studentId, slots: schedule.blankSlots(), days: {}, ...(studentName ? { studentName } : {}) };
-    data.availability.push(row);
-    return row;
+  const target = data.initialEvals.find((e) => e.id === 'ie-target');
+  target.assessmentDate = evaluation(target, target.assessmentDate, 75, 'Finished the articulation test.');
+  const joseEval = data.caseloadEvals.find((e) => e.id === 're-soon');
+  joseEval.assessmentDate = evaluation(find('jose'), joseEval.assessmentDate, 60);
+
+  /** A makeup in the first gap from `from` on, at most two extra sessions a day; still owed when no gap has come up yet. */
+  const makeup = (studentIds, from, minutes, over = {}) => {
+    for (let n = 0, date = from; n < 21 && date < now; n++, date = addDaysISO(date, 1)) {
+      if (extras.filter((x) => x.date === date).length >= 2) continue;
+      if (schedule.plansOn(data, date, now).some((p) => p.studentIds.some((id) => studentIds.includes(id)))) continue;
+      const start = openStart(studentIds.map(find), date, minutes);
+      if (start === null) continue;
+      place(date, start, minutes);
+      studentIds.forEach((id) => log(id, date, 'Makeup', { startMinute: start, setting: 'Individual', minutes, goals: goalsFor(id, date, weekAt(date)), ...over }));
+      return;
+    }
   };
-  paint(exception('ana'), 13 * 60, 13 * 60 + 45, 'intervention');
-  paint(exception('emma2'), 8 * 60, 8 * 60 + 30, schedule.FREE_SLOT);
-  paint(exception('max'), 9 * 60, 9 * 60 + 30, 'intervention', 'thu');
-  paint(exception('', 'Old Student'), 9 * 60, 10 * 60, 'lunch');
+  toMakeUp.forEach((m) => m.studentIds.forEach((id) => makeup([id], addDaysISO(m.date, 1), m.minutes)));
+  const goBack = (n) => school(now, -n);
+  if (goBack(4) >= t.firstMonday) {
+    makeup(['grace'], goBack(4), 30, { goals: [{ ...defaults.emptyGoalScore('goal-grace-1'), score: '4 requests, 1 prompt', support: 'Moderate' }], notes: 'Device battery died halfway through, so we used the paper board. Pressed "more" & laughed.' });
+  }
+  // Left untimed on purpose: a makeup written down afterwards, whose goal was never picked, and a row left blank.
+  if (goBack(11) >= t.firstMonday) log('ana', goBack(11), 'Makeup', { setting: 'Individual', minutes: 25, goals: [{ ...defaults.emptyGoalScore(), score: '80%', level: 'Word' }] });
+  if (goBack(1) >= t.firstMonday) log('', goBack(1), '');
+  data.sessionLogs.sort((a, b) => a.date.localeCompare(b.date) || (a.startMinute ?? 0) - (b.startMinute ?? 0));
+
+  // One time only, in the first gap from today on that suits both.
+  for (let n = 0, date = now; n < 120; n++, date = addDaysISO(date, 1)) {
+    const start = openStart(['jose', 'theo'].map(find), date, 20, [at(14, 15)]);
+    if (start === null) continue;
+    data.plannedSessions.push({ ...defaults.newPlannedSession(), id: 'plan-today', studentIds: ['jose', 'theo'], start, minutes: 20, date, everyWeeks: 0, setting: 'Group', notes: 'One time only.' });
+    break;
+  }
+
+  // ----- Edge scenario: clashes on purpose, from this week on -----
+  if (edge) {
+    const from = [t.firstMonday, thisMonday].sort().at(-1);
+    ['bella', 'delilah', 'harlow'].forEach((id) => plan(`edge-booked-${id}`, [id], MON, at(9, 30), { from, notes: 'Three students booked at once.' }));
+    plan('edge-lunch', ['jonah'], MON, at(11, 45), { from, weekdays: ['mon', 'wed'], notes: 'Runs into lunch.' });
+    plan('edge-overlap', ['jonah', 'lila'], WED, at(12), { from, notes: "Overlaps Jonah's other session." });
+  }
 
   // ----- Progress reports: past quarters finished (one never sent), this one part way -----
   const quarters = ['q1', 'q2', 'q3', 'q4'];
@@ -421,13 +554,13 @@ export function buildTestData({ defaults, dates, schoolDays, schedule, tracker }
 }
 
 /** Load the app's own code and build the data with it, so it always matches the current shape. */
-export async function loadTestData(use = (data) => data) {
+export async function loadTestData(use = (data) => data, options = {}) {
   const { createServer } = await import('vite');
   const server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
   try {
     const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
     const [defaults, dates, schoolDays, schedule, tracker] = await Promise.all(['defaults', 'dates', 'schoolDays', 'schedule', 'tracker'].map(load));
-    return await use(buildTestData({ defaults, dates, schoolDays, schedule, tracker }), load);
+    return await use(buildTestData({ defaults, dates, schoolDays, schedule, tracker }, options), load);
   } finally {
     await server.close();
   }

@@ -1,5 +1,6 @@
 // node scripts/test-data.mjs          write .test-data/test-caseload.json (restore it in Settings)
 // node scripts/test-data.mjs --open   open the app on fresh test data, in a folder of its own
+// Add --edge to either for a timetable with clashes put in on purpose (its own file: edge-caseload.json).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,9 +13,10 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, '.test-data');
 process.chdir(root);
 
-const data = await loadTestData();
+const edge = process.argv.includes('--edge');
+const data = await loadTestData(undefined, { edge });
 fs.mkdirSync(out, { recursive: true });
-const json = path.join(out, 'test-caseload.json');
+const json = path.join(out, edge ? 'edge-caseload.json' : 'test-caseload.json');
 fs.writeFileSync(json, JSON.stringify(data, null, 2), 'utf8');
 console.log(`${data.students.length} students, ${data.sessionLogs.length} session logs: ${json}`);
 
