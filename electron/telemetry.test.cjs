@@ -1,7 +1,7 @@
 // Privacy guarantees of electron/telemetry.cjs: nothing is recorded or sent without (current) consent,
 // opting out stops everything and deletes what's waiting, and session steps carry only a throwaway code.
 // Run: node --test electron/
-const { test, mock, beforeEach } = require('node:test');
+const { test, mock, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -12,13 +12,22 @@ let dir;
 let fetches;
 let handlers;
 let appEvents;
+let respond;
+const processEvents = ['uncaughtException', 'unhandledRejection'];
+const removeListeners = [];
 
-/** Load a fresh copy of telemetry.cjs against a fake `electron` module and an empty data folder. */
-function load(prefs) {
-  if (dir) fs.rmSync(dir, { recursive: true, force: true });
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-telemetry-'));
+/** Load a fresh copy of telemetry.cjs against a fake `electron` module. */
+function load(prefs, { restart = false, seed = {} } = {}) {
+  if (!restart) {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-telemetry-'));
+  }
   if (prefs) fs.writeFileSync(path.join(dir, 'telemetry.json'), JSON.stringify(prefs));
+  for (const [name, data] of Object.entries(seed)) {
+    fs.writeFileSync(path.join(dir, name), JSON.stringify(data));
+  }
   fetches = [];
+  respond = () => ({ status: 204, ok: true, json: async () => ({ id: 'rpt_synthetic' }) });
   handlers = {};
   appEvents = {};
   const electron = {
@@ -33,7 +42,7 @@ function load(prefs) {
     net: {
       fetch: async (url, init) => {
         fetches.push({ url, body: JSON.parse(init.body) });
-        return { status: 204, ok: true, json: async () => ({ id: 'rpt_synthetic' }) };
+        return respond(url, init);
       },
     },
     BrowserWindow: { fromWebContents: () => null },
@@ -43,21 +52,36 @@ function load(prefs) {
   delete require.cache[file];
   const realLoad = Module._load;
   Module._load = (request, ...rest) => (request === 'electron' ? electron : realLoad(request, ...rest));
+  const listeners = processEvents.map((event) => new Set(process.listeners(event)));
   try {
     const t = require(file);
     t.start();
     return t;
   } finally {
     Module._load = realLoad;
+    processEvents.forEach((event, index) => {
+      for (const listener of process.listeners(event)) {
+        if (!listeners[index].has(listener)) removeListeners.push(() => process.off(event, listener));
+      }
+    });
   }
 }
 
 const files = () => fs.readdirSync(dir).sort();
 const ipc = (ch, ...args) => handlers[ch]({}, ...args);
+const usageState = () => JSON.parse(fs.readFileSync(path.join(dir, 'usage-state.json'), 'utf8'));
+const consented = { consent: true, consentVersion: 2, firstSeen: '2026-12-01', activeDays: [] };
+const today = '2026-12-09';
+const yesterday = '2026-12-08';
+const usagePosts = () => fetches.filter((f) => f.url.endsWith('/v1/usage')).map((f) => f.body);
 
-beforeEach(() => {
+function resetTimers() {
   mock.timers.reset();
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: new Date('2026-12-09T15:00:00').getTime() });
+}
+beforeEach(resetTimers);
+afterEach(() => {
+  for (const remove of removeListeners.splice(0)) remove();
 });
 
 async function runTimers(ms) {
@@ -102,6 +126,92 @@ test('with consent: counts and session steps are sent; steps use a throwaway cod
   assert.deepEqual(Object.keys(s).sort(), ['app', 'day', 'events', 'seq', 'session', 'v']);
   assert.deepEqual(s.events.map(([k]) => k), ['page_view:session_logs:sidebar', 'task:log_session:open']);
   for (const [, sec] of s.events) assert.equal(sec % 5, 0);
+});
+
+test('legacy pending and sent counts migrate together and keep only their difference unsent', async () => {
+  const pending = { [today]: { 'env:width:1920_plus': 3 } };
+  const sent = { [today]: { 'env:width:1920_plus': 2 } };
+  load(consented, { seed: { 'usage-pending.json': pending, 'usage-sent.json': sent } });
+  appEvents['before-quit'][0]();
+  assert.deepEqual(usageState(), {
+    pending: { [today]: { ...pending[today], 'app:open': 1 } }, sent, outgoing: null,
+  });
+  assert.deepEqual(files(), ['telemetry.json', 'usage-state.json']);
+  assert.deepEqual((await ipc('telemetry:pending')).counts, {
+    [today]: { 'env:width:1920_plus': 1, 'app:open': 1 },
+  });
+});
+
+test('a failed atomic rename preserves the old snapshot, blocks posting and leaves changes dirty', async (t) => {
+  const telemetry = load(consented);
+  appEvents['before-quit'][0]();
+  const original = usageState();
+  telemetry.track('env:width:1920_plus');
+  const rename = fs.renameSync;
+  const blocked = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === path.join(dir, 'usage-state.json')) throw new Error('disk unavailable');
+    return rename(from, to);
+  });
+
+  await runTimers(30_000); // Both the send and save timers attempt to save.
+  assert.doesNotThrow(appEvents['before-quit'][0]);
+  assert.deepEqual(usageState(), original);
+  assert.deepEqual(usagePosts(), []);
+  assert.deepEqual(files(), ['telemetry.json', 'usage-state.json']);
+
+  blocked.mock.restore();
+  await runTimers(30_000);
+  const recovered = usageState();
+  assert.equal(recovered.pending[today]['env:width:1920_plus'], 1);
+  assert.equal(recovered.outgoing.payload.counts['env:width:1920_plus'], 1);
+  assert.deepEqual(recovered.sent, {});
+});
+
+test('a final batch is durable before sending and survives a lost response and restart unchanged', async () => {
+  load(consented, { seed: { 'usage-pending.json': { [yesterday]: { 'app:open': 2 } } } });
+  let persistedAtPost;
+  respond = () => {
+    persistedAtPost ??= usageState().outgoing.payload;
+    throw new Error('response lost');
+  };
+  await runTimers(20_000);
+  const [original] = usagePosts();
+  assert.deepEqual(persistedAtPost, original);
+  assert.equal(original.day, yesterday);
+  assert.equal(original.partial, undefined);
+  assert.match(original.uploadId, /^[a-f0-9-]{36}$/);
+
+  resetTimers();
+  load(undefined, { restart: true });
+  await runTimers(20_000);
+  const [retry, next] = usagePosts();
+  assert.deepEqual(retry, original);
+  assert.equal(next.partial, true);
+  assert.notEqual(next.uploadId, original.uploadId);
+  const saved = usageState();
+  assert.equal(saved.outgoing, null);
+  assert.equal(saved.pending[yesterday], undefined);
+  assert.equal(saved.sent[yesterday], undefined);
+});
+
+test('a partial retry keeps its original payload after 429 and 5xx and preserves newer counts', async () => {
+  const telemetry = load(consented);
+  respond = () => ({ status: 429 });
+  await runTimers(20_000);
+  telemetry.track('app:open');
+  respond = () => ({ status: 503 });
+  await runTimers(15 * 60_000);
+  respond = () => ({ status: 400 });
+  await runTimers(15 * 60_000);
+
+  const [original, rateLimitedRetry, unavailableRetry, next] = usagePosts();
+  assert.equal(original.partial, true);
+  assert.deepEqual(rateLimitedRetry, original);
+  assert.deepEqual(unavailableRetry, original);
+  assert.notEqual(next.uploadId, original.uploadId);
+  assert.deepEqual(next.counts, { 'app:open': 1 });
+  assert.equal(usageState().outgoing, null);
+  assert.deepEqual(usageState().sent[today], { 'app:open': 2 });
 });
 
 test('a new launch never reuses the session code', async () => {

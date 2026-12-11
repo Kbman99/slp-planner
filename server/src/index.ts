@@ -11,7 +11,13 @@ const REPORT_MAX_BYTES = 3 * 1024 * 1024;
 /** Analytics Engine index values are limited to 96 bytes; keys are ASCII so chars = bytes. */
 const AE_INDEX_MAX = 96;
 
-const UPSERT_USAGE = `INSERT INTO usage_daily (day, key, version, platform, count) VALUES (?, ?, ?, ?, ?)
+const INSERT_USAGE_RECEIPT = `INSERT INTO usage_uploads (upload_id, attempt_id, received_at) VALUES (?, ?, ?)
+  ON CONFLICT (upload_id) DO NOTHING`;
+// The attempt ID ties the upserts to the request that won the receipt insert. Use one JSON
+// parameter for the rows to stay within D1's bound parameter limit.
+const UPSERT_USAGE = `INSERT INTO usage_daily (day, key, version, platform, count)
+  SELECT ?, json_extract(value, '$[0]'), ?, ?, json_extract(value, '$[1]') FROM json_each(?)
+  WHERE (? IS NULL OR EXISTS (SELECT 1 FROM usage_uploads WHERE upload_id = ? AND attempt_id = ?))
   ON CONFLICT (day, key, version, platform) DO UPDATE SET count = usage_daily.count + excluded.count`;
 const INSERT_REPORT = `INSERT INTO reports
   (id, created, kind, status, version, platform, title, message, expected, steps, category, rating, contact, diagnostics, page, delete_after)
@@ -19,6 +25,8 @@ const INSERT_REPORT = `INSERT INTO reports
 const ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"; // 32 symbols, no i/l/o/u
 /** Raw session rows (sessions + session_events) are deleted once their day is older than this. */
 const SESSION_RETENTION_DAYS = 90;
+/** Longer than the 35-day usage validation window, with room for client dates ahead of UTC. */
+const USAGE_RECEIPT_RETENTION_MS = 45 * 86_400_000;
 
 const UPSERT_SESSION = `INSERT INTO sessions (session_id, day, version, platform, events, duration) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
   ON CONFLICT (session_id) DO UPDATE SET events = max(sessions.events, excluded.events), duration = max(sessions.duration, excluded.duration)`;
@@ -40,24 +48,27 @@ export default {
   },
 
   /**
-   * Daily cron (wrangler.jsonc triggers.crons): drops raw session data and reports past their retention,
+   * Daily cron (wrangler.jsonc triggers.crons): drops expired raw session data, usage receipts and reports,
    * and emails the "Needs attention" flags for the last 7 days (only when something is flagged).
    */
   async scheduled(_controller, env) {
-    const today = utcDay(new Date());
+    const now = Date.now();
+    const today = utcDay(new Date(now));
     const cutoff = addDays(today, -SESSION_RETENTION_DAYS);
     const keepDays = retentionDays(env.REPORT_RETENTION_DAYS);
     const [retention, reports, digest] = await Promise.allSettled([
       env.DB.batch([
         env.DB.prepare("DELETE FROM session_events WHERE session_id IN (SELECT session_id FROM sessions WHERE day < ?1)").bind(cutoff),
         env.DB.prepare("DELETE FROM sessions WHERE day < ?1").bind(cutoff),
+        env.DB.prepare("DELETE FROM usage_uploads WHERE received_at < ?").bind(now - USAGE_RECEIPT_RETENTION_MS),
       ]),
-      keepDays === null ? null : purgeReports(env.DB, Date.now()),
+      keepDays === null ? null : purgeReports(env.DB, now),
       sendDigest(env, today),
     ]);
     if (retention.status === "fulfilled") {
-      const [events, sessions] = retention.value;
+      const [events, sessions, uploads] = retention.value;
       console.log(`retention: deleted ${sessions.meta.changes} sessions and ${events.meta.changes} session events with day < ${cutoff}`);
+      console.log(`retention: deleted ${uploads.meta.changes} expired usage receipts`);
     } else {
       console.error("retention failed:", retention.reason instanceof Error ? retention.reason.stack : String(retention.reason));
     }
@@ -123,23 +134,39 @@ async function api(
 async function handleUsage(env: Env, body: unknown): Promise<Response> {
   const result = validateUsage(body, new Date());
   if (!result.ok) return json({ error: result.error }, 400);
-  const { day, app, counts, partial } = result.value;
+  const { day, app, counts, partial, uploadId } = result.value;
   // Partial (in-progress) updates add counts only; the final send for the day also counts one install-day.
   const rows: [string, number][] = partial ? counts : [...counts, [INSTALL_DAY_KEY, 1]];
-  if (rows.length === 0) return new Response(null, { status: 204 });
+  if (rows.length === 0 && uploadId === undefined) return new Response(null, { status: 204 });
 
-  if (env.USAGE) {
-    for (const [key, count] of rows) {
-      env.USAGE.writeDataPoint({
-        indexes: [key.slice(0, AE_INDEX_MAX)],
-        blobs: [day, key, app.version, app.platform],
-        doubles: [count],
-      });
+  const attemptId = uploadId === undefined ? null : crypto.randomUUID();
+  const upsert = env.DB.prepare(UPSERT_USAGE).bind(day, app.version, app.platform, JSON.stringify(rows), attemptId, uploadId ?? null, attemptId);
+  if (uploadId === undefined) {
+    await upsert.run();
+  } else {
+    const [receipt] = await env.DB.batch([
+      env.DB.prepare(INSERT_USAGE_RECEIPT).bind(uploadId, attemptId, Date.now()),
+      upsert,
+    ]);
+    if (receipt.meta.changes === 0) return new Response(null, { status: 204 });
+  }
+
+  // Emit points only after the database commits and only for the request that applied the counts.
+  const analytics = env.USAGE;
+  if (analytics) {
+    try {
+      for (const [key, count] of rows) {
+        analytics.writeDataPoint({
+          indexes: [key.slice(0, AE_INDEX_MAX)],
+          blobs: [day, key, app.version, app.platform],
+          doubles: [count],
+        });
+      }
+    } catch (err) {
+      console.error("usage analytics write failed:", err instanceof Error ? err.message : String(err));
     }
   }
 
-  const upsert = env.DB.prepare(UPSERT_USAGE);
-  await env.DB.batch(rows.map(([key, count]) => upsert.bind(day, key, app.version, app.platform, count)));
   return new Response(null, { status: 204 });
 }
 

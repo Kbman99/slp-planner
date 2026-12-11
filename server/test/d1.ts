@@ -26,6 +26,16 @@ export function d1(db: DatabaseSync) {
   };
   return {
     prepare: (sql: string) => statement(sql),
-    batch: async (list: ReturnType<typeof statement>[]) => list.map((s) => s.exec()),
+    batch: async (list: ReturnType<typeof statement>[]) => {
+      db.exec("BEGIN");
+      try {
+        const results = list.map((s) => s.exec());
+        db.exec("COMMIT");
+        return results;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
   } as any;
 }

@@ -19,6 +19,8 @@ export interface UsagePayload {
   counts: [key: string, count: number][];
   /** true for an hourly in-progress update of today; the final send for a day is not partial and counts the install-day. */
   partial: boolean;
+  /** Random per upload, reused only to retry that upload. */
+  uploadId?: string;
 }
 
 /** One chunk of a session's event stream (POST /v1/session). */
@@ -56,6 +58,7 @@ export const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 const CLIENT_RE = /^desktop\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+const UPLOAD_ID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 /** App page ids (reports.page, the report list's page filter). */
 export const PAGE_RE = /^[a-z][a-z0-9_]{0,39}$/;
 
@@ -94,7 +97,7 @@ const MAX_SESSION_SECONDS = 172_800;
 
 type FieldSet = Record<string, true>;
 
-const USAGE_FIELDS: FieldSet = { v: true, day: true, app: true, counts: true, partial: true };
+const USAGE_FIELDS: FieldSet = { v: true, day: true, app: true, counts: true, partial: true, uploadId: true };
 const SESSION_FIELDS: FieldSet = { v: true, session: true, day: true, app: true, seq: true, events: true };
 const APP_FIELDS: FieldSet = { version: true, platform: true };
 const REPORT_FIELDS: FieldSet = {
@@ -193,7 +196,11 @@ export function validateUsage(body: unknown, now: Date): Result<UsagePayload> {
       }
     }
     if (obj.partial !== undefined && typeof obj.partial !== "boolean") fail("partial must be a boolean");
-    return { day, app, counts: counts as [string, number][], partial: obj.partial === true };
+    const { uploadId } = obj;
+    if (uploadId !== undefined && (typeof uploadId !== "string" || uploadId.length !== 36 || !UPLOAD_ID_RE.test(uploadId))) {
+      fail("uploadId must be a lowercase UUID v4");
+    }
+    return { day, app, counts: counts as [string, number][], partial: obj.partial === true, ...(uploadId === undefined ? {} : { uploadId }) };
   });
 }
 

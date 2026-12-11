@@ -2,7 +2,8 @@
 //
 // Two kinds of usage data, both only after the user agrees (and agrees again whenever what we collect
 // changes: CONSENT_VERSION):
-// - Daily counts of named events (e.g. "page_view:sessions" → 12), with no identifier at all.
+// - Daily counts of named events (e.g. "page_view:sessions" → 12), with a random code per upload
+//   used only to ignore retries of that same batch.
 // - Session steps: the order of those same named events within one sitting, tagged with a random
 //   session code that is made fresh for every session and never reused, so two sessions can't be
 //   linked. Seconds are relative to the session start and rounded to 5; no clock times are sent.
@@ -12,6 +13,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const { writeFileAtomic } = require('./atomicFile.cjs');
 const { scrub } = require('./scrub.cjs');
 const { localDate: localDay } = require('./dates.cjs');
 
@@ -24,6 +26,7 @@ const SEND_EVERY_MS = 15 * 60 * 1000;
 
 const file = (name) => path.join(app.getPath('userData'), name);
 const PREFS = () => file('telemetry.json');
+const USAGE_STATE = () => file('usage-state.json');
 const PENDING = () => file('usage-pending.json');
 /** Per day, the counts already sent as in-progress updates. */
 const SENT = () => file('usage-sent.json');
@@ -41,6 +44,26 @@ const readJson = (f, fallback) => {
   }
 };
 const writeJson = (f, v) => fs.writeFileSync(f, JSON.stringify(v));
+function writeJsonAtomic(f, value) {
+  try {
+    writeFileAtomic(f, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeFiles(...files) {
+  let removed = true;
+  for (const f of files) {
+    try {
+      fs.rmSync(f, { force: true });
+    } catch {
+      removed = false;
+    }
+  }
+  return removed;
+}
 
 /**
  * telemetry.json: { consent, consentVersion, firstSeen, activeDays }. consent is null until asked.
@@ -52,8 +75,14 @@ let consent = null;
 /** { 'YYYY-MM-DD': { key: count } } — local days, written to disk so counts survive restarts. */
 let pending = {};
 let sent = {};
+/** The exact request and, for a partial update, the cumulative counts it covers. */
+let outgoing = null;
 let dirty = false;
-const savePrefs = () => writeJson(PREFS(), prefs);
+let prefsDirty = false;
+let cleanupLegacy = false;
+function savePrefs() {
+  if (prefsDirty && writeJsonAtomic(PREFS(), prefs)) prefsDirty = false;
+}
 
 const platform = () => ({ win32: 'win', darwin: 'mac' })[process.platform] ?? 'linux';
 const appInfo = () => ({ version: app.getVersion(), platform: platform() });
@@ -95,6 +124,7 @@ function track(key) {
   const today = localDay();
   if (!prefs.activeDays.includes(today)) {
     prefs.activeDays = [...prefs.activeDays, today].slice(-30);
+    prefsDirty = true;
     savePrefs();
   }
   const day = (pending[today] ??= {});
@@ -202,10 +232,16 @@ function withDerived(day, counts) {
 }
 
 function save() {
-  if (!dirty) return;
-  dirty = false;
-  writeJson(PENDING(), pending);
-  writeJson(SENT(), sent);
+  savePrefs();
+  if (dirty) {
+    const saved = consent === false
+      ? removeFiles(USAGE_STATE(), PENDING(), SENT(), SESSION_PENDING())
+      : writeJsonAtomic(USAGE_STATE(), { pending, sent, outgoing });
+    if (!saved) return false;
+    dirty = false;
+  }
+  if (cleanupLegacy && removeFiles(PENDING(), SENT())) cleanupLegacy = false;
+  return true;
 }
 
 /** What hasn't been sent yet for a day: its counts minus what earlier partial updates already sent. */
@@ -224,6 +260,26 @@ const post = (route, body) =>
   });
 
 let sending = false;
+
+async function sendOutgoing() {
+  if (!save()) return false;
+  const batch = outgoing;
+  const res = await post('/v1/usage', batch.payload);
+  // Opting out while the request was in flight discards the batch.
+  if (batch !== outgoing || res.status >= 500 || res.status === 429) return false;
+  const { day, partial } = batch.payload;
+  if (partial) {
+    // Counts added while the request was in flight stay unsent for the next round.
+    sent[day] = batch.snapshot;
+  } else {
+    delete pending[day];
+    delete sent[day];
+  }
+  outgoing = null;
+  dirty = true;
+  return true;
+}
+
 /**
  * Today's new counts go out every 15 minutes as an in-progress ("partial") update so the dashboard
  * stays current. Once a day is over, the rest is sent along with the once-per-day buckets
@@ -233,31 +289,31 @@ async function sendUsage() {
   if (consent !== true || sending || (!app.isPackaged && !process.env.SLP_API_URL)) return;
   sending = true;
   try {
+    if (outgoing && !(await sendOutgoing())) return;
     const today = localDay();
     const oldest = localDay(new Date(Date.now() - KEEP_DAYS * DAY_MS));
     for (const day of Object.keys(pending).sort()) {
-      const snapshot = { ...pending[day] };
-      const counts = unsent(day);
-      if (day >= today) {
-        if (!Object.keys(counts).length) continue;
-        const res = await post('/v1/usage', { v: 1, day, app: appInfo(), counts, partial: true });
-        if (res.status >= 500 || res.status === 429) break;
-        // Counts added while the request was in flight stay unsent for the next round.
-        sent[day] = snapshot;
+      if (day < oldest) {
+        delete pending[day];
+        delete sent[day];
         dirty = true;
         continue;
       }
-      if (day >= oldest) {
+      const partial = day >= today;
+      const counts = unsent(day);
+      if (partial && !Object.keys(counts).length) continue;
+      if (!partial) {
         // Buckets use the whole day's numbers; only the not-yet-sent part of the counts goes along.
-        const derived = withDerived(day, pending[day]);
-        for (const key of Object.keys(pending[day])) delete derived[key];
-        const res = await post('/v1/usage', { v: 1, day, app: appInfo(), counts: { ...counts, ...derived } });
-        // 4xx means the server will never accept this batch: drop it rather than retry forever.
-        if (res.status >= 500 || res.status === 429) break;
+        for (const [key, value] of Object.entries(withDerived(day, pending[day]))) {
+          if (!Object.hasOwn(pending[day], key)) counts[key] = value;
+        }
       }
-      delete pending[day];
-      delete sent[day];
+      outgoing = {
+        payload: { v: 1, day, app: appInfo(), counts, ...(partial ? { partial } : {}), uploadId: crypto.randomUUID() },
+        snapshot: partial ? { ...pending[day] } : null,
+      };
       dirty = true;
+      if (!(await sendOutgoing())) break;
     }
   } catch {
     // Offline: try again next time.
@@ -270,17 +326,17 @@ async function sendUsage() {
 function setConsent(value) {
   consent = value;
   prefs = { ...prefs, consent, consentVersion: CONSENT_VERSION };
-  savePrefs();
+  prefsDirty = true;
   if (!value) {
     pending = {};
     sent = {};
-    dirty = false;
+    outgoing = null;
+    dirty = true;
     session = null;
     sessionQueue = [];
     prefs = { ...prefs, activeDays: [] };
-    savePrefs();
-    for (const f of [PENDING(), SENT(), SESSION_PENDING()]) fs.rmSync(f, { force: true });
   }
+  save();
 }
 
 // ----- Diagnostics for bug reports -----
@@ -432,14 +488,24 @@ function start() {
     firstSeen: saved.firstSeen || localDay(),
     activeDays: saved.activeDays ?? [],
   };
-  if (!saved.firstSeen) savePrefs();
+  if (!saved.firstSeen) {
+    prefsDirty = true;
+    savePrefs();
+  }
   // A "yes" to an older version doesn't cover what's collected now: ask again (nothing is recorded meanwhile).
   consent = prefs.consent === true && prefs.consentVersion < CONSENT_VERSION ? null : prefs.consent;
   if (consent === true) {
-    pending = readJson(PENDING(), {});
-    sent = readJson(SENT(), {});
+    const usage = readJson(USAGE_STATE(), null);
+    pending = usage?.pending ?? readJson(PENDING(), {});
+    sent = usage?.sent ?? readJson(SENT(), {});
+    outgoing = usage?.outgoing ?? null;
+    cleanupLegacy = true;
     sessionQueue = readJson(SESSION_PENDING(), []);
-    fs.rmSync(SESSION_PENDING(), { force: true });
+    removeFiles(SESSION_PENDING());
+  } else if (consent === false) {
+    // Finish an opt-out if the previous run could only save the preferences.
+    dirty = true;
+    save();
   }
   track('app:open');
   setInterval(save, 30000);
@@ -452,7 +518,7 @@ function start() {
     save();
     // Steps not sent yet wait on disk for the next launch (with their throwaway session code).
     queueSessionBuffer();
-    if (consent === true && sessionQueue.length) writeJson(SESSION_PENDING(), sessionQueue);
+    if (consent === true && sessionQueue.length) writeJsonAtomic(SESSION_PENDING(), sessionQueue);
   });
 
   // changed: the user agreed to an older version of what's collected and is being asked again.
