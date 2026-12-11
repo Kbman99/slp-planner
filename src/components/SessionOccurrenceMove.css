@@ -1,0 +1,296 @@
+/* Scoped styles for SessionOccurrenceMove — uses only shared CSS tokens from styles.css. */
+
+/* ---------- Accessible whole-session move trigger button ---------- */
+.som-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.som-trigger-btn.is-blocked {
+  color: var(--muted);
+  border-color: var(--line);
+}
+
+/* ---------- Move session dialog ---------- */
+.som-drawer {
+  max-width: 520px;
+}
+
+.som-context {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.som-context-schedule {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.som-participants {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.som-participants-head {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.som-participant-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.som-participant-name {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.som-participants-empty {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.som-scope-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-s);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.som-scope-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* Read-only preserved duration readout paired with Start time */
+.som-length-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.som-length-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.som-length-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.som-length-value svg {
+  color: var(--muted);
+  flex: none;
+}
+
+.som-length-hint {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Status pills (Words-Plus-Color) */
+.som-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.som-pill-ready {
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.som-pill-warn {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.som-pill-blocked {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+/* Day-only preview panel */
+.som-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.som-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.som-preview-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.som-preview-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.som-preview-arrow {
+  color: var(--muted);
+  flex: none;
+}
+
+.som-preview-detail {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+/* Blocked alert panel */
+.som-blocked {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line));
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.som-blocked-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.som-blocked ul {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+/* Explicit conflict override confirmation panel */
+.som-override {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line));
+  border-radius: var(--radius);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.som-override-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.som-override ul {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.som-override-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--warning-ink);
+  cursor: pointer;
+}
+
+.som-override-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
