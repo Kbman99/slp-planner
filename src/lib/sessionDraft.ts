@@ -76,10 +76,6 @@ export function plannedSessionDefaults(
   return { setting, minutes };
 }
 
-/** Students with a session logged on `date`, whatever their attendance. */
-export const loggedOn = (data: Pick<AppData, 'sessionLogs'>, date: string): Set<string> =>
-  new Set(data.sessionLogs.filter((l) => l.date === date).map((l) => l.studentId));
-
 /** Explicit planned occurrence keys already fulfilled by saved session logs (regardless of edited actual service date). */
 export function loggedPlannedOccurrenceKeys(data: Pick<AppData, 'sessionLogs'>): Set<string> {
   const keys = new Set<string>();

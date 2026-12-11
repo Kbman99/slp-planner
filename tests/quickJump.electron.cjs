@@ -19,7 +19,7 @@ if (process.type === 'renderer') {
     lock: { status: async () => ({ enabled: false, unlocked: true }) },
     updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
     telemetry: { consent: async () => ({ value: false, changed: false }), setConsent: none, track: (key) => void window.__counts.push(key), pending: async () => ({ counts: {}, sessionSteps: [] }) },
-    report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '', screenshot: none, send: none },
+    report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '', send: none },
   };
 } else {
   const assert = require('node:assert/strict');

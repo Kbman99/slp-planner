@@ -94,15 +94,6 @@
     min-width: 32px;
     min-height: 32px;
   }
-  .app .tf-days {
-    gap: 8px;
-    margin-bottom: 16px;
-  }
-  .app .tf-day {
-    gap: 0 6px;
-    padding: 7px 11px;
-    border-radius: var(--radius);
-  }
   .app .tf-body {
     row-gap: 24px;
   }
@@ -368,9 +359,6 @@
 /* Zoomed in until almost nothing is left (200% in a small window): nothing may be pushed off the side or pinned over
    the part being filled in. */
 @media screen and (max-height: 420px) {
-  .app .tf-days {
-    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
-  }
   .app .tf-weeknav-label {
     min-width: 0;
   }

@@ -269,9 +269,6 @@ export function createExactOccurrenceReadinessGuard(
   return extraGuard ? composeReadinessGuards(baseGuard, extraGuard) : baseGuard;
 }
 
-/** Default reusable exact-occurrence readiness guard instance. */
-export const exactOccurrenceReadinessGuard: StudentMoveReadinessGuard = createExactOccurrenceReadinessGuard();
-
 /** Evaluate a student move with the exact-occurrence readiness guard always enforced. */
 export function evaluateStudentMoveWithReadiness(
   data: AppData,
