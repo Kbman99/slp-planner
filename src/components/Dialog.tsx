@@ -144,6 +144,8 @@ export function ConfirmBox({ p, onDone }: { p: Pending; onDone: (ok: boolean, te
             ref={inputRef}
             className="dlg-input"
             type="password"
+            aria-labelledby={titleId}
+            aria-describedby={p.message ? msgId : undefined}
             autoComplete="current-password"
             value={text}
             onChange={(e) => setText(e.target.value)}
