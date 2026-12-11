@@ -1,0 +1,399 @@
+/*
+ * Short windows (a school laptop at 1366x768, or the app's 1000x640 minimum): Sessions, the session logger and the
+ * Caseload give up air, never information, so the first plan, the first score and the first rows need no scrolling.
+ * Taller windows are untouched. The score buttons, the reading order and the focus order stay the same at every height.
+ *
+ * styles.css loads last, so every selector here starts with .app to win over it.
+ * The two page headers have no class of their own: Sessions is known by its Log session button, the Caseload by its
+ * quiet button after the view switch.
+ */
+@media screen and (max-height: 720px) {
+  /* ---------- Sessions and Caseload: header ---------- */
+  .app .page:has(> .page-head > .page-actions > :is([data-tour-anchor='log-session'], .seg + .btn-quiet)) {
+    padding-top: 14px;
+    padding-bottom: 24px;
+  }
+  .app .page-head:has(> .page-actions > :is([data-tour-anchor='log-session'], .seg + .btn-quiet)) {
+    align-items: center;
+    gap: 8px 16px;
+    margin-bottom: 12px;
+
+    .page-titles {
+      flex-basis: 300px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 12px;
+    }
+    h1 {
+      font-size: 24px;
+    }
+    .page-sub {
+      margin: 0;
+      font-size: 14px;
+    }
+    /* A smaller gap around the dots; the offset hides the leading one, as in styles.css. */
+    .stats {
+      flex-basis: 100%;
+      row-gap: 0;
+      margin: 2px 0 0 -23px;
+      font-size: 14px;
+    }
+    .stat::before {
+      width: 18px;
+    }
+    .stats > :not(.stat) {
+      margin-left: 23px;
+    }
+    .stat.clickable {
+      min-height: 24px;
+    }
+    .page-actions {
+      gap: 8px;
+    }
+    .seg button {
+      padding-inline: 10px;
+    }
+    .btn {
+      padding-inline: 12px;
+    }
+  }
+
+  /* ---------- Sessions: unfinished sessions ---------- */
+  .app .sd {
+    gap: 0 16px;
+    margin-bottom: 12px;
+    padding: 4px 12px;
+  }
+  .app .sd-title {
+    font-size: 15px;
+  }
+  .app .sd-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    gap: 0 14px;
+  }
+  .app .sd-list li {
+    column-gap: 8px;
+  }
+  .app .sd-who {
+    font-size: 14px;
+  }
+  .app .sd-text {
+    flex-basis: 100px;
+  }
+  .app .sd-list .btn {
+    min-height: 32px;
+    padding-inline: 9px;
+  }
+
+  /* ---------- Sessions: week and month ---------- */
+  .app .tf-weeknav {
+    margin-bottom: 6px;
+  }
+  .app .tf-weeknav .icon-btn {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .app .tf-days {
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .app .tf-day {
+    gap: 0 6px;
+    padding: 7px 11px;
+    border-radius: var(--radius);
+  }
+  .app .tf-body {
+    row-gap: 24px;
+  }
+  .app .tf-section + .tf-section {
+    margin-top: 20px;
+  }
+  .app .tf-h2 {
+    margin-bottom: 4px;
+    font-size: 18px;
+  }
+  .app .tf-planned {
+    margin-bottom: 8px;
+  }
+  .app .tf-planned-h {
+    margin-bottom: 0;
+  }
+  .app .tf-plan {
+    padding: 4px 12px;
+  }
+  .app .tf-empty {
+    padding-block: 10px;
+  }
+  .app .tf-pick {
+    padding: 8px 12px;
+  }
+  .app .tf-log {
+    min-height: 34px;
+  }
+  .app .tf-hint {
+    margin-top: 8px;
+  }
+  .app .mv-head {
+    margin-bottom: 8px;
+  }
+  .app .mv-dows span {
+    padding-block: 5px 4px;
+  }
+  .app .mv-day {
+    min-height: 84px;
+    padding-block: 4px 6px;
+  }
+
+  /* ---------- Sessions table and Caseload ---------- */
+  .app .page-head:has(> .page-actions > :is([data-tour-anchor='log-session'], .seg + .btn-quiet)) ~ .page-body {
+    .ro-notice {
+      margin-bottom: 8px;
+    }
+    .table-toolbar {
+      gap: 8px;
+      padding: 6px 12px;
+    }
+    .table-toolbar > .filter {
+      min-width: 120px;
+      max-width: 200px;
+    }
+    /* Shares the toolbar's line until the window is also narrow. */
+    .table-toolbar > .search {
+      flex: 1 1 200px;
+      width: auto;
+      min-width: 180px;
+      max-width: 320px;
+      margin-left: auto;
+    }
+    .table-toolbar > .spacer {
+      display: none;
+    }
+    .table-toolbar .btn-small {
+      min-height: 34px;
+    }
+    .grid th {
+      padding-block: 4px;
+      line-height: 1.25;
+    }
+    /* Reaches into the cell's padding, so the sort target stays 24px tall. */
+    .grid .th-sort {
+      margin-block: -3px;
+      padding-block: 4px;
+    }
+    .grid td {
+      padding-block: 2px;
+    }
+    /* The band's height is also where the row under it sticks. */
+    .grid .group-row th.group-label {
+      height: 24px;
+      padding-block: 0;
+    }
+    .grid thead tr.group-row + tr th {
+      top: 24px;
+    }
+    /* Ends with the page buttons in view, so there is one thing to scroll, not two. */
+    .table-scroll {
+      max-height: max(220px, calc(100vh - 292px));
+    }
+    .table-scroll:last-child {
+      max-height: max(220px, calc(100vh - 240px));
+    }
+    .sd ~ .table-wrap .table-scroll {
+      max-height: max(220px, calc(100vh - 356px));
+    }
+    .table-pager {
+      padding-block: 6px;
+    }
+    .roster :is(th, td) {
+      padding-inline: 7px;
+    }
+    .roster :is(th, td):first-child {
+      padding-left: 16px;
+    }
+    .roster td {
+      padding-block: 8px;
+    }
+    .roster .ro-dates {
+      gap: 0 10px;
+    }
+    .roster .ro-go {
+      width: 26px;
+    }
+    /* "Starts Tue 12/22" may take two lines, as the dates beside it do, so This week and Owed stay on screen. */
+    .roster .ro-pending {
+      border-radius: var(--radius-s);
+      white-space: normal;
+    }
+  }
+
+  /* Where the columns still don't fit (zoomed in), This week and Owed can be scrolled to instead of being cut off. */
+  .app .table-wrap[data-area='roster'] {
+    overflow-x: auto;
+  }
+
+  /* ---------- Session logger ---------- */
+  .app .ls-page {
+    gap: 10px;
+    padding-top: 12px;
+    padding-bottom: 24px;
+  }
+  .app .ls-page-head {
+    gap: 6px 12px;
+  }
+  .app .ls-page-head h1 {
+    font-size: 24px;
+    line-height: 1.15;
+  }
+  .app .ls-details-bar {
+    gap: 6px 14px;
+    padding: 8px 0;
+  }
+  .app .ls-details-bar .field {
+    gap: 2px;
+  }
+  /* One line at rest; it grows with what is typed. */
+  .app .ls-group-band {
+    padding: 8px 14px;
+  }
+  .app .ls-group-band .ls-group-text {
+    field-sizing: content;
+    min-height: 38px;
+    max-height: calc(4lh + 16px);
+  }
+  .app .ls-roster {
+    gap: 6px;
+    padding: 8px;
+  }
+  .app .ls-roster-item {
+    gap: 8px;
+    padding: 6px 8px;
+  }
+  .app .ls-roster-name {
+    line-height: 1.3;
+    white-space: normal;
+  }
+  .app .ls-active-pane {
+    gap: 8px;
+    padding: 10px 14px 14px;
+  }
+  .app .ls-ws-head {
+    gap: 4px 12px;
+    padding-bottom: 8px;
+  }
+  .app .ls-ws-controls {
+    gap: 6px;
+  }
+  .app .ls-att-pill {
+    min-height: 32px;
+    padding-inline: 9px;
+  }
+  .app .ls-ws-step .icon-btn {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .app .ls-att-more {
+    max-width: 106px;
+  }
+  .app .ls-last-strip {
+    padding-block: 6px;
+  }
+  .app .ls-goal-item {
+    gap: 6px;
+    padding: 8px 0;
+  }
+  .app .ls-goal-item:first-child {
+    padding-top: 2px;
+  }
+  /* As in styles.css, margin, border and padding add up to the plain row's, so the first tap moves nothing. */
+  .app .ls-goal-item.ls-filled {
+    padding: 5px 13px 6px;
+    margin: 2px -14px;
+  }
+  .app .ls-goal-item.ls-filled:first-child {
+    padding-top: 4px;
+    margin-top: -3px;
+  }
+  .app .ls-start-empty {
+    gap: 10px;
+    padding: 14px 18px;
+  }
+
+  /* ---------- Finalize ---------- */
+  .app .ls-finalize-modal {
+    max-height: calc(100vh - 24px);
+  }
+  .app .ls-finalize-head {
+    padding-block: 10px 8px;
+  }
+  .app .ls-finalize-body {
+    padding-block: 12px;
+  }
+  .app .ls-finalize-foot {
+    gap: 4px 10px;
+    padding-block: 8px;
+  }
+}
+
+/* Beside each other there is room to narrow the student list, so a score row fits on one line. */
+@media screen and (max-height: 720px) {
+  @container (min-width: 781px) {
+    .app .ls-split {
+      grid-template-columns: clamp(176px, 20%, 300px) minmax(0, 1fr);
+      gap: 12px;
+    }
+    .app .ls-details-bar {
+      grid-template-columns: 150px 150px auto minmax(0, 1fr);
+    }
+    .app .ls-details-bar .ls-source {
+      grid-column: auto;
+      flex-wrap: nowrap;
+      margin: 0;
+      line-height: 1.3;
+    }
+    .app .ls-source > svg {
+      flex: none;
+    }
+    .app .ls-group-band .ls-group-notes {
+      flex-direction: row;
+      align-items: center;
+      gap: 16px;
+    }
+    .app .ls-group-band .ls-group-notes > span {
+      flex: 0 0 262px;
+      gap: 0 8px;
+      line-height: 1.35;
+    }
+    .app .ls-group-band .ls-group-text {
+      flex: 1;
+    }
+  }
+}
+
+/* Zoomed in until almost nothing is left (200% in a small window): nothing may be pushed off the side or pinned over
+   the part being filled in. */
+@media screen and (max-height: 420px) {
+  .app .tf-days {
+    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  }
+  .app .tf-weeknav-label {
+    min-width: 0;
+  }
+  .app .tf-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app :is(.tf-pick, .tf-pickbar) {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .app .tf-plain li {
+    flex-wrap: wrap;
+  }
+  .app .ls-finalize-modal {
+    grid-template-rows: auto auto auto;
+    overflow-y: auto;
+  }
+  .app .ls-finalize-body {
+    overflow-y: visible;
+  }
+}
