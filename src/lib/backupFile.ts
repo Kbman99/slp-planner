@@ -53,7 +53,7 @@ const RECORDS: Record<CollectionKey, RecordCheck> = {
   availabilityCategories: { label: 'availability category', sinceFirstVersion: true, shape: { name: '', color: '' }, required: ['name', 'color'] },
   availability: { label: 'availability row', sinceFirstVersion: true, shape: { kind: '', grade: '', studentId: '', slots: [''], days: {} }, required: ['kind', 'slots'] },
   plannedSessions: { label: 'planned session', sinceFirstVersion: false, shape: newPlannedSession(), required: ['studentIds', 'start', 'minutes', 'date'] },
-  sessionDrafts: { label: 'unfinished session', sinceFirstVersion: false, shape: { draft: { entries: [{}] }, skippedGoals: [''], skippedObjectives: [''], removed: [{}] }, required: ['draft'] },
+  sessionDrafts: { label: 'unfinished session', sinceFirstVersion: false, shape: {}, required: ['draft'] },
 };
 const COLLECTIONS = Object.keys(RECORDS) as CollectionKey[];
 
@@ -77,6 +77,66 @@ function wrongField(shape: object, value: Json): string {
   return '';
 }
 
+const isString = (v: unknown): v is string => typeof v === 'string';
+const isStringList = (v: unknown) => Array.isArray(v) && v.every(isString);
+const isIndex = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+function wrongDraftEntryField(entry: unknown, path: string): string {
+  if (!isObject(entry)) return path;
+  if (!isString(entry.studentId) || !entry.studentId) return `${path}.studentId`;
+  if (entry.logId !== null && !isString(entry.logId)) return `${path}.logId`;
+  if (typeof entry.billed !== 'boolean') return `${path}.billed`;
+  if (!isString(entry.attendance)) return `${path}.attendance`;
+  if (!isString(entry.notes)) return `${path}.notes`;
+  if (!Array.isArray(entry.goals)) return `${path}.goals`;
+  for (const goal of entry.goals) {
+    const goalPath = `${path}.goals`;
+    if (!isObject(goal)) return goalPath;
+    for (const field of ['goalId', 'score', 'level', 'rating', 'support']) {
+      if (!isString(goal[field])) return `${goalPath}.${field}`;
+    }
+    if (goal.notes !== undefined && !isString(goal.notes)) return `${goalPath}.notes`;
+    if (goal.objectives === undefined) continue;
+    const objectivePath = `${goalPath}.objectives`;
+    if (!Array.isArray(goal.objectives)) return objectivePath;
+    for (const objective of goal.objectives) {
+      if (!isObject(objective)) return objectivePath;
+      for (const field of ['objectiveId', 'score', 'notes']) {
+        if (!isString(objective[field])) return `${objectivePath}.${field}`;
+      }
+    }
+  }
+  return '';
+}
+
+function wrongSessionDraftField(rec: Json): string {
+  const { draft } = rec;
+  if (!isObject(draft)) return 'draft';
+  if (!Array.isArray(draft.entries)) return 'draft.entries';
+  for (const field of ['date', 'groupId', 'setting', 'groupNotes']) {
+    if (!isString(draft[field])) return `draft.${field}`;
+  }
+  if (draft.minutes !== null && (typeof draft.minutes !== 'number' || !Number.isFinite(draft.minutes))) return 'draft.minutes';
+  if (!isStringList(draft.originalIds)) return 'draft.originalIds';
+  // Optional start time and planned occurrence metadata are handled by normalizeData().
+  for (const entry of draft.entries) {
+    const wrong = wrongDraftEntryField(entry, 'draft.entries');
+    if (wrong) return wrong;
+  }
+  if (!isIndex(rec.activeIdx)) return 'activeIdx';
+  if (!isStringList(rec.skippedGoals)) return 'skippedGoals';
+  if (!isStringList(rec.skippedObjectives)) return 'skippedObjectives';
+  if (!Array.isArray(rec.removed)) return 'removed';
+  for (const removed of rec.removed) {
+    if (!isObject(removed)) return 'removed';
+    if (!isIndex(removed.index)) return 'removed.index';
+    if (!isString(removed.name)) return 'removed.name';
+    const wrong = wrongDraftEntryField(removed.entry, 'removed.entry');
+    if (wrong) return wrong;
+  }
+  return '';
+}
+
 function checkRecords(key: CollectionKey, list: unknown[]) {
   const { label, shape, required } = RECORDS[key];
   const damaged = (i: number, what: string) =>
@@ -89,7 +149,7 @@ function checkRecords(key: CollectionKey, list: unknown[]) {
     ids.add(rec.id);
     const missing = required.find((field) => rec[field] === undefined);
     if (missing) throw damaged(i, `is missing its “${missing}”`);
-    const wrong = wrongField(shape, rec);
+    const wrong = key === 'sessionDrafts' ? wrongSessionDraftField(rec) : wrongField(shape, rec);
     if (wrong) throw damaged(i, `has a “${wrong}” value that can't be read`);
   });
 }

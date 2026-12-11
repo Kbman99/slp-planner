@@ -7,9 +7,10 @@ import { createTestLoader } from './viteLoader.mjs';
 let loader;
 let defaults;
 let backupFile;
+let sessionDraft;
 before(async () => {
   loader = await createTestLoader();
-  ({ defaults, backupFile } = await loader.loadLibs(['defaults', 'backupFile']));
+  ({ defaults, backupFile, sessionDraft } = await loader.loadLibs(['defaults', 'backupFile', 'sessionDraft']));
 });
 after(() => loader.close());
 
@@ -38,6 +39,11 @@ function firstVersionBackup() {
   return d;
 }
 
+function unfinishedSession(data) {
+  const draft = sessionDraft.draftFor(defaults.normalizeData(data), { studentIds: ['s1'], date: '2026-02-01' });
+  return { id: 'unfinished', draft, activeIdx: 0, skippedGoals: [], skippedObjectives: [], removed: [] };
+}
+
 test('JSON that is not a planner backup is refused', () => {
   for (const other of [{}, [], null, 3, 'text', { foo: 1 }, { students: [] }, { settings: {} }, { settings: {}, students: 'none' }, { name: 'x', version: '1.0.0', settings: {}, students: [] }])
     refuses(JSON.stringify(other), /isn't an SLP Planner backup/);
@@ -56,13 +62,63 @@ test('a damaged backup is refused, naming the record but nothing in it', () => {
   const { goals: _g, ...logWithoutGoals } = base.sessionLogs[0];
   refuses({ ...base, sessionLogs: [logWithoutGoals] }, /session log 1 of 1 is missing its “goals”/);
   refuses({ ...base, sessionLogs: [{ ...base.sessionLogs[0], goals: [null] }] }, /“goals” value that can't be read/);
-  refuses({ ...base, sessionDrafts: [{ id: 'd1', draft: { entries: 'x' } }] }, /unfinished session 1 of 1/);
   refuses({ ...base, progressReports: { s1: null } }, /progress report marks/);
   refuses({ ...base, settings: { ...base.settings, lists: { grade: 'K' } } }, /“lists.grade” setting/);
   assert.throws(
     () => read({ ...base, students: [{ ...base.students[0], lastName: 'Synthetic-Secret', notes: 5 }] }),
     (e) => /“notes”/.test(e.message) && !/Synthetic-Secret/.test(e.message),
   );
+});
+
+test('unfinished sessions require entries and session metadata', () => {
+  const base = firstVersionBackup();
+  const current = unfinishedSession(base);
+  const refusesDraft = (draft, field) =>
+    refuses({ ...base, sessionDrafts: [{ ...current, draft }] }, new RegExp(`unfinished session 1 of 1.*${field}`));
+  refuses({ ...base, sessionDrafts: [{ id: 'incomplete', draft: {} }] }, /unfinished session 1 of 1.*draft\.entries/);
+  refusesDraft({ ...current.draft, entries: undefined }, 'draft\\.entries');
+  refusesDraft({ ...current.draft, entries: 'x' }, 'draft\\.entries');
+  for (const field of ['date', 'groupId', 'setting', 'groupNotes', 'minutes', 'originalIds']) {
+    refusesDraft({ ...current.draft, [field]: undefined }, `draft\\.${field}`);
+  }
+  refusesDraft({ ...current.draft, originalIds: [123] }, 'draft\\.originalIds');
+  refuses({ ...base, sessionDrafts: [{ ...current, skippedObjectives: undefined }] }, /unfinished session 1 of 1.*skippedObjectives/);
+});
+
+test('unfinished sessions validate student entries, removed students and nested scores', () => {
+  const base = firstVersionBackup();
+  const current = unfinishedSession(base);
+  const entry = current.draft.entries[0];
+  const goal = entry.goals[0];
+  for (const [malformed, field] of [
+    [null, /draft\.entries/],
+    [{}, /draft\.entries\.studentId/],
+    [{ ...entry, logId: 12 }, /draft\.entries\.logId/],
+    [{ ...entry, goals: undefined }, /draft\.entries\.goals/],
+    [{ ...entry, goals: [null] }, /draft\.entries\.goals/],
+    [{ ...entry, goals: [{ ...goal, score: undefined }] }, /draft\.entries\.goals\.score/],
+    [{ ...entry, goals: [{ ...goal, objectives: [{ objectiveId: 'o1', score: '' }] }] }, /draft\.entries\.goals\.objectives\.notes/],
+  ]) {
+    refuses({ ...base, sessionDrafts: [{ ...current, draft: { ...current.draft, entries: [malformed] } }] }, field);
+  }
+  refuses({ ...base, sessionDrafts: [{ ...current, removed: [{ entry: {}, index: 0, name: '' }] }] }, /removed\.entry\.studentId/);
+});
+
+test('current and legacy unfinished sessions restore and can be resumed', () => {
+  const base = firstVersionBackup();
+  const legacy = unfinishedSession(base);
+  const current = unfinishedSession(base);
+  current.id = 'current';
+  current.draft.startMinute = 615;
+  current.draft.plannedOccurrence = { planId: 'plan-1', date: '2026-02-01' };
+  current.draft.originalIds = ['l1'];
+  const entry = current.draft.entries[0];
+  entry.logId = 'l1';
+  entry.goals[0].objectives = [{ objectiveId: 'o1', score: '8/10', notes: '' }];
+  current.removed = [{ entry: { ...entry, studentId: 's2', logId: null }, index: 1, name: 'Invented Student' }];
+  const restored = read({ ...base, sessionDrafts: [legacy, current] });
+  assert.deepEqual(sessionDraft.liveDrafts(restored), [legacy, current]);
+  for (const saved of restored.sessionDrafts) assert.deepEqual(sessionDraft.draftFor(restored, {}, saved), saved.draft);
 });
 
 test('genuine backups restore: empty, sample and first-version ones', async () => {
@@ -72,7 +128,7 @@ test('genuine backups restore: empty, sample and first-version ones', async () =
   for (const edge of [false, true]) {
     const data = JSON.parse(JSON.stringify(await loadTestData(undefined, { edge })));
     const restored = read(data);
-    for (const key of ['students', 'goals', 'sessionLogs', 'plannedSessions', 'iepMeetings', 'availability', 'progressReports'])
+    for (const key of ['students', 'goals', 'sessionLogs', 'plannedSessions', 'sessionDrafts', 'iepMeetings', 'availability', 'progressReports'])
       assert.deepEqual(restored[key], data[key], key);
   }
   const old = read(firstVersionBackup());
