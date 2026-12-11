@@ -19,6 +19,7 @@ import {
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
 import { liveDrafts, normalizePlannedOccurrence, samePlannedOccurrence } from './sessionDraft';
+import { effectivePlannedSetting } from './sessionSetting';
 import type { AppData, ISODate, PlannedSession, PlannedSessionParticipantException } from './types';
 
 export interface OccurrenceMoveSource {
@@ -273,21 +274,6 @@ function vacateRepeatingOccurrence(plan: PlannedSession, iso: ISODate): PlannedS
   return setDateException(plan, iso, nextEx);
 }
 
-/**
- * Resolve the effective setting for a moved occurrence's participant count.
- * Preserves non-Group/Individual settings (e.g. 'Push-In', 'Evaluation', custom, or ''),
- * and aligns 'Group'/'Individual' with the effective participant count (1 -> 'Individual', 2+ -> 'Group').
- *
- * NOTE: After the sibling branch introducing a shared effective-setting helper merges,
- * this helper can be replaced directly with that shared helper.
- */
-function resolveOccurrenceSetting(sourceSetting: string, participantCount: number, explicitSetting?: string): string {
-  if (explicitSetting !== undefined) return explicitSetting;
-  if (sourceSetting === 'Group' && participantCount === 1) return 'Individual';
-  if (sourceSetting === 'Individual' && participantCount > 1) return 'Group';
-  return sourceSetting;
-}
-
 function isValidClockRange(start: number, minutes: number): boolean {
   return (
     Number.isInteger(start) &&
@@ -446,7 +432,7 @@ function evaluateInternal(
   }
 
   const resolvedSetting = sourcePlan
-    ? resolveOccurrenceSetting(sourcePlan.setting, sourceEffectiveIds.length, destination.setting)
+    ? effectivePlannedSetting(destination.setting ?? sourcePlan.setting, sourceEffectiveIds.length)
     : (destination.setting ?? '');
   const resolvedNotes = destination.notes ?? sourcePlan?.notes ?? '';
 
