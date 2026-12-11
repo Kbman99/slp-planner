@@ -48,7 +48,10 @@ if (process.type === 'renderer') {
     updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
     telemetry: {
       consent: async () => ({ value: t.consent, changed: false }),
-      setConsent: async (yes) => void t.answers.push(yes),
+      setConsent: async (yes) => {
+        t.answers.push(yes);
+        return true;
+      },
       track() {},
       pending: async () => ({ counts: {}, sessionSteps: [] }),
     },

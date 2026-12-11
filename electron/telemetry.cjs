@@ -30,7 +30,7 @@ const USAGE_STATE = () => file('usage-state.json');
 const PENDING = () => file('usage-pending.json');
 /** Per day, the counts already sent as in-progress updates. */
 const SENT = () => file('usage-sent.json');
-/** Session steps not sent before the app quit; sent and deleted on the next launch. */
+/** Queued session chunks kept on disk until sent or permanently rejected. */
 const SESSION_PENDING = () => file('session-pending.json');
 
 /** Bump when what's collected changes: everyone who agreed to an older version is asked again. */
@@ -81,7 +81,10 @@ let dirty = false;
 let prefsDirty = false;
 let cleanupLegacy = false;
 function savePrefs() {
-  if (prefsDirty && writeJsonAtomic(PREFS(), prefs)) prefsDirty = false;
+  if (!prefsDirty) return true;
+  if (!writeJsonAtomic(PREFS(), prefs)) return false;
+  prefsDirty = false;
+  return true;
 }
 
 const platform = () => ({ win32: 'win', darwin: 'mac' })[process.platform] ?? 'linux';
@@ -149,6 +152,16 @@ const SESSION_KINDS = new Set(['page_view', 'task', 'session_logged', 'feature',
 let session = null;
 /** Chunks ready to send: { session, day, seq, events }. */
 let sessionQueue = [];
+let sessionQueueDirty = false;
+
+function saveSessionQueue() {
+  if (!sessionQueueDirty) return true;
+  const saved = sessionQueue.length
+    ? writeJsonAtomic(SESSION_PENDING(), sessionQueue)
+    : removeFiles(SESSION_PENDING());
+  if (saved) sessionQueueDirty = false;
+  return saved;
+}
 
 function newSession(now) {
   queueSessionBuffer();
@@ -187,25 +200,34 @@ function sessionStep(key) {
 
 /** Move the current session's unsent steps into the send queue, in chunks the server accepts. */
 function queueSessionBuffer() {
-  if (!session?.buffer.length) return;
-  for (let i = 0; i < session.buffer.length; i += CHUNK_MAX) {
-    sessionQueue.push({ session: session.id, day: session.day, seq: session.bufferSeq + i, events: session.buffer.slice(i, i + CHUNK_MAX) });
+  if (session?.buffer.length) {
+    for (let i = 0; i < session.buffer.length; i += CHUNK_MAX) {
+      sessionQueue.push({ session: session.id, day: session.day, seq: session.bufferSeq + i, events: session.buffer.slice(i, i + CHUNK_MAX) });
+    }
+    session.bufferSeq += session.buffer.length;
+    session.buffer = [];
+    sessionQueueDirty = true;
   }
-  session.bufferSeq += session.buffer.length;
-  session.buffer = [];
+  return saveSessionQueue();
 }
 
 let sendingSessions = false;
 async function sendSessions() {
   if (consent !== true || sendingSessions || (!app.isPackaged && !process.env.SLP_API_URL)) return;
+  if (!queueSessionBuffer()) return;
   sendingSessions = true;
-  queueSessionBuffer();
   try {
     while (sessionQueue.length) {
       const chunk = sessionQueue[0];
       const res = await post('/v1/session', { v: 1, ...chunk, app: appInfo() });
-      if (res.status >= 500 || res.status === 429) break;
-      sessionQueue.shift(); // sent, or rejected for good (4xx)
+      // Opting out while the request was in flight discards the queue.
+      if (chunk !== sessionQueue[0]) break;
+      const accepted = res.status >= 200 && res.status < 300;
+      const rejected = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
+      if (!accepted && !rejected) break;
+      sessionQueue.shift();
+      sessionQueueDirty = true;
+      if (!saveSessionQueue()) break;
     }
   } catch {
     // Offline: keep the queue for the next try.
@@ -232,16 +254,17 @@ function withDerived(day, counts) {
 }
 
 function save() {
-  savePrefs();
+  const prefsSaved = savePrefs();
+  saveSessionQueue();
   if (dirty) {
     const saved = consent === false
-      ? removeFiles(USAGE_STATE(), PENDING(), SENT(), SESSION_PENDING())
+      ? removeFiles(USAGE_STATE(), PENDING(), SENT())
       : writeJsonAtomic(USAGE_STATE(), { pending, sent, outgoing });
     if (!saved) return false;
     dirty = false;
   }
   if (cleanupLegacy && removeFiles(PENDING(), SENT())) cleanupLegacy = false;
-  return true;
+  return prefsSaved;
 }
 
 /** What hasn't been sent yet for a day: its counts minus what earlier partial updates already sent. */
@@ -327,16 +350,21 @@ function setConsent(value) {
   consent = value;
   prefs = { ...prefs, consent, consentVersion: CONSENT_VERSION };
   prefsDirty = true;
-  if (!value) {
+  if (value) {
+    track('app:open');
+  } else {
     pending = {};
     sent = {};
     outgoing = null;
     dirty = true;
     session = null;
     sessionQueue = [];
+    sessionQueueDirty = true;
     prefs = { ...prefs, activeDays: [] };
   }
   save();
+  // The caller needs the preference write result even if saving queued data failed.
+  return !prefsDirty;
 }
 
 // ----- Diagnostics for bug reports -----
@@ -500,11 +528,12 @@ function start() {
     sent = usage?.sent ?? readJson(SENT(), {});
     outgoing = usage?.outgoing ?? null;
     cleanupLegacy = true;
-    sessionQueue = readJson(SESSION_PENDING(), []);
-    removeFiles(SESSION_PENDING());
+    const queued = readJson(SESSION_PENDING(), []);
+    if (Array.isArray(queued)) sessionQueue = queued;
   } else if (consent === false) {
     // Finish an opt-out if the previous run could only save the preferences.
     dirty = true;
+    sessionQueueDirty = true;
     save();
   }
   track('app:open');
@@ -515,18 +544,13 @@ function start() {
   setInterval(sendSessions, 5 * 60 * 1000);
   app.on('before-quit', () => {
     if (logTimer) saveLogs();
-    save();
-    // Steps not sent yet wait on disk for the next launch (with their throwaway session code).
     queueSessionBuffer();
-    if (consent === true && sessionQueue.length) writeJsonAtomic(SESSION_PENDING(), sessionQueue);
+    save();
   });
 
   // changed: the user agreed to an older version of what's collected and is being asked again.
   ipcMain.handle('telemetry:consent', () => ({ value: consent, changed: consent === null && prefs.consent === true }));
-  ipcMain.handle('telemetry:setConsent', (_e, v) => {
-    setConsent(v === true);
-    if (v === true) track('app:open');
-  });
+  ipcMain.handle('telemetry:setConsent', (_e, v) => setConsent(v === true));
   ipcMain.on('telemetry:track', (_e, key) => track(key));
   // Exactly what hasn't been sent yet, which is what the user is asking about.
   ipcMain.handle('telemetry:pending', () => {

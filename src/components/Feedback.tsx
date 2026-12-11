@@ -379,13 +379,24 @@ export function WhatWeCollect() {
 /** Asked on first launch, and again whenever what's collected changes. Nothing is recorded or sent until the user says yes. */
 function ConsentPrompt() {
   const [ask, setAsk] = useState<{ changed: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   useEffect(() => {
     void window.desktop?.telemetry.consent().then((c) => setAsk(c.value === null ? { changed: c.changed } : null));
   }, []);
-  if (!ask) return null;
+  const desktop = window.desktop;
+  if (!ask || !desktop) return null;
   const answer = async (yes: boolean) => {
-    await window.desktop?.telemetry.setConsent(yes);
-    setAsk(null);
+    setSaving(true);
+    setSaveError('');
+    try {
+      if (await desktop.telemetry.setConsent(yes)) setAsk(null);
+      else setSaveError(`Usage sharing is ${yes ? 'on' : 'off'} for this session. The app couldn't save your choice and will keep trying.`);
+    } catch {
+      setSaveError("Couldn't update usage sharing. Try again.");
+    } finally {
+      setSaving(false);
+    }
   };
   return (
     <Modal label="Share anonymous usage data?">
@@ -401,12 +412,14 @@ function ConsentPrompt() {
         <p>May the app send anonymous usage data to help make it better?</p>
         <WhatWeCollect />
         <p className="muted">You can change this any time in Settings → Privacy, and see exactly what's waiting to be sent.</p>
+        {saveError && <p className="banner error" role="alert">{saveError}</p>}
         <div className="gf-actions">
+          {saveError && <button type="button" className="btn" onClick={() => setAsk(null)}>Continue</button>}
           <span className="spacer" />
-          <button type="button" className="btn" onClick={() => void answer(false)}>
+          <button type="button" className="btn" disabled={saving} onClick={() => void answer(false)}>
             No thanks
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => void answer(true)}>
+          <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void answer(true)}>
             Yes, share anonymous usage
           </button>
         </div>

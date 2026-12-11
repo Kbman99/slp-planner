@@ -847,23 +847,37 @@ function PrivacyCard() {
   const desktop = window.desktop!;
   const [consent, setConsent] = useState<boolean | null>(null);
   const [pending, setPending] = useState<PendingUsage | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   useEffect(() => {
     void desktop.telemetry.consent().then((c) => setConsent(c.value));
   }, [desktop]);
 
   const toggle = async (on: boolean) => {
-    await desktop.telemetry.setConsent(on);
-    setConsent(on);
-    setPending(null);
+    setSaving(true);
+    setSaveError('');
+    try {
+      const saved = await desktop.telemetry.setConsent(on);
+      setConsent(on);
+      setPending(null);
+      if (!saved) {
+        setSaveError(`Usage sharing is ${on ? 'on' : 'off'} for this session. The app couldn't save your choice and will keep trying.`);
+      }
+    } catch {
+      setSaveError("Couldn't update usage sharing. Try again.");
+    } finally {
+      setSaving(false);
+    }
   };
   const empty = pending && !Object.keys(pending.counts).length && !pending.sessionSteps.length;
 
   return (
     <Card title="Privacy & usage data">
       <label className="check">
-        <input type="checkbox" checked={consent === true} onChange={(e) => void toggle(e.target.checked)} />
+        <input type="checkbox" checked={consent === true} disabled={saving} onChange={(e) => void toggle(e.target.checked)} />
         Share anonymous usage data to help improve the app
       </label>
+      {saveError && <p className="banner error" role="alert">{saveError}</p>}
       <p className="muted">
         Sent every few minutes while the app is open. This one switch covers all of it: turning it off stops sending
         and deletes anything not yet sent. Bug reports and feedback are only sent when you send one. Recent errors are kept

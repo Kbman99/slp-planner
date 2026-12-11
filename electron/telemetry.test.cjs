@@ -70,10 +70,12 @@ function load(prefs, { restart = false, seed = {} } = {}) {
 const files = () => fs.readdirSync(dir).sort();
 const ipc = (ch, ...args) => handlers[ch]({}, ...args);
 const usageState = () => JSON.parse(fs.readFileSync(path.join(dir, 'usage-state.json'), 'utf8'));
+const sessionState = () => JSON.parse(fs.readFileSync(path.join(dir, 'session-pending.json'), 'utf8'));
 const consented = { consent: true, consentVersion: 2, firstSeen: '2026-12-01', activeDays: [] };
 const today = '2026-12-09';
 const yesterday = '2026-12-08';
 const usagePosts = () => fetches.filter((f) => f.url.endsWith('/v1/usage')).map((f) => f.body);
+const sessionPosts = () => fetches.filter((f) => f.url.endsWith('/v1/session')).map((f) => f.body);
 
 function resetTimers() {
   mock.timers.reset();
@@ -231,11 +233,101 @@ test('turning it off stops sending and deletes everything waiting, including ste
   t.track('page_view:goals:sidebar');
   appEvents['before-quit'].forEach((f) => f()); // writes counts + unsent session steps to disk
   assert.ok(files().includes('session-pending.json'));
-  await ipc('telemetry:setConsent', false);
+  assert.equal(await ipc('telemetry:setConsent', false), true);
   assert.deepEqual(files(), ['telemetry.json']);
   t.track('page_view:goals:sidebar');
   await runTimers(60 * 60 * 1000);
   assert.equal(fetches.length, 0);
+});
+
+test('a failed opt-out write reports failure, stops collection and retries until preferences are saved', async (t) => {
+  const telemetry = load(consented);
+  telemetry.track('page_view:goals:sidebar');
+  appEvents['before-quit'][0]();
+  assert.ok(files().includes('session-pending.json'));
+  const prefsPath = path.join(dir, 'telemetry.json');
+  const savedConsent = () => JSON.parse(fs.readFileSync(prefsPath, 'utf8')).consent;
+  const rename = fs.renameSync;
+  let attempts = 0;
+  const blocked = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === prefsPath) {
+      attempts++;
+      throw new Error('disk unavailable');
+    }
+    return rename(from, to);
+  });
+
+  assert.equal(await ipc('telemetry:setConsent', false), false);
+  assert.equal(savedConsent(), true);
+  assert.deepEqual(await ipc('telemetry:consent'), { value: false, changed: false });
+  assert.deepEqual(files(), ['telemetry.json']);
+  telemetry.track('page_view:goals:sidebar');
+  assert.deepEqual(await ipc('telemetry:pending'), { counts: {}, sessionSteps: [] });
+
+  await runTimers(30_000);
+  assert.equal(attempts, 2);
+  appEvents['before-quit'][0]();
+  assert.equal(attempts, 3);
+  assert.deepEqual(fetches, []);
+
+  blocked.mock.restore();
+  await runTimers(30_000);
+  assert.equal(savedConsent(), false);
+  assert.deepEqual(files(), ['telemetry.json']);
+  resetTimers();
+  load(undefined, { restart: true });
+  assert.deepEqual(await ipc('telemetry:consent'), { value: false, changed: false });
+});
+
+test('startup preserves queued session chunks and checkpoints each accepted or permanently rejected chunk', async () => {
+  const chunks = ['page_view:goals:sidebar', 'task:log_session:open', 'task:log_session:done'].map((key, seq) => ({
+    session: 'abcdefghijklmnopqrstuv', day: today, seq, events: [[key, seq * 5]],
+  }));
+  load(consented, { seed: { 'session-pending.json': chunks } });
+  await runTimers(24_999);
+  assert.deepEqual(sessionState(), chunks);
+  assert.deepEqual(sessionPosts(), []);
+
+  resetTimers(); // Simulate an exit without before-quit, followed by a new launch.
+  load(undefined, { restart: true });
+  const snapshots = [];
+  const statuses = [204, 400, 429];
+  respond = (url) => {
+    if (!url.endsWith('/v1/session')) return { status: 204 };
+    snapshots.push(sessionState());
+    return { status: statuses.shift() };
+  };
+  await runTimers(25_000);
+  const attempts = sessionPosts();
+  assert.deepEqual(attempts.map(({ v, app, ...chunk }) => chunk), chunks);
+  assert.deepEqual(snapshots, [chunks, chunks.slice(1), chunks.slice(2)]);
+  assert.deepEqual(sessionState(), chunks.slice(2));
+
+  respond = () => ({ status: 204 });
+  await runTimers(5 * 60_000 - 25_000);
+  assert.deepEqual(sessionPosts(), [...attempts, attempts[2]]);
+  assert.ok(!files().includes('session-pending.json'));
+});
+
+test('new session chunks are durable before upload and survive a lost response', async () => {
+  const telemetry = load(consented);
+  telemetry.track('page_view:goals:sidebar');
+  let checkpoint;
+  respond = (url) => {
+    if (!url.endsWith('/v1/session')) return { status: 204 };
+    checkpoint = sessionState();
+    throw new Error('response lost');
+  };
+  await runTimers(25_000);
+  const [original] = sessionPosts();
+  const { v, app, ...chunk } = original;
+  assert.deepEqual(checkpoint, [chunk]);
+
+  resetTimers();
+  load(undefined, { restart: true });
+  await runTimers(25_000);
+  assert.deepEqual(sessionPosts(), [original]);
+  assert.ok(!files().includes('session-pending.json'));
 });
 
 test('errors are kept across a restart with personal details stripped, and nothing is sent by itself', async () => {

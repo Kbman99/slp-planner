@@ -63,7 +63,8 @@ export interface DesktopBridge {
   telemetry: {
     /** value: null until answered (or until re-asked after what is collected changed: then changed is true). */
     consent(): Promise<{ value: boolean | null; changed: boolean }>;
-    setConsent(value: boolean): Promise<void>;
+    /** Applies the choice immediately. The result indicates whether it was saved to disk. */
+    setConsent(value: boolean): Promise<boolean>;
     track(key: string): void;
     /** Counts not sent yet, by day. */
     pending(): Promise<PendingUsage>;
