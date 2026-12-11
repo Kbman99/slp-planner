@@ -12,13 +12,22 @@ const { createCloseGuard } = require('./closeGuard.cjs');
 const { applyEdits, replaceEverything } = require('./dataWrites.cjs');
 const updates = require('./updates.cjs');
 const telemetry = require('./telemetry.cjs');
+
+// Lets tests and portable setups point the app at another data folder.
+if (process.env.SLP_DATA_DIR) app.setPath('userData', process.env.SLP_DATA_DIR);
+const dataDir = () => app.getPath('userData');
+// Resolve aliases before Electron uses userData to identify the owning instance.
+fs.mkdirSync(dataDir(), { recursive: true });
+app.setPath('userData', fs.realpathSync.native(dataDir()));
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;
+}
+
 // Before any handler is registered, so every one is covered.
 telemetry.watchCalls(ipcMain);
 
 let db;
-// Lets tests and portable setups point the app at another data folder.
-if (process.env.SLP_DATA_DIR) app.setPath('userData', process.env.SLP_DATA_DIR);
-const dataDir = () => app.getPath('userData');
 const backupDir = () => path.join(dataDir(), 'backups');
 
 // ----- App lock (password + encrypted data) -----
@@ -365,6 +374,15 @@ app.whenReady().then(() => {
   updates.start(closeGuard.prepare);
   telemetry.start();
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
+});
+app.on('second-instance', () => {
+  // A launch during startup must wait until the database and first window are ready.
+  void app.whenReady().then(() => {
+    const win = BrowserWindow.getAllWindows()[0] ?? createWindow();
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
 });
 app.on('before-quit', () => {
   quitting = true;
