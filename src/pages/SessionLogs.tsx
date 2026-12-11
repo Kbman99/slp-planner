@@ -22,7 +22,17 @@ import { BirthdayCake } from '../components/BirthdayCake';
 import { useDialogs } from '../components/Dialog';
 import { IconChip, Page, Stat, useFindShortcut } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
-import { SessionWeekGrid, type SessionWeekEvent } from '../components/SessionWeekGrid';
+import {
+  MoveStudentActionButton,
+  SessionStudentDragHandle,
+  SessionStudentDragPreview,
+  SessionStudentMoveDialog,
+  SessionStudentSlotHighlight,
+  createWeekGridDropResolver,
+  useSessionStudentDrag,
+  type StudentMoveSource,
+} from '../components/SessionStudentMove';
+import { SessionWeekGrid, type SessionWeekEvent, type SessionWeekParticipant } from '../components/SessionWeekGrid';
 import { useLogSession } from '../components/LogSession';
 import { Select, toOpts, type Opt } from '../components/cells';
 import { Confetti } from '../components/Confetti';
@@ -48,8 +58,11 @@ import {
   type SessionDraft,
   type SessionLog,
 } from '../lib/types';
-import { DEFAULT_SCHOOL_DAY, conflictLines, fmtRange, planConflicts, plansOn, weekdayOf } from '../lib/schedule';
+import { DEFAULT_SCHOOL_DAY, SLOT_MIN, conflictLines, effectivePlanStudentIds, fmtRange, planConflicts, plansOn, weekdayOf } from '../lib/schedule';
 import { liveDrafts, plannedOpenRequest } from '../lib/sessionDraft';
+import type { StudentMoveDestination } from '../lib/sessionMove';
+import { checkSourceParticipantReadiness } from '../lib/sessionMoveReadiness';
+import { DEFAULT_HOUR_HEIGHT_PX } from '../lib/sessionWeekGridGeometry';
 import {
   patchGroupSessionLogs,
   projectSessionWeek,
@@ -694,7 +707,7 @@ function WeekView({
   back: Back | null;
   initialDate?: string;
 }) {
-  const { data, add, patch, remove } = useStore();
+  const { data, add, patch, remove, setData } = useStore();
   const { confirm } = useDialogs();
   const logSession = useLogSession();
   const nav = useNav();
@@ -714,6 +727,12 @@ function WeekView({
   });
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [planDrawer, setPlanDrawer] = useState<{ plan: PlannedSession; isNew: boolean } | null>(null);
+  const [moveModal, setMoveModal] = useState<{
+    source: StudentMoveSource;
+    initialDestination?: StudentMoveDestination | null;
+    returnFocusTo?: HTMLElement | null;
+  } | null>(null);
+  const [moveBlockedMsg, setMoveBlockedMsg] = useState<string | null>(null);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -738,6 +757,7 @@ function WeekView({
     setOffset(n);
     setDay(n === 0 ? td : addDaysISO(thisMonday, n * 7));
     setSelectedEventId(null);
+    setMoveBlockedMsg(null);
     setPicked(() => []);
     if (!navigated.current) {
       navigated.current = true;
@@ -748,7 +768,7 @@ function WeekView({
     if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     // Arrows keep their meaning in fields, and while a panel, popover or dialog is open.
     if ((e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable="true"]')) return;
-    if (document.querySelector('dialog[open], .swg-detail')) return;
+    if (document.querySelector('dialog[open], .swg-detail, .ssm-drag-preview')) return;
     e.preventDefault();
     goWeek(offset + (e.key === 'ArrowLeft' ? -1 : 1));
   });
@@ -802,6 +822,128 @@ function WeekView({
   const schoolDay = data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY;
   const nowMin = isThisWeek ? now.getHours() * 60 + now.getMinutes() : null;
   const personOpts = useMemo(() => sessionPersonOptions(data), [data]);
+
+  const plansById = useMemo(() => new Map(data.plannedSessions.map((p) => [p.id, p])), [data.plannedSessions]);
+
+  const resolveMoveSource = (event: SessionWeekEvent, participant: SessionWeekParticipant): StudentMoveSource | null => {
+    const projected = projectedById.get(event.id);
+    if (!projected || !projected.inWeekdayGrid || !projected.planId || !projected.planDate) return null;
+    const plan = plansById.get(projected.planId);
+    if (!plan) return null;
+    const scheduledIds = effectivePlanStudentIds(data, plan, projected.planDate, td);
+    if (!scheduledIds.includes(participant.id)) return null;
+    return {
+      studentId: participant.id,
+      sourcePlanId: projected.planId,
+      sourceDate: projected.planDate,
+    };
+  };
+
+  const resolveGridDestination = useMemo(
+    () =>
+      createWeekGridDropResolver({
+        rangeStartMin: schoolDay.start,
+        rangeEndMin: schoolDay.end,
+        hourHeightPx: DEFAULT_HOUR_HEIGHT_PX,
+        slotMinutes: SLOT_MIN,
+        resolveEventTarget: (eventId) => {
+          const projected = projectedById.get(eventId);
+          if (!projected || !projected.inWeekdayGrid || !projected.planId || !projected.planDate) return null;
+          const plan = plansById.get(projected.planId);
+          if (!plan) return null;
+          return {
+            targetPlanId: projected.planId,
+            targetDate: projected.planDate,
+            startMin: projected.startMin ?? plan.start,
+            durationMin: projected.durationMin ?? plan.minutes,
+          };
+        },
+        getSourceDurationMin: (source) => plansById.get(source.sourcePlanId)?.minutes ?? 30,
+      }),
+    [schoolDay.start, schoolDay.end, projectedById, plansById],
+  );
+
+  const drag = useSessionStudentDrag({
+    data,
+    resolveDestination: resolveGridDestination,
+    asOf: td,
+    setData,
+    onMoveCommitted: () => {
+      setSelectedEventId(null);
+      setMoveBlockedMsg(null);
+      track('feature', 'move_student', 'drag');
+    },
+    onRequestConfirmation: (pending) => {
+      setMoveBlockedMsg(null);
+      setMoveModal({
+        source: pending.source,
+        initialDestination: pending.initialDestination,
+        returnFocusTo: pending.returnFocusTo ?? null,
+      });
+    },
+    onMoveBlocked: (evaluation) => {
+      setMoveBlockedMsg(evaluation.blockers[0]?.message ?? 'Cannot move student to that slot.');
+    },
+  });
+
+  const dropTargetEventId = drag.dragState?.resolvedTarget?.highlight?.targetEventId ?? null;
+  const dropTargetTone: 'join' | 'warn' | 'blocked' | null = !dropTargetEventId
+    ? null
+    : drag.dragState?.evaluation?.status === 'blocked'
+      ? 'blocked'
+      : drag.dragState?.evaluation?.status === 'needs-confirmation'
+        ? 'warn'
+        : 'join';
+
+  const renderCardParticipantHandle = (event: SessionWeekEvent, participant: SessionWeekParticipant) => {
+    const source = resolveMoveSource(event, participant);
+    if (!source) return null;
+    const readiness = checkSourceParticipantReadiness(data, source);
+    if (!readiness.canMove) return null;
+    const isDraggingThis =
+      drag.dragState?.source.studentId === source.studentId &&
+      drag.dragState?.source.sourcePlanId === source.sourcePlanId &&
+      drag.dragState?.source.sourceDate === source.sourceDate;
+    return (
+      <SessionStudentDragHandle
+        source={source}
+        studentName={participant.shortName || participant.name}
+        bindProps={drag.getDragHandleProps(source, { studentName: participant.shortName || participant.name })}
+        isDragging={isDraggingThis}
+        className="swg-card-handle"
+      />
+    );
+  };
+
+  const renderDetailParticipantActions = (event: SessionWeekEvent, participant: SessionWeekParticipant) => {
+    const source = resolveMoveSource(event, participant);
+    if (!source) return null;
+    const readiness = checkSourceParticipantReadiness(data, source);
+    const isDraggingThis =
+      drag.dragState?.source.studentId === source.studentId &&
+      drag.dragState?.source.sourcePlanId === source.sourcePlanId &&
+      drag.dragState?.source.sourceDate === source.sourceDate;
+    return (
+      <span className="ssm-action-group">
+        <SessionStudentDragHandle
+          source={source}
+          studentName={participant.shortName || participant.name}
+          bindProps={drag.getDragHandleProps(source, { studentName: participant.shortName || participant.name })}
+          isDragging={isDraggingThis}
+          isBlocked={!readiness.canMove}
+        />
+        <MoveStudentActionButton
+          data={data}
+          source={source}
+          label="Move…"
+          onOpenMove={(src, triggerEl) => {
+            setMoveBlockedMsg(null);
+            setMoveModal({ source: src, returnFocusTo: triggerEl });
+          }}
+        />
+      </span>
+    );
+  };
 
   const openNewPlan = (prefill: Partial<PlannedSession> = {}) => {
     const targetDate = prefill.date || (weekdayOf(day) ? day : week[0]);
@@ -962,6 +1104,21 @@ function WeekView({
         </span>
       </nav>
 
+      {moveBlockedMsg && (
+        <div className="sw-move-alert" role="alert" data-move-banner="blocked">
+          <AlertTriangle size={15} strokeWidth={2.3} aria-hidden="true" />
+          <span>{moveBlockedMsg}</span>
+          <button
+            type="button"
+            className="icon-btn sw-move-alert-close"
+            aria-label="Dismiss move message"
+            onClick={() => setMoveBlockedMsg(null)}
+          >
+            <X size={14} strokeWidth={2.4} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       <SessionWeekGrid
         days={projection.days}
         events={projection.events}
@@ -976,6 +1133,20 @@ function WeekView({
         onOpenEvent={handleOpenProjectedEvent}
         onSelectDay={(iso) => setDay(iso)}
         onSelectSlot={({ date, startMin }) => openNewPlan({ date, start: startMin })}
+        renderCardParticipantHandle={renderCardParticipantHandle}
+        renderParticipantActions={renderDetailParticipantActions}
+        renderDayOverlay={(dayIso, rangeStartMin, hourHeightPx) => (
+          <SessionStudentSlotHighlight
+            dragState={drag.dragState}
+            dayIso={dayIso}
+            rangeStartMin={rangeStartMin}
+            hourHeightPx={hourHeightPx}
+          />
+        )}
+        isDragging={drag.isDragging}
+        dropTargetEventId={dropTargetEventId}
+        dropTargetTone={dropTargetTone}
+        shouldIgnoreClick={drag.wasRecentlyDragged}
         scrollRef={gridScrollRef}
         emptyState={{
           title: who ? 'No sessions for this student this week' : 'No sessions scheduled this week',
@@ -993,6 +1164,8 @@ function WeekView({
           ),
         }}
       />
+
+      <SessionStudentDragPreview dragState={drag.dragState} />
 
       {hasExtras && (
         <section className="sw-extras" aria-label="Weekend and undated sessions" data-area="week_extras">
@@ -1209,6 +1382,34 @@ function WeekView({
           onSave={(p) => savePlan(p, planDrawer.isNew)}
           onDelete={planDrawer.isNew ? undefined : () => void deletePlan(planDrawer.plan)}
           onCancel={() => setPlanDrawer(null)}
+        />
+      )}
+
+      {moveModal && (
+        <SessionStudentMoveDialog
+          data={data}
+          source={moveModal.source}
+          initialDestination={moveModal.initialDestination}
+          returnFocusTo={moveModal.returnFocusTo}
+          asOf={td}
+          setData={setData}
+          onMoved={(result) => {
+            setSelectedEventId(null);
+            setMoveBlockedMsg(null);
+            track('feature', 'move_student', moveModal.initialDestination ? 'drag_confirm' : 'dialog');
+            if (result.target?.planId && result.target?.date) {
+              const targetEventId = `plan:${result.target.planId}:${result.target.date}`;
+              requestAnimationFrame(() => {
+                const escaped =
+                  typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                    ? CSS.escape(targetEventId)
+                    : targetEventId.replace(/"/g, '\\"');
+                const targetBtn = document.querySelector<HTMLElement>(`.swg [data-event-id="${escaped}"]`);
+                if (targetBtn && targetBtn.isConnected) targetBtn.focus({ preventScroll: true });
+              });
+            }
+          }}
+          onClose={() => setMoveModal(null)}
         />
       )}
     </div>

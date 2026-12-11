@@ -97,6 +97,20 @@ export interface SessionWeekGridProps {
   onSelectDay?: (iso: string) => void;
   /** Optional custom action renderer for the named focusable details panel (e.g. Log / Resume / Edit). */
   renderEventActions?: (event: SessionWeekEvent) => ReactNode;
+  /** Optional per-participant action renderer inside the details roster (e.g. Move student button + drag handle). */
+  renderParticipantActions?: (event: SessionWeekEvent, participant: SessionWeekParticipant) => ReactNode;
+  /** Optional inline drag handle renderer for visible participants on uncrowded timed cards (must not render nested buttons). */
+  renderCardParticipantHandle?: (event: SessionWeekEvent, participant: SessionWeekParticipant) => ReactNode;
+  /** Optional overlay renderer inside each timed day column (e.g. snapped drag drop-slot highlight). */
+  renderDayOverlay?: (dayIso: string, rangeStartMin: number, hourHeightPx: number) => ReactNode;
+  /** True while a student pointer drag is active; makes the details popover pass-through so it never intercepts drops. */
+  isDragging?: boolean;
+  /** Event id currently hovered as a drag drop target. */
+  dropTargetEventId?: string | null;
+  /** Semantic tone for the hovered drag drop target card. */
+  dropTargetTone?: 'join' | 'warn' | 'blocked' | null;
+  /** Guard returning true right after a drag ends so no trailing click-through opens details or slots. */
+  shouldIgnoreClick?: () => boolean;
   /** Optional ref attached to the internal vertical scroll container for restoring scroll position. */
   scrollRef?: RefObject<HTMLDivElement | null>;
 }
@@ -208,10 +222,18 @@ function computePopoverPosition(rect: DOMRect, popoverWidth = 340, popoverHeight
 interface TimedEventCardProps {
   placement: TimedEventPlacement;
   isSelected: boolean;
-  onSelect: (event: SessionWeekEvent, triggerEl: HTMLButtonElement) => void;
+  dropTone?: 'join' | 'warn' | 'blocked' | null;
+  renderCardParticipantHandle?: (event: SessionWeekEvent, participant: SessionWeekParticipant) => ReactNode;
+  onSelect: (event: SessionWeekEvent, triggerEl: HTMLButtonElement, isKeyboard: boolean) => void;
 }
 
-const TimedEventCard = memo(function TimedEventCard({ placement, isSelected, onSelect }: TimedEventCardProps) {
+const TimedEventCard = memo(function TimedEventCard({
+  placement,
+  isSelected,
+  dropTone,
+  renderCardParticipantHandle,
+  onSelect,
+}: TimedEventCardProps) {
   const { event, topPx, heightPx, laneIndex, laneCount, laneSpan, isDense, inlineNameLimit } = placement;
   const tone = resolveStatusTone(event);
   const compact = laneCount > 1 || heightPx < 46;
@@ -219,6 +241,12 @@ const TimedEventCard = memo(function TimedEventCard({ placement, isSelected, onS
   const mixedTones = hasMixedParticipantTones(event.participants);
   const visibleParticipants = event.participants.slice(0, inlineNameLimit);
   const hiddenCount = Math.max(0, event.participants.length - visibleParticipants.length);
+  const showCardHandles =
+    Boolean(renderCardParticipantHandle) &&
+    !compact &&
+    !isDense &&
+    hiddenCount === 0 &&
+    (event.participants.length <= 2 || heightPx >= 68);
 
   const style: CSSProperties = {
     top: `${topPx}px`,
@@ -230,7 +258,7 @@ const TimedEventCard = memo(function TimedEventCard({ placement, isSelected, onS
   return (
     <button
       type="button"
-      className={`swg-event swg-tone-${tone}${compact ? ' is-compact' : ''}${isSelected ? ' is-selected' : ''}`}
+      className={`swg-event swg-tone-${tone}${compact ? ' is-compact' : ''}${isSelected ? ' is-selected' : ''}${dropTone ? ` is-drop-${dropTone}` : ''}`}
       style={style}
       data-event-id={event.id}
       data-start-min={placement.startMin}
@@ -241,7 +269,7 @@ const TimedEventCard = memo(function TimedEventCard({ placement, isSelected, onS
       aria-haspopup="dialog"
       onClick={(e) => {
         e.stopPropagation();
-        onSelect(event, e.currentTarget);
+        onSelect(event, e.currentTarget, e.nativeEvent.isTrusted && e.detail === 0);
       }}
     >
       <span className="swg-event-meta">
@@ -253,18 +281,22 @@ const TimedEventCard = memo(function TimedEventCard({ placement, isSelected, onS
       </span>
 
       {visibleParticipants.length > 0 ? (
-        <ul className="swg-event-roster">
-          {visibleParticipants.map((p, idx) => (
-            <li key={p.id} className="swg-event-person">
-              {mixedTones && (
-                <span className={`swg-person-dot is-${p.status.tone}`} aria-hidden="true" />
-              )}
-              <span className="swg-event-person-name">
-                {event.participants.length > 1 ? p.shortName || p.name : p.name}
-                {idx < visibleParticipants.length - 1 ? ',' : ''}
-              </span>
-            </li>
-          ))}
+        <ul className={`swg-event-roster${showCardHandles ? ' has-handles' : ''}`}>
+          {visibleParticipants.map((p, idx) => {
+            const handle = showCardHandles ? renderCardParticipantHandle?.(event, p) : null;
+            return (
+              <li key={p.id} className={`swg-event-person${handle ? ' has-handle' : ''}`}>
+                {handle}
+                {mixedTones && (
+                  <span className={`swg-person-dot is-${p.status.tone}`} aria-hidden="true" />
+                )}
+                <span className="swg-event-person-name">
+                  {event.participants.length > 1 ? p.shortName || p.name : p.name}
+                  {!handle && idx < visibleParticipants.length - 1 ? ',' : ''}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <span className="swg-event-person">
@@ -304,6 +336,13 @@ export function SessionWeekGrid({
   onSelectSlot,
   onSelectDay,
   renderEventActions,
+  renderParticipantActions,
+  renderCardParticipantHandle,
+  renderDayOverlay,
+  isDragging = false,
+  dropTargetEventId = null,
+  dropTargetTone = null,
+  shouldIgnoreClick,
   scrollRef,
 }: SessionWeekGridProps) {
   const detailTitleId = useId();
@@ -313,6 +352,8 @@ export function SessionWeekGrid({
 
   const detailRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const isDraggingRef = useRef(isDragging);
+  isDraggingRef.current = isDragging;
   const [popoverPos, setPopoverPos] = useState<PopoverPosition | null>(null);
 
   const layout = useMemo(
@@ -365,7 +406,8 @@ export function SessionWeekGrid({
   );
 
   const handleSelectEvent = useCallback(
-    (event: SessionWeekEvent, triggerEl: HTMLButtonElement) => {
+    (event: SessionWeekEvent, triggerEl: HTMLButtonElement, isKeyboard = false) => {
+      if (isDraggingRef.current || (!isKeyboard && shouldIgnoreClick?.())) return;
       if (activeEventId === event.id) {
         closeDetail(true);
         return;
@@ -376,7 +418,7 @@ export function SessionWeekGrid({
       }
       setActiveEventId(event.id);
     },
-    [activeEventId, closeDetail, setActiveEventId],
+    [activeEventId, closeDetail, setActiveEventId, shouldIgnoreClick],
   );
 
   // Re-clamp popover position using its actual rendered dimensions so dense 6+ student panels never overflow 640px height.
@@ -389,12 +431,16 @@ export function SessionWeekGrid({
   }, [activeEvent]);
 
   // Move focus into the named details dialog on open, and handle Escape / outside click.
+  const openDetailId = activeEvent?.id ?? null;
   useEffect(() => {
-    if (!activeEvent) return;
-    detailRef.current?.focus();
+    if (!openDetailId) return;
+    if (!detailRef.current?.contains(document.activeElement) && !document.querySelector('dialog[open]')) {
+      detailRef.current?.focus();
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (isDraggingRef.current || document.querySelector('dialog[open]')) return;
         e.preventDefault();
         e.stopPropagation();
         closeDetail(true);
@@ -402,6 +448,7 @@ export function SessionWeekGrid({
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      if (isDraggingRef.current || document.querySelector('dialog[open]')) return;
       const target = e.target as Node | null;
       if (!target) return;
       if (detailRef.current?.contains(target)) return;
@@ -430,11 +477,12 @@ export function SessionWeekGrid({
       document.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('resize', onResize);
     };
-  }, [activeEvent, closeDetail]);
+  }, [openDetailId, closeDetail]);
 
   const handleColumnClick = useCallback(
     (iso: string, e: MouseEvent<HTMLDivElement>) => {
       if (!onSelectSlot) return;
+      if (isDraggingRef.current || shouldIgnoreClick?.()) return;
       if ((e.target as HTMLElement).closest('button')) return;
       const rect = e.currentTarget.getBoundingClientRect();
       const offsetY = e.clientY - rect.top;
@@ -447,7 +495,7 @@ export function SessionWeekGrid({
       );
       onSelectSlot({ date: iso, startMin });
     },
-    [onSelectSlot, layout.range.startMin, layout.range.endMin, hourHeightPx, slotMinutes],
+    [onSelectSlot, shouldIgnoreClick, layout.range.startMin, layout.range.endMin, hourHeightPx, slotMinutes],
   );
 
   const scrollStyle: CSSProperties | undefined =
@@ -553,7 +601,7 @@ export function SessionWeekGrid({
                         aria-label={eventAriaLabel(ev)}
                         aria-expanded={isSelected}
                         aria-haspopup="dialog"
-                        onClick={(e) => handleSelectEvent(ev, e.currentTarget)}
+                        onClick={(e) => handleSelectEvent(ev, e.currentTarget, e.nativeEvent.isTrusted && e.detail === 0)}
                       >
                         <span className="swg-untimed-chip-head">
                           <span className="swg-untimed-chip-who">{label}</span>
@@ -571,7 +619,13 @@ export function SessionWeekGrid({
           </div>
         )}
 
-        <div className="swg-body" style={{ height: `${layout.range.totalHeightPx}px` }}>
+        <div
+          className="swg-body"
+          style={{ height: `${layout.range.totalHeightPx}px` }}
+          data-range-start-min={layout.range.startMin}
+          data-range-end-min={layout.range.endMin}
+          data-hour-height-px={hourHeightPx}
+        >
           <div className="swg-rail" aria-hidden="true">
             {layout.range.hourMarks.map((m, idx) => (
               <span
@@ -617,11 +671,15 @@ export function SessionWeekGrid({
                   <div className="swg-now-line" style={{ top: `${nowOffsetPx}px` }} aria-hidden="true" />
                 )}
 
+                {renderDayOverlay?.(day.iso, layout.range.startMin, hourHeightPx)}
+
                 {col?.timed.map((placement) => (
                   <TimedEventCard
                     key={placement.event.id}
                     placement={placement}
                     isSelected={activeEvent?.id === placement.event.id}
+                    dropTone={dropTargetEventId === placement.event.id ? dropTargetTone : null}
+                    renderCardParticipantHandle={renderCardParticipantHandle}
                     onSelect={handleSelectEvent}
                   />
                 ))}
@@ -651,7 +709,7 @@ export function SessionWeekGrid({
       {activeEvent && (
         <div
           ref={detailRef}
-          className="swg-detail"
+          className={`swg-detail${isDragging ? ' is-drag-passthrough' : ''}`}
           role="dialog"
           aria-modal="false"
           aria-labelledby={detailTitleId}
@@ -707,20 +765,28 @@ export function SessionWeekGrid({
                 <span>Students ({activeEvent.participants.length})</span>
               </p>
               <ul className="swg-detail-roster">
-                {activeEvent.participants.map((p) => (
-                  <li key={p.id} className="swg-detail-student">
-                    <span className="swg-detail-student-main">
-                      <span className="swg-detail-student-name">{p.name}</span>
-                      {p.status.detail && (
-                        <span className="swg-detail-student-detail">{p.status.detail}</span>
+                {activeEvent.participants.map((p) => {
+                  const participantActions = renderParticipantActions?.(activeEvent, p);
+                  return (
+                    <li key={p.id} className="swg-detail-student">
+                      <div className="swg-detail-student-row">
+                        <span className="swg-detail-student-main">
+                          <span className="swg-detail-student-name">{p.name}</span>
+                          {p.status.detail && (
+                            <span className="swg-detail-student-detail">{p.status.detail}</span>
+                          )}
+                        </span>
+                        <span className={`swg-status-badge swg-status-${p.status.tone}`}>
+                          <StatusIcon tone={p.status.tone} />
+                          <span>{p.status.label}</span>
+                        </span>
+                      </div>
+                      {participantActions && (
+                        <div className="swg-detail-student-actions">{participantActions}</div>
                       )}
-                    </span>
-                    <span className={`swg-status-badge swg-status-${p.status.tone}`}>
-                      <StatusIcon tone={p.status.tone} />
-                      <span>{p.status.label}</span>
-                    </span>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             </>
           )}

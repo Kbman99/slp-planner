@@ -418,6 +418,24 @@
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
+.swg-event.is-drop-join {
+  z-index: 15;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.swg-event.is-drop-warn {
+  z-index: 15;
+  border-color: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+}
+
+.swg-event.is-drop-blocked {
+  z-index: 15;
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
 /* Semantic status tones — full border + soft tint (no one-sided bars). */
 .swg-tone-neutral {
   background: var(--surface);
@@ -548,6 +566,10 @@
   list-style: none;
 }
 
+.swg-event-roster.has-handles {
+  gap: 2px 4px;
+}
+
 .swg-event-person {
   display: inline-flex;
   align-items: center;
@@ -558,6 +580,29 @@
   font-weight: 700;
   line-height: 1.2;
   color: var(--text);
+}
+
+.swg-event-person.has-handle {
+  gap: 2px;
+  padding: 0 4px 0 1px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--surface) 72%, var(--sunken));
+  border: 1px solid color-mix(in srgb, var(--line-strong) 70%, transparent);
+}
+
+.swg-event-person .swg-card-handle {
+  min-width: 16px;
+  min-height: 18px;
+  padding: 0 1px;
+  border: 0;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--muted);
+}
+
+.swg-event-person .swg-card-handle:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-ink);
 }
 
 .swg-event-person-name {
@@ -690,7 +735,7 @@
 .swg-detail {
   position: fixed;
   z-index: 60;
-  width: min(340px, calc(100vw - 24px));
+  width: min(356px, calc(100vw - 24px));
   max-height: calc(100vh - 24px);
   display: flex;
   flex-direction: column;
@@ -703,6 +748,12 @@
   box-shadow: var(--shadow-pop);
   overflow-y: auto;
   animation: swg-pop-in 150ms var(--ease-out);
+  transition: opacity 120ms var(--ease-out);
+}
+
+.swg-detail.is-drag-passthrough {
+  pointer-events: none;
+  opacity: 0.14;
 }
 
 .swg-detail:focus-visible {
@@ -806,12 +857,25 @@
 
 .swg-detail-student {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+}
+
+.swg-detail-student-row {
+  display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: var(--radius-s);
-  background: var(--sunken);
+}
+
+.swg-detail-student-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .swg-detail-student-main {

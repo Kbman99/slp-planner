@@ -122,6 +122,35 @@
   color: var(--muted);
 }
 
+/* ---------- Inline Blocked-Move Alert ---------- */
+.sw-move-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 42%, var(--line));
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.sw-move-alert svg {
+  flex: none;
+}
+
+.sw-move-alert > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sw-move-alert-close {
+  flex: none;
+  color: var(--danger-ink);
+}
+
 /* ---------- Weekend & Undated Discoverability Strip ---------- */
 .sw-extras {
   display: flex;

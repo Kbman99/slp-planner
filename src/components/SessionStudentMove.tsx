@@ -444,9 +444,7 @@ export function SessionStudentMoveDialog({
               Start time
               <input
                 type="time"
-                step={300}
-                min={toTimeInput(schoolDay.start)}
-                max={toTimeInput(schoolDay.end)}
+                step={60}
                 value={toTimeInput(startMin)}
                 onChange={(e) => {
                   const parsed = fromTimeInput(e.target.value);
@@ -460,7 +458,7 @@ export function SessionStudentMoveDialog({
                 type="number"
                 min={5}
                 max={240}
-                step={5}
+                step={1}
                 value={minutes || ''}
                 onChange={(e) => setMinutes(Math.max(0, Math.round(Number(e.target.value) || 0)))}
               />
@@ -642,7 +640,7 @@ export function createWeekGridDropResolver(options: WeekGridDropResolverOptions)
 
     for (const el of hitEls) {
       if (!(el instanceof HTMLElement)) continue;
-      if (el.closest('.ssm-drag-preview')) continue;
+      if (el.closest('.ssm-drag-preview, .swg-detail')) continue;
       if (!eventEl) {
         const ev = el.closest<HTMLElement>('[data-event-id]');
         if (ev) eventEl = ev;
@@ -678,9 +676,17 @@ export function createWeekGridDropResolver(options: WeekGridDropResolverOptions)
     }
 
     if (!dayCol || !dayIso) return null;
+    const bodyEl = dayCol.closest<HTMLElement>('.swg-body');
+    const liveStart = Number(bodyEl?.dataset.rangeStartMin);
+    const liveEnd = Number(bodyEl?.dataset.rangeEndMin);
+    const liveHourPx = Number(bodyEl?.dataset.hourHeightPx);
+    const effStart = Number.isFinite(liveStart) && bodyEl?.dataset.rangeStartMin ? liveStart : rangeStartMin;
+    const effEnd = Number.isFinite(liveEnd) && bodyEl?.dataset.rangeEndMin ? liveEnd : rangeEndMin;
+    const effHourPx = Number.isFinite(liveHourPx) && liveHourPx > 0 ? liveHourPx : hourHeightPx;
+
     const rect = dayCol.getBoundingClientRect();
     const offsetY = point.clientY - rect.top;
-    const snappedStart = snapOffsetToSlot(offsetY, rangeStartMin, rangeEndMin, hourHeightPx, slotMinutes);
+    const snappedStart = snapOffsetToSlot(offsetY, effStart, effEnd, effHourPx, slotMinutes);
     const durationMin = getSourceDurationMin?.(source) ?? 30;
 
     return {
@@ -811,12 +817,18 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
   const installClickSuppressor = useCallback(() => {
     suppressClickUntilRef.current = performance.now() + 250;
     const stopClick = (ev: MouseEvent) => {
+      window.removeEventListener('click', stopClick, true);
+      if (ev.isTrusted && ev.detail === 0) return;
+      if (ev.target instanceof Element && ev.target.closest('.undo-toast, dialog')) {
+        suppressClickUntilRef.current = 0;
+        return;
+      }
       if (performance.now() <= suppressClickUntilRef.current) {
         ev.preventDefault();
         ev.stopPropagation();
         ev.stopImmediatePropagation();
       }
-      window.removeEventListener('click', stopClick, true);
+      suppressClickUntilRef.current = 0;
     };
     window.addEventListener('click', stopClick, true);
     window.setTimeout(() => window.removeEventListener('click', stopClick, true), 260);
