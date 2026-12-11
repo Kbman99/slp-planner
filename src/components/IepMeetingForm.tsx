@@ -78,7 +78,7 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
     go(page, params, 'link');
   };
   return (
-    <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} onCancel={onCancel}
+    <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} className="iep-meeting-drawer" onCancel={onCancel}
       onSubmit={() => onSave(meeting)} submit={{ label: 'Save meeting', disabled: !meeting.person }}>
       <div className="drawer-fields">
         <label className="field">

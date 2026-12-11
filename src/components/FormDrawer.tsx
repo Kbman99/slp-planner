@@ -17,7 +17,7 @@ function ignoreHeldEnter() {
   window.addEventListener('keyup', onKeyUp, true);
 }
 
-export function FormDrawer({ title, onCancel, onSubmit, submit, submitShortcut, footerStart, wide, children }: {
+export function FormDrawer({ title, onCancel, onSubmit, submit, submitShortcut, footerStart, wide, className, children }: {
   title: string;
   onCancel: () => void;
   onSubmit: (form: HTMLFormElement) => void;
@@ -28,6 +28,8 @@ export function FormDrawer({ title, onCancel, onSubmit, submit, submitShortcut, 
   footerStart?: ReactNode;
   /** More room, for forms whose fields hold paragraphs. */
   wide?: boolean;
+  /** Optional extra class for drawer sizing/styling. */
+  className?: string;
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDialogElement>(null);
@@ -65,7 +67,7 @@ export function FormDrawer({ title, onCancel, onSubmit, submit, submitShortcut, 
   return (
     <dialog
       ref={panel}
-      className={`ls-panel form-drawer${wide ? ' form-drawer-wide' : ''}`}
+      className={`ls-panel form-drawer${wide ? ' form-drawer-wide' : ''}${className ? ` ${className}` : ''}`}
       aria-labelledby={titleId}
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
