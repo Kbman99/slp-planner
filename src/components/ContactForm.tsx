@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { FormDrawer } from './FormDrawer';
+import { useDiscardGuard } from './discardGuard';
 import { todayISO } from '../lib/dates';
 import { useStore } from '../lib/store';
 import { Select, toOpts, type Opt } from './cells';
@@ -19,15 +20,19 @@ export function ContactForm({
 }) {
   const { data } = useStore();
   const [person, setPerson] = useState(recipient?.initial ?? '');
-  const [date, setDate] = useState(todayISO);
-  const [contactType, setType] = useState(() => (recipient ? '' : data.settings.lists.contactType[0] ?? ''));
+  const [initialDate] = useState(todayISO);
+  const [date, setDate] = useState(initialDate);
+  const [initialType] = useState(() => (recipient ? '' : data.settings.lists.contactType[0] ?? ''));
+  const [contactType, setType] = useState(initialType);
   const [notes, setNotes] = useState('');
+  const dirty = notes.trim() !== '' || date !== initialDate || contactType !== initialType || person !== (recipient?.initial ?? '');
+  const requestCancel = useDiscardGuard(dirty, onCancel, 'contact');
   const noRecipients = recipient?.options.length === 0;
   const canSave = Boolean(date && (!recipient || person));
   const submit = noRecipients ? undefined : { label: 'Save contact', disabled: !canSave };
 
   return (
-    <FormDrawer title={title} onCancel={onCancel} onSubmit={() => onSave({ date, contactType, notes }, person)} submit={submit}>
+    <FormDrawer title={title} onCancel={requestCancel} onSubmit={() => onSave({ date, contactType, notes }, person)} submit={submit}>
       {noRecipients ? (
         <p className="muted">{recipient.emptyHint}</p>
       ) : (

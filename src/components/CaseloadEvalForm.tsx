@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle, Check } from 'lucide-react';
 import { FormDrawer } from './FormDrawer';
+import { useDiscardGuard } from './discardGuard';
 import { datedItemPatch, tickPatch } from './evalChecklistDates';
 import { useDialogs } from './Dialog';
 import { useNav } from '../lib/nav';
@@ -57,8 +58,9 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
     } else set({ studentId });
   };
 
+  const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
+  const requestCancel = useDiscardGuard(dirty, onCancel, 're-eval');
   const openSettings = async () => {
-    const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
     if (dirty && !(await confirm({ title: 'Leave without saving this re-eval?', confirmLabel: 'Leave', cancelLabel: 'Keep editing' }))) return;
     go('customize', {}, 'link');
   };
@@ -78,7 +80,7 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
   return (
     <FormDrawer
       title={editing ? (name ? `${name}'s re-eval` : 'Edit re-eval') : 'Add re-eval'}
-      onCancel={onCancel}
+      onCancel={requestCancel}
       onSubmit={() => onSave(ev)}
       submit={{ label: editing ? 'Save re-eval' : 'Add re-eval', disabled: !ev.studentId }}
       footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete re-eval</button>}

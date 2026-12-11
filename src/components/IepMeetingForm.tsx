@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { useDialogs } from './Dialog';
 import { FormDrawer } from './FormDrawer';
+import { useDiscardGuard } from './discardGuard';
 import { Select, toOpts } from './cells';
 import { MeetingCycleUpdate } from './MeetingCycleUpdate';
 import { MeetingFollowUp } from './MeetingFollowUp';
@@ -76,12 +77,13 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
     : '';
   const checklistItems = sendsNotice ? IEP_CHECKLIST_ITEMS : IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice');
   const links = meetingLinks(data, meeting);
+  const requestCancel = useDiscardGuard(dirty, onCancel, 'meeting');
   const leaveFor = async (page: PageId, params: NavParams) => {
     if (dirty && !(await confirm({ title: 'Leave without saving this meeting?', confirmLabel: 'Leave', cancelLabel: 'Keep editing', danger: true }))) return;
     go(page, params, 'link');
   };
   return (
-    <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} className="iep-meeting-drawer" onCancel={onCancel}
+    <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} className="iep-meeting-drawer" onCancel={requestCancel}
       onSubmit={() => onSave(meeting)} submit={{ label: 'Save meeting', disabled: !meeting.person }}>
       <div className="drawer-fields">
         <label className="field">

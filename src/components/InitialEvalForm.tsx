@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, MessageSquarePlus, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { FormDrawer } from './FormDrawer';
+import { useDiscardGuard } from './discardGuard';
 import { datedItemPatch, tickPatch } from './evalChecklistDates';
 import { useDialogs } from './Dialog';
 import { Select, toOpts } from './cells';
@@ -65,8 +66,9 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
   const count = checklistCount(ev.checklist);
   const testingBeforeConsent = Boolean(parseISO(ev.assessmentDate) && parseISO(ev.consentDate) && ev.assessmentDate < ev.consentDate);
 
+  const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
+  const requestCancel = useDiscardGuard(dirty, onCancel, 'eval');
   const leaveFor = async (page: 'customize' | 'tracker') => {
-    const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
     if (dirty && !(await confirm({ title: 'Leave without saving this eval?', confirmLabel: 'Leave', cancelLabel: 'Keep editing' }))) return;
     go(page, {}, 'link');
   };
@@ -74,7 +76,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
   return (
     <FormDrawer
       title={editing ? name || 'Initial eval' : 'Add referral'}
-      onCancel={onCancel}
+      onCancel={requestCancel}
       onSubmit={() => onSave(ev)}
       submit={{ label: editing ? 'Save' : 'Add referral', disabled: !complete }}
       footerStart={editing && <button type="button" className="btn btn-danger" onClick={() => onDelete(initial)}>Delete eval</button>}
