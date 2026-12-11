@@ -69,18 +69,37 @@ test('replacing saves waiting edits first, and is refused when they cannot be sa
   assert.equal(saver.pending(), false);
 });
 
-test('a failed replacement keeps edits made meanwhile waiting', async () => {
+test('edits made while a replacement is pending are refused, not silently overwritten', async () => {
   const { disk, saver } = setup();
   saver.opened('saved');
+  saver.edited('edit 1');
+  const replaced = saver.replace('backup', async () => {
+    assert.equal(saver.edited('edit during'), false, 'refused while the replacement is running');
+    return disk.value;
+  });
+  assert.equal(saver.replacing(), true);
+  assert.equal(saver.edited('edit before write'), false, 'refused even before the final write');
+  assert.equal(await replaced, 'edit 1', 'the copy holds the last accepted edit');
+  assert.equal(saver.latest(), 'backup');
+  assert.equal(saver.pending(), false);
+  assert.equal(saver.replacing(), false);
+  assert.equal(saver.edited('after'), true, 'edits work again once it has settled');
+});
+
+test('a failed replacement keeps earlier edits and accepts new ones again', async () => {
+  const { disk, saver } = setup();
+  saver.opened('saved');
+  saver.edited('edit 1');
   await assert.rejects(
     saver.replace('backup', async () => {
-      saver.edited('edit during');
       throw new Error('RECOVERY_COPY_FAILED');
     }),
   );
-  assert.equal(saver.pending(), true);
+  assert.equal(saver.replacing(), false);
+  assert.equal(saver.latest(), 'edit 1');
+  assert.equal(saver.edited('edit 2'), true);
   assert.equal(await saver.flush(), true);
-  assert.equal(disk.value, 'edit during');
+  assert.equal(disk.value, 'edit 2');
 });
 
 test('edits on top of a planner that could not be opened never count as saved, but a restore clears them', async () => {

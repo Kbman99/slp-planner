@@ -319,10 +319,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     (fn: (d: AppData) => AppData, undoLabel?: string) => {
       // Include earlier edits in the same event, even before React renders them.
       const prev = saver.latest();
-      if (!prev) return false;
+      if (!prev || saver.replacing()) return false;
       const next = fn(prev);
       if (next === prev) return false;
-      saver.edited(next);
+      if (!saver.edited(next)) return false;
       setDataState(next);
       flushSoon();
       if (undoLabel) {
@@ -348,6 +348,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const replaceAll = useCallback(
     async (all: AppData, reason: ReplaceReason): Promise<string | null> => {
+      // Let a field that is still being typed in land first; after this call edits are refused until it settles.
+      commitFocusedField();
       window.clearTimeout(timer.current);
       try {
         const recovery = await saver.replace(all, async () => {
@@ -355,13 +357,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
           localStorage.setItem(LS_KEY, JSON.stringify(all));
           return null;
         });
-        // Not `all`: an edit may already have landed on top of it.
         setDataState(saver.latest());
         setLoadFailed(false);
         dismissUndo();
         return recovery;
       } catch (e) {
-        // Edits made meanwhile lost their timer above.
+        // Edits made before the call lost their timer above.
         if (saver.pending()) flushSoon();
         throw e;
       }
