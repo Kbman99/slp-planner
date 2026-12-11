@@ -19,8 +19,9 @@ import {
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
 import { liveDrafts, normalizePlannedOccurrence, samePlannedOccurrence } from './sessionDraft';
+import { isValidClockRange, normalizeException, setDateException } from './sessionMoveShared';
 import { effectivePlannedSetting } from './sessionSetting';
-import type { AppData, ISODate, PlannedSession, PlannedSessionParticipantException } from './types';
+import type { AppData, ISODate, PlannedSession } from './types';
 
 export interface OccurrenceMoveSource {
   sourcePlanId: string;
@@ -227,42 +228,6 @@ export function checkSourceOccurrenceReadiness(
   return { canMove: blockers.length === 0, blockers };
 }
 
-function normalizeException(
-  ex: PlannedSessionParticipantException,
-): PlannedSessionParticipantException | null {
-  const add = ex.add?.length ? Array.from(new Set(ex.add)) : undefined;
-  const remove = ex.remove?.length ? Array.from(new Set(ex.remove)) : undefined;
-  if (!add && !remove) return null;
-  const out: PlannedSessionParticipantException = {};
-  if (add) out.add = add;
-  if (remove) out.remove = remove;
-  return out;
-}
-
-function setDateException(
-  plan: PlannedSession,
-  iso: ISODate,
-  nextEx: PlannedSessionParticipantException | null,
-): PlannedSession {
-  const prev = plan.participantExceptions;
-  if (!nextEx) {
-    if (!prev || !(iso in prev)) return plan;
-    const { [iso]: _removed, ...rest } = prev;
-    if (Object.keys(rest).length === 0) {
-      const { participantExceptions: _dropped, ...without } = plan;
-      return without;
-    }
-    return { ...plan, participantExceptions: rest };
-  }
-  return {
-    ...plan,
-    participantExceptions: {
-      ...(prev ?? {}),
-      [iso]: nextEx,
-    },
-  };
-}
-
 /**
  * Exclude all template participants (including legacy/pending/dismissed template members)
  * and clear any single-date additions on `iso` for a repeating plan, without altering the
@@ -272,17 +237,6 @@ function vacateRepeatingOccurrence(plan: PlannedSession, iso: ISODate): PlannedS
   const removeIds = Array.from(new Set(plan.studentIds.filter(Boolean)));
   const nextEx = normalizeException({ remove: removeIds });
   return setDateException(plan, iso, nextEx);
-}
-
-function isValidClockRange(start: number, minutes: number): boolean {
-  return (
-    Number.isInteger(start) &&
-    Number.isInteger(minutes) &&
-    start >= 0 &&
-    start < 24 * 60 &&
-    minutes > 0 &&
-    start + minutes <= 24 * 60
-  );
 }
 
 function collectOccurrenceOverrides(

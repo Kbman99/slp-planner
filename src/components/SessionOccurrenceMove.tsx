@@ -37,6 +37,7 @@ import {
   type OccurrenceMoveSource,
   type SourceOccurrenceReadiness,
 } from '../lib/sessionOccurrenceMove';
+import { restoreFocusElement } from '../lib/sessionMoveShared';
 import { effectivePlannedSetting } from '../lib/sessionSetting';
 import type { AppData, ISODate, PlannedSession } from '../lib/types';
 import { FormDrawer } from './FormDrawer';
@@ -241,13 +242,6 @@ export function formatOccurrenceDestinationSummary(
       ? fmtRange(start, minutes)
       : '';
   return [dateText, timeText, setting].filter(Boolean).join(' · ');
-}
-
-function restoreFocusElement(target: HTMLElement | null | undefined) {
-  if (!target || !target.isConnected) return;
-  queueMicrotask(() => {
-    if (target.isConnected) target.focus();
-  });
 }
 
 /* ---------- Accessible whole-session move action button ---------- */

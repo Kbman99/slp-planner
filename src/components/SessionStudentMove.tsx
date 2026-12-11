@@ -81,6 +81,7 @@ import {
   type UnifiedGridDropDestinationResolver,
 } from '../lib/sessionMoveReadiness';
 import { DEFAULT_HOUR_HEIGHT_PX } from '../lib/sessionWeekGridGeometry';
+import { restoreFocusElement } from '../lib/sessionMoveShared';
 import { effectivePlanSetting, effectivePlannedSetting } from '../lib/sessionSetting';
 import type { AppData, ISODate } from '../lib/types';
 import { FormDrawer } from './FormDrawer';
@@ -233,13 +234,6 @@ export interface SessionStudentMoveDialogProps {
 }
 
 type MoveMode = 'new-one-off' | 'existing-occurrence';
-
-function restoreFocusElement(target: HTMLElement | null | undefined) {
-  if (!target || !target.isConnected) return;
-  queueMicrotask(() => {
-    if (target.isConnected) target.focus();
-  });
-}
 
 /**
  * Keyboard-accessible modal dialog for moving a single student on one exact occurrence date.

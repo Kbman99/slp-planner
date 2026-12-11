@@ -18,8 +18,9 @@ import {
   type Conflict,
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
+import { isValidClockRange, normalizeException, setDateException } from './sessionMoveShared';
 import { effectivePlannedSetting } from './sessionSetting';
-import type { AppData, ISODate, PlannedSession, PlannedSessionParticipantException } from './types';
+import type { AppData, ISODate, PlannedSession } from './types';
 
 export interface MoveToNewOneOffDestination {
   kind: 'new-one-off';
@@ -166,42 +167,6 @@ export function composeReadinessGuards(
   };
 }
 
-function normalizeException(
-  ex: PlannedSessionParticipantException,
-): PlannedSessionParticipantException | null {
-  const add = ex.add?.length ? Array.from(new Set(ex.add)) : undefined;
-  const remove = ex.remove?.length ? Array.from(new Set(ex.remove)) : undefined;
-  if (!add && !remove) return null;
-  const out: PlannedSessionParticipantException = {};
-  if (add) out.add = add;
-  if (remove) out.remove = remove;
-  return out;
-}
-
-function setDateException(
-  plan: PlannedSession,
-  iso: ISODate,
-  nextEx: PlannedSessionParticipantException | null,
-): PlannedSession {
-  const prev = plan.participantExceptions;
-  if (!nextEx) {
-    if (!prev || !(iso in prev)) return plan;
-    const { [iso]: _removed, ...rest } = prev;
-    if (Object.keys(rest).length === 0) {
-      const { participantExceptions: _dropped, ...without } = plan;
-      return without;
-    }
-    return { ...plan, participantExceptions: rest };
-  }
-  return {
-    ...plan,
-    participantExceptions: {
-      ...(prev ?? {}),
-      [iso]: nextEx,
-    },
-  };
-}
-
 /**
  * Remove `studentId` from `plan` on occurrence date `iso`.
  * For a one-off plan, updates `studentIds` directly, updates stored `setting` for the surviving
@@ -286,17 +251,6 @@ function addStudentToOccurrence(
     : [...(prevEx?.add ?? []).filter((id) => id !== studentId), studentId];
 
   return setDateException(plan, iso, normalizeException({ add: nextAdd, remove: nextRemove }));
-}
-
-function isValidClockRange(start: number, minutes: number): boolean {
-  return (
-    Number.isInteger(start) &&
-    Number.isInteger(minutes) &&
-    start >= 0 &&
-    start < 24 * 60 &&
-    minutes > 0 &&
-    start + minutes <= 24 * 60
-  );
 }
 
 function collectMoveOverrides(
