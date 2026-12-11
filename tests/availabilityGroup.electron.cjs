@@ -311,7 +311,7 @@ if (process.type === 'renderer') {
     await note('Edited');
     await click('Cancel', DRAWER);
     await until(CONFIRM);
-    await eq(`${CONFIRM}.getAttribute('aria-label')`, 'Discard unsaved changes?');
+    await eq(`document.getElementById(${CONFIRM}.closest('dialog').getAttribute('aria-labelledby'))?.textContent`, 'Discard unsaved changes?');
     await click('Keep editing', CONFIRM);
     await click('Save plan', DRAWER);
     await until(`!${DRAWER}`);
