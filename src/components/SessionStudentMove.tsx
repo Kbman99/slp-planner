@@ -53,6 +53,7 @@ import {
   type StudentMoveSource,
 } from '../lib/sessionMoveReadiness';
 import { DEFAULT_HOUR_HEIGHT_PX } from '../lib/sessionWeekGridGeometry';
+import { effectivePlanSetting, effectivePlannedSetting } from '../lib/sessionSetting';
 import type { AppData, ISODate } from '../lib/types';
 import { FormDrawer } from './FormDrawer';
 import './SessionStudentMove.css';
@@ -299,6 +300,7 @@ export function SessionStudentMoveDialog({
     if (!sourcePlan) return 0;
     return effectivePlanStudentIds(data, sourcePlan, source.sourceDate, asOf ?? todayISO()).length;
   }, [data, sourcePlan, source.sourceDate, asOf]);
+  const sourceSetting = effectivePlannedSetting(sourcePlan?.setting, sourceParticipantCount);
 
   const isRepeatingSource = Boolean(sourcePlan && sourcePlan.everyWeeks > 0);
   const selectedJoinTarget = useMemo(
@@ -392,7 +394,7 @@ export function SessionStudentMoveDialog({
           <p className="ssm-context-source">
             Scheduled {sourceDateText}
             {sourceTimeText ? ` · ${sourceTimeText}` : ''}
-            {sourcePlan?.setting ? ` · ${sourcePlan.setting}` : ''}
+            {sourceSetting ? ` · ${sourceSetting}` : ''}
           </p>
         </div>
 
@@ -474,6 +476,7 @@ export function SessionStudentMoveDialog({
             ) : (
               <ul className="ssm-join-list" aria-labelledby="ssm-join-label">
                 {joinTargets.map((item) => {
+                  const setting = effectivePlanSetting(item.plan, item.participantIds.length);
                   const selected = item.plan.id === effectiveTargetPlanId;
                   const blocked = item.evaluation.status === 'blocked';
                   const hasWarn = item.evaluation.status === 'needs-confirmation';
@@ -490,7 +493,7 @@ export function SessionStudentMoveDialog({
                         <span className="ssm-join-row">
                           <span className="ssm-join-time">
                             {fmtRange(item.start, item.minutes)}
-                            {item.plan.setting ? ` · ${item.plan.setting}` : ''}
+                            {setting ? ` · ${setting}` : ''}
                           </span>
                           <span
                             className={`ssm-pill ${

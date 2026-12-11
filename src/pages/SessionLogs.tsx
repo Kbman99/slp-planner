@@ -60,6 +60,7 @@ import {
 } from '../lib/types';
 import { DEFAULT_SCHOOL_DAY, SLOT_MIN, conflictLines, effectivePlanStudentIds, fmtRange, planConflicts, plansOn, weekdayOf } from '../lib/schedule';
 import { liveDrafts, plannedOpenRequest } from '../lib/sessionDraft';
+import { effectivePlanSetting } from '../lib/sessionSetting';
 import type { StudentMoveDestination } from '../lib/sessionMove';
 import { checkSourceParticipantReadiness } from '../lib/sessionMoveReadiness';
 import { DEFAULT_HOUR_HEIGHT_PX } from '../lib/sessionWeekGridGeometry';
@@ -997,7 +998,7 @@ function WeekView({
     place.focusedEventId = event.id;
     setSelectedEventId(null);
     if (target.kind === 'log-plan') {
-      logSession(plannedOpenRequest({ ...target.plan, studentIds: target.studentIds }, target.date));
+      logSession(plannedOpenRequest(target.plan, target.date, { studentIds: target.studentIds }));
     } else if (target.kind === 'resume-draft') {
       logSession({ draftId: target.draftId });
     } else if (target.kind === 'edit-log') {
@@ -1837,12 +1838,12 @@ function PlannedList({
                 {names}
                 {partial && ` (${remaining.length} of ${p.studentIds.length} left)`}
               </span>
-              {p.setting && <span className="tf-plan-meta">{p.setting}</span>}
+              <span className="tf-plan-meta">{effectivePlanSetting(p)}</span>
               <button
                 type="button"
                 className="btn btn-quiet btn-small tf-log"
                 title={`Log ${names} on ${fmtDowMD(iso)}`}
-                onClick={() => logSession(plannedOpenRequest({ ...p, studentIds: remaining }, iso))}
+                onClick={() => logSession(plannedOpenRequest(p, iso, { studentIds: remaining }))}
               >
                 {partial ? 'Log remaining' : 'Log'}
               </button>
