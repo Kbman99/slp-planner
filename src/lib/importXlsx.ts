@@ -904,6 +904,7 @@ export function importFromXlsx(
 
   // ----- AVAILABILITY -----
   const av = tab('AVAILABILITY');
+  let availabilityRowsParsed = 0;
   if (av) {
     const defaults = defaultAvailabilityCategories();
     const categories: AvailabilityCategory[] = [];
@@ -946,6 +947,7 @@ export function importFromXlsx(
       rows.push({ id: uid(), kind: 'student', grade: textOf(av.at(r, 2)), studentName, teacher, slots: slotsOf(r) });
     }
     // Students follow their grade's row; a student row keeps only where it differs.
+    availabilityRowsParsed = rows.length;
     if (rows.length) data.availability = migrateAvailability(rows, data.students);
     if (!fillsSeen) notes.push('AVAILABILITY: no cell colors in the file — rows imported with all slots available.');
   }
@@ -984,7 +986,7 @@ export function importFromXlsx(
     { label: 'Goals', count: data.goals.length },
     { label: 'Session logs', count: data.sessionLogs.length },
     { label: 'Age calculator rows', count: data.ageCalc.length },
-    { label: 'Availability rows', count: data.availability.length },
+    { label: 'Availability rows', count: availabilityRowsParsed },
   ];
   const totalRows = counts.reduce((sum, item) => sum + item.count, 0);
 

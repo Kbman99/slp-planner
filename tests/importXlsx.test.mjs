@@ -79,6 +79,30 @@ test('importFromXlsx returns data and validation without unused report field', (
   assert.ok(result.validation.tabsFound.includes('GOALS'));
   assert.ok(result.validation.warnings.some((w) => w.includes('DOB') && w.includes('not-a-date')));
   assert.equal(result.validation.counts.find((c) => c.label === 'Caseload students')?.count, 2);
+  assert.equal(result.validation.counts.find((c) => c.label === 'Availability rows')?.count, 0);
+  assert.equal(result.data.availability.length, 7);
+});
+
+test('importFromXlsx rejects a recognized tab with no importable rows', () => {
+  const result = importFromXlsx(workbookBytes({
+    'STAFF CONTACT INFO': [['Staff directory']],
+  }));
+
+  assert.deepEqual(result.validation.tabsFound, ['STAFF CONTACT INFO']);
+  assert.equal(result.validation.ok, false);
+  assert.match(result.validation.errors.join('\n'), /No rows were found to import/);
+  assert.ok(result.validation.counts.every(({ count }) => count === 0));
+  assert.equal(result.data.availability.length, 7);
+});
+
+test('importFromXlsx counts rows parsed from an availability-only workbook', () => {
+  const result = importFromXlsx(workbookBytes({
+    AVAILABILITY: [[], [], ['', '', 'KG']],
+  }));
+
+  assert.equal(result.validation.ok, true);
+  assert.equal(result.validation.counts.find((c) => c.label === 'Availability rows')?.count, 1);
+  assert.deepEqual(result.data.availability.map(({ grade }) => grade), ['KG']);
 });
 
 test('importFromXlsx blocks unrelated workbooks with validation errors', () => {
