@@ -68,6 +68,7 @@ if (process.type === 'renderer') {
   const assert = require('node:assert/strict');
   const { app, BrowserWindow, ipcMain, session } = require('electron');
   app.setPath('userData', path.join(dir, 'profile'));
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
   const run = async () => {
     const outbound = [];
@@ -104,6 +105,7 @@ if (process.type === 'renderer') {
     };
     const eq = async (expr, expected, message) => assert.deepEqual(await js(`return ${expr}`), expected, message ?? expr);
     const key = async (keyCode, modifiers = []) => {
+      wc.focus();
       wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
       wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
       await sleep(80);
@@ -182,6 +184,7 @@ if (process.type === 'renderer') {
     await eq(TOP, 'report_dialog');
     await eq('document.activeElement.tagName', 'TEXTAREA');
     await key('Escape');
+    await until(`!document.querySelector('[data-area="report_dialog"]')`, 'Esc closed the report');
     await eq(OPEN, ['print_preview'], 'Esc closed only the report');
     await eq(FOCUS, 'Report this');
 

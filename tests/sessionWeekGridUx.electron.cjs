@@ -10,6 +10,7 @@ const dir = process.env.SLP_WEEK_GRID_UX_DIR;
 if (!dir) throw new Error('SLP_WEEK_GRID_UX_DIR is required');
 
 app.setPath('userData', path.join(dir, 'profile'));
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 const run = async () => {
   const outbound = [];
@@ -78,7 +79,8 @@ const run = async () => {
   const cardSel = (id) => `.swg-event[data-event-id="${id}"]`;
   const settled = async (id) => {
     await until(`document.querySelector('${BUBBLE}.is-open[data-hover-event-id="${id}"]')`);
-    await until(`document.querySelector('${BUBBLE}').getAnimations({ subtree: true }).length === 0`);
+    // The motion assertions sample real transitions separately. Tests of the settled state can advance directly.
+    await js(`document.querySelector('${BUBBLE}').getAnimations({ subtree: true }).forEach((animation) => animation.finish());`);
   };
   const gone = () => until(`!document.querySelector('${BUBBLE}')`);
   const detailCount = () => js('return window.__UX_STATE__.detailOpenCount');
@@ -413,13 +415,29 @@ const run = async () => {
     await shot(`open-${id}`);
 
     // It closes back onto the card, and lets the pointer through while it does.
-    await js(`window.__sizes = []; const b = document.querySelector('${BUBBLE}');
-      const tick = () => { if (!b.isConnected) return; window.__sizes.push([b.getBoundingClientRect().height, getComputedStyle(b).pointerEvents, b.dataset.hoverPhase]); requestAnimationFrame(tick); }; tick();`);
+    await js(`const b = document.querySelector('${BUBBLE}');
+      window.__closing = new Promise((resolve) => {
+        new MutationObserver((_, observer) => {
+          if (b.dataset.hoverPhase !== 'closing') return;
+          observer.disconnect();
+          const passesThrough = getComputedStyle(b).pointerEvents === 'none';
+          const height = b.getAnimations().find((animation) => animation.transitionProperty === 'height');
+          if (!height) return resolve(null);
+          height.pause();
+          height.currentTime = 0;
+          const start = b.getBoundingClientRect().height;
+          height.currentTime = height.effect.getComputedTiming().endTime * 0.9;
+          const end = b.getBoundingClientRect().height;
+          height.finish();
+          resolve({ start, end, passesThrough });
+        }).observe(b, { attributes: true, attributeFilter: ['data-hover-phase'] });
+      });`);
     await park();
-    const closing = (await js('return window.__sizes')).filter((s) => s[2] === 'closing');
-    assert.ok(closing.length >= 2, 'closes over several frames');
-    assert.ok(closing.every((s) => s[1] === 'none'), 'a closing bubble never blocks the card under it');
-    assert.ok(closing.at(-1)[0] < open.bubble[3] - 10, `shrinks back (${closing.at(-1)[0]} from ${open.bubble[3]})`);
+    const closing = await js('return window.__closing');
+    assert.ok(closing, 'closing animates the bubble height');
+    assert.ok(closing.passesThrough, 'a closing bubble never blocks the card under it');
+    near([closing.start], [open.bubble[3]], 0.6, 'starts shrinking at full height');
+    assert.ok(closing.end < closing.start - 10, `shrinks back (${closing.end} from ${closing.start})`);
   }
 
   // 10. Full roster and a handle for each student; one tab stop per session; Details by click.

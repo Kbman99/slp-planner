@@ -70,7 +70,12 @@ export function Modal({
       data-area={area}
       aria-label={label}
       aria-labelledby={labelledBy}
-      onMouseDown={(e) => e.target === e.currentTarget && onDismiss?.()}
+      closedby={onDismiss ? undefined : 'none'}
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (onDismiss) onDismiss();
+        else e.currentTarget.focus();
+      }}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
         // Handled here, so page shortcuts never see it once the dialog is gone.
