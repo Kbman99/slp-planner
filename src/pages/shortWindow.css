@@ -227,11 +227,6 @@
     }
   }
 
-  /* Where the columns still don't fit (zoomed in), This week and Owed can be scrolled to instead of being cut off. */
-  .app .table-wrap[data-area='roster'] {
-    overflow-x: auto;
-  }
-
   /* ---------- Session logger ---------- */
   .app .ls-page {
     gap: 10px;

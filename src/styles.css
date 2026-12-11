@@ -4746,6 +4746,9 @@ dialog.dlg-overlay::backdrop {
   color: var(--muted);
   font-weight: 600;
 }
+.table-wrap[data-area='roster'] {
+  overflow-x: auto;
+}
 .grid.roster {
   width: 100%;
 }
