@@ -25,6 +25,7 @@ const COLLECTIONS = [
   'sessionDrafts',
 ];
 const KV_KEYS = ['settings', 'progressReports'];
+const LOCK_BACKUP_PENDING = 2;
 
 function open(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -154,7 +155,12 @@ function open(file) {
     /** Undefined means this database still uses the legacy lock.json, if one exists. */
     lockState() {
       const row = db.prepare('SELECT record, cleanup_pending FROM app_lock WHERE id = 1').get();
-      if (row) return { record: JSON.parse(row.record), cleanupPending: Boolean(row.cleanup_pending) };
+      if (!row) return;
+      return {
+        record: JSON.parse(row.record),
+        cleanupPending: Boolean(row.cleanup_pending),
+        oldCopiesRemoved: row.cleanup_pending === LOCK_BACKUP_PENDING,
+      };
     },
 
     /** Commit the verifier and all rewritten records together, using the new codec only after COMMIT. */
@@ -165,6 +171,10 @@ function open(file) {
           ON CONFLICT(id) DO UPDATE SET record = excluded.record, cleanup_pending = 1`).run(JSON.stringify(record));
       });
       codec = nextCodec;
+    },
+
+    markOldLockCopiesRemoved() {
+      db.prepare('UPDATE app_lock SET cleanup_pending = ? WHERE id = 1').run(LOCK_BACKUP_PENDING);
     },
 
     finishLockCleanup() {

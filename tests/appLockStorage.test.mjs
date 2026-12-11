@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { open } from '../electron/db.cjs';
 import { createLock, openLock } from '../electron/crypto.cjs';
+import { isCompleteDatabase } from '../electron/localBackups.cjs';
 import { finishLockMaintenance, readLockRecord } from '../electron/lockState.cjs';
 
 function storage(t) {
@@ -112,6 +113,61 @@ test('a committed lock change reopens with the matching password before maintena
   assert.equal(fs.readdirSync(backups).length, 1);
   assert.equal(fs.readFileSync(file).includes('Synthetic Student Name'), false);
   assert.equal(fs.readFileSync(path.join(backups, fs.readdirSync(backups)[0])).includes('Synthetic Student Name'), false);
+});
+
+test('a replacement backup failure leaves lock maintenance pending across startup', (t) => {
+  const { reopen, legacy, backups } = storage(t);
+  let db = reopen();
+  db.replaceAll(fixture);
+  db.backupDaily(backups);
+  const { record, codec } = createLock('synthetic password');
+  db.rewriteLock(db.load(), record, codec);
+  db.vacuumInto = () => {
+    throw new Error('Synthetic backup failure');
+  };
+
+  assert.throws(() => finishLockMaintenance(db, legacy, backups), /Synthetic backup failure/);
+  assert.deepEqual(fs.readdirSync(backups), []);
+  db = reopen();
+  assert.equal(db.lockState().cleanupPending, true);
+
+  finishLockMaintenance(db, legacy, backups);
+  assert.equal(reopen().lockState().cleanupPending, false);
+  const copies = fs.readdirSync(backups);
+  assert.equal(copies.length, 1);
+  assert.match(copies[0], /^slp-\d{4}-\d{2}-\d{2}\.db$/);
+  const target = path.join(backups, copies[0]);
+  assert.equal(isCompleteDatabase(target), true);
+  const copy = open(target);
+  try {
+    assert.deepEqual(readLockRecord(copy, legacy), record);
+    copy.setCodec(codec);
+    assert.deepEqual(copy.load().students, fixture.students);
+  } finally {
+    copy.close();
+  }
+});
+
+test('startup reuses a replacement published before lock maintenance was interrupted', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 11, 12) });
+  const { reopen, legacy, backups } = storage(t);
+  let db = reopen();
+  db.replaceAll(fixture);
+  db.rewriteLock(db.load(), null, null);
+  db.finishLockCleanup = () => {
+    throw new Error('Synthetic cleanup completion failure');
+  };
+
+  assert.throws(() => finishLockMaintenance(db, legacy, backups), /Synthetic cleanup completion failure/);
+  const target = path.join(backups, 'slp-2026-12-11.db');
+  assert.equal(isCompleteDatabase(target), true);
+  db = reopen();
+  assert.equal(db.lockState().cleanupPending, true);
+  db.vacuumInto = () => assert.fail('the published replacement should be reused');
+
+  finishLockMaintenance(db, legacy, backups);
+  assert.equal(db.lockState().cleanupPending, false);
+  assert.equal(isCompleteDatabase(target), true);
 });
 
 test('new lock state wins over old metadata after password change and disable', (t) => {

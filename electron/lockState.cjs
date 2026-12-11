@@ -13,12 +13,17 @@ function readLockRecord(db, legacyFile) {
  * made. Files the user exported, and those in their own backup folder, are never touched.
  */
 function finishLockMaintenance(db, legacyFile, backupDir) {
-  if (!db.lockState()?.cleanupPending) return;
-  db.vacuum();
-  removeLocalCopies(backupDir);
-  fs.rmSync(legacyFile, { force: true });
-  db.finishLockCleanup();
+  const state = db.lockState();
+  if (!state?.cleanupPending) return;
+  if (!state.oldCopiesRemoved) {
+    db.vacuum();
+    removeLocalCopies(backupDir);
+    fs.rmSync(legacyFile, { force: true });
+    // A retry can now keep any replacement that was published before an interruption.
+    db.markOldLockCopiesRemoved();
+  }
   db.backupDaily(backupDir);
+  db.finishLockCleanup();
 }
 
 module.exports = { readLockRecord, finishLockMaintenance };
