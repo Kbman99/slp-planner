@@ -45,8 +45,8 @@ export async function sendDigest(env: Env, today: string): Promise<number | null
   if (!env.EMAIL || !env.NOTIFY_EMAIL) return null;
   const since = addDays(today, -(DIGEST_DAYS - 1));
   const [usage, sessions] = await env.DB.batch([
-    env.DB.prepare(USAGE_PERIODS_SQL).bind(addDays(since, -DIGEST_DAYS), since),
-    env.DB.prepare(SESSION_PERIODS_SQL).bind(addDays(since, -DIGEST_DAYS), since),
+    env.DB.prepare(USAGE_PERIODS_SQL).bind(addDays(since, -DIGEST_DAYS), since, today),
+    env.DB.prepare(SESSION_PERIODS_SQL).bind(addDays(since, -DIGEST_DAYS), since, today),
   ]);
   const periods = buildPeriods(usage.results as unknown as UsageRow[], sessions.results as unknown as SessionCountRow[]);
   const flags = needsAttention(periods).filter((f) => f.status === "flag");

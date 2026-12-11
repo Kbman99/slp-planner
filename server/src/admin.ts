@@ -27,10 +27,10 @@ const DEFAULT_RANGE = 30;
 /** Caps on what the Sessions section reads: the most recent sessions in range, until either cap is hit. */
 const MAX_SESSIONS = 5_000;
 const MAX_SESSION_EVENTS = 200_000;
-/** The most recent sessions with day >= ?1, stopping at ?2 sessions or ?3 events (sessions.events). */
+/** The most recent sessions in the inclusive range ?1 to ?2, stopping at ?3 sessions or ?4 events (sessions.events). */
 const SESSION_SAMPLE = `sample AS (SELECT session_id, day, events, duration FROM (
     SELECT session_id, day, events, duration, SUM(events) OVER (ORDER BY day DESC, session_id ROWS UNBOUNDED PRECEDING) AS running
-    FROM sessions WHERE day >= ?1 ORDER BY day DESC, session_id LIMIT ?2) WHERE running <= ?3)`;
+    FROM sessions WHERE day >= ?1 AND day <= ?2 ORDER BY day DESC, session_id LIMIT ?3) WHERE running <= ?4)`;
 
 interface ReportRow {
   id: string;
@@ -215,12 +215,12 @@ async function dashboard(env: Env, url: URL): Promise<Response> {
 
   const db = env.DB;
   const [installs, usage, sessionCounts, platforms, reports, reportCounts, reportPages, sessionDays, sampleSessions, sampleEvents] = await db.batch([
-    db.prepare("SELECT day AS label, SUM(count) AS n FROM usage_daily WHERE key = ?1 AND day >= ?2 GROUP BY day")
-      .bind(INSTALL_DAY_KEY, since),
-    db.prepare(USAGE_PERIODS_SQL).bind(prevSince, since),
-    db.prepare(SESSION_PERIODS_SQL).bind(prevSince, since),
-    db.prepare("SELECT platform AS label, SUM(count) AS n FROM usage_daily WHERE key = ?1 AND day >= ?2 GROUP BY platform ORDER BY n DESC")
-      .bind(INSTALL_DAY_KEY, since),
+    db.prepare("SELECT day AS label, SUM(count) AS n FROM usage_daily WHERE key = ?1 AND day >= ?2 AND day <= ?3 GROUP BY day")
+      .bind(INSTALL_DAY_KEY, since, today),
+    db.prepare(USAGE_PERIODS_SQL).bind(prevSince, since, today),
+    db.prepare(SESSION_PERIODS_SQL).bind(prevSince, since, today),
+    db.prepare("SELECT platform AS label, SUM(count) AS n FROM usage_daily WHERE key = ?1 AND day >= ?2 AND day <= ?3 GROUP BY platform ORDER BY n DESC")
+      .bind(INSTALL_DAY_KEY, since, today),
     db.prepare(
       `SELECT id, created, kind, status, version, platform, title, substr(message, 1, 160) AS message,
         category, rating, has_screenshot, page, delete_after FROM reports ${where} ORDER BY created DESC LIMIT 200`,
@@ -228,11 +228,11 @@ async function dashboard(env: Env, url: URL): Promise<Response> {
     db.prepare(`SELECT kind, status, COUNT(*) AS n FROM reports ${reportPage ? "WHERE page = ?1" : ""} GROUP BY kind, status`)
       .bind(...(reportPage ? [reportPage] : [])),
     db.prepare("SELECT page, kind, COUNT(*) AS n FROM reports WHERE page IS NOT NULL GROUP BY page, kind"),
-    db.prepare("SELECT day AS label, COUNT(*) AS n FROM sessions WHERE day >= ?1 GROUP BY day").bind(since),
+    db.prepare("SELECT day AS label, COUNT(*) AS n FROM sessions WHERE day >= ?1 AND day <= ?2 GROUP BY day").bind(since, today),
     db.prepare(`WITH ${SESSION_SAMPLE} SELECT session_id, day, events, duration FROM sample`)
-      .bind(since, MAX_SESSIONS, MAX_SESSION_EVENTS),
+      .bind(since, today, MAX_SESSIONS, MAX_SESSION_EVENTS),
     db.prepare(`WITH ${SESSION_SAMPLE} SELECT e.session_id, e.key, e.t FROM sample JOIN session_events e USING (session_id) ORDER BY e.session_id, e.seq`)
-      .bind(since, MAX_SESSIONS, MAX_SESSION_EVENTS),
+      .bind(since, today, MAX_SESSIONS, MAX_SESSION_EVENTS),
   ]);
 
   const days = dailyBuckets(installs, today, range);

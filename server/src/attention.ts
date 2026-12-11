@@ -5,12 +5,12 @@ import { fmt } from "./html.ts";
 import { add, aggregate, compareVersionsDesc, entry, per100, type Measure } from "./metrics.ts";
 import { NEW_ERROR_MIN_PREVIOUS, RULES, type Period, type Rule, type RuleItem } from "./targets.ts";
 
-/** usage_daily summed per key and version; cur = 1 for the selected range, 0 for the range before it. Binds: ?1 previous range start, ?2 range start. */
+/** Usage totals per key and version. Binds: ?1 previous range start, ?2 current range start, ?3 inclusive end. */
 export const USAGE_PERIODS_SQL =
-  "SELECT key, version, day >= ?2 AS cur, SUM(count) AS n FROM usage_daily WHERE day >= ?1 GROUP BY key, version, cur";
+  "SELECT key, version, day >= ?2 AS cur, SUM(count) AS n FROM usage_daily WHERE day >= ?1 AND day <= ?3 GROUP BY key, version, cur";
 /** Session counts per version, same binds and cur flag. */
 export const SESSION_PERIODS_SQL =
-  "SELECT version, day >= ?2 AS cur, COUNT(*) AS n FROM sessions WHERE day >= ?1 GROUP BY version, cur";
+  "SELECT version, day >= ?2 AS cur, COUNT(*) AS n FROM sessions WHERE day >= ?1 AND day <= ?3 GROUP BY version, cur";
 
 export interface UsageRow { key: string; version: string; cur: number; n: number }
 export interface SessionCountRow { version: string; cur: number; n: number }

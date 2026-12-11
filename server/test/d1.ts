@@ -13,8 +13,11 @@ export function d1(db: DatabaseSync) {
   const statement = (sql: string, args: any[] = []) => {
     const exec = () => {
       const s = db.prepare(sql);
-      if (s.columns().length) return { results: s.all(...args), meta: { changes: 0 } };
-      return { results: [], meta: { changes: Number(s.run(...args).changes) } };
+      const bindings = /\?\d+/.test(sql)
+        ? [Object.fromEntries(args.map((value, i) => [`?${i + 1}`, value]))]
+        : args;
+      if (s.columns().length) return { results: s.all(...bindings), meta: { changes: 0 } };
+      return { results: [], meta: { changes: Number(s.run(...bindings).changes) } };
     };
     return {
       bind: (...values: any[]) => statement(sql, values),
