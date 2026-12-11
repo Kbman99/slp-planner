@@ -52,6 +52,8 @@ export interface NavEntry {
   label: string;
   icon: LucideIcon;
   pages: PageId[];
+  /** Pages reached from this entry that have no tab of their own; the entry stays highlighted on them. */
+  within?: PageId[];
 }
 
 const page = (id: PageId): NavEntry => ({ ...PAGE_META[id], pages: [id] });
@@ -60,7 +62,7 @@ const page = (id: PageId): NavEntry => ({ ...PAGE_META[id], pages: [id] });
 export const PINNED: NavEntry[] = [
   page('dashboard'),
   page('caseload'),
-  { label: 'Sessions', icon: NotebookPen, pages: ['sessionLogs', 'availability', 'tracker', 'billing'] },
+  { label: 'Sessions', icon: NotebookPen, pages: ['sessionLogs', 'availability', 'tracker', 'billing'], within: ['logSession'] },
 ];
 
 export interface NavGroup {

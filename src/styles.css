@@ -161,11 +161,12 @@ a {
   background: var(--bg);
 }
 .sidebar {
-  width: clamp(192px, 18vw, 236px);
+  /* The minimum fits "Progress Reports" on one line beside a scrollbar. */
+  width: clamp(208px, 18vw, 236px);
   flex-shrink: 0;
   background: var(--wash);
+  /* Only reached when the window is too short for the list and footer together (e.g. zoomed far in). */
   overflow-y: auto;
-  padding: 18px 12px 12px;
 }
 .brand {
   display: flex;
@@ -180,9 +181,6 @@ a {
   width: 28px;
   height: 28px;
 }
-.nav-section {
-  margin-bottom: 8px;
-}
 .nav-item {
   display: flex;
   align-items: center;
@@ -191,6 +189,7 @@ a {
   border: 0;
   background: none;
   text-align: left;
+  line-height: 1.4;
   padding: 8px 12px;
   margin-bottom: 2px;
   border-radius: var(--radius);
@@ -201,6 +200,9 @@ a {
 }
 .nav-item:hover {
   background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+.nav-item:hover .nav-icon {
+  color: var(--text);
 }
 .nav-item.active {
   background: var(--surface);
@@ -4988,11 +4990,6 @@ dialog.dlg-overlay::backdrop {
   width: 28px;
   height: 28px;
 }
-.nav-footer {
-  border-top: 1px solid var(--line);
-  margin-top: 8px;
-  padding-top: 8px;
-}
 .dlg-input {
   font: inherit;
   font-weight: 600;
@@ -5270,30 +5267,31 @@ p.small {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  margin-top: auto;
-  padding-top: 12px;
+  flex: none;
+  margin: 0 12px;
+  padding: 10px 0 12px;
   border-top: 1px solid var(--line-strong);
-  position: sticky;
-  bottom: -12px;
-  background: var(--sunken);
-  padding-bottom: 12px;
-  margin-bottom: -12px;
 }
 .footer-btn {
   display: flex;
   align-items: center;
-  gap: 10px;
+  /* With the 1px inset, the smaller icons center under the 18px ones above and the labels line up. */
+  gap: 12px;
   width: 100%;
-  padding: 6px 12px;
+  padding: 6px 12px 6px 13px;
   font: inherit;
   font-size: 14px;
   font-weight: 650;
   border: 0;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius);
   background: none;
   color: var(--muted);
   cursor: pointer;
   text-align: left;
+  transition: background-color 0.15s var(--ease-out), color 0.15s var(--ease-out);
+}
+.footer-btn svg {
+  flex: none;
 }
 .footer-btn:hover {
   color: var(--text);
@@ -5324,42 +5322,63 @@ p.small {
   display: flex;
   flex-direction: column;
 }
+/* The list scrolls on its own, so the footer never covers an item or its focus ring. */
+.nav-scroll {
+  flex: 1 1 auto;
+  min-height: 180px;
+  overflow-y: auto;
+  padding: 18px 12px 12px;
+}
+.nav-section {
+  margin-bottom: 4px;
+}
+.brand + .nav-section,
+.nav-section.open {
+  margin-bottom: 14px;
+}
 .nav-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 11px;
   width: 100%;
   border: 0;
   background: none;
   font: inherit;
   font-size: 14px;
   font-weight: 750;
-  /* Darker than --muted alone so the label holds 4.5:1 on the sidebar wash in both themes (as .nav-count). */
+  /* Darker than --muted alone so the label holds 4.5:1 on the sidebar wash in both themes. */
   color: color-mix(in srgb, var(--muted) 75%, var(--text));
-  padding: 8px 12px;
-  margin-top: 8px;
+  padding: 7px 12px;
+  margin-bottom: 2px;
   border-radius: var(--radius);
   cursor: pointer;
   text-align: left;
+  transition: background-color 0.15s var(--ease-out), color 0.15s var(--ease-out);
 }
 .nav-group:hover {
   color: var(--text);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
 }
+.nav-group.holds-current {
+  color: var(--accent-ink);
+}
+.nav-item:active,
+.nav-group:active,
+.footer-btn:active {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+/* 14px drawn, 18px wide like the item icons, so headings and items share one text edge. */
 .nav-chevron {
   flex: none;
+  margin: 0 2px;
   transition: transform 0.15s var(--ease-out);
 }
 .nav-chevron.open {
   transform: rotate(90deg);
 }
-.nav-count {
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 700;
-  /* Darker than --muted alone so the count holds 4.5:1 on the sidebar wash in both themes. */
-  color: color-mix(in srgb, var(--muted) 75%, var(--text));
-}
 .nav-dot {
+  flex: none;
+  margin-left: auto;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -5368,14 +5387,39 @@ p.small {
 .nav-group-items {
   animation: dlg-fade 0.15s var(--ease-out);
 }
+/* Short windows (a school laptop at 1366x768): closer rows, so both open groups fit with little or no scrolling. */
+@media (max-height: 760px) {
+  .nav-scroll {
+    padding-top: 14px;
+  }
+  .nav-scroll .brand {
+    padding-bottom: 12px;
+  }
+  .nav-item {
+    padding-block: 6px;
+    margin-bottom: 1px;
+  }
+  .nav-group {
+    padding-block: 5px;
+  }
+  .brand + .nav-section,
+  .nav-section.open {
+    margin-bottom: 8px;
+  }
+  .nav-footer {
+    padding-block: 6px 8px;
+  }
+  .footer-btn {
+    padding-block: 4px;
+  }
+}
+/* Side padding matches .page less the tabs' own, so the first label sits on the page title's edge. */
 .page-tabs {
   display: flex;
-  gap: 28px;
-  padding: 0 40px;
-  height: 54px;
-  align-items: flex-end;
-  border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 8px calc(clamp(16px, 3vw, 40px) - 10px) 0;
+  border-bottom: 1px solid var(--line);
 }
 .page-tabs button {
   font: inherit;
@@ -5383,18 +5427,40 @@ p.small {
   color: var(--muted);
   background: none;
   border: 0;
-  border-bottom: 3px solid transparent;
-  padding: 0 0 12px;
+  border-radius: var(--radius-s);
+  position: relative;
+  padding: 10px 10px 13px;
   margin-bottom: -1px;
   cursor: pointer;
-  transition: color 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
+  transition: color 0.15s var(--ease-out);
+}
+/* The underline spans the label, not the wider click target. */
+.page-tabs button::after {
+  content: '';
+  position: absolute;
+  inset: auto 10px 0;
+  height: 3px;
+  background: transparent;
+  transition: background-color 0.15s var(--ease-out);
 }
 .page-tabs button:hover {
   color: var(--text);
 }
+.page-tabs button:hover::after {
+  background: var(--line-strong);
+}
+.page-tabs button:active {
+  color: var(--accent-ink);
+}
 .page-tabs button.on {
   color: var(--text);
-  border-bottom-color: var(--accent);
+  cursor: default;
+}
+.page-tabs button.on::after {
+  background: var(--accent);
+}
+.page-tabs button:focus-visible {
+  outline-offset: -4px;
 }
 /* ===== end Sidebar groups and page tabs ===== */
 
@@ -7276,7 +7342,7 @@ select:not([multiple]) option {
   margin-top: 6px;
   border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
   background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
-  color: var(--accent-ink);
+  color: var(--text);
 }
 .nav-item.nav-draft:hover {
   background: var(--accent-soft);
@@ -7286,9 +7352,15 @@ select:not([multiple]) option {
 }
 .nav-draft-text {
   display: grid;
+  min-width: 0;
   line-height: 1.25;
 }
 .nav-draft-sub {
+  /* A large group's names run long. The tooltip has them all. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   font-size: 13px;
   font-weight: 600;
   color: var(--muted);

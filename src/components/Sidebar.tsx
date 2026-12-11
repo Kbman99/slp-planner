@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bug, ChevronRight, Lock, MessageCircleHeart, NotebookPen, Settings } from 'lucide-react';
 import { useNav, type PageId } from '../lib/nav';
 import { GROUPS, PAGE_META, PINNED, SETTINGS_ENTRY, groupOf, tabsFor, type NavEntry } from '../lib/navModel';
@@ -10,12 +10,19 @@ const OPEN_KEY = 'slp-nav-open';
 
 function EntryButton({ entry }: { entry: NavEntry }) {
   const nav = useNav();
-  const active = entry.pages.includes(nav.page);
+  const ref = useRef<HTMLButtonElement>(null);
+  const active = entry.pages.includes(nav.page) || Boolean(entry.within?.includes(nav.page));
+  // On a short window the list scrolls, so a page opened from a link elsewhere may sit out of view.
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
   return (
     <button
+      ref={ref}
       type="button"
       className={`nav-item${active ? ' active' : ''}`}
-      aria-current={active ? 'page' : undefined}
+      // With several pages, the tab marks the exact one.
+      aria-current={active ? (entry.pages.length > 1 ? 'true' : 'page') : undefined}
       onClick={() => nav.go(entry.pages[0], {}, 'sidebar')}
     >
       <entry.icon className="nav-icon" size={18} strokeWidth={2.2} aria-hidden />
@@ -30,7 +37,8 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
   const drafts = useSessionDrafts();
   const [open, setOpen] = useState<string[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]');
+      const saved: unknown = JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]');
+      return Array.isArray(saved) ? saved : [];
     } catch {
       return [];
     }
@@ -51,53 +59,58 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
   }, [nav.page]);
 
   return (
-    <nav className="sidebar" data-area="sidebar">
-      {brand}
-      <div className="nav-section">
-        {PINNED.map((e) => (
-          <EntryButton key={e.label} entry={e} />
-        ))}
-        {drafts.labels.length > 0 && nav.page !== 'logSession' && (
-          <button
-            type="button"
-            className="nav-item nav-draft"
-            onClick={drafts.resume}
-          >
-            <NotebookPen className="nav-icon" size={18} strokeWidth={2.2} aria-hidden />
-            <span className="nav-draft-text">
-              <span>{drafts.labels.length === 1 ? 'Resume draft' : 'Unfinished sessions'}</span>
-              <span className="nav-draft-sub">
-                {drafts.labels.length === 1 ? drafts.labels[0] : `${drafts.labels.length} drafts`}
-              </span>
-            </span>
-          </button>
-        )}
-      </div>
-      {GROUPS.map((g) => {
-        const isOpen = Boolean(nav.params.tour) || open.includes(g.id);
-        return (
-          <div key={g.id} className="nav-section">
+    <nav className="sidebar" data-area="sidebar" aria-label="Main">
+      <div className="nav-scroll">
+        {brand}
+        <div className="nav-section">
+          {PINNED.map((e) => (
+            <EntryButton key={e.label} entry={e} />
+          ))}
+          {drafts.labels.length > 0 && nav.page !== 'logSession' && (
             <button
               type="button"
-              className="nav-group"
-              aria-expanded={isOpen}
-              onClick={() => update((prev) => (prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]))}
+              className="nav-item nav-draft"
+              onClick={drafts.resume}
             >
-              <ChevronRight className={`nav-chevron${isOpen ? ' open' : ''}`} size={14} strokeWidth={2.6} aria-hidden />
-              {g.title}
-              {!isOpen && current === g.id && <span className="nav-dot" title="You're on a page in here" />}
-              {!isOpen && <span className="nav-count">{g.entries.length}</span>}
+              <NotebookPen className="nav-icon" size={18} strokeWidth={2.2} aria-hidden />
+              <span className="nav-draft-text">
+                <span>{drafts.labels.length === 1 ? 'Resume draft' : 'Unfinished sessions'}</span>
+                <span className="nav-draft-sub" title={drafts.labels.join('\n')}>
+                  {drafts.labels.length === 1 ? drafts.labels[0] : `${drafts.labels.length} drafts`}
+                </span>
+              </span>
             </button>
-            {isOpen && (
-              <div className="nav-group-items">
-                {g.entries.map((e) => (
-                  <EntryButton key={e.label} entry={e} />
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })}
+          )}
+        </div>
+        {GROUPS.map((g) => {
+          const isOpen = Boolean(nav.params.tour) || open.includes(g.id);
+          const holdsCurrent = !isOpen && current === g.id;
+          return (
+            <div key={g.id} className={`nav-section${isOpen ? ' open' : ''}`}>
+              <button
+                type="button"
+                id={`nav-group-${g.id}`}
+                className={`nav-group${holdsCurrent ? ' holds-current' : ''}`}
+                aria-expanded={isOpen}
+                aria-current={holdsCurrent ? 'true' : undefined}
+                title={holdsCurrent ? "You're on a page in here" : undefined}
+                onClick={() => update((prev) => (prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]))}
+              >
+                <ChevronRight className={`nav-chevron${isOpen ? ' open' : ''}`} size={14} strokeWidth={2.6} aria-hidden />
+                {g.title}
+                {holdsCurrent && <span className="nav-dot" aria-hidden />}
+              </button>
+              {isOpen && (
+                <div className="nav-group-items" role="group" aria-labelledby={`nav-group-${g.id}`}>
+                  {g.entries.map((e) => (
+                    <EntryButton key={e.label} entry={e} />
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
       <SidebarFooter />
     </nav>
   );
@@ -134,25 +147,27 @@ function SidebarFooter() {
   );
 }
 
-/** Tabs across the top of pages that share one sidebar entry (e.g. Sessions · Session Tracker · Billing Log). */
+/**
+ * Tabs across the top of pages that share one sidebar entry (e.g. Sessions · Session Tracker · Billing Log).
+ * Each one opens a page, so they are navigation to assistive tech, not an ARIA tablist (which promises arrow keys).
+ */
 export function PageTabs() {
   const nav = useNav();
   const entry = tabsFor(nav.page);
   if (!entry) return null;
   return (
-    <div className="page-tabs" data-area="tabs" role="tablist" aria-label={entry.label}>
+    <nav className="page-tabs" data-area="tabs" aria-label={`${entry.label} pages`}>
       {entry.pages.map((id: PageId) => (
         <button
           key={id}
           type="button"
-          role="tab"
-          aria-selected={id === nav.page}
+          aria-current={id === nav.page ? 'page' : undefined}
           className={id === nav.page ? 'on' : ''}
           onClick={() => id !== nav.page && nav.go(id, {}, 'tab')}
         >
           {PAGE_META[id].label}
         </button>
       ))}
-    </div>
+    </nav>
   );
 }
