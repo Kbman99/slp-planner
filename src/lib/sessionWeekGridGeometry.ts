@@ -163,7 +163,7 @@ function clampMinute(min: number, max = MINUTES_PER_DAY): number {
  * Deduplicate events by id and suppress any event superseded by a draft's `replacesEventId`.
  * Guarantees no duplicated draft + saved-log pairs appear on the timeline.
  */
-export function deduplicateWeekEvents(events: readonly SessionWeekEvent[]): SessionWeekEvent[] {
+function deduplicateWeekEvents(events: readonly SessionWeekEvent[]): SessionWeekEvent[] {
   const replacedIds = new Set<string>();
   for (const ev of events) {
     if (ev.replacesEventId && ev.replacesEventId !== ev.id) {
@@ -232,7 +232,7 @@ interface NormalizedTimedItem {
  * Partition one day's timed events into connected overlap clusters and assign side-by-side lanes.
  * Top anchor is ALWAYS exact from `startMin` — overlaps expand horizontally into lanes, never vertically.
  */
-export function layoutDayTimedEvents(
+function layoutDayTimedEvents(
   items: readonly NormalizedTimedItem[],
   rangeStartMin: number,
   hourHeightPx: number,

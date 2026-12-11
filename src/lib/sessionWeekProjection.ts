@@ -103,7 +103,7 @@ interface DraftSession {
  * Classify a saved log's attendance using Tracker + Billing semantics.
  * Never flags clinical skips (e.g., blank goal scores) as incomplete.
  */
-export function classifyAttendance(attendance: string, setting: string): ClassifiedAttendance {
+function classifyAttendance(attendance: string, setting: string): ClassifiedAttendance {
   const trimmed = attendance.trim();
   if (trimmed === 'Present') {
     return { label: 'Present', tone: 'done', category: 'seen' };

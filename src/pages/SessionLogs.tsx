@@ -292,7 +292,7 @@ function schoolDay(iso: string): string {
   return dow === 6 ? addDaysISO(iso, -1) : dow === 0 ? addDaysISO(iso, -2) : iso;
 }
 /** Resolve an optional nav date param to WeekView's { offset, day }, folding weekends to Friday; null when missing or malformed. */
-export function resolveSessionWeekDate(rawDate: string | undefined, nowDate: Date = today()): { offset: number; day: string } | null {
+function resolveSessionWeekDate(rawDate: string | undefined, nowDate: Date = today()): { offset: number; day: string } | null {
   const parsed = parseISO(rawDate);
   if (!parsed) return null;
   const iso = toISO(parsed);

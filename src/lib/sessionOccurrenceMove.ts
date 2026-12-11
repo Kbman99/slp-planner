@@ -601,7 +601,7 @@ function participantSummaryLabel(data: AppData, participantIds: readonly string[
 }
 
 /** Build a clear, concise undo label for a committed exact-date whole-occurrence move. */
-export function buildOccurrenceMoveUndoLabel(
+function buildOccurrenceMoveUndoLabel(
   data: AppData,
   request: OccurrenceMoveRequest,
   result: Pick<OccurrenceMovePlanResult, 'target'>,

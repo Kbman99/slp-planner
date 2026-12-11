@@ -47,7 +47,7 @@ export interface Finding {
 const MAX_MISS = 2;
 
 /** Not in targets.ts: flags an error kind that shows up in a version when the version before it had none. */
-export const NEW_ERROR_RULE: Rule = {
+const NEW_ERROR_RULE: Rule = {
   id: "new_error_kind",
   title: "New error kind in a version",
   anchor: "versions",
@@ -96,7 +96,7 @@ export function buildPeriods(usage: readonly UsageRow[], sessions: readonly Sess
   };
 }
 
-export function targetOf(rule: Rule, item: RuleItem): number | null {
+function targetOf(rule: Rule, item: RuleItem): number | null {
   return typeof rule.target === "function" ? rule.target(item) : rule.target ?? null;
 }
 

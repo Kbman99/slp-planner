@@ -90,7 +90,7 @@ export const pageTimeBucket = (ms: number) =>
   pick(ms, [[10 * S, 'lt10s'], [30 * S, '10-30s'], [2 * M, '30s-2m'], [10 * M, '2-10m']], '10m_plus');
 
 /** Time from starting a task to finishing it. */
-export const taskTimeBucket = (ms: number) =>
+const taskTimeBucket = (ms: number) =>
   pick(ms, [[10 * S, 'lt10s'], [30 * S, '10-30s'], [M, '30s-1m'], [2 * M, '1-2m'], [5 * M, '2-5m']], '5m_plus');
 
 // ----- Tasks: open → done / cancel (or a task-specific outcome) -----

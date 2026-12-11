@@ -282,7 +282,7 @@ export function evaluateStudentMoveWithReadiness(
 }
 
 /** Build a clear, concise undo label for a committed exact-date student move. */
-export function buildMoveUndoLabel(
+function buildMoveUndoLabel(
   data: AppData,
   request: StudentMoveRequest,
   result: Pick<StudentMovePlanResult, 'target'>,
