@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Mascot } from './Mascot';
 
 /** Password screen shown at start (and after auto-lock) when the app lock is on. */
@@ -7,6 +7,7 @@ export function LockScreen({ onUnlocked, note }: { onUnlocked: () => void; note?
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const errorId = useId();
   // Data (and the theme setting) are still encrypted here, so follow the computer's theme.
   const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   useEffect(() => input.current?.focus(), []);
@@ -44,11 +45,18 @@ export function LockScreen({ onUnlocked, note }: { onUnlocked: () => void; note?
           type="password"
           className="dlg-input"
           placeholder="Password"
+          aria-label="Password"
+          aria-invalid={!!error}
+          aria-describedby={error ? errorId : undefined}
           autoComplete="current-password"
           value={pw}
           onChange={(e) => setPw(e.target.value)}
         />
-        {error && <p className="lock-error">{error}</p>}
+        {error && (
+          <p id={errorId} role="alert" className="lock-error">
+            {error}
+          </p>
+        )}
         <button type="submit" className="btn btn-primary" disabled={!pw || busy}>
           {busy ? 'Unlocking…' : 'Unlock'}
         </button>
