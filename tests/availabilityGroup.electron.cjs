@@ -326,6 +326,33 @@ if (process.type === 'renderer') {
     await eq(`document.querySelector('[aria-label="Filter by grade"]').value`, '3');
     await eq(`document.querySelector('.av-filters .search').value`, '');
 
+    step('repeated Esc also guards unsaved student and goal changes');
+    for (const [page, action, selector] of [
+      ['Caseload', 'Add student', 'input[data-initial-focus]'],
+      ['Goals', 'Add goal', '.goal-full-text'],
+    ]) {
+      if (page === 'Goals' && !(await get(`Boolean(${button(page, 'document.querySelector(".sidebar")')})`))) await click('Students');
+      await click(page);
+      await until(button(action, `document.querySelector('.main')`));
+      await click(action, `document.querySelector('.main')`);
+      await until(DRAWER);
+      const field = `${DRAWER}.querySelector(${JSON.stringify(selector)})`;
+      await js(`${field}.focus()`);
+      await wc.insertText('Synthetic unsaved edit');
+      for (let i = 0; i < 3; i++) {
+        await key('Escape');
+        await until(CONFIRM);
+        await key('Escape');
+        await until(`!${CONFIRM}`);
+        await eq(`${DRAWER}.open`, true);
+        await eq(`${field}.value`, 'Synthetic unsaved edit');
+      }
+      await key('Escape');
+      await until(CONFIRM);
+      await click('Discard changes', CONFIRM);
+      await until(`!${DRAWER}`);
+    }
+
     step('narrow, short and dark windows');
     for (const theme of ['light', 'dark']) {
       for (const [w, h] of [[1366, 768], [1000, 620], [760, 560]]) {

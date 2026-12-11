@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Clock, X } from 'lucide-react';
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useDialogs } from './Dialog';
 import { FormDrawer } from './FormDrawer';
 import { fmtDowMD, fmtMD, todayISO } from '../lib/dates';
@@ -90,22 +90,6 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
     onCancel();
   };
 
-  // Chromium shuts a dialog on a repeated Esc without asking, which would drop the edits after "Keep editing".
-  // Handling the key itself keeps every Esc on the path above.
-  const fields = useRef<HTMLDivElement>(null);
-  const onEscape = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
-    const open = document.querySelectorAll('dialog[open]');
-    if (open[open.length - 1] !== fields.current?.closest('dialog')) return;
-    e.preventDefault();
-    void requestCancel();
-  });
-  useEffect(() => {
-    const listen = (e: KeyboardEvent) => onEscape(e);
-    window.addEventListener('keydown', listen);
-    return () => window.removeEventListener('keydown', listen);
-  }, []);
-
   return (
     <FormDrawer
       title={isNew ? 'Plan session' : 'Edit planned session'}
@@ -114,7 +98,7 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
       submit={{ label: isNew ? 'Plan session' : 'Save plan', disabled: !valid }}
       footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete plan</button>}
     >
-      <div ref={fields} className="drawer-fields">
+      <div className="drawer-fields">
         <div className="field ls-students">
           <label htmlFor="plan-student">Students</label>
           <select

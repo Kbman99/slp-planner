@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
 export function FormDrawer({ title, onCancel, onSubmit, submit, footerStart, wide, children }: {
@@ -22,12 +22,27 @@ export function FormDrawer({ title, onCancel, onSubmit, submit, footerStart, wid
     return () => dialog.close();
   }, []);
 
+  // Intercept Esc before Chromium's close watcher can bypass the discard confirmation.
+  const handleEscape = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !panel.current?.open) return;
+    const open = document.querySelectorAll('dialog[open]');
+    if (open[open.length - 1] !== panel.current) return;
+    e.preventDefault();
+    if (!e.repeat) onCancel();
+  });
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => handleEscape(e);
+    window.addEventListener('keydown', listen);
+    return () => window.removeEventListener('keydown', listen);
+  }, []);
+
   return (
     <dialog
       ref={panel}
       className={`ls-panel form-drawer${wide ? ' form-drawer-wide' : ''}`}
       aria-labelledby={titleId}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onCancel();
       }}
