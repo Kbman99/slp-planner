@@ -52,6 +52,14 @@ export interface Column<T> {
   sticky?: boolean;
 }
 
+/** Search owned by the page, for pages whose own actions work on exactly the rows the table lists. */
+export interface TableSearch<T> {
+  query: string;
+  onQueryChange: (query: string) => void;
+  /** `searchRows(rows, columns, query)`: every match on every page. The table lists these as given. */
+  matches: T[];
+}
+
 interface Props<T extends { id: string }> {
   rows: T[];
   columns: Column<T>[];
@@ -65,6 +73,8 @@ interface Props<T extends { id: string }> {
   /** Initial sort; omitted = rows in given order. */
   defaultSort?: { key: string; dir: 1 | -1 };
   searchable?: boolean;
+  /** Omitted = the table keeps its own search text. */
+  search?: TableSearch<T>;
   emptyText?: string;
   /** Extra controls rendered left of the search box. */
   toolbar?: ReactNode;
@@ -148,6 +158,18 @@ const headerText = <T,>(c: Column<T>) => (typeof c.header === 'string' ? c.heade
 const valueOf = <T,>(c: Column<T>, row: T): unknown =>
   c.get ? c.get(row) : (row as Record<string, unknown>)[c.key];
 
+/** Rows with a column containing the search text (ignoring case and outer spaces); all of them for a blank search. */
+export function searchRows<T>(rows: T[], columns: Column<T>[], query: string): T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return rows;
+  return rows.filter((r) =>
+    columns.some((c) => {
+      const t = c.searchText ? c.searchText(r) : valueOf(c, r);
+      return t !== null && t !== undefined && String(t).toLowerCase().includes(needle);
+    }),
+  );
+}
+
 export function DataTable<T extends { id: string }>({
   rows,
   columns,
@@ -159,6 +181,7 @@ export function DataTable<T extends { id: string }>({
   rowClass,
   defaultSort,
   searchable = true,
+  search: pageSearch,
   emptyText = 'Nothing here yet.',
   toolbar,
   rowLabel,
@@ -170,7 +193,8 @@ export function DataTable<T extends { id: string }>({
 }: Props<T>) {
   const { confirm } = useDialogs();
   const [sort, setSort] = useState(defaultSort ?? null);
-  const [q, setQ] = useState('');
+  const [ownQuery, setOwnQuery] = useState('');
+  const q = pageSearch ? pageSearch.query : ownQuery;
   const [pageIndex, setPageIndex] = useState(0);
   const [activePageSize, setActivePageSize] = useState<number | undefined>(pageSize);
   const page = useContext(NavCtx)?.page ?? 'other';
@@ -198,7 +222,8 @@ export function DataTable<T extends { id: string }>({
   }, [resetPageKey]);
 
   const search = (v: string) => {
-    setQ(v);
+    if (pageSearch) pageSearch.onQueryChange(v);
+    else setOwnQuery(v);
     setPageIndex(0);
     if (v && !searched.current) {
       searched.current = true;
@@ -208,17 +233,10 @@ export function DataTable<T extends { id: string }>({
   // The empty state's first sentence is its line; the rest (the next action) goes under it.
   const [emptyTitle, ...emptyRest] = emptyText.split(/(?<=\.)\s+/);
 
+  const pageMatches = pageSearch?.matches;
+  const matches = useMemo(() => pageMatches ?? searchRows(rows, columns, q), [pageMatches, rows, columns, q]);
   const shown = useMemo(() => {
-    let list = rows;
-    const needle = q.trim().toLowerCase();
-    if (needle) {
-      list = list.filter((r) =>
-        columns.some((c) => {
-          const t = c.searchText ? c.searchText(r) : valueOf(c, r);
-          return t !== null && t !== undefined && String(t).toLowerCase().includes(needle);
-        }),
-      );
-    }
+    let list = matches;
     if (sort) {
       const col = columns.find((c) => c.key === sort.key);
       if (col) {
@@ -239,7 +257,7 @@ export function DataTable<T extends { id: string }>({
       }
     }
     return list;
-  }, [rows, columns, q, sort]);
+  }, [matches, columns, sort]);
 
   const pagination = useMemo(
     () => computePagination(shown.length, pageIndex, activePageSize),
