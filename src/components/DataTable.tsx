@@ -476,7 +476,22 @@ export function DataTable<T extends { id: string }>({
           {toolbar}
           <div className="spacer" />
           {searchable && (
-            <input ref={searchInputRef} className="search" placeholder="Search…" value={q} onChange={(e) => search(e.target.value)} />
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="search"
+              placeholder="Search…"
+              aria-label="Search table"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && q) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  search('');
+                }
+              }}
+            />
           )}
         </div>
       )}
