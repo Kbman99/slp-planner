@@ -70,6 +70,28 @@ test('a damaged backup is refused, naming the record but nothing in it', () => {
   );
 });
 
+test('availability restores weekday slots and migrates rows without days', () => {
+  const base = firstVersionBackup();
+  const [legacy] = base.availability;
+  const days = { mon: ['lunch', ''], fri: [] };
+  const current = { ...legacy, days };
+  assert.deepEqual(read({ ...base, availability: [current] }).availability[0].days, days);
+  const [migrated] = read(base).availability;
+  assert.deepEqual(migrated.days, {});
+  assert.deepEqual(migrated.slots.filter(Boolean), legacy.slots.filter(Boolean));
+});
+
+test('availability rejects malformed weekday slots and unsupported weekday keys', () => {
+  const base = firstVersionBackup();
+  const withDays = (days) => ({ ...base, availability: [{ ...base.availability[0], days }] });
+  for (const slots of ['bad', 42, null, {}, ['lunch', 42]]) {
+    refuses(withDays({ mon: slots }), /availability row 1 of 1.*“days\.mon” value that can't be read/);
+  }
+  for (const days of [null, [], { sat: ['lunch'] }]) {
+    refuses(withDays(days), /availability row 1 of 1.*“days” value that can't be read/);
+  }
+});
+
 test('unfinished sessions require entries and session metadata', () => {
   const base = firstVersionBackup();
   const current = unfinishedSession(base);

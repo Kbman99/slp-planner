@@ -11,7 +11,7 @@ import {
   normalizeData,
 } from './defaults';
 import { UNSAVED_EDITS } from './saver';
-import type { AppData, CollectionKey } from './types';
+import { WEEKDAYS, type AppData, type CollectionKey } from './types';
 
 /**
  * Reading a backup file. Everything is checked before the user is asked to confirm, because a restore replaces the
@@ -51,7 +51,7 @@ const RECORDS: Record<CollectionKey, RecordCheck> = {
   sessionLogs: { label: 'session log', sinceFirstVersion: true, shape: { ...newSessionLog(), goals: [{ ...emptyGoalScore(), goal: '', notes: '' }] }, required: ['studentId', 'date', 'goals'] },
   ageCalc: { label: 'age calculation', sinceFirstVersion: true, shape: { dob: '', evalDate: '' }, required: [] },
   availabilityCategories: { label: 'availability category', sinceFirstVersion: true, shape: { name: '', color: '' }, required: ['name', 'color'] },
-  availability: { label: 'availability row', sinceFirstVersion: true, shape: { kind: '', grade: '', studentId: '', slots: [''], days: {} }, required: ['kind', 'slots'] },
+  availability: { label: 'availability row', sinceFirstVersion: true, shape: { kind: '', grade: '', studentId: '', slots: [''] }, required: ['kind', 'slots'] },
   plannedSessions: { label: 'planned session', sinceFirstVersion: false, shape: newPlannedSession(), required: ['studentIds', 'start', 'minutes', 'date'] },
   sessionDrafts: { label: 'unfinished session', sinceFirstVersion: false, shape: {}, required: ['draft'] },
 };
@@ -80,6 +80,17 @@ function wrongField(shape: object, value: Json): string {
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isStringList = (v: unknown) => Array.isArray(v) && v.every(isString);
 const isIndex = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+function wrongAvailabilityDaysField(days: unknown): string {
+  if (days === undefined) return '';
+  // Backup data comes from JSON.parse, so a non-array object here is a plain object.
+  if (!isObject(days)) return 'days';
+  for (const [day, slots] of Object.entries(days)) {
+    if (!WEEKDAYS.some((weekday) => weekday === day)) return 'days';
+    if (slots !== undefined && !isStringList(slots)) return `days.${day}`;
+  }
+  return '';
+}
 
 function wrongDraftEntryField(entry: unknown, path: string): string {
   if (!isObject(entry)) return path;
@@ -149,7 +160,8 @@ function checkRecords(key: CollectionKey, list: unknown[]) {
     ids.add(rec.id);
     const missing = required.find((field) => rec[field] === undefined);
     if (missing) throw damaged(i, `is missing its “${missing}”`);
-    const wrong = key === 'sessionDrafts' ? wrongSessionDraftField(rec) : wrongField(shape, rec);
+    let wrong = key === 'sessionDrafts' ? wrongSessionDraftField(rec) : wrongField(shape, rec);
+    if (!wrong && key === 'availability') wrong = wrongAvailabilityDaysField(rec.days);
     if (wrong) throw damaged(i, `has a “${wrong}” value that can't be read`);
   });
 }
