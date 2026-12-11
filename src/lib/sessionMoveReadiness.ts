@@ -18,6 +18,14 @@ import {
   type StudentMoveReadinessGuard,
   type StudentMoveRequest,
 } from './sessionMove';
+import {
+  evaluateOccurrenceMove,
+  type OccurrenceMoveOptions,
+  type OccurrenceMovePlanResult,
+  type OccurrenceMoveSource,
+  type SourceOccurrenceReadiness,
+} from './sessionOccurrenceMove';
+import type { DragMoveCandidateEvaluator } from './sessionDragAvailability';
 import { DEFAULT_HOUR_HEIGHT_PX, minuteFromOffsetPx } from './sessionWeekGridGeometry';
 import type { AppData, ISODate, PlannedSession } from './types';
 
@@ -71,6 +79,24 @@ export interface DragPointerPoint {
   clientX: number;
   clientY: number;
   pointerType: string;
+  /**
+   * Optional vertical grab offset (px) from the top edge of the dragged source card
+   * to the pointer at pointerdown. Subtracted when snapping a whole-occurrence drag
+   * so dropping at the same vertical position never shifts the start slot.
+   */
+  grabOffsetY?: number;
+}
+
+export type DragMoveSource =
+  | ({ mode: 'student' } & StudentMoveSource)
+  | ({ mode: 'occurrence' } & OccurrenceMoveSource);
+
+export interface DragDropResolveContext {
+  mode: 'student' | 'occurrence';
+  /** Event id (`[data-event-id]`) of the actual card currently being dragged. */
+  sourceEventId?: string | null;
+  /** Effective duration in minutes of the dragged session/occurrence. */
+  durationMin?: number;
 }
 
 export interface ResolvedGridDropTarget {
@@ -92,10 +118,23 @@ export type GridDropDestinationResolver = (
   source: StudentMoveSource,
 ) => ResolvedGridDropTarget | null;
 
+export type UnifiedGridDropDestinationResolver = (
+  point: DragPointerPoint,
+  source: StudentMoveSource,
+  context?: DragDropResolveContext,
+) => ResolvedGridDropTarget | null;
+
 export type PointerDropDecision =
   | { action: 'commit'; evaluation: StudentMovePlanResult }
   | { action: 'confirm'; reason: 'join-existing' | 'override'; evaluation: StudentMovePlanResult }
   | { action: 'block'; evaluation: StudentMovePlanResult };
+
+export const OCCUPIED_OCCURRENCE_MERGE_BLOCK_CODE = 'occupied-destination-merge-blocked';
+
+export type OccurrencePointerDropDecision =
+  | { action: 'commit'; evaluation: OccurrenceMovePlanResult }
+  | { action: 'confirm'; reason: 'override'; evaluation: OccurrenceMovePlanResult }
+  | { action: 'block'; evaluation: OccurrenceMovePlanResult };
 
 function studentLabel(data: AppData, studentId: string): string {
   const student = data.students.find((s) => s.id === studentId);
@@ -388,6 +427,132 @@ export function snapOffsetToSlot(
   slotMinutes = DRAG_SNAP_MINUTES,
 ): number {
   return minuteFromOffsetPx(offsetPx, rangeStartMin, rangeEndMin, hourHeightPx, slotMinutes);
+}
+
+/**
+ * Snap a card-top vertical pixel offset inside a day column to the nearest 15-minute grid slot.
+ * Used when `grabOffsetY` preserves the source card's top edge so dropping at the same position
+ * (even with subpixel rounding or minor horizontal-drag jitter) never accidentally shifts slots.
+ */
+export function snapCardOffsetToSlot(
+  offsetPx: number,
+  rangeStartMin: number,
+  rangeEndMin: number,
+  hourHeightPx = DEFAULT_HOUR_HEIGHT_PX,
+  slotMinutes = DRAG_SNAP_MINUTES,
+): number {
+  const safeOffset = Math.max(0, offsetPx);
+  const rawMin = rangeStartMin + (safeOffset / hourHeightPx) * 60;
+  const snapped = Math.round(rawMin / slotMinutes) * slotMinutes;
+  const maxStart = Math.max(rangeStartMin, rangeEndMin - slotMinutes);
+  return Math.max(rangeStartMin, Math.min(maxStart, snapped));
+}
+
+/**
+ * Build a clear blocked evaluation when a whole-occurrence drag targets another occupied session card.
+ * Whole-occurrence moves never merge into existing sessions.
+ */
+export function buildOccupiedOccurrenceBlockResult(
+  sourceReadiness?: SourceOccurrenceReadiness | null,
+): OccurrenceMovePlanResult {
+  const sourceBlockers = sourceReadiness && !sourceReadiness.canMove ? sourceReadiness.blockers : [];
+  return {
+    status: 'blocked',
+    canApply: false,
+    requiresConfirmation: false,
+    blockers: [
+      ...sourceBlockers,
+      {
+        code: OCCUPIED_OCCURRENCE_MERGE_BLOCK_CODE,
+        message:
+          'Whole sessions cannot be merged into another scheduled session. Drop on an open time slot or drag a single student to join.',
+      },
+    ],
+    overrides: [],
+  };
+}
+
+/**
+ * Determine the required drop action for a whole-occurrence pointer drag.
+ * - Dropping onto another scheduled session card ALWAYS blocks merge with a clear reason.
+ * - Dropping onto an open time slot with allowed overlap/availability conflicts requires explicit confirmation.
+ * - Only commits directly on a clean, ready empty-slot drop.
+ */
+export function decideOccurrencePointerDropOutcome(
+  destination: StudentMoveDestination,
+  evaluation: OccurrenceMovePlanResult,
+  sourceReadiness?: SourceOccurrenceReadiness | null,
+): OccurrencePointerDropDecision {
+  if (destination.kind === 'existing-occurrence') {
+    return {
+      action: 'block',
+      evaluation: buildOccupiedOccurrenceBlockResult(sourceReadiness),
+    };
+  }
+  if (evaluation.status === 'blocked') {
+    return { action: 'block', evaluation };
+  }
+  if (evaluation.status === 'needs-confirmation') {
+    return { action: 'confirm', reason: 'override', evaluation };
+  }
+  return { action: 'commit', evaluation };
+}
+
+/**
+ * Create the authoritative, PII-free candidate evaluator for a whole-occurrence drag,
+ * delegating directly to `evaluateOccurrenceMove` so the availability overlay never diverges
+ * from the real whole-occurrence move engine.
+ */
+export function createOccurrenceMoveCandidateEvaluator(
+  data: AppData,
+  source: OccurrenceMoveSource,
+  opts: Pick<OccurrenceMoveOptions, 'asOf' | 'readinessGuard'> = {},
+): DragMoveCandidateEvaluator {
+  return (candidate) => {
+    const result = evaluateOccurrenceMove(
+      data,
+      {
+        sourcePlanId: source.sourcePlanId,
+        sourceDate: source.sourceDate,
+        destination: {
+          date: candidate.date,
+          start: candidate.startMin,
+          minutes: candidate.durationMin,
+        },
+      },
+      opts,
+    );
+    return {
+      status: result.status,
+      canApply: result.canApply,
+      requiresConfirmation: result.requiresConfirmation,
+      blockers: result.blockers.map((b) => ({ code: b.code })),
+      overrides: result.overrides.map((ov) => ({
+        kind: ov.kind,
+        categoryId: ov.conflict.categoryId,
+      })),
+    };
+  };
+}
+
+/** Build a concise display label for a whole planned occurrence's effective participants. */
+export function formatOccurrenceParticipantsSummary(
+  data: AppData,
+  source: OccurrenceMoveSource,
+  asOf?: ISODate,
+): { label: string; participantIds: string[] } {
+  const plan = data.plannedSessions.find((p) => p.id === source.sourcePlanId);
+  if (!plan) return { label: 'Session', participantIds: [] };
+  const participantIds = effectivePlanStudentIds(data, plan, source.sourceDate, asOf ?? todayISO());
+  if (participantIds.length === 0) return { label: 'Session', participantIds };
+  const names = participantIds.map((id) => studentShortLabel(data, id));
+  const label =
+    names.length === 1
+      ? names[0]
+      : names.length === 2
+        ? `${names[0]} & ${names[1]}`
+        : `${names[0]}, ${names[1]} +${names.length - 2}`;
+  return { label, participantIds };
 }
 
 /**

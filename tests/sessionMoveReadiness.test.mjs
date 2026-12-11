@@ -9,14 +9,16 @@ const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-let loader, defaults, readiness, moveUi;
+let loader, defaults, readiness, moveUi, availability, schedule;
 
 before(async () => {
   loader = await createTestLoader({ react: true });
-  [defaults, readiness, moveUi] = await Promise.all([
+  [defaults, readiness, moveUi, availability, schedule] = await Promise.all([
     loader.loadLib('defaults'),
     loader.loadLib('sessionMoveReadiness'),
     loader.load('/src/components/SessionStudentMove.tsx'),
+    loader.loadLib('sessionDragAvailability'),
+    loader.loadLib('schedule'),
   ]);
 });
 
@@ -423,4 +425,175 @@ test('MoveStudentActionButton renders one accessible action per participant', ()
   assert.match(html, /aria-label="Move Maya Sample…"/);
   assert.match(html, /aria-label="Move Owen Tate…"/);
   assert.match(html, /Move student…/);
+});
+
+test('snapCardOffsetToSlot preserves source card top without subpixel floor shift', () => {
+  // 8:00 start (480), 15:00 end (900), 72px/hr -> 18px per 15-min slot; 9:00 is at 72px.
+  assert.equal(readiness.snapCardOffsetToSlot(72, 480, 900, 72, 15), 540);
+  // Subpixel negative jitter (-0.5px) or small vertical hand jitter (-6px / +6px) stays on 9:00!
+  assert.equal(readiness.snapCardOffsetToSlot(71.5, 480, 900, 72, 15), 540);
+  assert.equal(readiness.snapCardOffsetToSlot(66, 480, 900, 72, 15), 540);
+  assert.equal(readiness.snapCardOffsetToSlot(78, 480, 900, 72, 15), 540);
+  // +15 min (+18px -> 90px) snaps to 9:15; -15 min (-18px -> 54px) snaps to 8:45.
+  assert.equal(readiness.snapCardOffsetToSlot(90, 480, 900, 72, 15), 555);
+  assert.equal(readiness.snapCardOffsetToSlot(54, 480, 900, 72, 15), 525);
+  // Clamps cleanly at start and end boundaries.
+  assert.equal(readiness.snapCardOffsetToSlot(-20, 480, 900, 72, 15), 480);
+  assert.equal(readiness.snapCardOffsetToSlot(999, 480, 900, 72, 15), 885);
+});
+
+test('decideOccurrencePointerDropOutcome blocks occupied merge and confirms blank overlap conflicts', () => {
+  const readyEval = { status: 'ready', canApply: true, requiresConfirmation: false, blockers: [], overrides: [] };
+  const warnEval = {
+    status: 'needs-confirmation',
+    canApply: true,
+    requiresConfirmation: true,
+    blockers: [],
+    overrides: [{ kind: 'availability', message: 'Owen T. has Math', conflict: { kind: 'availability' } }],
+  };
+  const blockedEval = {
+    status: 'blocked',
+    canApply: false,
+    requiresConfirmation: false,
+    blockers: [{ code: 'target-not-school-day', message: 'Holiday' }],
+    overrides: [],
+  };
+
+  // Occupied destination for whole occurrence ALWAYS blocks merge with clear reason.
+  const occupied = readiness.decideOccurrencePointerDropOutcome(
+    { kind: 'existing-occurrence', targetPlanId: 'plan-fri', targetDate: '2026-12-11' },
+    readyEval,
+  );
+  assert.equal(occupied.action, 'block');
+  assert.equal(occupied.evaluation.status, 'blocked');
+  assert.equal(occupied.evaluation.blockers[0].code, readiness.OCCUPIED_OCCURRENCE_MERGE_BLOCK_CODE);
+  assert.match(occupied.evaluation.blockers[0].message, /cannot be merged/i);
+
+  // Blank drop with allowed overlap conflicts opens explicit confirmation.
+  const confirm = readiness.decideOccurrencePointerDropOutcome(
+    { kind: 'new-one-off', date: '2026-12-11', start: 780, minutes: 30 },
+    warnEval,
+  );
+  assert.deepEqual(confirm, { action: 'confirm', reason: 'override', evaluation: warnEval });
+
+  // Clean blank drop commits directly.
+  const commit = readiness.decideOccurrencePointerDropOutcome(
+    { kind: 'new-one-off', date: '2026-12-11', start: 660, minutes: 30 },
+    readyEval,
+  );
+  assert.equal(commit.action, 'commit');
+
+  // Blocked blank drop stays blocked.
+  const blocked = readiness.decideOccurrencePointerDropOutcome(
+    { kind: 'new-one-off', date: '2026-12-09', start: 660, minutes: 30 },
+    blockedEval,
+  );
+  assert.equal(blocked.action, 'block');
+});
+
+test('createOccurrenceMoveCandidateEvaluator integrates with computeDragAvailabilityMap and multi-member clinical guards', () => {
+  const data = makeBaseData();
+  // Paint availability for BOTH s1 and s2 so hasAvailabilityInfo is true for both.
+  // Give s1 a Math block at 14:30 and s2 a Math conflict on Fri 13:00–13:30 while s1 is free at 13:00.
+  data.availabilityCategories = [{ id: 'cat-math', name: 'Math', color: '#4c8fd6' }];
+  const s1Slots = schedule.blankSlots();
+  s1Slots[schedule.slotOf(14 * 60 + 30)] = 'cat-math';
+  const s2FriSlots = schedule.blankSlots();
+  s2FriSlots[schedule.slotOf(13 * 60)] = 'cat-math';
+  s2FriSlots[schedule.slotOf(13 * 60 + 15)] = 'cat-math';
+  data.availability = [
+    { id: 'av-s1', kind: 'student', grade: '', studentId: 's1', slots: s1Slots, days: {} },
+    { id: 'av-s2', kind: 'student', grade: '', studentId: 's2', slots: schedule.blankSlots(), days: { fri: s2FriSlots } },
+  ];
+  // Add an UNLINKED same-day log for s1 on Thu 2026-12-10 (must NOT block whole-occurrence drag!).
+  data.sessionLogs.push({
+    ...defaults.newSessionLog(),
+    id: 'log-unlinked-same-day',
+    date: '2026-12-10',
+    studentId: 's1',
+    attendance: 'Present',
+    setting: 'Individual',
+    minutes: 20,
+  });
+
+  const source = { sourcePlanId: 'plan-thu', sourceDate: '2026-12-10' };
+  const map = availability.computeDragAvailabilityMap(
+    data,
+    {
+      mode: 'occurrence',
+      ...source,
+      durationMin: 30,
+      evaluateCandidate: readiness.createOccurrenceMoveCandidateEvaluator(data, source, { asOf: '2026-12-10' }),
+    },
+    {
+      dayIsos: ['2026-12-10', '2026-12-11'],
+      rangeStartMin: 8 * 60,
+      rangeEndMin: 15 * 60,
+      asOf: '2026-12-10',
+    },
+  );
+
+  // Clean Fri 11:00 is free for both members (unlinked log did not falsely block).
+  const fri11 = availability.getDragAvailabilityCell(map, '2026-12-11', 11 * 60);
+  assert.equal(fri11?.status, 'free');
+
+  // Fri 13:00 is busy because s2 has Math (even though s1 is free).
+  const fri13 = availability.getDragAvailabilityCell(map, '2026-12-11', 13 * 60);
+  assert.equal(fri13?.status, 'busy');
+
+  // Thu 9:00 is busy (current slot / no-op), while Thu 9:15 vacates source cleanly -> free.
+  const thu900 = availability.getDragAvailabilityCell(map, '2026-12-10', 9 * 60);
+  const thu915 = availability.getDragAvailabilityCell(map, '2026-12-10', 9 * 60 + 15);
+  assert.equal(thu900?.status, 'busy');
+  assert.equal(thu915?.status, 'free');
+
+  // Now link a saved log for ONLY s1 to exact { planId: 'plan-thu', date: '2026-12-10' } -> blocks whole occurrence everywhere!
+  data.sessionLogs.push({
+    ...defaults.newSessionLog(),
+    id: 'log-exact-s1',
+    date: '2026-12-10',
+    studentId: 's1',
+    attendance: 'Present',
+    setting: 'Group',
+    minutes: 30,
+    plannedOccurrence: { planId: 'plan-thu', date: '2026-12-10', start: 9 * 60 },
+  });
+  const blockedMap = availability.computeDragAvailabilityMap(
+    data,
+    {
+      mode: 'occurrence',
+      ...source,
+      durationMin: 30,
+      evaluateCandidate: readiness.createOccurrenceMoveCandidateEvaluator(data, source, { asOf: '2026-12-10' }),
+    },
+    {
+      dayIsos: ['2026-12-10', '2026-12-11'],
+      rangeStartMin: 8 * 60,
+      rangeEndMin: 15 * 60,
+      asOf: '2026-12-10',
+    },
+  );
+  assert.equal(blockedMap.counts.free, 0, 'linked log on any member blocks whole-occurrence availability');
+  assert.equal(availability.getDragAvailabilityCell(blockedMap, '2026-12-11', 11 * 60)?.reasonCode, 'readiness-blocked');
+});
+
+test('SessionOccurrenceDragHandle renders non-button grip with occurrence data attributes', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(moveUi.SessionOccurrenceDragHandle, {
+      source: { sourcePlanId: 'plan-thu', sourceDate: '2026-12-10' },
+      label: 'Maya S. & Owen T.',
+      bindProps: {
+        onPointerDown: () => {},
+        'data-drag-mode': 'occurrence',
+        'data-drag-session-id': 'plan:plan-thu:2026-12-10',
+        'data-drag-plan-id': 'plan-thu',
+        'data-drag-date': '2026-12-10',
+        'data-drag-blocked': 'false',
+      },
+    }),
+  );
+  assert.doesNotMatch(html, /<button/i, 'occurrence drag handle must never render a nested button');
+  assert.match(html, /role="presentation"/);
+  assert.match(html, /data-drag-mode="occurrence"/);
+  assert.match(html, /data-drag-plan-id="plan-thu"/);
 });

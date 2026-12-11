@@ -478,6 +478,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.ssm-drag-preview-meta {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
 .ssm-drag-preview-reason {
   font-size: 12px;
   font-weight: 700;
@@ -487,6 +495,13 @@
 
 .ssm-drag-preview.is-warn .ssm-drag-preview-reason {
   color: var(--warning-ink);
+}
+
+.ssm-drag-preview-note {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.35;
 }
 
 /* Optional grid drop-slot ghost highlight for host grid integration */
