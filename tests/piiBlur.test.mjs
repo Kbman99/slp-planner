@@ -302,6 +302,25 @@ function snapshotPage() {
 
 const blurred = (el) => el.getAttribute('data-pii-blur') === '1';
 
+test('Sessions Week masks roster labels that the name matcher cannot recognize', () => {
+  const names = [
+    'swg-event-person-name',
+    'swg-untimed-chip-who',
+    'swg-detail-title',
+    'swg-detail-student-name',
+    'sw-extra-who',
+  ].map((className) => h('span', { class: className }, 'Q.'));
+  const time = h('span', { class: 'swg-event-time' }, '9:30');
+  const status = h('span', { class: 'swg-status-badge' }, 'Draft');
+  installDom(h('body', {}, names, time, status));
+  const restore = blur.applyPiiBlur(fixtureData());
+  assert.ok(names.every(blurred));
+  assert.equal(blurred(time), false);
+  assert.equal(blurred(status), false);
+  restore();
+  assert.ok(names.every((name) => !blurred(name)));
+});
+
 test('free-text clinical notes on the Student Snapshot are blurred though they name no one', () => {
   const body = snapshotPage();
   installDom(body);

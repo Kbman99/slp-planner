@@ -20,6 +20,12 @@ export const PII_SELECTOR_LIST: readonly string[] = [
   '.snap-session-objs > li',
   '.snap-session-notes > p',
   '.snap-contact-note:not(.muted)',
+  // Sessions Week timeline, including shortened names and weekend or undated items.
+  '.swg-event-person-name',
+  '.swg-untimed-chip-who',
+  '.swg-detail-title',
+  '.swg-detail-student-name',
+  '.sw-extra-who',
   // Other pages.
   '.billing-note > span',
   '.ro-name',
