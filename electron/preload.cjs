@@ -1,9 +1,28 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// The window is closing: the planner saves what it still holds and says whether that worked. With no planner on
+// screen (the password screen) there is nothing to save.
+let beforeClose = null;
+ipcRenderer.on('window:save', async (_e, id) => {
+  let ok = true;
+  try {
+    if (beforeClose) ok = await beforeClose();
+  } catch {
+    ok = false;
+  }
+  ipcRenderer.send('window:saved', id, ok);
+});
+
 contextBridge.exposeInMainWorld('desktop', {
   load: () => ipcRenderer.invoke('data:load'),
   apply: (ops) => ipcRenderer.invoke('data:apply', ops),
-  replaceAll: (all) => ipcRenderer.invoke('data:replace', all),
+  replaceAll: (all, reason) => ipcRenderer.invoke('data:replace', all, reason),
+  onBeforeClose: (save) => {
+    beforeClose = save;
+    return () => {
+      if (beforeClose === save) beforeClose = null;
+    };
+  },
   saveFile: (defaultName, text) => ipcRenderer.invoke('file:save', { defaultName, text }),
   savePdf: (defaultName) => ipcRenderer.invoke('file:savePdf', defaultName),
   previewPdf: () => ipcRenderer.invoke('file:previewPdf'),

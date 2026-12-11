@@ -1,7 +1,7 @@
 /** Start the first write immediately and hold later writes until it settles, including after errors. */
 export function createSaveQueue() {
-  let pending: Promise<void> | null = null;
-  return (write: () => Promise<void>): Promise<void> => {
+  let pending: Promise<unknown> | null = null;
+  return <T>(write: () => Promise<T>): Promise<T> => {
     const next = pending ? pending.then(write, write) : write();
     pending = next;
     const clear = () => {

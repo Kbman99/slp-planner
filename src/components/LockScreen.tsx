@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Mascot } from './Mascot';
 
 /** Password screen shown at start (and after auto-lock) when the app lock is on. */
-export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
+export function LockScreen({ onUnlocked, note }: { onUnlocked: () => void; note?: string }) {
   const [pw, setPw] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,6 +38,7 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
         <Mascot pose={pw ? 'calm' : error ? 'grumpy' : 'sleep'} size={128} className="lock-pip" />
         <h1>SLP Planner</h1>
         <p className="muted">Locked to protect student information</p>
+        {note && <p role="status">{note}</p>}
         <input
           ref={input}
           type="password"

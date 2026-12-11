@@ -3,7 +3,7 @@ import type { AppData, CollectionKey, Settings } from './types';
 import { emptyData, needsMigration, normalizeData } from './defaults';
 import { applyUndo } from './undo';
 import { logProblem } from './problems';
-import { createSaveQueue } from './saveQueue';
+import { createSaver } from './saver';
 import { track, trackError } from './telemetry';
 import { Splash } from '../components/Splash';
 
@@ -14,11 +14,18 @@ export interface SaveOps {
   kv: { key: 'settings' | 'progressReports'; data: string }[];
 }
 
+/** Why the whole dataset is being replaced; names the copy kept of what was there before. */
+export type ReplaceReason = 'restore' | 'import' | 'erase' | 'upgrade';
+
 /** Bridge exposed by electron/preload.cjs; absent when running in a plain browser (dev). */
 export interface DesktopBridge {
   load(): Promise<Partial<AppData> | null>;
-  apply(ops: SaveOps): Promise<void>;
-  replaceAll(all: AppData): Promise<void>;
+  /** backupError: the day's first local copy couldn't be made. The edits were saved all the same. */
+  apply(ops: SaveOps): Promise<{ backupError: string | null } | void>;
+  /** Copies the current data first, and replaces nothing when it can't. `recovery` is that copy's file name. */
+  replaceAll(all: AppData, reason: ReplaceReason): Promise<{ recovery: string | null } | void>;
+  /** Have `save` run before the window closes; it resolves false when edits still aren't saved. */
+  onBeforeClose?(save: () => Promise<boolean>): () => void;
   saveFile(defaultName: string, text: string): Promise<boolean>;
   /** Save what the window would print as a PDF. */
   savePdf(defaultName: string): Promise<boolean>;
@@ -161,6 +168,11 @@ export function openLink(url: string) {
   else window.open(href, '_blank', 'noopener');
 }
 
+/** Some fields only hand over their text when left; do that before anything that takes the page away. */
+export function commitFocusedField() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
 type Rec<K extends CollectionKey> = AppData[K][number];
 
 export interface Store {
@@ -174,10 +186,15 @@ export interface Store {
   add<K extends CollectionKey>(key: K, rec: Rec<K>): void;
   patch<K extends CollectionKey>(key: K, id: string, patch: Partial<Rec<K>>): void;
   remove<K extends CollectionKey>(key: K, id: string, undoLabel?: string): void;
-  /** Replace the whole dataset (restore / import). */
-  replaceAll(all: AppData): Promise<void>;
-  /** Write any pending changes now (e.g. before locking). */
-  flushNow(): Promise<void>;
+  /**
+   * Replace the whole dataset (restore / import / erase). Resolves to the name of the copy made of the old data (null
+   * when there was none). Rejects with nothing replaced; see replaceFailureMessage().
+   */
+  replaceAll(all: AppData, reason: ReplaceReason): Promise<string | null>;
+  /** Write any pending changes now (e.g. before locking). False when some still aren't saved. */
+  flushNow(): Promise<boolean>;
+  /** The day's copy in the data folder couldn't be made. Edits still save, and it is retried with each one. */
+  localBackupFailed: boolean;
   /** A save or load problem, worded for the SLP; null when all is well. */
   saveError: string | null;
   /** The technical error behind saveError, for a bug report. */
@@ -210,12 +227,33 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [lastError, setLastError] = useState<unknown>(null);
   const timer = useRef<number | undefined>(undefined);
-  const saved = useRef<AppData | null>(null);
-  const latest = useRef<AppData | null>(null);
-  const [queueSave] = useState(createSaveQueue);
+  const [localBackupFailed, setLocalBackupFailed] = useState(false);
+  const backupFailed = useRef(false);
   const [undo, setUndo] = useState<Store['undo']>(null);
   const undoRec = useRef<{ before: AppData; after: AppData } | null>(null);
   const undoSeq = useRef(0);
+
+  const [saver] = useState(() =>
+    createSaver<AppData>({
+      write: async (prev, next) => {
+        if (!window.desktop) return localStorage.setItem(LS_KEY, JSON.stringify(next));
+        const error = (await window.desktop.apply(diff(prev, next)))?.backupError ?? null;
+        if (error && !backupFailed.current) logProblem('Daily copy not made', error);
+        backupFailed.current = Boolean(error);
+        setLocalBackupFailed(backupFailed.current);
+      },
+      onResult: (e) => {
+        if (e === null) {
+          setSaveError(null);
+          return;
+        }
+        logProblem('Save failed', e);
+        setLastError(e);
+        setSaveError(SAVE_FAILED_MESSAGE);
+        trackError('save_failed');
+      },
+    }),
+  );
 
   useEffect(() => {
     const load = async (): Promise<AppData> => {
@@ -224,12 +262,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (raw) {
           const d = normalizeData(raw);
           // Older record shapes are converted on load; write them back once so the database holds the new shape.
-          if (needsMigration(raw)) await window.desktop.replaceAll(d);
+          if (needsMigration(raw)) await window.desktop.replaceAll(d, 'upgrade');
           return d;
         }
         // First run: write the defaults so the database is never empty.
         const fresh = emptyData();
-        await window.desktop.replaceAll(fresh);
+        await window.desktop.replaceAll(fresh, 'upgrade');
         return fresh;
       }
       const text = localStorage.getItem(LS_KEY);
@@ -237,8 +275,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     };
     load()
       .then((d) => {
-        saved.current = d;
-        latest.current = d;
+        saver.opened(d);
         setDataState(d);
       })
       .catch((e) => {
@@ -248,56 +285,53 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setLoadFailed(true);
         trackError('load_failed');
         const fallback = emptyData();
-        latest.current = fallback;
+        saver.openFailed(fallback);
         setDataState(fallback);
       });
-  }, []);
+  }, [saver]);
 
-  const flush = useCallback((): Promise<void> => {
+  const flush = useCallback((): Promise<boolean> => {
     window.clearTimeout(timer.current);
-    const write = async () => {
-      const next = latest.current;
-      const prev = saved.current;
-      if (!next || !prev || next === prev) return;
-      try {
-        if (window.desktop) await window.desktop.apply(diff(prev, next));
-        else localStorage.setItem(LS_KEY, JSON.stringify(next));
-        saved.current = next;
-        setSaveError(null);
-      } catch (e) {
-        // Keep the last confirmed state so the next attempt includes every pending edit.
-        logProblem('Save failed', e);
-        setLastError(e);
-        setSaveError(SAVE_FAILED_MESSAGE);
-        trackError('save_failed');
-      }
-    };
-    return window.desktop ? queueSave(write) : write();
-  }, [queueSave]);
+    return saver.flush();
+  }, [saver]);
+
+  const flushSoon = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(flush, SAVE_DELAY_MS);
+  }, [flush]);
 
   useEffect(() => {
     window.addEventListener('beforeunload', flush);
     return () => window.removeEventListener('beforeunload', flush);
   }, [flush]);
 
+  // Closing the window waits for this, and asks the user before dropping anything that couldn't be saved.
+  useEffect(
+    () =>
+      window.desktop?.onBeforeClose?.(() => {
+        commitFocusedField();
+        return flush();
+      }),
+    [flush],
+  );
+
   const setData = useCallback(
     (fn: (d: AppData) => AppData, undoLabel?: string) => {
       // Include earlier edits in the same event, even before React renders them.
-      const prev = latest.current;
+      const prev = saver.latest();
       if (!prev) return false;
       const next = fn(prev);
       if (next === prev) return false;
-      latest.current = next;
+      saver.edited(next);
       setDataState(next);
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(flush, SAVE_DELAY_MS);
+      flushSoon();
       if (undoLabel) {
         undoRec.current = { before: prev, after: next };
         setUndo({ label: undoLabel, id: ++undoSeq.current });
       }
       return true;
     },
-    [flush],
+    [saver, flushSoon],
   );
 
   const dismissUndo = useCallback(() => {
@@ -312,21 +346,28 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setData((d) => applyUndo(d, rec.before, rec.after, COLLECTIONS));
   }, [setData, dismissUndo]);
 
-  const replaceAll = useCallback((all: AppData): Promise<void> => {
-    window.clearTimeout(timer.current);
-    const replace = async () => {
-      if (window.desktop) await window.desktop.replaceAll(all);
-      else localStorage.setItem(LS_KEY, JSON.stringify(all));
-      saved.current = all;
-      latest.current = all;
-      setDataState(all);
-      // A restored copy is on disk, so an earlier save or load problem no longer applies.
-      setSaveError(null);
-      setLoadFailed(false);
-      dismissUndo();
-    };
-    return window.desktop ? queueSave(replace) : replace();
-  }, [dismissUndo, queueSave]);
+  const replaceAll = useCallback(
+    async (all: AppData, reason: ReplaceReason): Promise<string | null> => {
+      window.clearTimeout(timer.current);
+      try {
+        const recovery = await saver.replace(all, async () => {
+          if (window.desktop) return (await window.desktop.replaceAll(all, reason))?.recovery ?? null;
+          localStorage.setItem(LS_KEY, JSON.stringify(all));
+          return null;
+        });
+        // Not `all`: an edit may already have landed on top of it.
+        setDataState(saver.latest());
+        setLoadFailed(false);
+        dismissUndo();
+        return recovery;
+      } catch (e) {
+        // Edits made meanwhile lost their timer above.
+        if (saver.pending()) flushSoon();
+        throw e;
+      }
+    },
+    [saver, flushSoon, dismissUndo],
+  );
 
   const store = useMemo<Store | null>(() => {
     if (!data) return null;
@@ -338,6 +379,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       loadFailed,
       replaceAll,
       flushNow: flush,
+      localBackupFailed,
       undo,
       runUndo,
       dismissUndo,
@@ -354,7 +396,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       remove: (key, id, undoLabel) =>
         setData((d) => ({ ...d, [key]: (d[key] as { id: string }[]).filter((r) => r.id !== id) }), undoLabel),
     };
-  }, [data, setData, saveError, lastError, loadFailed, replaceAll, flush, undo, runUndo, dismissUndo]);
+  }, [data, setData, saveError, lastError, loadFailed, replaceAll, flush, localBackupFailed, undo, runUndo, dismissUndo]);
 
   const [splashDone, setSplashDone] = useState(false);
   useEffect(() => {

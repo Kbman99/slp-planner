@@ -16,7 +16,8 @@ function supported() {
   return app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR;
 }
 
-function start() {
+/** prepareToClose(win) resolves false when edits couldn't be saved and the user chose to keep the planner open. */
+function start(prepareToClose) {
   ipcMain.handle('update:state', () => ({ ...state, supported: supported() }));
   if (!supported()) return;
 
@@ -37,7 +38,12 @@ function start() {
   const check = () => autoUpdater.checkForUpdates().catch(() => undefined);
   ipcMain.handle('update:check', () => check());
   // Silent, then reopen: without these Windows shows the whole setup wizard again. (Mac ignores both.)
-  ipcMain.handle('update:install', () => autoUpdater.quitAndInstall(true, true));
+  // The installer closes the app itself, so the last edits have to be saved before it starts.
+  ipcMain.handle('update:install', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (win && !(await prepareToClose(win))) return;
+    autoUpdater.quitAndInstall(true, true);
+  });
 
   setTimeout(check, 10_000);
   setInterval(check, CHECK_EVERY_MS);

@@ -5,7 +5,7 @@
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
-const { localDate } = require('./dates.cjs');
+const localBackups = require('./localBackups.cjs');
 
 const COLLECTIONS = [
   'students',
@@ -25,7 +25,6 @@ const COLLECTIONS = [
   'sessionDrafts',
 ];
 const KV_KEYS = ['settings', 'progressReports'];
-const KEEP_BACKUPS = 30;
 
 function open(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -133,6 +132,20 @@ function open(file) {
       });
     },
 
+    /** False until something has been saved (a new planner). Works while locked, and when records can't be read. */
+    hasRecords: () =>
+      ['kv', ...COLLECTIONS].some((t) => db.prepare(`SELECT EXISTS (SELECT 1 FROM "${t}") AS found`).get().found === 1),
+
+    /** Refuse anything but a whole dataset, before replaceAll() clears the current one. */
+    checkAll(all) {
+      const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+      const ok =
+        isObject(all) &&
+        KV_KEYS.every((k) => isObject(all[k])) &&
+        COLLECTIONS.every((c) => Array.isArray(all[c]) && all[c].every((r) => isObject(r) && typeof r.id === 'string' && r.id));
+      if (!ok) throw new Error('INVALID_DATA: not a complete planner');
+    },
+
     /** Replace everything (restore from a JSON backup / spreadsheet import). */
     replaceAll(all) {
       tx(() => writeAll(all, enc));
@@ -160,13 +173,12 @@ function open(file) {
 
     /** First write of each day snapshots the database into backupDir (keeps the newest 30). */
     backupDaily(backupDir) {
-      fs.mkdirSync(backupDir, { recursive: true });
-      const stamp = localDate();
-      const target = path.join(backupDir, `slp-${stamp}.db`);
-      if (fs.existsSync(target)) return;
-      db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
-      const old = fs.readdirSync(backupDir).filter((f) => /^slp-.*\.db$/.test(f)).sort();
-      for (const f of old.slice(0, Math.max(0, old.length - KEEP_BACKUPS))) fs.rmSync(path.join(backupDir, f));
+      localBackups.backupDaily(this, backupDir);
+    },
+
+    /** Write a compact copy of the whole database, encrypted rows as they are, to a file that doesn't exist yet. */
+    vacuumInto(file) {
+      db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
     },
 
     /** Rewrite the file so no old (e.g. unencrypted) page contents remain. */

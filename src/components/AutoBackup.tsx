@@ -9,7 +9,7 @@ const RETRY_MS = 10 * 60 * 1000;
  * Runs on startup and after changes; a missing folder (e.g. Google Drive not running) is retried every 10 minutes.
  */
 export function AutoBackup() {
-  const { data } = useStore();
+  const { data, loadFailed } = useStore();
   const doneDay = useRef('');
   const lastTry = useRef(0);
   const busy = useRef(false);
@@ -23,7 +23,8 @@ export function AutoBackup() {
   useEffect(() => {
     const desktop = window.desktop;
     const day = todayISO();
-    if (!desktop || !folder || doneDay.current === `${folder}|${day}` || busy.current) return;
+    // When the saved data couldn't be opened, what is on screen is an empty stand-in: never back that up.
+    if (!desktop || loadFailed || !folder || doneDay.current === `${folder}|${day}` || busy.current) return;
     if (Date.now() - lastTry.current < RETRY_MS && lastTry.current) return;
     busy.current = true;
     lastTry.current = Date.now();
@@ -39,7 +40,7 @@ export function AutoBackup() {
       .finally(() => {
         busy.current = false;
       });
-  }, [data, folder]);
+  }, [data, folder, loadFailed]);
 
   return null;
 }

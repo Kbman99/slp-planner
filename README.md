@@ -15,8 +15,8 @@ Unsigned builds show a warning the first time they open:
 
 ## Data, privacy and backups
 
-- Everything stays on the computer in a SQLite database in the app's data folder. The first change each day also snapshots it to `backups/`, and the last 30 are kept.
-- **App lock** (Settings): asks for a password on start and after idle time, and encrypts the data on disk (AES-256-GCM, scrypt key). A forgotten password cannot be recovered.
+- Everything stays on the computer in a SQLite database in the app's data folder. The first change each day also snapshots it to `backups/`. A restore, import or erase first saves what it replaces there as `slp-before-….json`, which opens with Settings → *Restore from backup*, and is refused if that copy can't be made. The newest 30 of each kind are kept. Erasing the planner doesn't delete any backup.
+- **App lock** (Settings): asks for a password on start and after idle time, and encrypts the data on disk (AES-256-GCM, scrypt key). A forgotten password cannot be recovered. Turning the lock on or off, or changing its password, replaces everything in `backups/` with one new copy; exported files and the automatic backup folder aren't touched. Locking waits for unsaved changes: if they can't be saved, **Lock now** asks first, and an idle lock covers the planner with the password screen while it keeps trying.
 - **Automatic backups**: pick a folder (e.g. in Google Drive for desktop, OneDrive or iCloud Drive) and a JSON backup is written there daily. With the app lock on, backup files are encrypted with the same password.
 - **Anonymous usage data** (off until the user agrees; asked again whenever what's collected changes; one switch in Settings → Privacy covers all of it):
   - Counts of fixed event names (pages opened, tasks started and finished, features used), plus ranges worked out on the computer (minutes per day, days used per week, install age) and app version, Windows/Mac, screen size, theme and language.

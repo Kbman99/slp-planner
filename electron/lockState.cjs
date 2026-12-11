@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const path = require('node:path');
+const { removeLocalCopies } = require('./localBackups.cjs');
 
 function readLockRecord(db, legacyFile) {
   const state = db.lockState();
@@ -7,15 +7,15 @@ function readLockRecord(db, legacyFile) {
   return fs.existsSync(legacyFile) ? JSON.parse(fs.readFileSync(legacyFile, 'utf8')) : null;
 }
 
-/** Retry cleanup after a committed lock change, including on startup after an interruption. */
+/**
+ * Retry cleanup after a committed lock change, including on startup after an interruption. Every local copy made
+ * before the change goes (daily ones and the ones from before a restore, import or erase) and one new daily copy is
+ * made. Files the user exported, and those in their own backup folder, are never touched.
+ */
 function finishLockMaintenance(db, legacyFile, backupDir) {
   if (!db.lockState()?.cleanupPending) return;
   db.vacuum();
-  if (fs.existsSync(backupDir)) {
-    for (const f of fs.readdirSync(backupDir)) {
-      if (/^slp-.*\.db$/.test(f)) fs.rmSync(path.join(backupDir, f));
-    }
-  }
+  removeLocalCopies(backupDir);
   fs.rmSync(legacyFile, { force: true });
   db.finishLockCleanup();
   db.backupDaily(backupDir);

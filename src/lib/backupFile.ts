@@ -1,0 +1,172 @@
+import {
+  defaultSettings,
+  emptyGoalScore,
+  newCaseloadEval,
+  newGoal,
+  newIepMeeting,
+  newInitialEval,
+  newPlannedSession,
+  newSessionLog,
+  newStudent,
+  normalizeData,
+} from './defaults';
+import { UNSAVED_EDITS } from './saver';
+import type { AppData, CollectionKey } from './types';
+
+/**
+ * Reading a backup file. Everything is checked before the user is asked to confirm, because a restore replaces the
+ * whole planner: a file that isn't a backup, or is damaged, must never get as far as "this will replace your data".
+ * Files from every released version pass, including older record shapes, which normalizeData() converts.
+ */
+
+/** Why a file can't be restored, worded for the SLP. Never contains anything from the file itself. */
+export class BackupFileError extends Error {}
+
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+interface RecordCheck {
+  /** What one record is called in a message. */
+  label: string;
+  /** Every version has written this list, even when empty, so a file without it isn't whole. */
+  sinceFirstVersion: boolean;
+  /** A blank record: fields that are present must hold the same kind of value. */
+  shape: object;
+  /** Fields the planner can't work without. */
+  required: string[];
+}
+
+const contact = { date: '', contactType: '', notes: '' };
+
+const RECORDS: Record<CollectionKey, RecordCheck> = {
+  students: { label: 'student', sinceFirstVersion: true, shape: newStudent(), required: ['firstName', 'lastName'] },
+  iepMeetings: { label: 'IEP meeting', sinceFirstVersion: true, shape: newIepMeeting(), required: ['date', 'person', 'checklist'] },
+  caseloadEvals: { label: 'caseload evaluation', sinceFirstVersion: true, shape: newCaseloadEval(), required: ['studentId', 'checklist'] },
+  initialEvals: { label: 'initial evaluation', sinceFirstVersion: true, shape: newInitialEval(), required: ['firstName', 'lastName', 'checklist'] },
+  dismissals: { label: 'dismissal', sinceFirstVersion: true, shape: { studentId: '', date: '', reason: '', notes: '' }, required: ['studentId', 'date'] },
+  caregiverContacts: { label: 'caregiver contact', sinceFirstVersion: true, shape: { ...contact, person: '' }, required: ['date', 'person'] },
+  staff: { label: 'staff member', sinceFirstVersion: true, shape: { name: '', position: '', room: '', ext: '', email: '' }, required: ['name'] },
+  staffContacts: { label: 'staff contact', sinceFirstVersion: true, shape: { ...contact, staffId: '' }, required: ['date', 'staffId'] },
+  goals: { label: 'goal', sinceFirstVersion: true, shape: { ...newGoal(), objectives: [{ text: '', notes: '', status: '' }] }, required: ['studentId', 'goal'] },
+  sessionLogs: { label: 'session log', sinceFirstVersion: true, shape: { ...newSessionLog(), goals: [{ ...emptyGoalScore(), goal: '', notes: '' }] }, required: ['studentId', 'date', 'goals'] },
+  ageCalc: { label: 'age calculation', sinceFirstVersion: true, shape: { dob: '', evalDate: '' }, required: [] },
+  availabilityCategories: { label: 'availability category', sinceFirstVersion: true, shape: { name: '', color: '' }, required: ['name', 'color'] },
+  availability: { label: 'availability row', sinceFirstVersion: true, shape: { kind: '', grade: '', studentId: '', slots: [''], days: {} }, required: ['kind', 'slots'] },
+  plannedSessions: { label: 'planned session', sinceFirstVersion: false, shape: newPlannedSession(), required: ['studentIds', 'start', 'minutes', 'date'] },
+  sessionDrafts: { label: 'unfinished session', sinceFirstVersion: false, shape: { draft: { entries: [{}] }, skippedGoals: [''], skippedObjectives: [''], removed: [{}] }, required: ['draft'] },
+};
+const COLLECTIONS = Object.keys(RECORDS) as CollectionKey[];
+
+/** The first field whose value isn't the kind the shape holds ('' when all fit). Fields missing from `value` are fine. */
+function wrongField(shape: object, value: Json): string {
+  for (const [key, want] of Object.entries(shape)) {
+    const got = value[key];
+    if (got === undefined) continue;
+    if (Array.isArray(want)) {
+      const ok = Array.isArray(got) && got.every((v) => (isObject(want[0]) ? isObject(v) && !wrongField(want[0], v) : typeof v === 'string'));
+      if (!ok) return key;
+    } else if (want === null || typeof want === 'number') {
+      // A number left blank is stored as null.
+      if (got !== null && typeof got !== 'number') return key;
+    } else if (isObject(want)) {
+      if (!isObject(got)) return key;
+      const inner = wrongField(want, got);
+      if (inner) return `${key}.${inner}`;
+    } else if (typeof got !== typeof want) return key;
+  }
+  return '';
+}
+
+function checkRecords(key: CollectionKey, list: unknown[]) {
+  const { label, shape, required } = RECORDS[key];
+  const damaged = (i: number, what: string) =>
+    new BackupFileError(`This backup is damaged: ${label} ${i + 1} of ${list.length} ${what}.`);
+  const ids = new Set<string>();
+  list.forEach((rec, i) => {
+    if (!isObject(rec)) throw damaged(i, "can't be read");
+    if (typeof rec.id !== 'string' || !rec.id) throw damaged(i, 'has no ID');
+    if (ids.has(rec.id)) throw damaged(i, 'has the same ID as another one');
+    ids.add(rec.id);
+    const missing = required.find((field) => rec[field] === undefined);
+    if (missing) throw damaged(i, `is missing its “${missing}”`);
+    const wrong = wrongField(shape, rec);
+    if (wrong) throw damaged(i, `has a “${wrong}” value that can't be read`);
+  });
+}
+
+const NOT_A_BACKUP = "This file isn't an SLP Planner backup. Choose a .json file made with Export backup or by automatic backups.";
+
+/** The planner data in a backup's JSON (already unsealed). Throws BackupFileError. */
+export function readBackup(text: string): AppData {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new BackupFileError("This file can't be read. It may not be a backup, or it may not have finished copying or downloading.");
+  }
+  if (!isObject(raw) || !isObject(raw.settings) || !(['students', 'goals', 'sessionLogs'] as const).some((c) => Array.isArray(raw[c])))
+    throw new BackupFileError(NOT_A_BACKUP);
+  if (typeof raw.version === 'number' && raw.version > 1)
+    throw new BackupFileError('This backup was made by a newer version of SLP Planner. Update the app, then restore it.');
+  if (raw.version !== undefined && raw.version !== 1) throw new BackupFileError(NOT_A_BACKUP);
+  for (const c of COLLECTIONS) {
+    const list = raw[c];
+    if (list === undefined && !RECORDS[c].sinceFirstVersion) continue;
+    if (!Array.isArray(list)) throw new BackupFileError(`This backup is damaged: its ${RECORDS[c].label} list is missing or can't be read.`);
+    checkRecords(c, list);
+  }
+  const marks = raw.progressReports;
+  if (marks !== undefined && !(isObject(marks) && Object.values(marks).every((m) => isObject(m) && Object.values(m).every(isObject))))
+    throw new BackupFileError("This backup is damaged: its progress report marks can't be read.");
+  const setting = wrongField(defaultSettings(), raw.settings);
+  if (setting) throw new BackupFileError(`This backup is damaged: the “${setting}” setting can't be read.`);
+  try {
+    return normalizeData(raw as Partial<AppData>);
+  } catch {
+    throw new BackupFileError("This backup is damaged: its records can't be read.");
+  }
+}
+
+/** True for a backup made with the app lock on, which needs its password before readBackup(). */
+export function isSealedBackup(text: string): boolean {
+  try {
+    const raw: unknown = JSON.parse(text);
+    return isObject(raw) && raw.slpPlanner === 'encrypted-backup';
+  } catch {
+    return false;
+  }
+}
+
+/** What a dataset holds, leaving out anything there is none of; empty for a planner with no records yet. */
+export function recordCounts(d: AppData): { label: string; count: number }[] {
+  const n = (count: number, one: string, many = `${one}s`) => ({ label: count === 1 ? one : many, count });
+  return [
+    n(d.students.length, 'student'),
+    n(d.goals.length, 'goal'),
+    n(d.sessionLogs.length, 'session log'),
+    n(d.plannedSessions.length, 'planned session'),
+    n(d.sessionDrafts.length, 'unfinished session'),
+    n(d.iepMeetings.length, 'IEP meeting'),
+    n(d.caseloadEvals.length + d.initialEvals.length, 'evaluation'),
+    n(d.dismissals.length, 'dismissal'),
+    n(Object.values(d.progressReports).reduce((sum, marks) => sum + Object.keys(marks).length, 0), 'progress report mark'),
+    n(d.caregiverContacts.length + d.staffContacts.length, 'contact log entry', 'contact log entries'),
+    n(d.staff.length, 'staff member'),
+    n(d.ageCalc.length, 'age calculation'),
+  ].filter((c) => c.count > 0);
+}
+
+export const countsText = (d: AppData, none: string) =>
+  recordCounts(d)
+    .map((c) => `${c.count.toLocaleString()} ${c.label}`)
+    .join(', ') || none;
+
+/** Why a restore, import or erase didn't happen. Each of these leaves the current planner as it was. */
+export function replaceFailureMessage(e: unknown): string {
+  const text = String(e);
+  if (text.includes(UNSAVED_EDITS))
+    return "Nothing was replaced, because your latest changes couldn't be saved first. They are still here. Use Try again at the top of the page, then repeat this.";
+  if (text.includes('RECOVERY_COPY_FAILED'))
+    return "Nothing was replaced, because a safety copy of your current planner couldn't be made. Check that this computer has free space, then try again.";
+  return "That didn't work, and nothing was replaced. Your current planner is as it was. Please try again.";
+}

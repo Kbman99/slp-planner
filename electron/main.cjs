@@ -5,7 +5,11 @@ const fs = require('node:fs');
 const { open } = require('./db.cjs');
 const { localDate } = require('./dates.cjs');
 const lockCrypto = require('./crypto.cjs');
+const { createLockSession } = require('./lockSession.cjs');
 const { readLockRecord, finishLockMaintenance } = require('./lockState.cjs');
+const { writeFileAtomic } = require('./atomicFile.cjs');
+const { createCloseGuard } = require('./closeGuard.cjs');
+const { applyEdits, replaceEverything } = require('./dataWrites.cjs');
 const updates = require('./updates.cjs');
 const telemetry = require('./telemetry.cjs');
 // Before any handler is registered, so every one is covered.
@@ -20,14 +24,8 @@ const backupDir = () => path.join(dataDir(), 'backups');
 // ----- App lock (password + encrypted data) -----
 // The database holds the salt and check value. Older databases may still read these from lock.json.
 const legacyLockFile = () => path.join(dataDir(), 'lock.json');
-let lockRecord = null;
-let lockCodec = null; // set while unlocked
-
-const lockEnabled = () => lockRecord !== null;
-const isLocked = () => lockEnabled() && !lockCodec;
-const assertUnlocked = () => {
-  if (isLocked()) throw new Error('LOCKED');
-};
+const lock = createLockSession();
+const { assertUnlocked } = lock;
 
 function finishLockCleanup() {
   try {
@@ -40,45 +38,44 @@ function finishLockCleanup() {
 
 function changeLock(all, record, codec) {
   db.rewriteLock(all, record, codec);
-  lockRecord = record;
-  lockCodec = codec;
+  lock.set(record, codec);
   finishLockCleanup();
 }
 
 ipcMain.handle('lock:status', () => ({
-  enabled: lockEnabled(),
-  unlocked: !isLocked(),
+  enabled: lock.enabled(),
+  unlocked: !lock.isLocked(),
   cleanupPending: db.lockState()?.cleanupPending ?? false,
 }));
 
 ipcMain.handle('lock:unlock', async (_e, password) => {
-  if (!lockEnabled()) return true;
-  const codec = lockCrypto.openLock(lockRecord, password);
+  if (!lock.enabled()) return true;
+  const codec = lockCrypto.openLock(lock.record(), password);
   if (!codec) {
     await new Promise((r) => setTimeout(r, 600)); // slow down guessing
     return false;
   }
-  lockCodec = codec;
+  lock.unlock(codec);
   db.setCodec(codec);
   return true;
 });
 
 ipcMain.handle('lock:lock', () => {
-  if (!lockEnabled()) return;
-  lockCodec = null;
+  if (!lock.enabled()) return;
+  lock.lock();
   db.setCodec(null);
 });
 
 ipcMain.handle('lock:enable', (_e, password) => {
-  if (lockEnabled()) throw new Error('The lock is already on.');
+  if (lock.enabled()) throw new Error('The lock is already on.');
   const all = db.load() ?? {};
   const { record, codec } = lockCrypto.createLock(password);
   changeLock(all, record, codec);
 });
 
 ipcMain.handle('lock:change', (_e, oldPassword, newPassword) => {
-  if (!lockEnabled()) throw new Error('The lock is off.');
-  const current = lockCrypto.openLock(lockRecord, oldPassword);
+  if (!lock.enabled()) throw new Error('The lock is off.');
+  const current = lockCrypto.openLock(lock.record(), oldPassword);
   if (!current) return false;
   const { record, codec } = lockCrypto.createLock(newPassword);
   changeLock(loadWithCodec(current), record, codec);
@@ -86,8 +83,8 @@ ipcMain.handle('lock:change', (_e, oldPassword, newPassword) => {
 });
 
 ipcMain.handle('lock:disable', (_e, password) => {
-  if (!lockEnabled()) return true;
-  const codec = lockCrypto.openLock(lockRecord, password);
+  if (!lock.enabled()) return true;
+  const codec = lockCrypto.openLock(lock.record(), password);
   if (!codec) return false;
   changeLock(loadWithCodec(codec), null, null);
   return true;
@@ -98,12 +95,9 @@ function loadWithCodec(codec) {
   try {
     return db.load() ?? {};
   } finally {
-    db.setCodec(lockCodec);
+    db.setCodec(lock.codec());
   }
 }
-
-/** Backup files are encrypted with the lock password while the lock is on. */
-const sealIfLocked = (text) => (lockEnabled() && lockCodec ? lockCrypto.sealBackup(lockRecord, lockCodec, text) : text);
 
 /** Plain JSON of an encrypted backup file, or null for a wrong password. */
 ipcMain.handle('lock:openBackup', (_e, sealedText, password) => lockCrypto.openBackup(sealedText, password));
@@ -116,14 +110,12 @@ ipcMain.handle('data:load', () => {
 
 ipcMain.handle('data:apply', (_e, ops) => {
   assertUnlocked();
-  db.backupDaily(backupDir());
-  db.apply(ops);
+  return applyEdits(db, backupDir(), ops);
 });
 
-ipcMain.handle('data:replace', (_e, all) => {
+ipcMain.handle('data:replace', (_e, all, reason) => {
   assertUnlocked();
-  db.backupDaily(backupDir());
-  db.replaceAll(all);
+  return replaceEverything(db, backupDir(), all, reason, lock.seal);
 });
 
 const printPdf = (contents) =>
@@ -133,16 +125,33 @@ const printPdf = (contents) =>
     margins: { top: 0.6, bottom: 0.7, left: 0.6, right: 0.6 },
   });
 
-ipcMain.handle('file:save', async (e, { defaultName, text }) => {
-  const win = BrowserWindow.fromWebContents(e.sender);
+/** Ask where to save planner data and write it there. The page is gone if the app locked meanwhile, so say so from here. */
+async function saveToPickedFile(win, options, makeContent) {
+  const pickFile = async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog(win, options);
+    return canceled ? null : filePath;
+  };
+  try {
+    return await lock.saveToPickedFile(pickFile, makeContent);
+  } catch (e) {
+    if (e.message === 'LOCKED' && !win.isDestroyed()) {
+      void dialog.showMessageBox(win, {
+        type: 'warning',
+        message: "The file wasn't saved",
+        detail: 'The planner locked itself before the file could be saved. Unlock it and save the file again.',
+      });
+    }
+    throw e;
+  }
+}
+
+ipcMain.handle('file:save', (e, { defaultName, text }) => {
   const ext = path.extname(defaultName).slice(1) || 'json';
-  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+  const options = {
     defaultPath: defaultName,
     filters: [{ name: { ics: 'Calendar', csv: 'Spreadsheet' }[ext] ?? 'Backup', extensions: [ext] }],
-  });
-  if (canceled || !filePath) return false;
-  fs.writeFileSync(filePath, ext === 'json' ? sealIfLocked(text) : text, 'utf8');
-  return true;
+  };
+  return saveToPickedFile(BrowserWindow.fromWebContents(e.sender), options, () => (ext === 'json' ? lock.seal(text) : text));
 });
 
 // The page's print styles decide what is in it, page numbers included, so a PDF, the preview and paper all match.
@@ -151,16 +160,9 @@ ipcMain.handle('file:previewPdf', (e) => {
   return printPdf(e.sender);
 });
 
-ipcMain.handle('file:savePdf', async (e, defaultName) => {
-  assertUnlocked();
+ipcMain.handle('file:savePdf', (e, defaultName) => {
   const win = BrowserWindow.fromWebContents(e.sender);
-  const { canceled, filePath } = await dialog.showSaveDialog(win, {
-    defaultPath: defaultName,
-    filters: [{ name: 'PDF', extensions: ['pdf'] }],
-  });
-  if (canceled || !filePath) return false;
-  fs.writeFileSync(filePath, await printPdf(win.webContents));
-  return true;
+  return saveToPickedFile(win, { defaultPath: defaultName, filters: [{ name: 'PDF', extensions: ['pdf'] }] }, () => printPdf(win.webContents));
 });
 
 ipcMain.handle('file:open', async (e, { extensions }) => {
@@ -228,7 +230,7 @@ ipcMain.handle('backup:write', (_e, folder, text) => {
   assertUnlocked();
   if (!folder || !fs.existsSync(folder)) throw new Error(`Backup folder not found: ${folder}`);
   const name = `${FOLDER_BACKUP_PREFIX}${localDate()}.json`;
-  writeAtomicSync(path.join(folder, name), sealIfLocked(text));
+  writeFileAtomic(path.join(folder, name), lock.seal(text));
   const files = folderBackups(folder);
   for (const f of files.slice(0, Math.max(0, files.length - FOLDER_BACKUP_KEEP))) fs.rmSync(path.join(folder, f));
   return { name, time: Date.now() };
@@ -236,18 +238,59 @@ ipcMain.handle('backup:write', (_e, folder, text) => {
 
 ipcMain.handle('backup:openFolder', (_e, folder) => folder && shell.openPath(folder));
 
-function writeAtomicSync(file, text) {
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, text, 'utf8');
-  fs.renameSync(tmp, file);
-}
-
 ipcMain.handle('link:open', (_e, url) => {
   if (/^(https?:|mailto:|tel:)/i.test(url)) return shell.openExternal(url);
 });
 
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('app:isDev', () => !app.isPackaged);
+
+// ----- Closing -----
+let quitting = false;
+let saveRequests = 0;
+
+/** Have the page save what it still holds. A page that isn't running the planner has nothing to save. */
+function requestSave(win, signal) {
+  const contents = win.webContents;
+  if (contents.isDestroyed() || contents.isCrashed() || contents.isLoadingMainFrame()) return true;
+  return new Promise((resolve) => {
+    const id = ++saveRequests;
+    const finish = (ok) => {
+      ipcMain.off('window:saved', answer);
+      signal.removeEventListener('abort', cancel);
+      resolve(ok);
+    };
+    const cancel = () => finish(false);
+    const answer = (e, answered, ok) => {
+      if (e.sender !== contents || answered !== id) return;
+      finish(ok === true);
+    };
+    ipcMain.on('window:saved', answer);
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      contents.send('window:save', id);
+    } catch {
+      cancel();
+    }
+  });
+}
+
+async function askAboutUnsaved(win, why) {
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning',
+    message: why === 'failed' ? "Your last changes aren't saved" : 'Your last changes are still being saved',
+    detail:
+      (why === 'failed' ? "They couldn't be written to this computer. " : '') +
+      'If you close the planner now, they will be lost. Everything saved before them is safe.',
+    buttons: ['Keep planner open', 'Try again', 'Close without saving'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  });
+  return ['stay', 'retry', 'discard'][response];
+}
+
+const closeGuard = createCloseGuard({ requestSave, ask: askAboutUnsaved });
 
 // ----- Window -----
 function createWindow() {
@@ -303,19 +346,30 @@ function createWindow() {
     });
   }
   telemetry.watchWindow(win);
+  closeGuard.watch(win, {
+    resume: () => win.close(),
+    cancelled: () => {
+      quitting = false;
+    },
+  });
   return win;
 }
 
 app.whenReady().then(() => {
   db = open(path.join(dataDir(), 'slp-planner.db'));
-  lockRecord = readLockRecord(db, legacyLockFile());
+  lock.set(readLockRecord(db, legacyLockFile()), null);
   finishLockCleanup();
   Menu.setApplicationMenu(null);
   if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(path.join(__dirname, '..', 'build', 'icon-dev.png'));
   createWindow();
-  updates.start();
+  updates.start(closeGuard.prepare);
   telemetry.start();
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });
-app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit());
+app.on('before-quit', () => {
+  quitting = true;
+});
+app.on('window-all-closed', () => {
+  if (quitting || process.platform !== 'darwin') app.quit();
+});
 app.on('will-quit', () => db?.close());
