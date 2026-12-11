@@ -13,8 +13,14 @@ export function csvCell(value: CsvCell): string {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+export const CSV_BOM = "\uFEFF";
+
+/** One escaped CSV row, including the line ending. */
+export function csvRow(row: readonly CsvCell[]): string {
+  return row.map(csvCell).join(",") + "\r\n";
+}
+
 /** Header plus rows, with a UTF-8 BOM so Excel reads non-ASCII text correctly. */
 export function toCsv(header: readonly string[], rows: readonly (readonly CsvCell[])[]): string {
-  const lines = [header, ...rows].map((row) => row.map(csvCell).join(","));
-  return `\uFEFF${lines.join("\r\n")}\r\n`;
+  return CSV_BOM + csvRow(header) + rows.map(csvRow).join("");
 }

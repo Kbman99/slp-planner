@@ -1,5 +1,5 @@
 import type { Env } from "./env.ts";
-import { toCsv } from "./csv.ts";
+import { CSV_BOM, csvRow, toCsv } from "./csv.ts";
 import {
   buildPeriods, needsAttention, SESSION_PERIODS_SQL, USAGE_PERIODS_SQL, versionTable, type SessionCountRow, type UsageRow,
 } from "./attention.ts";
@@ -365,16 +365,35 @@ async function usageCsv(env: Env, url: URL): Promise<Response> {
   return csvResponse(toCsv(["day", "key", "version", "platform", "count"], rows), `slp-planner-usage-${from}-to-${to}.csv`);
 }
 
-async function sessionsCsv(env: Env, url: URL): Promise<Response> {
+const SESSION_CSV_PAGE_SIZE = 1000;
+type SessionCsvRow = [string, string, string, string, number, string, number];
+
+function sessionsCsv(env: Env, url: URL): Response {
   const days = RANGES.find((r) => String(r) === url.searchParams.get("days")) ?? DEFAULT_RANGE;
   const to = utcDay(new Date());
   const from = addDays(to, -(days - 1));
-  const rows = await env.DB.prepare(
-    `SELECT s.day, s.session_id, s.version, s.platform, e.seq, e.key, e.t FROM sessions s JOIN session_events e USING (session_id)
-      WHERE s.day >= ?1 AND s.day <= ?2 ORDER BY s.day, s.session_id, e.seq`,
-  ).bind(from, to).raw<[string, string, string, string, number, string, number]>();
   const header = ["day", "session_id", "version", "platform", "seq", "key", "t"];
-  return csvResponse(toCsv(header, rows), `slp-planner-sessions-${from}-to-${to}.csv`);
+  const encoder = new TextEncoder();
+  let cursor: SessionCsvRow | undefined;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(CSV_BOM + csvRow(header)));
+    },
+    async pull(controller) {
+      const rows = await env.DB.prepare(
+        `SELECT s.day, s.session_id, s.version, s.platform, e.seq, e.key, e.t
+          FROM sessions s JOIN session_events e USING (session_id)
+          WHERE s.day >= ? AND s.day <= ?
+          ${cursor ? "AND (s.day, s.session_id, e.seq) > (?, ?, ?)" : ""}
+          ORDER BY s.day, s.session_id, e.seq LIMIT ?`,
+      ).bind(cursor?.[0] ?? from, to, ...(cursor ? [cursor[0], cursor[1], cursor[4]] : []), SESSION_CSV_PAGE_SIZE)
+        .raw<SessionCsvRow>();
+      cursor = rows.at(-1);
+      if (rows.length > 0) controller.enqueue(encoder.encode(rows.map(csvRow).join("")));
+      if (rows.length < SESSION_CSV_PAGE_SIZE) controller.close();
+    },
+  });
+  return csvResponse(body, `slp-planner-sessions-${from}-to-${to}.csv`);
 }
 
 async function reportsCsv(env: Env, url: URL): Promise<Response> {
@@ -391,7 +410,7 @@ async function reportsCsv(env: Env, url: URL): Promise<Response> {
   return csvResponse(toCsv(header, rows), `slp-planner-reports-${utcDay(new Date())}.csv`);
 }
 
-function csvResponse(body: string, filename: string): Response {
+function csvResponse(body: string | ReadableStream<Uint8Array>, filename: string): Response {
   return new Response(body, {
     headers: {
       ...SECURITY_HEADERS,
