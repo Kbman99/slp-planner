@@ -1184,7 +1184,7 @@ export function SessionWeekGrid({
                     key={placement.event.id}
                     placement={placement}
                     isSelected={activeEvent?.id === placement.event.id}
-                    isHoverExpanded={hoverCard?.eventId === placement.event.id}
+                    isHoverExpanded={!isDragging && hoverCard?.phase !== 'closing' && hoverCard?.eventId === placement.event.id}
                     dropTone={dropTargetEventId === placement.event.id ? dropTargetTone : null}
                     renderCardParticipantHandle={renderCardParticipantHandle}
                     getSessionDragTriggerProps={getSessionDragTriggerProps}

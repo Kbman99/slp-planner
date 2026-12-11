@@ -359,9 +359,11 @@ const run = async () => {
     const card = document.querySelector('${cardSel('ID')}'.replace('ID', ${JSON.stringify(id)}));
     const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
     const start = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top + r.height / 2]; };
+    // The source's short hover fade is independent of the bubble's growth. Compare the intended hovered tones.
+    card.getAnimations().forEach((animation) => animation.finish());
     const cs = getComputedStyle(bubble);
     const ks = getComputedStyle(card);
-    // Painted RGB: the card's own hover fade may have a step or two left when the bubble takes over.
+    // Resolve color-mix to painted RGB before comparing colors.
     const ctx = document.createElement('canvas').getContext('2d');
     const paint = (color) => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data]; };
     const cardNames = [...card.querySelectorAll('.swg-event-person-name')];

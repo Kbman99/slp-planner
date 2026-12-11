@@ -526,7 +526,7 @@
   transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
 }
 
-.swg-event:hover {
+.swg-event:is(:hover, .is-hover-source) {
   z-index: 12;
   background: var(--hover);
   border-color: var(--accent-line);
@@ -588,28 +588,28 @@
   border-color: color-mix(in srgb, var(--danger) 42%, var(--line));
 }
 
-.swg-event.swg-tone-done:hover,
+.swg-event.swg-tone-done:is(:hover, .is-hover-source),
 .swg-hover-card.swg-tone-done:not(.is-closing),
 .swg-untimed-chip.swg-tone-done:hover {
   background: var(--success-soft);
   border-color: color-mix(in srgb, var(--success) 55%, var(--line));
 }
 
-.swg-event.swg-tone-owed:hover,
+.swg-event.swg-tone-owed:is(:hover, .is-hover-source),
 .swg-hover-card.swg-tone-owed:not(.is-closing),
 .swg-untimed-chip.swg-tone-owed:hover {
   background: var(--warning-soft);
   border-color: color-mix(in srgb, var(--warning) 62%, var(--line));
 }
 
-.swg-event.swg-tone-danger:hover,
+.swg-event.swg-tone-danger:is(:hover, .is-hover-source),
 .swg-hover-card.swg-tone-danger:not(.is-closing),
 .swg-untimed-chip.swg-tone-danger:hover {
   background: var(--danger-soft);
   border-color: color-mix(in srgb, var(--danger) 58%, var(--line));
 }
 
-.swg-event.swg-tone-accent:hover,
+.swg-event.swg-tone-accent:is(:hover, .is-hover-source),
 .swg-hover-card.swg-tone-accent:not(.is-closing),
 .swg-untimed-chip.swg-tone-accent:hover {
   background: var(--accent-soft);
