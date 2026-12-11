@@ -16,7 +16,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react';
-import { useNav, type NavParams } from '../lib/nav';
+import { useNav, useVisitState, type NavParams } from '../lib/nav';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
 import { useDialogs } from '../components/Dialog';
@@ -727,6 +727,7 @@ function WeekView({
     return initialTarget?.day ?? td;
   });
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const [untimedExpanded, setUntimedExpanded] = useVisitState<boolean | undefined>('sessions.untimedExpanded', undefined);
   const [planDrawer, setPlanDrawer] = useState<{ plan: PlannedSession; isNew: boolean } | null>(null);
   const [moveModal, setMoveModal] = useState<{
     source: StudentMoveSource;
@@ -1126,7 +1127,9 @@ function WeekView({
         schoolStartMin={schoolDay.start}
         schoolEndMin={schoolDay.end}
         nowMin={nowMin}
-        maxHeight="min(62vh, 560px)"
+        maxHeight="min(74vh, 720px)"
+        untimedExpanded={untimedExpanded}
+        onUntimedExpandedChange={setUntimedExpanded}
         untimedLabel="No time"
         ariaLabel={`${relWeek} timeline`}
         selectedEventId={selectedEventId}

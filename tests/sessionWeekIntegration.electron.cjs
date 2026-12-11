@@ -135,7 +135,14 @@ if (process.type === 'renderer') {
     const partialStillThere = await js(`return document.querySelector(${JSON.stringify(partialSelector)})?.innerText || ''`);
     assert.equal(/1\/2 logged/.test(partialStillThere), false, 'partial plan is now fulfilled');
 
-    step('Return from draft Back preserves week offset, student filter, grid scroll, and event focus');
+    step('Return from draft Back preserves student filter, No time preference, grid scroll, and event focus');
+    assert.ok(
+      await js(`return document.querySelector('.swg-scroll').clientHeight / innerHeight`) >= 0.72,
+      'more of the timeline is visible in a short window',
+    );
+    const untimedToggle = `document.querySelector('.swg-untimed-toggle')`;
+    await js(`if (${untimedToggle}.getAttribute('aria-expanded') === 'true') ${untimedToggle}.click()`);
+    await until(`${untimedToggle}?.getAttribute('aria-expanded') === 'false'`);
     // Scroll grid and filter by Noah Patel (s4), then open edit draft and click Back
     await js(`
       const s = document.querySelector('.sw-filter');
@@ -160,6 +167,7 @@ if (process.type === 'renderer') {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '');
       s.dispatchEvent(new Event('change', { bubbles: true }));
     `);
+    await until(`${untimedToggle}?.getAttribute('aria-expanded') === 'false'`, 'No time remains collapsed');
 
     step('Previous week shows clear Not logged for past unlinked plan');
     await js(`document.querySelector('button[aria-label="Previous week"]').click()`);
