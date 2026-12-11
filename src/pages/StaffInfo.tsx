@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Mail } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
+import { useDiscardGuard } from '../components/discardGuard';
 import { FormDrawer } from '../components/FormDrawer';
 import { Page } from '../components/Page';
 import { uid } from '../lib/defaults';
@@ -34,6 +35,8 @@ type StaffDraft = Omit<Staff, 'id'>;
 
 function AddStaff({ onSave, onCancel }: { onSave: (staff: StaffDraft) => void; onCancel: () => void }) {
   const [name, setName] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const requestCancel = useDiscardGuard(dirty, onCancel, 'staff member');
   const save = (form: HTMLFormElement) => {
     const fields = new FormData(form);
     const value = (key: string) => String(fields.get(key) ?? '').trim();
@@ -43,9 +46,16 @@ function AddStaff({ onSave, onCancel }: { onSave: (staff: StaffDraft) => void; o
     });
   };
   return (
-    <FormDrawer title="Add staff member" onCancel={onCancel} onSubmit={save} submit={{ label: 'Save staff member', disabled: !name.trim() }}>
-      <div className="drawer-fields">
-        <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value)} required data-initial-focus /></label>
+    <FormDrawer title="Add staff member" onCancel={requestCancel} onSubmit={save} submit={{ label: 'Save staff member', disabled: !name.trim() }}>
+      <div
+        className="drawer-fields"
+        onInput={(e) => {
+          const form = e.currentTarget.closest('form');
+          if (!form) return;
+          setDirty([...new FormData(form).values()].some((v) => String(v).trim() !== ''));
+        }}
+      >
+        <label className="field">Name<input name="name" value={name} onChange={(e) => setName(e.target.value)} required data-initial-focus /></label>
         <label className="field">Position<input name="position" /></label>
         <label className="field">Email<input name="email" type="email" /></label>
         <div className="drawer-field-pair">
