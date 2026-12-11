@@ -90,6 +90,8 @@ const run = async () => {
 
   await wc.loadFile(path.join(dir, 'dist', 'ux-harness.html'));
   wc.focus();
+  wc.debugger.attach('1.3');
+  await wc.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await until(`document.querySelector('.swg-head')`);
 
   // 1. Baseline 1000x640 checks: zero nested buttons, zero horizontal overflow, top-right status, compact No-time default.
@@ -339,15 +341,16 @@ const run = async () => {
   const freeze = `
     window.__frozen = new Promise((resolve) => {
       new MutationObserver((_, seen) => {
-        const bubble = document.querySelector('${BUBBLE}');
+        const bubble = document.querySelector('${BUBBLE}.is-open');
         if (!bubble) return;
         seen.disconnect();
+        bubble.getBoundingClientRect();
         const anims = bubble.getAnimations({ subtree: true });
         anims.forEach((a) => a.pause());
         window.__seek = (ms) => anims.forEach((a) => { a.currentTime = ms; });
         window.__seek(0);
         resolve(anims.length);
-      }).observe(document.querySelector('.swg'), { childList: true });
+      }).observe(document.querySelector('.swg'), { childList: true, subtree: true, attributes: true, attributeFilter: ['data-hover-phase'] });
     });`;
   const frame = (id) => js(`
     const bubble = document.querySelector('${BUBBLE}');
@@ -569,7 +572,6 @@ const run = async () => {
   // 17. Reduced motion: the same bubble, with no growth either way.
   win.setContentSize(1000, 640);
   await until('window.innerWidth === 1000');
-  wc.debugger.attach('1.3');
   await wc.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await js(`window.__UX_CONTROLS__.setTheme('light')`);
   await js(freeze);

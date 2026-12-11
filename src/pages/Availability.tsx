@@ -376,7 +376,19 @@ export default function Availability() {
   useEffect(() => {
     if (!moved.current) return;
     moved.current = false;
-    table.current?.querySelector<HTMLElement>('td[data-c][tabindex="0"]')?.focus();
+    const cell = table.current?.querySelector<HTMLElement>('td[data-c][tabindex="0"]');
+    const box = scroller.current;
+    if (!cell || !box) return;
+    cell.focus();
+    // Native focus scrolling only sees the scroll container, so it can leave the cell behind the sticky headers.
+    const bounds = box.getBoundingClientRect();
+    const slot = cell.getBoundingClientRect();
+    const left = cell.closest('tr')?.querySelector('.av-pick')?.getBoundingClientRect().right ?? bounds.left;
+    const top = table.current?.tHead?.rows[table.current.tHead.rows.length - 1]?.cells[0]?.getBoundingClientRect().bottom ?? bounds.top;
+    if (slot.left < left) box.scrollLeft -= left - slot.left;
+    else if (slot.right > bounds.left + box.clientWidth) box.scrollLeft += slot.right - bounds.left - box.clientWidth;
+    if (slot.top < top) box.scrollTop -= top - slot.top;
+    else if (slot.bottom > bounds.top + box.clientHeight) box.scrollTop += slot.bottom - bounds.top - box.clientHeight;
   }, [focus]);
 
   const rowAt = (key: string) => rows.findIndex((r) => r.key === key);
