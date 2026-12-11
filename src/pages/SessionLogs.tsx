@@ -18,7 +18,7 @@ import {
 import { useNav, type NavParams } from '../lib/nav';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
-import { IconChip, Page, Stat } from '../components/Page';
+import { IconChip, Page, Stat, useFindShortcut } from '../components/Page';
 import { useLogSession } from '../components/LogSession';
 import { Select, toOpts, type Opt } from '../components/cells';
 import { Confetti } from '../components/Confetti';
@@ -148,7 +148,14 @@ function columns(data: AppData, edit: (id: string) => void): Column<SessionLog>[
       width: 70,
       cellClass: () => 'sl-edit',
       render: (r) => (
-        <button type="button" className="btn btn-small" title="Open in the session form" data-return-id={r.id} onClick={() => edit(r.id)}>
+        <button
+          type="button"
+          className="btn btn-small btn-subtle"
+          title="Open in the session form"
+          aria-label={['Edit session', name(r) && `for ${name(r)}`, r.date && `on ${fmtDowMD(r.date)}`].filter(Boolean).join(' ')}
+          data-return-id={r.id}
+          onClick={() => edit(r.id)}
+        >
           <Pencil size={14} strokeWidth={2.4} aria-hidden /> Edit
         </button>
       ),
@@ -360,6 +367,8 @@ export default function SessionLogs() {
   );
   const [navDate, setNavDate] = useState<string>(() => (!back && parseISO(nav.params.date) ? nav.params.date : ''));
   useFocusPlace(back);
+  // Only the table has a search box; This week and Month leave Ctrl+F alone.
+  useFindShortcut();
   const opts = sessionPersonOptions(data);
 
   const now = today();

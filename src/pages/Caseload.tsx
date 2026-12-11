@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, ChevronDown, ChevronRight, Phone, Plus } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
@@ -274,10 +274,25 @@ function Roster({ onAdd }: { onAdd: () => void }) {
   const unnamed = list.filter((s) => !s.firstName && !s.lastName);
   const open = (id: string) => nav.go('caseload', { studentId: id });
   const hasFilters = Boolean(needle || grade || onlyOwed);
+  /** The rows on screen, top to bottom. */
+  const listed = [...active, ...unnamed, ...(showDismissed ? dismissed : [])];
   // Previous and next on the student page step through the rows listed here.
-  useEffect(() =>
-    setStudentOrder(nav.params, hasFilters ? [...active, ...unnamed, ...(showDismissed ? dismissed : [])].map((s) => s.id) : null),
-  );
+  useEffect(() => setStudentOrder(nav.params, hasFilters ? listed.map((s) => s.id) : null));
+
+  /** From the search box: Enter opens the first match, Down moves to it. */
+  const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      // With nothing searched or filtered, the first student is not a match for anything.
+      if (!e.repeat && hasFilters && listed.length) open(listed[0].id);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      // Matches can all be in the closed Dismissed section; then its heading is the first thing to reach.
+      const rows = e.currentTarget.closest('.table-wrap');
+      (rows?.querySelector<HTMLElement>('.ro-name-btn') ?? rows?.querySelector<HTMLElement>('.ro-section-btn'))?.focus();
+    }
+  };
 
   const row = (s: Student) => {
     const t = tracker.get(s.id);
@@ -361,8 +376,10 @@ function Roster({ onAdd }: { onAdd: () => void }) {
           className="search ro-search"
           placeholder="Search name, teacher, grade… (Ctrl+F)"
           aria-label="Search caseload"
+          title="Enter opens the first match, Down arrow moves to it"
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          onKeyDown={onSearchKey}
         />
       </div>
       <table className="grid roster">

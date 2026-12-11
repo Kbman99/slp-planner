@@ -1,11 +1,29 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { ARIA_MOD, MOD } from './Page';
 
-export function FormDrawer({ title, onCancel, onSubmit, submit, footerStart, wide, children }: {
+/** Saving puts focus back on the button that opened the form; a key still held down must not press it again. */
+function ignoreHeldEnter() {
+  const done = () => {
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('keyup', onKeyUp, true);
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && e.repeat) e.preventDefault();
+    else done();
+  };
+  const onKeyUp = (e: KeyboardEvent) => e.key === 'Enter' && done();
+  window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('keyup', onKeyUp, true);
+}
+
+export function FormDrawer({ title, onCancel, onSubmit, submit, submitShortcut, footerStart, wide, children }: {
   title: string;
   onCancel: () => void;
   onSubmit: (form: HTMLFormElement) => void;
   submit?: { label: string; disabled?: boolean };
+  /** Ctrl+Enter (Cmd+Enter on a Mac) submits from any field, and the footer says so. For forms where Enter often means a new line. */
+  submitShortcut?: boolean;
   /** Secondary actions at the footer's left, e.g. Delete. */
   footerStart?: ReactNode;
   /** More room, for forms whose fields hold paragraphs. */
@@ -22,16 +40,24 @@ export function FormDrawer({ title, onCancel, onSubmit, submit, footerStart, wid
     return () => dialog.close();
   }, []);
 
-  // Intercept Esc before Chromium's close watcher can bypass the discard confirmation.
-  const handleEscape = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !panel.current?.open) return;
+  const handleKey = useEffectEvent((e: KeyboardEvent) => {
+    const save = submitShortcut && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+    if ((e.key !== 'Escape' && !save) || e.defaultPrevented || e.isComposing || !panel.current?.open) return;
+    // A confirmation on top gets the key to itself.
     const open = document.querySelectorAll('dialog[open]');
     if (open[open.length - 1] !== panel.current) return;
+    // For Esc, before Chromium's close watcher can bypass the discard confirmation. For Ctrl+Enter, so it never also
+    // presses a focused Cancel or Delete.
     e.preventDefault();
-    if (!e.repeat) onCancel();
+    if (e.repeat) return;
+    if (!save) onCancel();
+    else if (submit && !submit.disabled) {
+      ignoreHeldEnter();
+      panel.current.querySelector('form')?.requestSubmit();
+    }
   });
   useEffect(() => {
-    const listen = (e: KeyboardEvent) => handleEscape(e);
+    const listen = (e: KeyboardEvent) => handleKey(e);
     window.addEventListener('keydown', listen);
     return () => window.removeEventListener('keydown', listen);
   }, []);
@@ -64,8 +90,13 @@ export function FormDrawer({ title, onCancel, onSubmit, submit, footerStart, wid
         <footer className="ls-foot">
           {footerStart}
           {footerStart && <span className="spacer" />}
+          {submit && submitShortcut && <span className="muted ls-hint form-drawer-keys">{MOD}+Enter to save</span>}
           <button data-initial-focus={!submit ? '' : undefined} type="button" className="btn" onClick={onCancel}>Cancel</button>
-          {submit && <button type="submit" className="btn btn-primary" disabled={submit.disabled}>{submit.label}</button>}
+          {submit && (
+            <button type="submit" className="btn btn-primary" disabled={submit.disabled} aria-keyshortcuts={submitShortcut ? `${ARIA_MOD}+Enter` : undefined}>
+              {submit.label}
+            </button>
+          )}
         </footer>
       </form>
     </dialog>

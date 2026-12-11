@@ -164,12 +164,6 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.pr-check input:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--accent-soft);
-  border-radius: var(--radius-s);
-}
-
 @media (max-width: 900px) {
   .pr-context {
     gap: 6px 12px;

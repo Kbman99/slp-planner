@@ -64,6 +64,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
   return (
     <FormDrawer
       wide
+      submitShortcut
       title={isNew ? 'Add goal' : 'Edit goal'}
       onCancel={() => void requestCancel()}
       onSubmit={() => onSave(d)}
@@ -160,7 +161,8 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
                     value={obj.text}
                     onChange={(e) => updateObjective(obj.id, { text: e.target.value.replace(/\s*\n\s*/g, ' ') })}
                     onKeyDown={(e) => {
-                      if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                      // Ctrl+Enter is the drawer's own.
+                      if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
                       e.preventDefault();
                       e.currentTarget.form?.requestSubmit();
                     }}

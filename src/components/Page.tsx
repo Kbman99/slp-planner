@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
+/** This computer's shortcut modifier, as shown to the user and as `aria-keyshortcuts` spells it. */
+export const MOD = IS_MAC ? 'Cmd' : 'Ctrl';
+export const ARIA_MOD = IS_MAC ? 'Meta' : 'Control';
+
 /** Focus and select a page's search input on Ctrl+F / Cmd+F, unless a modal dialog is open. */
 export function useFindShortcut(inputRef?: RefObject<HTMLInputElement | null>) {
   useEffect(() => {

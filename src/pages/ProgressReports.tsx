@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Check, ChevronRight, ExternalLink, X } from 'lucide-react';
 import { Page, Stat } from '../components/Page';
 import { EmptyState, Mascot } from '../components/Mascot';
@@ -244,6 +244,23 @@ export default function ProgressReports() {
     return true;
   });
 
+  // Marking a report can take its row out of the filtered list, and the focus with it. The same checkbox of the row that
+  // moves into its place takes over (the one above, at the end of the list), or the filter when that was the last row.
+  const checklistRef = useRef<HTMLElement>(null);
+  const marked = useRef<{ id: string; mark: 'written' | 'sent'; index: number } | null>(null);
+  const mark = (id: string, which: 'written' | 'sent', on: boolean) => {
+    marked.current = { id, mark: which, index: filteredRows.findIndex((r) => r.id === id) };
+    updateMark(id, activeQ, { [which]: on });
+  };
+  useLayoutEffect(() => {
+    const from = marked.current;
+    marked.current = null;
+    if (!from || filteredRows.some((r) => r.id === from.id)) return;
+    const boxes = checklistRef.current?.querySelectorAll<HTMLElement>(`.pr-row [data-mark="${from.mark}"]`);
+    const next = boxes?.[Math.min(from.index, boxes.length - 1)];
+    (next ?? checklistRef.current?.querySelector<HTMLElement>('.pr-toolbar [aria-pressed="true"]'))?.focus();
+  });
+
   return (
     <Page
       title="Progress Reports"
@@ -319,7 +336,7 @@ export default function ProgressReports() {
       </div>
 
       {view === 'checklist' ? (
-        <section className="pr-checklist" aria-label={`${QUARTER_INFO[activeQ].label} checklist`}>
+        <section ref={checklistRef} className="pr-checklist" aria-label={`${QUARTER_INFO[activeQ].label} checklist`}>
           {activeDone && (
             <div className={`pr-done-banner${fresh.includes(activeQ) ? ' is-fresh' : ''}`}>
               <Mascot pose="celebrate" size={64} label={`${QUARTER_INFO[activeQ].short} done`} />
@@ -457,8 +474,9 @@ export default function ProgressReports() {
                           <input
                             type="checkbox"
                             checked={m.written}
+                            data-mark="written"
                             aria-label={`Mark ${QUARTER_INFO[activeQ].short} written for ${fullName(r.student)}`}
-                            onChange={(e) => updateMark(r.id, activeQ, { written: e.target.checked })}
+                            onChange={(e) => mark(r.id, 'written', e.target.checked)}
                           />
                           <span>Written</span>
                         </label>
@@ -467,8 +485,9 @@ export default function ProgressReports() {
                           <input
                             type="checkbox"
                             checked={m.sent}
+                            data-mark="sent"
                             aria-label={`Mark ${QUARTER_INFO[activeQ].short} sent for ${fullName(r.student)}`}
-                            onChange={(e) => updateMark(r.id, activeQ, { sent: e.target.checked })}
+                            onChange={(e) => mark(r.id, 'sent', e.target.checked)}
                           />
                           <span>Sent</span>
                         </label>

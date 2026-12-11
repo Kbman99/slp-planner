@@ -1166,19 +1166,11 @@ tr.current-week td { font-weight: 800; background: var(--accent-soft); color: va
 .billing-filter { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: var(--muted); }
 .billing-filter select.filter { max-width: 240px; }
 .billing-caught-up { padding: 24px 8px; }
-/* Sessions table: the row's Edit button appears on row hover or keyboard focus. */
-.grid td.sl-edit .btn {
-  opacity: 0;
-  transition: opacity 0.15s var(--ease-out);
-}
+/* Sessions table: Edit stays visible but quiet down the column, and takes its outline in the row being worked on. */
 .grid tr:hover td.sl-edit .btn,
 .grid tr:focus-within td.sl-edit .btn {
-  opacity: 1;
-}
-@media (hover: none) {
-  .grid td.sl-edit .btn {
-    opacity: 1;
-  }
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 /* ===== end Session Logs / Session Tracker / Billing Log ===== */
 
@@ -3562,6 +3554,12 @@ td.tone-warning {
 }
 .form-drawer .ls-foot {
   justify-content: flex-end;
+}
+/* The buttons need the whole footer in a narrow window. */
+@media (max-width: 520px) {
+  .form-drawer-keys {
+    display: none;
+  }
 }
 .drawer-fields,
 .drawer-field-pair {

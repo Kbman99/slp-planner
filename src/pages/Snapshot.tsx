@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Printer, RotateCcw, Search } from 'lucide-react';
 import { BirthdayCake } from '../components/BirthdayCake';
-import { Card, Page, Stat } from '../components/Page';
+import { ARIA_MOD, Card, MOD, Page, Stat, useFindShortcut } from '../components/Page';
 import { useDialogs } from '../components/Dialog';
 import { CopyButton, Select, toOpts } from '../components/cells';
 import { LineChart } from '../components/charts';
@@ -692,13 +692,34 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest('input, select, textarea, [contenteditable]') || document.querySelector('dialog[open]')) return;
-      if (e.key === 'ArrowLeft' && prevId) go('caseload', { studentId: prevId, period, tab });
-      if (e.key === 'ArrowRight' && nextId) go('caseload', { studentId: nextId, period, tab });
+      // On the section tabs the arrows move between tabs instead.
+      const inTabs = t.closest('[role="tablist"]');
+      if (e.key === 'ArrowLeft' && prevId && !inTabs) go('caseload', { studentId: prevId, period, tab });
+      if (e.key === 'ArrowRight' && nextId && !inTabs) go('caseload', { studentId: nextId, period, tab });
       if (e.key === 'Escape') back();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [prevId, nextId, period, tab, go]); // `back` only changes with `go`
+
+  // The Sessions section has a search box; the others leave Ctrl+F alone.
+  useFindShortcut();
+
+  const onTabKey = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const at = STUDENT_TABS.indexOf(tab);
+    const last = STUDENT_TABS.length - 1;
+    const to =
+      e.key === 'ArrowRight' ? (at === last ? 0 : at + 1)
+      : e.key === 'ArrowLeft' ? (at === 0 ? last : at - 1)
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? last
+      : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    setTab(STUDENT_TABS[to]);
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
+  };
 
   const nameOf = (id: string) => {
     const s = data.students.find((x) => x.id === id);
@@ -926,7 +947,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
       {bar}
 
       {/* Student overview tabs */}
-      <nav className="snap-tabs no-print" role="tablist" aria-label="Student sections">
+      <nav className="snap-tabs no-print" role="tablist" aria-label="Student sections" onKeyDown={onTabKey}>
         {(
           [
             ['overview', 'Overview', null],
@@ -941,6 +962,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             type="button"
             role="tab"
             aria-selected={tab === id}
+            tabIndex={tab === id ? 0 : -1}
             className={`snap-tab${tab === id ? ' active' : ''}`}
             onClick={() => setTab(id)}
           >
@@ -1199,7 +1221,9 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                 <input
                   type="search"
                   className="search"
-                  placeholder="Search notes or goals…"
+                  placeholder={`Notes or goals… (${MOD}+F)`}
+                  aria-label="Search notes or goals"
+                  aria-keyshortcuts={`${ARIA_MOD}+F`}
                   value={sessionQuery}
                   onChange={(e) => setSessionQuery(e.target.value)}
                 />
