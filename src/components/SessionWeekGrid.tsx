@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import {
   AlertTriangle,
@@ -96,6 +97,8 @@ export interface SessionWeekGridProps {
   onSelectDay?: (iso: string) => void;
   /** Optional custom action renderer for the named focusable details panel (e.g. Log / Resume / Edit). */
   renderEventActions?: (event: SessionWeekEvent) => ReactNode;
+  /** Optional ref attached to the internal vertical scroll container for restoring scroll position. */
+  scrollRef?: RefObject<HTMLDivElement | null>;
 }
 
 interface PopoverPosition {
@@ -301,6 +304,7 @@ export function SessionWeekGrid({
   onSelectSlot,
   onSelectDay,
   renderEventActions,
+  scrollRef,
 }: SessionWeekGridProps) {
   const detailTitleId = useId();
   const isControlled = selectedEventId !== undefined;
@@ -471,7 +475,7 @@ export function SessionWeekGrid({
 
   return (
     <section className="swg" aria-label={ariaLabel}>
-      <div className="swg-scroll" style={scrollStyle}>
+      <div ref={scrollRef} className="swg-scroll" style={scrollStyle}>
         <div className="swg-head" role="row">
           <div className="swg-corner" role="columnheader">
             <span>Time</span>

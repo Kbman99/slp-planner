@@ -1,0 +1,254 @@
+/* Scoped styles for the Sessions Week timeline toolbar, extras strip, and below-grid workbench.
+ * Uses SLP Planner's existing color, surface, typography, and spacing tokens. */
+
+.sw-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* ---------- Compact Week Toolbar ---------- */
+.sw-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.sw-toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.sw-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sw-toolbar .tf-weeknav {
+  margin-bottom: 0;
+}
+
+.sw-filter {
+  min-width: 150px;
+  max-width: 220px;
+}
+
+/* ---------- Compact Workbench Jump Bar ---------- */
+.sw-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 72%, var(--bg));
+  font-size: 13px;
+}
+
+.sw-jumps-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.sw-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.sw-jump-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
+}
+
+.sw-jump-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sw-jump-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.sw-jump-btn.is-warning {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 45%, var(--line));
+}
+
+.sw-jump-btn.is-warning .sw-jump-count {
+  background: color-mix(in srgb, var(--warning, #d97706) 18%, transparent);
+  color: var(--warning-ink, var(--ink));
+}
+
+.sw-jumps-spacer {
+  flex: 1 1 auto;
+}
+
+.sw-selected-note {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* ---------- Weekend & Undated Discoverability Strip ---------- */
+.sw-extras {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+}
+
+.sw-extras-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sw-extras-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.sw-extras-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sw-extra-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.sw-extra-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.sw-extra-date {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-soft) 65%, var(--surface));
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.sw-extra-who {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.sw-extra-meta {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sw-extra-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ---------- Below-Grid Workbench ---------- */
+.sw-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(290px, 1fr);
+  gap: 24px 28px;
+  align-items: start;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.sw-workbench-col {
+  min-width: 0;
+}
+
+.sw-workbench .tf-side {
+  width: auto;
+  min-width: 0;
+}
+
+.sw-workbench h2[tabindex='-1']:focus {
+  outline: none;
+}
+
+@media (max-width: 860px) {
+  .sw-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media screen and (max-height: 720px) {
+  .sw-shell {
+    gap: 10px;
+  }
+
+  .sw-jumps {
+    padding: 4px 8px;
+  }
+
+  .sw-jump-btn {
+    min-height: 26px;
+    padding: 2px 8px;
+  }
+}
