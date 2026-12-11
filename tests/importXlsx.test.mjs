@@ -13,14 +13,40 @@ before(async () => {
 
 after(() => loader.close());
 
-function workbookBytes(sheets) {
+function workbookBytes(sheets, date1904 = false) {
   const wb = XLSX.utils.book_new();
+  wb.Workbook = { WBProps: { date1904 } };
   for (const [name, rows] of Object.entries(sheets)) {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), name);
   }
   const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
   return out instanceof ArrayBuffer ? out : new Uint8Array(out).buffer;
 }
+
+test('importFromXlsx honors the date system for general and date-formatted cells', () => {
+  for (const date1904 of [false, true]) {
+    const serial = date1904 ? 1 : 1463;
+    const bytes = workbookBytes({
+      CASELOAD: [
+        [],
+        [],
+        [],
+        ['', 'FIRST NAME', 'LAST NAME', 'SERVICE MINUTES', 'PER PERIOD', 'SESSIONS PER PERIOD', 'DOB'],
+        ['', 'Maya', 'Lopez', 30, 'Weekly', 2, { t: 'n', v: serial, z: 'General' }],
+        ['', 'Liam', 'Chen', 20, 'Weekly', 1, { t: 'n', v: serial, z: 'yyyy-mm-dd' }],
+        ['', 'Ava', 'Patel', 20, 'Weekly', 1, 0],
+      ],
+    }, date1904);
+
+    const result = importFromXlsx(bytes);
+    assert.equal(result.validation.ok, true);
+    assert.deepEqual(result.data.students.map((student) => student.dob), [
+      '1904-01-02',
+      '1904-01-02',
+      date1904 ? '1904-01-01' : '',
+    ], `date1904=${date1904}`);
+  }
+});
 
 test('importFromXlsx returns data and validation without unused report field', () => {
   const bytes = workbookBytes({

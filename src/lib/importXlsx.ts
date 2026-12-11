@@ -70,10 +70,11 @@ function isoFromDate(d: Date): string {
   return ymd(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
 }
 
-/** Excel serial day number → calendar date (1900 date system). */
-function isoFromSerial(n: number): string {
-  if (!Number.isFinite(n) || n < 1) return '';
-  const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86_400_000);
+/** Excel serial day number → calendar date in the workbook's date system. */
+function isoFromSerial(n: number, date1904: boolean): string {
+  if (!Number.isFinite(n) || n < (date1904 ? 0 : 1)) return '';
+  const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+  const d = new Date(epoch + Math.floor(n) * 86_400_000);
   return ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
 }
 
@@ -87,15 +88,6 @@ function isoFromString(s: string): string {
     if (m[3].length === 2) y += y < 70 ? 2000 : 1900;
     return validYMD(y, +m[1], +m[2]);
   }
-  return '';
-}
-
-function dateOf(c: Cell): string {
-  if (!c || c.v == null) return '';
-  const v = c.v;
-  if (v instanceof Date) return isoFromDate(v);
-  if (typeof v === 'number') return isoFromSerial(v);
-  if (typeof v === 'string') return isoFromString(v);
   return '';
 }
 
@@ -248,6 +240,14 @@ export function importFromXlsx(
   settings?: Settings,
 ): { data: AppData; validation: ImportValidation } {
   const wb = XLSX.read(bytes, { type: 'array', cellDates: true, cellStyles: true });
+  const date1904 = Boolean(wb.Workbook?.WBProps?.date1904);
+  const dateOf = (c: Cell): string => {
+    const v = c?.v;
+    if (v instanceof Date) return isoFromDate(v);
+    if (typeof v === 'number') return isoFromSerial(v, date1904);
+    if (typeof v === 'string') return isoFromString(v);
+    return '';
+  };
   const base = emptyData();
   const data: AppData = { ...base, settings: settings ? normalizeData({ settings }).settings : base.settings };
   const errors: string[] = [];
