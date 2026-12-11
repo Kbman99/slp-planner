@@ -179,7 +179,7 @@ test('DataTable opt-in pagination bounds DOM on synthetic 2,000-row Sessions his
   const studentOpts = peopleMod.studentOptions(data, true);
   const columns = [
     { key: 'date', header: 'Date', kind: 'date', sticky: true },
-    { key: 'studentId', header: 'Student', kind: 'select', sticky: true, options: studentOpts },
+    { key: 'studentId', header: 'Student', kind: 'select', width: 200, sticky: true, options: studentOpts },
     { key: 'attendance', header: 'Attendance', kind: 'select', options: cellsMod.toOpts(typesMod.ATTENDANCE_OPTIONS) },
     { key: 'setting', header: 'Setting', kind: 'select', options: cellsMod.toOpts(typesMod.SETTING_OPTIONS) },
     { key: 'minutes', header: 'Minutes', kind: 'number' },
@@ -200,6 +200,7 @@ test('DataTable opt-in pagination bounds DOM on synthetic 2,000-row Sessions his
   const tbody = html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/)?.[1] ?? '';
   const trCount = (tbody.match(/<tr\b/g) || []).length;
   assert.equal(trCount, 50, 'only 50 rows should render on page 1');
+  assert.equal((tbody.match(/contain:size/g) || []).length, 50, 'only the fixed-width student column uses containment');
   assert.match(tbody, /Newest session sentinel/, 'full-dataset sort should bring the newest row onto page 1');
   assert.match(html, /aria-label="Table pagination"/);
   assert.match(html, /role="status"/);

@@ -7,6 +7,8 @@ import { NavCtx, keepScroll, useVisitState } from '../lib/nav';
 import { track } from '../lib/telemetry';
 import './DataTable.css';
 
+const tableCollator = new Intl.Collator(undefined, { numeric: true });
+
 /**
  * Spreadsheet-style editable table.
  *
@@ -262,7 +264,7 @@ export function DataTable<T extends { id: string }>({
           const by = y === '' || y === null || y === undefined;
           if (bx || by) return bx === by ? 0 : bx ? 1 : -1;
           if (typeof x === 'number' && typeof y === 'number') return (x - y) * sort.dir;
-          return String(x).localeCompare(String(y), undefined, { numeric: true }) * sort.dir;
+          return tableCollator.compare(String(x), String(y)) * sort.dir;
         });
       }
     }
@@ -682,7 +684,7 @@ function Cell<T extends { id: string }>({
       return <Check value={Boolean(v)} onCommit={commit} ariaLabel={label} />;
     case 'select': {
       const opts = typeof col.options === 'function' ? col.options(row) : (col.options ?? []);
-      return <Select value={String(v ?? '')} options={opts} onCommit={commit} ariaLabel={label} />;
+      return <Select value={String(v ?? '')} options={opts} onCommit={commit} ariaLabel={label} fixedWidth={col.width !== undefined} />;
     }
     case 'multi':
       return <MultiSelect value={(v as string[]) ?? []} options={col.multiOptions ?? []} onCommit={commit} ariaLabel={label} />;

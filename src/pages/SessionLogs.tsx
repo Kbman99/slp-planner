@@ -361,6 +361,7 @@ export default function SessionLogs() {
     return { ...place, landed: logged.length ? schoolDay(logged[logged.length - 1].date) : '' };
   });
   const [view, setView] = useState<View>(back?.view ?? 'week');
+  const tableColumns = useMemo(() => (view === 'table' ? columns(data, (logId) => logSession({ logId })) : []), [view, data, logSession]);
   const [who, setWho] = useState(back?.who ?? nav.params.studentId ?? '');
   const [picked, setPicked] = useState<string[]>(() =>
     back ? (back.landed ? [] : back.picked) : nav.params.studentId ? [nav.params.studentId] : [],
@@ -486,7 +487,7 @@ export default function SessionLogs() {
       ) : (
         <DataTable
           rows={who ? data.sessionLogs.filter((l) => matchesPersonFilter(data, l.studentId, who)) : data.sessionLogs}
-          columns={columns(data, (logId) => logSession({ logId }))}
+          columns={tableColumns}
           onPatch={patchLog}
           onAdd={() => add('sessionLogs', { ...newSessionLog(), studentId: who })}
           addLabel="Blank row"
