@@ -1,5 +1,7 @@
 // Request validation for the public /v1 API. Pure functions (no Worker APIs beyond
-// atob/TextEncoder) so they can be unit-tested under plain Node.
+// TextEncoder) so they can be unit-tested under plain Node.
+
+import { removeIdentifiers, removeIdentifiersDeep } from "./identifiers.ts";
 
 export type Platform = "win" | "mac" | "linux";
 export type ReportKind = "bug" | "feedback";
@@ -41,10 +43,8 @@ export interface ReportPayload {
   category: Category | null;
   rating: number | null;
   contact: string | null;
-  /** Diagnostics re-serialized as compact JSON. */
+  /** The known diagnostics fields, re-serialized as compact JSON. */
   diagnostics: string | null;
-  /** Decoded JPEG bytes. */
-  screenshot: Uint8Array | null;
   /** App page the report was sent from (code-chosen id), when the client says. */
   page: string | null;
 }
@@ -55,7 +55,6 @@ export const KEY_RE = /^[a-z0-9_]{1,40}(:[a-z0-9_.-]{1,40}){0,3}$/;
 export const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 const CLIENT_RE = /^desktop\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{22}$/;
 /** App page ids (reports.page, the report list's page filter). */
 export const PAGE_RE = /^[a-z][a-z0-9_]{0,39}$/;
@@ -85,8 +84,6 @@ const MAX_COUNT = 100_000;
 const DAYS_BACK = 35;
 const DAYS_AHEAD = 1;
 const MAX_DIAGNOSTICS_BYTES = 300 * 1024;
-const MAX_SCREENSHOT_BYTES = 1.5 * 1024 * 1024;
-const SCREENSHOT_PREFIX = "data:image/jpeg;base64,";
 const PLATFORMS: readonly string[] = ["win", "mac", "linux"];
 const KINDS: readonly string[] = ["bug", "feedback"];
 const CATEGORIES: readonly string[] = ["idea", "confusing", "problem", "praise", "other"];
@@ -104,6 +101,9 @@ const REPORT_FIELDS: FieldSet = {
   v: true, kind: true, app: true, title: true, message: true, expected: true, steps: true,
   category: true, rating: true, contact: true, diagnostics: true, screenshot: true, page: true,
 };
+
+/** What is kept of a report's diagnostics; older clients also send memory, uptime, locale and full versions. */
+const DIAGNOSTIC_FIELDS = ["reportedError", "app", "os", "display", "logs", "page", "settings", "saveError", "data", "recentActivity"];
 
 type Obj = Record<string, unknown>;
 
@@ -236,21 +236,26 @@ function optionalString(obj: Obj, field: string, max: number): string | null {
   return value;
 }
 
-function decodeScreenshot(value: string): Uint8Array {
-  if (!value.startsWith(SCREENSHOT_PREFIX)) fail("screenshot must be a data:image/jpeg;base64 URL");
-  const b64 = value.slice(SCREENSHOT_PREFIX.length);
-  if (b64.length > Math.ceil(MAX_SCREENSHOT_BYTES / 3) * 4) fail("screenshot is too large");
-  if (b64.length === 0 || b64.length % 4 !== 0 || !BASE64_RE.test(b64)) fail("screenshot is not valid base64");
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  if (bytes.length > MAX_SCREENSHOT_BYTES) fail("screenshot is too large");
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
-    fail("screenshot is not a JPEG");
-  }
-  return bytes;
+const pick = (obj: Obj, fields: readonly string[]): Obj =>
+  Object.fromEntries(fields.filter((f) => Object.hasOwn(obj, f)).map((f) => [f, obj[f]]));
+
+function minimizeDiagnostics(diagnostics: Obj): string | null {
+  const kept = pick(diagnostics, DIAGNOSTIC_FIELDS);
+  if (isObject(kept.os)) kept.os = pick(kept.os, ["platform", "release", "arch"]);
+  if (isObject(diagnostics.versions)) kept.versions = pick(diagnostics.versions, ["electron"]);
+  return Object.keys(kept).length ? JSON.stringify(removeIdentifiersDeep(kept)) : null;
 }
 
+/** An optional free-text field with obvious identifiers removed. */
+function optionalText(obj: Obj, field: string, max: number): string | null {
+  const value = optionalString(obj, field, max);
+  return value === null ? null : removeIdentifiers(value);
+}
+
+/**
+ * Clients up to v1.5 may attach a screenshot, whose blurring could miss clinical text. The field is still
+ * accepted so their report gets through, but it is never decoded, stored or passed on.
+ */
 export function validateReport(body: unknown): Result<ReportPayload> {
   return attempt(() => {
     const obj = strictObject(body, REPORT_FIELDS, "body");
@@ -275,14 +280,8 @@ export function validateReport(body: unknown): Result<ReportPayload> {
     let diagnostics: string | null = null;
     if (obj.diagnostics !== undefined && obj.diagnostics !== null) {
       if (!isObject(obj.diagnostics)) fail("diagnostics must be an object");
-      diagnostics = JSON.stringify(obj.diagnostics);
-      if (new TextEncoder().encode(diagnostics).length > MAX_DIAGNOSTICS_BYTES) fail("diagnostics is too large");
-    }
-
-    let screenshot: Uint8Array | null = null;
-    if (obj.screenshot !== undefined && obj.screenshot !== null) {
-      if (typeof obj.screenshot !== "string") fail("screenshot must be a string");
-      screenshot = decodeScreenshot(obj.screenshot);
+      if (new TextEncoder().encode(JSON.stringify(obj.diagnostics)).length > MAX_DIAGNOSTICS_BYTES) fail("diagnostics is too large");
+      diagnostics = minimizeDiagnostics(obj.diagnostics);
     }
 
     const rawPage = obj.page ?? null;
@@ -297,15 +296,14 @@ export function validateReport(body: unknown): Result<ReportPayload> {
     return {
       kind: obj.kind as ReportKind,
       app,
-      title: optionalString(obj, "title", 200),
-      message,
-      expected: optionalString(obj, "expected", 5000),
-      steps: optionalString(obj, "steps", 5000),
+      title: optionalText(obj, "title", 200),
+      message: removeIdentifiers(message),
+      expected: optionalText(obj, "expected", 5000),
+      steps: optionalText(obj, "steps", 5000),
       category: category as Category | null,
       rating: rating as number | null,
       contact: optionalString(obj, "contact", 200),
       diagnostics,
-      screenshot,
       page,
     };
   });

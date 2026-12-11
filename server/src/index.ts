@@ -1,10 +1,12 @@
 import { handleAdmin } from "./admin.ts";
 import { sendDigest, sendReportEmail } from "./email.ts";
 import type { Env } from "./env.ts";
+import { deleteAfter, purgeReports, retentionDays } from "./retention.ts";
 import { addDays, INSTALL_DAY_KEY, parseClientHeader, utcDay, validateReport, validateSession, validateUsage } from "./validate.ts";
 
 /** Also the cap for /v1/session: 300 events of the longest possible key stay under it. */
 const USAGE_MAX_BYTES = 64 * 1024;
+/** Room for the screenshot that clients up to v1.5 may still send (it is dropped, see validateReport). */
 const REPORT_MAX_BYTES = 3 * 1024 * 1024;
 /** Analytics Engine index values are limited to 96 bytes; keys are ASCII so chars = bytes. */
 const AE_INDEX_MAX = 96;
@@ -12,7 +14,7 @@ const AE_INDEX_MAX = 96;
 const UPSERT_USAGE = `INSERT INTO usage_daily (day, key, version, platform, count) VALUES (?, ?, ?, ?, ?)
   ON CONFLICT (day, key, version, platform) DO UPDATE SET count = usage_daily.count + excluded.count`;
 const INSERT_REPORT = `INSERT INTO reports
-  (id, created, kind, status, version, platform, title, message, expected, steps, category, rating, contact, diagnostics, has_screenshot, page)
+  (id, created, kind, status, version, platform, title, message, expected, steps, category, rating, contact, diagnostics, page, delete_after)
   VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 const ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"; // 32 symbols, no i/l/o/u
 /** Raw session rows (sessions + session_events) are deleted once their day is older than this. */
@@ -38,17 +40,19 @@ export default {
   },
 
   /**
-   * Daily cron (wrangler.jsonc triggers.crons): drops raw session data past the retention window, then
-   * emails the "Needs attention" flags for the last 7 days (only when something is flagged).
+   * Daily cron (wrangler.jsonc triggers.crons): drops raw session data and reports past their retention,
+   * and emails the "Needs attention" flags for the last 7 days (only when something is flagged).
    */
   async scheduled(_controller, env) {
     const today = utcDay(new Date());
     const cutoff = addDays(today, -SESSION_RETENTION_DAYS);
-    const [retention, digest] = await Promise.allSettled([
+    const keepDays = retentionDays(env.REPORT_RETENTION_DAYS);
+    const [retention, reports, digest] = await Promise.allSettled([
       env.DB.batch([
         env.DB.prepare("DELETE FROM session_events WHERE session_id IN (SELECT session_id FROM sessions WHERE day < ?1)").bind(cutoff),
         env.DB.prepare("DELETE FROM sessions WHERE day < ?1").bind(cutoff),
       ]),
+      keepDays === null ? null : purgeReports(env.DB, Date.now()),
       sendDigest(env, today),
     ]);
     if (retention.status === "fulfilled") {
@@ -56,6 +60,11 @@ export default {
       console.log(`retention: deleted ${sessions.meta.changes} sessions and ${events.meta.changes} session events with day < ${cutoff}`);
     } else {
       console.error("retention failed:", retention.reason instanceof Error ? retention.reason.stack : String(retention.reason));
+    }
+    if (reports.status === "fulfilled") {
+      console.log(reports.value === null ? "report retention: paused (REPORT_RETENTION_DAYS)" : `report retention: deleted ${reports.value} reports`);
+    } else {
+      console.error("report retention failed:", reports.reason instanceof Error ? reports.reason.stack : String(reports.reason));
     }
     if (digest.status === "fulfilled") {
       console.log(digest.value === null ? "digest: email not configured" : digest.value ? `digest: emailed ${digest.value} flags` : "digest: nothing flagged");
@@ -152,20 +161,15 @@ async function handleReport(env: Env, ctx: ExecutionContext, body: unknown): Pro
   const report = result.value;
   const id = newId();
 
-  const statements = [
-    env.DB.prepare(INSERT_REPORT).bind(
-      id, Date.now(), report.kind, report.app.version, report.app.platform,
-      report.title, report.message, report.expected, report.steps, report.category,
-      report.rating, report.contact, report.diagnostics, report.screenshot ? 1 : 0, report.page,
-    ),
-  ];
-  if (report.screenshot) {
-    statements.push(env.DB.prepare("INSERT INTO report_screenshots (id, data) VALUES (?, ?)").bind(id, report.screenshot.buffer));
-  }
-  await env.DB.batch(statements);
+  const now = Date.now();
+  await env.DB.prepare(INSERT_REPORT).bind(
+    id, now, report.kind, report.app.version, report.app.platform,
+    report.title, report.message, report.expected, report.steps, report.category,
+    report.rating, report.contact, report.diagnostics, report.page, deleteAfter(now, retentionDays(env.REPORT_RETENTION_DAYS)),
+  ).run();
 
   ctx.waitUntil(
-    sendReportEmail(env, id, report).catch((err: unknown) => {
+    sendReportEmail(env, id).catch((err: unknown) => {
       console.error(`report ${id}: notification email failed:`, err instanceof Error ? err.message : String(err));
     }),
   );

@@ -6,6 +6,7 @@ import {
 import { barChart, esc, fmt, htmlResponse, meter, page, SECURITY_HEADERS, type Bucket } from "./html.ts";
 import { analyzeSessions, type SessionEvent, type SessionRow } from "./journeys.ts";
 import { entry } from "./metrics.ts";
+import { deleteReport } from "./retention.ts";
 import {
   clearedSessionCookie, createSession, deleteAllSessions, deleteSession, isValidSession, requestToken, safeNext, sessionCookie,
 } from "./session.ts";
@@ -46,8 +47,10 @@ interface ReportRow {
   rating: number | null;
   contact: string | null;
   diagnostics: string | null;
+  /** Only on reports from before screenshots were dropped. */
   has_screenshot: number;
   page: string | null;
+  delete_after: number | null;
 }
 
 export async function handleAdmin(request: Request, env: Env, url: URL): Promise<Response> {
@@ -86,6 +89,7 @@ export async function handleAdmin(request: Request, env: Env, url: URL): Promise
     if (parts.length === 3 && read) return reportPage(env, id);
     if (parts.length === 4 && parts[3] === "screenshot" && read) return screenshot(env, id);
     if (parts.length === 4 && parts[3] === "status" && post) return setStatus(request, env, id);
+    if (parts.length === 4 && parts[3] === "delete" && post) return confirmDelete(request, env, id);
   }
   return htmlResponse(page("Not found", "<h1>Not found</h1>"), 404);
 }
@@ -219,7 +223,7 @@ async function dashboard(env: Env, url: URL): Promise<Response> {
       .bind(INSTALL_DAY_KEY, since),
     db.prepare(
       `SELECT id, created, kind, status, version, platform, title, substr(message, 1, 160) AS message,
-        category, rating, has_screenshot, page FROM reports ${where} ORDER BY created DESC LIMIT 200`,
+        category, rating, has_screenshot, page, delete_after FROM reports ${where} ORDER BY created DESC LIMIT 200`,
     ).bind(...filterValues),
     db.prepare(`SELECT kind, status, COUNT(*) AS n FROM reports ${reportPage ? "WHERE page = ?1" : ""} GROUP BY kind, status`)
       .bind(...(reportPage ? [reportPage] : [])),
@@ -447,6 +451,7 @@ function reportTable(rows: ReportRow[]): string {
         r.category ? esc(r.category) : "",
         r.rating !== null ? `${r.rating}/5` : "",
         r.has_screenshot ? "screenshot" : "",
+        r.delete_after === null ? "no delete date" : "",
       ].filter(Boolean).join(" &middot; ");
       return `<tr class="status-${esc(r.status)}">
         <td class="nowrap">${formatTime(r.created)}</td>
@@ -498,6 +503,9 @@ async function reportPage(env: Env, id: string): Promise<Response> {
 <dl>
   ${field("ID", r.id)}
   ${field("Created", formatTime(r.created))}
+  ${field("Deleted on", r.delete_after === null
+    ? "Never automatically: received before retention dates were set, or while deletion was paused"
+    : `${utcDay(new Date(r.delete_after))} (or the next daily run)`)}
   ${field("Version", `${r.version} (${r.platform})`)}
   ${r.page ? `<dt>Page</dt><dd><a href="/admin?${esc(new URLSearchParams({ page: r.page }).toString())}#reports">${esc(r.page)}</a></dd>` : ""}
   ${field("Category", r.category)}
@@ -509,7 +517,13 @@ async function reportPage(env: Env, id: string): Promise<Response> {
   ${field("Steps", r.steps, true)}
 </dl>
 ${r.has_screenshot ? `<h2>Screenshot</h2><a href="${base}/screenshot"><img class="shot" src="${base}/screenshot" alt="Screenshot attached to the report"></a>` : ""}
-${diagnostics ? `<h2>Diagnostics</h2><pre>${esc(diagnostics)}</pre>` : ""}`;
+${diagnostics ? `<h2>Diagnostics</h2><pre>${esc(diagnostics)}</pre>` : ""}
+<h2>Delete</h2>
+<form method="post" action="${base}/delete" class="status-form">
+  <label>Deletes this report${r.has_screenshot ? " and its screenshot" : ""} for good. Type <code>${esc(r.id)}</code> to confirm:
+    <input type="text" name="confirm" autocomplete="off" spellcheck="false" required></label>
+  <button type="submit">Delete report</button>
+</form>`;
   return htmlResponse(page(`Report ${r.id}`, body));
 }
 
@@ -535,6 +549,18 @@ async function setStatus(request: Request, env: Env, id: string): Promise<Respon
     status: 303,
     headers: { ...SECURITY_HEADERS, Location: `/admin/reports/${encodeURIComponent(id)}` },
   });
+}
+
+/** Deleting can't be undone, so the form has to repeat the report's id. */
+async function confirmDelete(request: Request, env: Env, id: string): Promise<Response> {
+  const confirm = (await request.formData()).get("confirm");
+  if (typeof confirm !== "string" || confirm.trim() !== id) {
+    return htmlResponse(page("Not deleted", `<h1>Not deleted</h1><p>The report id didn't match. <a href="/admin/reports/${esc(encodeURIComponent(id))}">Back to the report</a></p>`), 400);
+  }
+  if (!(await deleteReport(env.DB, id))) return htmlResponse(page("Not found", "<h1>Report not found</h1>"), 404);
+  // Sign-in is one shared password, so this can say that a report was deleted but not by whom.
+  console.log(`admin: deleted report ${id}`);
+  return redirect("/admin#reports");
 }
 
 function formatTime(ms: number): string {

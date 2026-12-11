@@ -6,8 +6,6 @@ const NOW = new Date("2026-12-08T12:00:00Z");
 const app = { version: "1.2.3", platform: "win" };
 const usage = (over: Record<string, unknown> = {}) => ({ v: 1, day: "2026-12-07", app, counts: { "page_view:caseload": 3 }, ...over });
 const report = (over: Record<string, unknown> = {}) => ({ v: 1, kind: "bug", app, message: "It broke", ...over });
-// Smallest JPEG-looking payload: SOI marker + padding.
-const JPEG = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]).toString("base64")}`;
 
 test("client header requires desktop/<semver>", () => {
   assert.equal(parseClientHeader("desktop/1.2.3"), "1.2.3");
@@ -52,14 +50,53 @@ test("usage: rejects bad keys, reserved keys, bad counts and unknown fields", ()
   assert.ok(!validateUsage(usage({ v: 2 }), NOW).ok);
 });
 
-test("report: accepts full feedback and bug with screenshot", () => {
-  const fb = validateReport(report({ kind: "feedback", category: "idea", rating: 5, contact: "x@y.z", title: "", diagnostics: { a: 1 } }));
+test("report: accepts full feedback", () => {
+  const fb = validateReport(report({ kind: "feedback", category: "idea", rating: 5, contact: "x@y.z", title: "", diagnostics: { page: "goals" } }));
   assert.ok(fb.ok);
   assert.equal(fb.value.title, null);
-  assert.equal(fb.value.diagnostics, '{"a":1}');
-  const bug = validateReport(report({ screenshot: JPEG }));
-  assert.ok(bug.ok);
-  assert.equal(bug.value.screenshot?.[0], 0xff);
+  assert.equal(fb.value.contact, "x@y.z");
+  assert.equal(fb.value.diagnostics, '{"page":"goals"}');
+});
+
+test("report: a legacy screenshot is dropped, whatever it holds, and the report still gets through", () => {
+  for (const screenshot of ["data:image/jpeg;base64,/9j/4AAA", "data:image/png;base64,iVBORw0KGgo=", "junk", 7, null]) {
+    const res = validateReport(report({ screenshot }));
+    assert.ok(res.ok);
+    assert.equal(res.value.message, "It broke");
+    assert.ok(!("screenshot" in res.value));
+  }
+});
+
+test("report: diagnostics keep only the known fields", () => {
+  const res = validateReport(report({
+    diagnostics: {
+      app: { version: "1.5.0" }, versions: { electron: "45", chrome: "1", node: "2" }, memoryMB: 300, uptimeMin: 5, extra: "x",
+      os: { platform: "win32", release: "10", arch: "x64", locale: "en-US" }, logs: [{ message: "Mail ana@example.com" }],
+    },
+  }));
+  assert.ok(res.ok);
+  assert.deepEqual(JSON.parse(res.value.diagnostics!), {
+    app: { version: "1.5.0" }, os: { platform: "win32", release: "10", arch: "x64" }, logs: [{ message: "Mail [email]" }],
+    versions: { electron: "45" },
+  });
+  const none = validateReport(report({ diagnostics: { extra: 1 } }));
+  assert.ok(none.ok && none.value.diagnostics === null);
+});
+
+test("report: obvious identifiers are removed from every text field", () => {
+  const text = "Mom is ana.r+x@mail.example.org, 512-555-0142 or (512) 555-0142. SSN 123-45-6789, DOB: 3/14/2017, born on March 14th, 2017, student ID #A123456";
+  const res = validateReport(report({ title: text, message: text, expected: text, steps: text }));
+  assert.ok(res.ok);
+  for (const value of [res.value.title, res.value.message, res.value.expected, res.value.steps]) {
+    assert.equal(value, "Mom is [email], [phone] or [phone]. SSN [ssn], [birth date], [birth date], [student id]");
+  }
+});
+
+test("report: ordinary bug text is left alone", () => {
+  const text = "v1.5.0 on 12/1/2026 at 10:15: 3 students, goal 80%, index-ab12.js:10:2051, build 1734000000000, week 2026-12-07, the student number is wrong";
+  const res = validateReport(report({ message: text }));
+  assert.ok(res.ok);
+  assert.equal(res.value.message, text);
 });
 
 test("report: rejects invalid fields", () => {
@@ -70,8 +107,6 @@ test("report: rejects invalid fields", () => {
     { category: "rant" },
     { rating: 6 },
     { diagnostics: [1] },
-    { screenshot: "data:image/png;base64,iVBORw0KGgo=" },
-    { screenshot: "data:image/jpeg;base64,AAAA" },
     { kind: "question" },
     { surprise: 1 },
   ]) {

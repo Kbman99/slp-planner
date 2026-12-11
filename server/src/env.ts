@@ -12,6 +12,8 @@ export interface Env {
   EMAIL_FROM: string;
   /** Secret: verified Email Routing destination that receives report notifications. */
   NOTIFY_EMAIL?: string;
+  /** Days a new report is kept; "0" pauses all automatic report deletion (src/retention.ts). */
+  REPORT_RETENTION_DAYS?: string;
   /** Public origin used for links in notification emails. */
   PUBLIC_URL: string;
   /** Secret: the /admin sign-in password. Without it nobody can sign in. */

@@ -15,6 +15,8 @@ serves a small admin dashboard.
 - `src/journeys.ts`: turns session event streams into paths, funnels, exit pages (pure, tested)
 - `src/ux.ts`: the UX metric sections of the dashboard
 - `src/html.ts`: shared HTML helpers (escaping, histograms, page shell)
+- `src/identifiers.ts`: removes obvious identifiers from report text (pure, tested)
+- `src/retention.ts`: how long reports are kept, and deleting them (tested)
 - `src/email.ts`: new-report email notification and the daily "needs attention" digest
 - `migrations/`: D1 schema
 
@@ -28,6 +30,18 @@ serves a small admin dashboard.
   sends one request per install per finished day).
 - No location is stored anywhere: not the IP address and not the country.
 - Report contact details are stored only when the user typed them into the report form.
+- **Reports can contain personal information.** They are free text typed by people who work with students,
+  so treat the `reports` table as if it holds student information:
+  - The app checks the text against the names, IDs, birthdays and contacts in the user's planner and
+    won't send until they are taken out. It can't recognize nicknames, misspellings, names that aren't in
+    the planner, or a clinical description that points to a student.
+  - The server knows no names. It only removes text with the unmistakable shape of an email address, a
+    phone number, a Social Security number, a labelled birth date or a labelled student ID
+    (`src/identifiers.ts`). This is a backstop for older clients, not de-identification.
+  - Screenshots are no longer accepted: blurring them could miss clinical text. Clients up to v1.5 may
+    still attach one; it is dropped unread and the rest of the report is stored.
+  - Only the diagnostics fields listed in `src/validate.ts` are kept.
+  - Notification emails carry the report id and a link, nothing the user wrote.
 - Session tracking (`/v1/session`) shows the order of steps within one sitting without any
   identifier that outlives it:
   - The client makes a random session id per app session and throws it away when the app quits.
@@ -64,8 +78,8 @@ See `src/validate.ts` for the exact rules. Notes:
   started, 0..172800, never decreasing within a chunk. A session arrives as several chunks (about
   every 5 minutes and at quit). Resending a chunk is harmless: events are stored per
   (session, seq) and existing ones are kept, so retries need no deduplication on the client.
-- Optional report fields may be omitted, `null` or `""`. `screenshot` must be a
-  `data:image/jpeg;base64,` URL of at most 1.5 MB decoded; `diagnostics` a JSON object of at most 300 KB.
+- Optional report fields may be omitted, `null` or `""`. `diagnostics` is a JSON object of at most 300 KB.
+  `screenshot` is accepted from older clients and ignored. Unknown `diagnostics` fields are dropped.
   `page` is the app page the report was sent from, `^[a-z][a-z0-9_]{0,39}$` (stored in `reports.page`,
   migration 0004); omitted or `null` means unknown.
 
@@ -74,7 +88,8 @@ consistent), so a burst can get a few requests past the limit before 429s start.
 
 ## Storage
 
-- **D1** `slp-planner`: `usage_daily` (upserted counts), `reports`, `report_screenshots` (JPEG bytes),
+- **D1** `slp-planner`: `usage_daily` (upserted counts), `reports`, `report_screenshots` (JPEG bytes, only for reports
+  received before screenshots were dropped),
   `admin_sessions` (SHA-256 of admin session tokens with created / expires / last-seen times),
   `sessions` and `session_events` (below).
 - **Session tables** (`migrations/0003_sessions.sql`):
@@ -88,6 +103,21 @@ consistent), so a burst can get a few requests past the limit before 429s start.
     in `src/index.ts`, which deletes sessions and their events with `day` before today (UTC) minus
     90 days. Test it locally with `npx wrangler dev --test-scheduled` and
     `curl "http://localhost:8787/__scheduled?cron=17+3+*+*+*"`.
+- **Report retention** (`migrations/0005_report_retention.sql`, `src/retention.ts`):
+  - A new report gets `delete_after` = received + `REPORT_RETENTION_DAYS` (a var in `wrangler.jsonc`,
+    90 days, whole number 1..3650). The daily cron deletes reports past that date, whatever their status.
+  - Reports stored before migration 0005 have no `delete_after` and are **never deleted automatically**.
+    The inbox marks them "no delete date". Review them, and any duty to keep them, then delete them by hand.
+  - **Hold:** set `REPORT_RETENTION_DAYS` to `"0"` and deploy. The cron then deletes no reports at all. A
+    missing or invalid value does the same. Reports received meanwhile get no `delete_after`, so they need
+    deleting by hand later. The cron logs "report retention: paused".
+    The app's notice only allows for this when the law requires it.
+  - Changing the number affects only reports received afterwards. The app tells users the number before
+    they send (`REPORT_RETENTION_DAYS` in `src/components/Feedback.tsx`); a desktop test fails when the two
+    differ. Versions already installed keep showing their own number, so don't raise it lightly.
+  - Deleting isn't instant everywhere: D1 Time Travel can restore the database to any minute of the last
+    30 days (7 on the free plan). CSV exports, and notification emails sent before they were cut down to
+    an id and a link, are copies this doesn't reach.
 - **Analytics Engine** dataset `slp_planner_usage`: one datapoint per usage key plus one for
   `_install_day`. `index1` = key (truncated to 96 bytes), `blob1..4` = day, key, version, platform,
   `double1` = count. Optional: without the `USAGE` binding the Worker writes D1 only.
@@ -194,7 +224,22 @@ sample size (`n=…`); percentages and rates with n < 20 are greyed out.
 13. **All keys**: every key grouped by first segment, for anything the sections above don't cover.
 14. **Reports** inbox (all time), filterable by kind, status and page (`/admin?page=<page>`, linked
     from Navigation and Needs attention). Each report page shows all fields including the page, the
-    screenshot and diagnostics, with buttons to set the status (new, seen, done).
+    screenshot (old reports only) and diagnostics, with buttons to set the status (new, seen, done), the
+    date it will be deleted, and a form to delete it now.
+
+### Deleting a report
+
+At the bottom of the report page, type the report's id and press **Delete report**
+(`POST /admin/reports/<id>/delete`, field `confirm`; a wrong id gives 400). It removes the report and its
+screenshot and can't be undone. Like every admin POST it needs a session and has to come from this origin.
+Users are given the id when they send, so they can ask for theirs to be deleted.
+
+### Known gap: who did what
+
+Everyone signs in with the same password, without a second factor, and nothing records who viewed, exported
+or deleted a report (a delete logs only the id). Before more than one person uses the dashboard, put `/admin`
+behind named accounts with MFA, e.g. Cloudflare Access with the Worker verifying its token, and log access
+per person.
 
 ## Key catalog
 
@@ -237,8 +282,9 @@ keys starting with `_`.
 
 ## Email notifications
 
-Each new report is emailed through the Email Routing `send_email` binding `EMAIL` from
-`slpplanner@kbdot.dev` to the address in the `NOTIFY_EMAIL` secret. That address must be a
+Each new report sends an email with its id and admin link, and nothing else from it, through the Email
+Routing `send_email` binding `EMAIL` from `slpplanner@kbdot.dev` to the address in the `NOTIFY_EMAIL` secret.
+A reply doesn't go to the reporter: their address, if given, is on the report page. That address must be a
 verified destination address in Email Routing for `kbdot.dev`. If the binding or the secret is
 missing, notifications are skipped; a failed send is logged and never fails the request.
 
@@ -265,6 +311,10 @@ Secrets (stored in Cloudflare; the local copies live in the gitignored `server/.
 npx wrangler secret put ADMIN_PASSWORD
 npx wrangler secret put NOTIFY_EMAIL
 ```
+
+Run `npm run migrate` **before** `npm run deploy`: this version can't store reports until migration 0005 is
+applied, and the version before it works with or without it. Deploy before releasing a desktop version that
+shows the retention notice, so the notice is true from the start.
 
 `wrangler.jsonc` pins the account and the D1 database id. The custom domain route creates the
 DNS record for `slpplanner.kbdot.dev` on deploy.

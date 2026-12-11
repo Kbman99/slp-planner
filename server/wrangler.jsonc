@@ -26,9 +26,13 @@
   "send_email": [{ "name": "EMAIL" }],
   "vars": {
     "EMAIL_FROM": "slpplanner@kbdot.dev",
-    "PUBLIC_URL": "https://slpplanner.kbdot.dev"
+    "PUBLIC_URL": "https://slpplanner.kbdot.dev",
+    // Days a new report is kept. The app tells users this number (src/components/Feedback.tsx): change both.
+    // "0" pauses all automatic report deletion, e.g. for a legal hold. See "Report retention" in README.md.
+    "REPORT_RETENTION_DAYS": "90"
   },
-  // Daily retention: deletes raw session rows (sessions, session_events) older than 90 days.
+  // Daily retention: deletes raw session rows (sessions, session_events) older than 90 days, and reports
+  // past their delete_after date.
   "triggers": { "crons": ["17 3 * * *"] },
   // Keep our own console logs, but no automatic invocation logs (they record request metadata).
   "observability": {
