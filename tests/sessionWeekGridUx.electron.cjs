@@ -296,7 +296,7 @@ const run = async () => {
   await shot('dark-1000x640');
 
   win.setContentSize(1360, 820);
-  await sleep(160);
+  await until('window.innerWidth >= 1340');
   const wideCheck = await js(`
     const scroll = document.querySelector('.swg-scroll');
     const grp = document.querySelector('[data-event-id="ev-wed-overlap-group"]');
@@ -494,8 +494,7 @@ const run = async () => {
     await mouse(group.cx, group.cy);
     await settled('ev-wed-overlap-group');
     await js(move);
-    await sleep(40);
-    assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 0, `${move} drops the bubble`);
+    await until(`document.querySelectorAll('${BUBBLE}').length === 0`, `${move} drops the bubble`);
     await js(`document.querySelector('.swg-scroll').scrollTop = 0`);
     await park();
   }
@@ -599,9 +598,14 @@ const run = async () => {
   await mouse(still.cx, still.cy);
   assert.equal(await js('return window.__frozen'), 0, 'reduced motion runs no transitions');
   assert.ok((await rectOf(BUBBLE)).height > still.height + 60, 'reduced motion opens at full size');
+  await js(`window.__reducedClosePhases = [];
+    const b = document.querySelector('${BUBBLE}');
+    new MutationObserver(() => {
+      if (b.dataset.hoverPhase) window.__reducedClosePhases.push(b.dataset.hoverPhase);
+    }).observe(b, { attributes: true, attributeFilter: ['data-hover-phase'] });`);
   await mouse(400, 12);
-  await sleep(130);
-  assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 0, 'reduced motion closes at once');
+  await until(`document.querySelectorAll('${BUBBLE}').length === 0`, 'reduced motion closes at once');
+  assert.deepEqual(await js('return window.__reducedClosePhases'), [], 'reduced motion skips the closing transition');
   wc.debugger.detach();
 
   assert.deepEqual(outbound, [], `no outbound network requests: ${outbound.join(', ')}`);

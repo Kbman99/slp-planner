@@ -28,6 +28,7 @@ if (process.type === 'renderer') {
   const { app, BrowserWindow, session } = require('electron');
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
   app.setPath('userData', path.join(dir, 'profile'));
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
   const run = async () => {
     const outbound = [];
@@ -300,7 +301,7 @@ if (process.type === 'renderer') {
       const at = await js(`const r = document.querySelector('${denseCard}').getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2, top: r.top, bottom: r.bottom };`);
       wc.sendInputEvent({ type: 'mouseMove', x: Math.round(at.x), y: Math.round(at.y) });
       await until(`document.querySelector('.swg-hover-card.is-open')`, 'hover bubble open');
-      await until(`document.querySelector('.swg-hover-card').getAnimations({ subtree: true }).length === 0`, 'hover bubble settled');
+      await js(`document.querySelector('.swg-hover-card').getAnimations({ subtree: true }).forEach((a) => a.finish());`);
       const grab = await js(`
         const b = document.querySelector('.swg-hover-card').getBoundingClientRect();
         const r = document.querySelector('.swg-hover-card .swg-hover-person:nth-child(${row}) .swg-event-person-name').getBoundingClientRect();

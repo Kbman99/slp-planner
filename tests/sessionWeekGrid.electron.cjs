@@ -11,6 +11,7 @@ const dir = process.env.SLP_WEEK_GRID_TEST_DIR;
 if (!dir) throw new Error('SLP_WEEK_GRID_TEST_DIR is required');
 
 app.setPath('userData', path.join(dir, 'profile'));
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 const run = async () => {
   const outbound = [];
