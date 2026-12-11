@@ -242,3 +242,112 @@ test('strict ISO date parsing rejects rollover dates and prevents school-day inf
   assert.equal(days.isEstimatedSchoolDate(cal({ nextFirstDay: '2027-08-16' }), '2027-09-03'), false);
   assert.equal(days.isEstimatedSchoolDate(cal({ nextFirstDay: '2027-08-16' }), '2028-09-03'), true);
 });
+
+test('school days start on the first instructional day, not First Monday', () => {
+  // Classes start Wed 8/12; First Monday stays 8/17 for weekly session counts. Both clocks start Mon 8/3.
+  const t = cal({ firstDay: '2026-08-12' });
+  assert.equal(rules.evalReportDue(cal(), '2026-08-03').date, '2026-10-19');
+  assert.equal(rules.evalReportDue(t, '2026-08-03').date, '2026-10-14');
+  assert.equal(rules.transferIepLimit(cal(), '2026-08-03'), '2026-09-14');
+  assert.equal(rules.transferIepLimit(t, '2026-08-03'), '2026-09-09');
+  assert.equal(days.isSchoolDay(t, '2026-08-11'), false);
+  assert.equal(days.isSchoolDay(t, '2026-08-12'), true);
+  // Next year is projected from the same day: Wed 8/11/2027.
+  assert.deepEqual(days.nextYearStart(t), { date: '2027-08-11', estimated: true });
+  // Without it, the count is marked estimated and says which way it is off. Later counts don't need it.
+  assert.equal(rules.evalReportDue(cal(), '2026-08-03').estimated, true);
+  assert.match(rules.evalReportDue(cal(), '2026-08-03').note, /First Monday \(8\/17\/2026\)\. The real date may be earlier/);
+  assert.deepEqual([rules.evalReportDue(t, '2026-08-03').estimated, rules.evalReportDue(t, '2026-08-03').note], [false, '']);
+  assert.equal(rules.evalReportDue(cal(), '2026-09-01').estimated, false);
+});
+
+test('a first day that does not fit the school year falls back to First Monday', () => {
+  for (const firstDay of [undefined, '', '2026-02-30', '2025-08-13', '2027-06-01']) {
+    assert.deepEqual(days.firstSchoolDay(cal({ firstDay })), { date: '2026-08-17', entered: false }, String(firstDay));
+  }
+  // Weekly counting may start before or after the first day of class.
+  assert.equal(days.firstSchoolDay(cal({ firstMonday: '2026-08-10', firstDay: '2026-08-12' })).entered, true);
+  assert.equal(days.hasSchoolYear(cal({ firstMonday: '', firstDay: '2026-08-12' })), true);
+});
+
+test('weekly days off are skipped, and a pattern with no school days is ignored', () => {
+  const t = cal({ weeklyDaysOff: ['fri'] });
+  assert.equal(days.isSchoolDay(t, '2026-09-11'), false);
+  assert.equal(days.addSchoolDays(t, '2026-09-10', 1), '2026-09-14');
+  assert.equal(rules.noticeDue(t, '2026-10-16').date, '2026-10-08');
+  assert.ok(rules.evalReportDue(t, '2026-09-01').date > rules.evalReportDue(cal(), '2026-09-01').date);
+  assert.equal(rules.evalReportDue(cal({ weeklyDaysOff: ['mon', 'tue', 'wed', 'thu', 'fri'] }), '2026-09-01').date, '2026-11-04');
+});
+
+test('a later typed target cannot hide a missed legal deadline', async () => {
+  const initialAgenda = await loader.loadLib('initialEvalAgenda');
+  const d = dataWith();
+  const ev = { ...defaults.newInitialEval(), id: 'late', firstName: 'Sam', lastName: 'Rivera', consentDate: '2026-09-01', evalDue: '2026-12-18' };
+  d.initialEvals = [ev];
+  assert.equal(evals.initialEvalLimit(ev, d.settings).date, '2026-11-04');
+  assert.equal(evals.initialEvalDue(ev, d.settings, '2026-11-20'), '2026-11-04');
+  const item = initialAgenda.agendaItem(ev, d.settings, '2026-11-20');
+  assert.deepEqual([item.tone, item.due, item.basis], ['overdue', '2026-11-04', 'legal limit, your target is 12/18']);
+  assert.equal(initialAgenda.buildInitialEvalAgenda([ev], d.settings, '2026-11-20').overdue, 1);
+  const dash = dashboard.computeDashboard(d, new Date(2026, 10, 20));
+  assert.ok(dash.attention.some((i) => i.date === '2026-11-04' && /Initial eval due/.test(i.text) && i.tone === 'past'));
+  // The projected ARD counts from the report's legal limit, not from the typed target.
+  assert.equal(evals.initialArdLegal(ev, d.settings, '2026-11-20').date, '2026-12-04');
+  assert.equal(evals.initialArdDue(ev, d.settings, '2026-11-20'), '2026-12-04');
+  assert.equal(ev.evalDue, '2026-12-18');
+
+  // Once the report is finished, the ARD counts from its date, late or not.
+  const done = { ...ev, reportDate: '2026-11-20', checklist: { ...ev.checklist, report: true } };
+  assert.equal(evals.initialArdLegal(done, d.settings, '2026-11-21').date, '2026-12-20');
+  assert.equal(initialAgenda.agendaItem(done, d.settings, '2026-11-21').tone, '');
+});
+
+test('planning targets set the planned ARD but never the legal one', async () => {
+  const initialAgenda = await loader.loadLib('initialEvalAgenda');
+  const { settings } = dataWith();
+  // Target 10/18, legal limit 11/10: plan 11/17, legal 12/10.
+  const ev = { ...defaults.newInitialEval(), consentDate: '2026-09-08' };
+  assert.equal(evals.initialArdDue(ev, settings, '2026-10-01'), '2026-11-17');
+  assert.equal(evals.initialArdLegal(ev, settings, '2026-10-01').date, '2026-12-10');
+  // An earlier typed target still wins and is named as one.
+  const early = { ...ev, evalDue: '2026-10-20' };
+  assert.equal(initialAgenda.agendaItem(early, settings, '2026-10-15').basis, 'your target, legal limit 11/10');
+  assert.equal(evals.initialArdLegal(early, settings, '2026-10-15').date, '2026-12-10');
+  // An ARD projected from an estimated report date is estimated, until the report is finished.
+  const summer = { ...defaults.newInitialEval(), consentDate: '2026-08-03' };
+  assert.equal(evals.initialArdLegal(summer, settings, '2026-10-01').estimated, true);
+  const written = { ...summer, reportDate: '2026-10-01', checklist: { ...summer.checklist, report: true } };
+  assert.equal(evals.initialArdLegal(written, settings, '2026-10-02').estimated, false);
+  // Without consent there is no legal date; a typed target still plans one.
+  const noConsent = { ...defaults.newInitialEval(), evalDue: '2026-10-20' };
+  assert.equal(evals.initialEvalDue(noConsent, settings, '2026-10-01'), '2026-10-20');
+  assert.equal(evals.initialArdLegal(noConsent, settings, '2026-10-01').date, '');
+  assert.equal(evals.initialArdDue(noConsent, settings, '2026-10-01'), '2026-11-19');
+});
+
+test('deadline notes name what the calendar is missing', () => {
+  const gaps = (over, a, b) => days.calendarGaps(cal(over), a, b);
+  assert.deepEqual(gaps({}, '2026-09-01', '2026-11-04'), []);
+  assert.deepEqual(gaps({ firstMonday: '' }, '2026-09-01', '2026-11-04'), ['no-calendar']);
+  assert.deepEqual(gaps({ noSchoolWeeks: [], noSchoolDays: [] }, '2027-01-07', '2026-12-31'), ['no-days-off']);
+  assert.deepEqual(gaps({}, '2027-05-03', '2027-09-23'), ['next-start']);
+  assert.deepEqual(gaps({ nextFirstDay: '2027-08-11' }, '2027-05-03', '2027-09-20'), ['next-days-off']);
+  assert.deepEqual(gaps({ nextFirstDay: '2027-08-11', noSchoolDays: ['2026-09-07', '2027-09-06'] }, '2027-05-03', '2027-09-21'), []);
+  assert.deepEqual(gaps({ firstDay: '2026-08-12' }, '2026-04-20', '2026-09-01'), ['past-year']);
+  assert.deepEqual(gaps({}, '', '2026-09-01'), []);
+  // A June 30 date in a projected school year is an estimate; in the entered year it isn't.
+  assert.equal(rules.evalReportDue(cal(), '2027-04-06').estimated, false);
+  const projected = rules.evalReportDue(cal({ nextFirstDay: '2027-08-16' }), '2028-04-04');
+  assert.deepEqual([projected.date, projected.june30, projected.estimated], ['2028-06-30', true, true]);
+});
+
+test('weekly session counts keep starting on First Monday', async () => {
+  const tracker = await loader.loadLib('tracker');
+  const before = tracker.trackerWeeks(dataWith());
+  assert.deepEqual(tracker.trackerWeeks(dataWith(cal({ firstDay: '2026-08-12', weeklyDaysOff: ['fri'] }))), before);
+  assert.equal(before[0].monday, '2026-08-17');
+  // Old files load without the new fields and keep their dates.
+  const loaded = defaults.normalizeData(dataWith()).settings.tracker;
+  assert.equal('firstDay' in loaded || 'weeklyDaysOff' in loaded, false);
+  assert.equal(rules.evalReportDue(loaded, '2026-09-01').date, '2026-11-04');
+});

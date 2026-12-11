@@ -450,8 +450,10 @@ export interface Palette {
 }
 
 export interface TrackerSettings {
-  /** First Monday of the school year (SESSION TRACKER "FIRST MONDAY"). */
+  /** First Monday of the school year (SESSION TRACKER "FIRST MONDAY"); weekly session counts start here. */
   firstMonday: ISODate;
+  /** First instructional day of the school year, where legal school-day counts start; missing = First Monday. */
+  firstDay?: ISODate;
   lastDay: ISODate;
   /** Session days per week (used to pro-rate the current week). */
   sessionDays: number;
@@ -461,6 +463,8 @@ export interface TrackerSettings {
   noSchoolWeeks: ISODate[];
   /** Single days off inside a school week (holidays, staff days). */
   noSchoolDays: ISODate[];
+  /** Weekdays with no school in any week (four-day weeks). */
+  weeklyDaysOff?: Weekday[];
   /** First day of the next school year, for deadlines that carry over summer; missing = estimated. */
   nextFirstDay?: ISODate;
 }

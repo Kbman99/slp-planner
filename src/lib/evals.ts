@@ -14,6 +14,7 @@ import type {
 } from './types';
 import { addDaysISO, parseISO, toISO, todayISO, validISO } from './dates';
 import { findPerson } from './people';
+import { isEstimatedCount } from './schoolDays';
 import {
   evalReportDue,
   iepCopyDue,
@@ -130,9 +131,15 @@ export const initialEvalLimit = (ev: InitialEval, settings: Settings): EvalRepor
 /** District target for an initial eval: consent + settings.initialEvalDays. */
 export const initialEvalTarget = (ev: InitialEval, settings: Settings) => addDaysISO(ev.consentDate, settings.initialEvalDays);
 
-/** Initial eval due date: the typed override, else the district target, then the legal limit once that has passed. */
+/**
+ * Initial eval due date for lists and alerts: the typed target, else the district target until it passes.
+ * Never later than the legal limit, so a later target can't hide a missed deadline.
+ */
 export function initialEvalDue(ev: InitialEval, settings: Settings, today = todayISO()): string {
-  return validISO(ev.evalDue) || activeDue(initialEvalTarget(ev, settings), initialEvalLimit(ev, settings).date, today);
+  const typed = validISO(ev.evalDue);
+  const limit = initialEvalLimit(ev, settings).date;
+  if (typed) return limit && limit < typed ? limit : typed;
+  return activeDue(initialEvalTarget(ev, settings), limit, today);
 }
 
 /** The eval is being held to the legal limit because the district target has passed. */
@@ -146,16 +153,27 @@ export function pastInitialTarget(ev: InitialEval, settings: Settings, today = t
 /** The written report is finished (ticked) and dated. */
 export const reportFinished = (ev: InitialEval | CaseloadEval) => (ev.checklist.report && validISO(ev.reportDate)) || '';
 
-/** Statutory deadline for an initial ARD (19 TAC §89.1011(e)(1) and (g)). */
+/** Where the ARD would land if the report is finished on its current due date. Planning only until the report is dated. */
+export const initialArdPlan = (ev: InitialEval, settings: Settings, today = todayISO()): InitialArdRule =>
+  initialArdRule(settings.tracker, reportFinished(ev) || initialEvalDue(ev, settings, today), initialEvalLimit(ev, settings));
+
+/**
+ * Statutory deadline for an initial ARD (19 TAC §89.1011(e)(1) and (g)). Counts from the finished report, or
+ * before that from the report's own legal limit; planning targets never move it. No date without either.
+ */
 export function initialArdLegal(ev: InitialEval, settings: Settings, today = todayISO()): InitialArdRule {
   const reportRule = initialEvalLimit(ev, settings);
-  const from = reportFinished(ev) || initialEvalDue(ev, settings, today);
-  const rule = initialArdRule(settings.tracker, from, reportRule);
-  if (rule.afterSummer && ev.summerEsy) {
+  const finished = reportFinished(ev);
+  let rule = initialArdRule(settings.tracker, finished || reportRule.date, reportRule);
+  // Projected from an estimated report date, so it is an estimate too.
+  if (!finished && reportRule.estimated) rule = { ...rule, estimated: true };
+  if (ev.summerEsy && (rule.afterSummer || initialArdPlan(ev, settings, today).afterSummer)) {
     return {
       ...rule,
       date: '',
+      afterSummer: true,
       estimated: false,
+      note: '',
       summerEsy: true,
       rule: 'Summer ESY exception: meet as expeditiously as possible (15th-school-day summer deferral does not apply)',
     };
@@ -176,13 +194,14 @@ export function initialArdTarget(ev: InitialEval, settings: Settings, today = to
 
 /**
  * Initial ARD due date: '' when the summer ESY exception overrides the summer deferral (schedule urgently; no fixed
- * statutory deadline), else the shorter district target while ahead, then the statutory legal deadline.
+ * statutory deadline), else the shorter district target while ahead, then (until the report is finished) the date
+ * planned from the eval's due date, then the statutory legal deadline.
  */
 export function initialArdDue(ev: InitialEval, settings: Settings, today = todayISO()): string {
   const legal = initialArdLegal(ev, settings, today);
   if (legal.summerEsy) return '';
   const target = initialArdTarget(ev, settings, today);
-  return activeDue(target, legal.date, today);
+  return activeDue(target, activeDue(initialArdPlan(ev, settings, today).date, legal.date, today), today);
 }
 
 /** True when the initial ARD is being held to the statutory legal deadline because a shorter district target passed. */
@@ -266,6 +285,10 @@ export const isTransfer = (s: Student) => s.howAdded.startsWith('Transfer');
 /** A transfer student's IEP deadline while it is still open ('' otherwise). */
 export const transferIepDue = (s: Student, settings: Settings) =>
   isTransfer(s) && !s.transferIepDone ? transferIepLimit(settings.tracker, s.transferVerified ?? '', s.transferAbsences ?? 0) : '';
+
+/** The transfer deadline rests on calendar details that haven't been entered. */
+export const transferIepEstimated = (s: Student, settings: Settings) =>
+  isEstimatedCount(settings.tracker, s.transferVerified ?? '', transferIepDue(s, settings));
 
 /**
  * IEP MEETINGS "IEP due date": Initial → initialArdDue; Triennial → the

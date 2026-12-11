@@ -159,6 +159,10 @@ test('SessionTracker renders stats, filter toolbar, week summary, and students i
     lastPos = pos;
   }
 
+  assert.match(html, /First day of school/);
+  assert.match(html, /count from First Monday and can show too late/);
+  assert.match(html, /No school every week on/);
+
   // Empty caseload renders empty state without error
   globalThis.__TEST_TRACKER_STORE__.data = defaults.emptyData();
   const emptyHtml = renderToStaticMarkup(

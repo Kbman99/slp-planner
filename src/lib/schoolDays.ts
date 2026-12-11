@@ -1,19 +1,54 @@
 // Counting school days: weekdays inside the school year that aren't marked as no school. Pure functions.
-import { addDays, addDaysISO, mondayOf, parseISO, toISO } from './dates';
-import type { TrackerSettings } from './types';
+// 19 TAC §89.1011(i): a school day is never after the last instructional day of one year and before the first of the next.
+import { addDays, addDaysISO, diffDays, fmtDate, mondayOf, parseISO, toISO, weekdayMon0 } from './dates';
+import { WEEKDAYS, type TrackerSettings, type Weekday } from './types';
 
 /** 52 weeks keeps the same weekday, so next year can be projected from this one. */
 const YEAR = 364;
 
-/** First day of the next school year: the one entered, else this year's first Monday projected ahead. */
+/** A first day further than this from First Monday belongs to another school year (e.g. left from last year). */
+const FIRST_DAY_REACH = 60;
+
+/**
+ * First instructional day of the entered school year. Uses `firstDay` when it fits the year; otherwise First
+ * Monday, which can be a few days too late, so `entered` is false.
+ */
+export function firstSchoolDay(t: TrackerSettings): { date: string; entered: boolean } {
+  const first = parseISO(t.firstDay);
+  const last = parseISO(t.lastDay);
+  if (first && last && first < last) {
+    const monday = parseISO(t.firstMonday);
+    if (monday ? Math.abs(diffDays(first, monday)) <= FIRST_DAY_REACH : diffDays(first, last) < YEAR) {
+      return { date: t.firstDay!, entered: true };
+    }
+  }
+  return { date: t.firstMonday, entered: false };
+}
+
+/** Weekdays off every week. A pattern that leaves no school days is ignored. */
+export function weeklyDaysOff(t: TrackerSettings): Weekday[] {
+  const off = WEEKDAYS.filter((d) => t.weeklyDaysOff?.includes(d));
+  return off.length < WEEKDAYS.length ? off : [];
+}
+
+/** True when `iso` falls on a weekday the school never meets. */
+export function isWeeklyDayOff(t: TrackerSettings, iso: string): boolean {
+  const d = parseISO(iso);
+  const wd = d && WEEKDAYS[weekdayMon0(d)];
+  return Boolean(wd && weeklyDaysOff(t).includes(wd));
+}
+
+/** First day of the next school year: the one entered, else this year's first day projected ahead. */
 export function nextYearStart(t: TrackerSettings): { date: string; estimated: boolean } {
   if (parseISO(t.nextFirstDay) && t.nextFirstDay! > t.lastDay) return { date: t.nextFirstDay!, estimated: false };
-  return { date: addDaysISO(t.firstMonday, YEAR), estimated: true };
+  return { date: addDaysISO(firstSchoolDay(t).date, YEAR), estimated: true };
 }
 
 /** The school year is entered and runs forward; otherwise every weekday counts. */
-export const hasSchoolYear = (t: TrackerSettings) =>
-  Boolean(parseISO(t.firstMonday) && parseISO(t.lastDay) && t.lastDay > t.firstMonday);
+export function hasSchoolYear(t: TrackerSettings): boolean {
+  const start = firstSchoolDay(t).date;
+  return Boolean(parseISO(start) && parseISO(t.lastDay) && t.lastDay > start);
+}
 
 /** True when `iso` falls in a projected future school year (either next year without `nextFirstDay`, or beyond next year). */
 export function isEstimatedSchoolDate(t: TrackerSettings, iso: string): boolean {
@@ -26,7 +61,7 @@ export function isEstimatedSchoolDate(t: TrackerSettings, iso: string): boolean 
 /** The school year that `iso` falls in, or the next one when it falls in summer; other years are projected. */
 function yearAround(t: TrackerSettings, iso: string): { start: string; last: string } {
   let last = t.lastDay;
-  let start = t.firstMonday;
+  let start = firstSchoolDay(t).date;
   while (last < iso) [start, last] = [addDaysISO(start, YEAR), addDaysISO(last, YEAR)];
   while (addDaysISO(last, -YEAR) >= iso) [start, last] = [addDaysISO(start, -YEAR), addDaysISO(last, -YEAR)];
   return { start: last === addDaysISO(t.lastDay, YEAR) ? nextYearStart(t).date : start, last };
@@ -48,7 +83,7 @@ export function isSchoolDay(t: TrackerSettings, iso: string): boolean {
   if (!d) return false;
   const wd = d.getDay();
   if (wd === 0 || wd === 6) return false;
-  if (t.noSchoolDays.includes(iso) || t.noSchoolWeeks.includes(toISO(mondayOf(d)))) return false;
+  if (t.noSchoolDays.includes(iso) || t.noSchoolWeeks.includes(toISO(mondayOf(d))) || isWeeklyDayOff(t, iso)) return false;
   return !summerEnds(t, iso);
 }
 
@@ -76,4 +111,43 @@ export function schoolDaysBetween(t: TrackerSettings, from: string, to: string):
   if (!d || !end) return 0;
   for (d = addDays(d, 1); d <= end; d = addDays(d, 1)) if (isSchoolDay(t, toISO(d))) n++;
   return n;
+}
+
+/** What a school-day count needs from the calendar and doesn't have. */
+export type CalendarGap = 'no-calendar' | 'past-year' | 'first-day' | 'no-days-off' | 'next-start' | 'next-days-off';
+
+/** Calendar details missing for a count between two dates, in either order. */
+export function calendarGaps(t: TrackerSettings, a: string, b: string): CalendarGap[] {
+  if (!parseISO(a) || !parseISO(b)) return [];
+  if (!hasSchoolYear(t)) return ['no-calendar'];
+  const [from, to] = a <= b ? [a, b] : [b, a];
+  const first = firstSchoolDay(t);
+  const next = nextYearStart(t);
+  const off = [...t.noSchoolDays, ...t.noSchoolWeeks];
+  const gaps: CalendarGap[] = [];
+  if (from < addDaysISO(t.lastDay, -YEAR)) gaps.push('past-year');
+  if (from <= t.lastDay && to >= first.date) {
+    if (!first.entered && from < first.date) gaps.push('first-day');
+    if (!off.some((d) => d >= toISO(mondayOf(parseISO(first.date)!)) && d <= t.lastDay)) gaps.push('no-days-off');
+  }
+  if (isEstimatedSchoolDate(t, to)) gaps.push('next-start');
+  else if (to > next.date && !off.some((d) => d >= next.date)) gaps.push('next-days-off');
+  return gaps;
+}
+
+/** The date could move once the calendar is filled in. Next year's days off alone only add a note. */
+export const isEstimatedCount = (t: TrackerSettings, a: string, b: string) =>
+  calendarGaps(t, a, b).some((g) => g !== 'next-days-off');
+
+/** Plain-language note on what the calendar is missing for a count between two dates; '' when nothing is. */
+export function calendarNote(t: TrackerSettings, a: string, b: string): string {
+  const text: Record<CalendarGap, string> = {
+    'no-calendar': 'No school calendar is entered yet, so only weekends are skipped.',
+    'past-year': 'Part of this count is in an earlier school year, which is estimated.',
+    'first-day': `The first day of school isn't entered, so counting starts on First Monday (${fmtDate(t.firstMonday)}). The real date may be earlier.`,
+    'no-days-off': "This year's holidays and breaks aren't entered.",
+    'next-start': "Next year's first day isn't entered, so it is estimated.",
+    'next-days-off': "Next year's holidays and breaks aren't entered.",
+  };
+  return calendarGaps(t, a, b).map((g) => text[g]).join(' ');
 }

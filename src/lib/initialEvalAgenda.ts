@@ -1,6 +1,6 @@
 // The Initial Evals agenda: every open referral in the section that says what it needs next.
-import { diffDays, fmtDowMD, parseISO, schoolYearStart, toISO } from './dates';
-import { dueTone, initialEvalDue, initialEvalStage, pastInitialTarget, reportFinished, type DueTone, type EvalStage } from './evals';
+import { diffDays, fmtDowMD, fmtMD, parseISO, schoolYearStart, toISO, validISO } from './dates';
+import { dueTone, initialEvalDue, initialEvalLimit, initialEvalStage, pastInitialTarget, reportFinished, type DueTone, type EvalStage } from './evals';
 import type { AppData, InitialEval, Settings } from './types';
 
 export const MY_CASELOAD = 'Yes - my caseload';
@@ -39,6 +39,17 @@ export interface AgendaItem {
   tone: DueTone;
   /** The district target has passed and `due` is now the legal limit. */
   pastTarget: boolean;
+  /** What `due` is, in words: "legal limit", "your target, legal limit 11/4"; '' for the district target. */
+  basis: string;
+}
+
+/** Says which date `due` is when that isn't obvious: the legal limit, or a target typed on the eval. */
+function dueBasis(ev: InitialEval, settings: Settings, due: string): string {
+  const typed = validISO(ev.evalDue);
+  const limit = initialEvalLimit(ev, settings);
+  if (!due) return '';
+  if (due !== limit.date) return typed ? (limit.date ? `your target, legal limit ${fmtMD(limit.date)}${limit.estimated ? ' (estimated)' : ''}` : 'your target') : '';
+  return [`legal limit${limit.estimated ? ' (estimated)' : ''}`, typed > due && `your target is ${fmtMD(typed)}`].filter(Boolean).join(', ');
 }
 
 /** Earliest due first; undated last (by referral date). */
@@ -50,7 +61,14 @@ export function agendaItem(ev: InitialEval, settings: Settings, todayISO: string
   const stage = initialEvalStage(ev);
   const due = initialEvalDue(ev, settings, todayISO);
   const working = (stage === 'consent' || stage === 'active') && !reportFinished(ev);
-  return { ev, stage, due, tone: working ? dueTone(due, todayISO) : '', pastTarget: working && pastInitialTarget(ev, settings, todayISO) };
+  return {
+    ev,
+    stage,
+    due,
+    tone: working ? dueTone(due, todayISO) : '',
+    pastTarget: working && pastInitialTarget(ev, settings, todayISO),
+    basis: working ? dueBasis(ev, settings, due) : '',
+  };
 }
 
 export interface InitialEvalAgenda {

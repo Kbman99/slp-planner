@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { fmtDate, todayISO } from '../lib/dates';
 import { uid } from '../lib/defaults';
-import { isTransfer, transferIepDue } from '../lib/evals';
+import { isTransfer, transferIepDue, transferIepEstimated } from '../lib/evals';
+import { calendarNote } from '../lib/schoolDays';
 import { useStore } from '../lib/store';
 import { HOW_ADDED_OPTIONS, type Caregiver, type Student } from '../lib/types';
 import { useDialogs } from './Dialog';
@@ -35,6 +36,7 @@ export function StudentForm({
     setD((x) => ({ ...x, [which]: { ...x[which], ...p } }));
 
   const transferDue = transferIepDue(d, data.settings);
+  const transferNote = calendarNote(data.settings.tracker, d.transferVerified ?? '', transferDue);
   const named = Boolean(d.firstName.trim() || d.lastName.trim());
   const dirty = JSON.stringify(d) !== JSON.stringify(student);
 
@@ -294,9 +296,10 @@ export function StudentForm({
                   'Done. The transfer deadline is off your lists.'
                 ) : transferDue ? (
                   <>
-                    IEP due <b>{fmtDate(transferDue)}</b>: 20 school days after eligibility was verified
+                    IEP due <b>{fmtDate(transferDue)}</b>{transferIepEstimated(d, data.settings) ? ' (estimated)' : ''}: 20 school days after eligibility was verified
                     {(d.transferAbsences ?? 0) >= 3 ? `, plus ${d.transferAbsences} absences` : ''}. For a student from another state who
                     needs a new evaluation, track it under Initial Evals instead.
+                    {transferNote && ` ${transferNote} Update it in Session Tracker.`}
                   </>
                 ) : (
                   'Enter the day eligibility was verified to start the 20-school-day IEP deadline.'

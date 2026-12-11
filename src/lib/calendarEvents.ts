@@ -10,6 +10,7 @@ import {
   iepMeetingDue,
   initialArdDue,
   initialEvalDue,
+  initialEvalLimit,
   initialReportCopyDue,
   noticeBy,
   reportFinished,
@@ -19,7 +20,7 @@ import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import type { NavParams, PageId } from './nav';
 import { initials, listName, type Person } from './people';
 import { canParticipateInPlans, conflictLines, occurrenceStudentIds, occurrences, planConflicts, plansOn, weekdayOf } from './schedule';
-import { isSchoolDay, summerEnds } from './schoolDays';
+import { calendarNote, isSchoolDay, isWeeklyDayOff, summerEnds } from './schoolDays';
 import {
   QUARTERS,
   type AppData,
@@ -137,7 +138,7 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     const params: NavParams = { studentId: s.id };
     push({ uid: `annual-${s.id}`, date: s.annualDue, summary: `Annual IEP due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
     push({ uid: `triennial-${s.id}`, date: s.triennialDue, summary: `Triennial due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
-    push({ uid: `transfer-${s.id}`, date: transferIepDue(s, data.settings), summary: `Transfer IEP due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
+    push({ uid: `transfer-${s.id}`, date: transferIepDue(s, data.settings), summary: `Transfer IEP due – ${name(s)}`, description: calendarNote(data.settings.tracker, s.transferVerified ?? '', transferIepDue(s, data.settings)) || undefined, kind: 'milestone', timed: false, page: 'caseload', params });
   }
 
   for (const { student, reedBy } of buildCaseloadEvalAgenda(data, toISO(today)).needs) {
@@ -175,7 +176,9 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     if (reportFinished(ev)) {
       push({ uid: `iniard-${ev.id}`, date: initialArdDue(ev, data.settings), summary: `Initial ARD due – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
     } else {
-      push({ uid: `inidue-${ev.id}`, date: initialEvalDue(ev, data.settings), summary: `Initial eval due – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
+      const due = initialEvalDue(ev, data.settings);
+      const limit = initialEvalLimit(ev, data.settings);
+      push({ uid: `inidue-${ev.id}`, date: due, summary: `Initial eval due – ${name(ev)}`, description: (due === limit.date && limit.note) || undefined, kind: 'milestone', timed: false, page: 'initialEvals', params });
     }
     if (includeInitialReportCopy && !ev.reportSentDate) {
       const copy = initialReportCopyDue(data, ev);
@@ -208,7 +211,7 @@ export function schoolClosureReason(t: TrackerSettings, iso: string): SchoolClos
   const wd = d.getDay();
   if (wd === 0 || wd === 6) return 'weekend';
   if (t.noSchoolWeeks.includes(toISO(mondayOf(d)))) return 'no-school-week';
-  if (t.noSchoolDays.includes(iso)) return 'no-school-day';
+  if (t.noSchoolDays.includes(iso) || isWeeklyDayOff(t, iso)) return 'no-school-day';
   if (summerEnds(t, iso)) return 'summer';
   return '';
 }

@@ -1141,6 +1141,33 @@ select.filter { min-width: 180px; }
   align-items: flex-end;
   margin-bottom: 6px;
 }
+.weekly-off {
+  margin-inline: 0;
+  padding: 14px 0 0;
+  border-width: 1px 0 0;
+}
+.weekly-off legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 800;
+}
+.weekly-off-days {
+  display: flex;
+  flex-wrap: wrap;
+  clear: both;
+  gap: 6px 16px;
+  margin-bottom: 6px;
+}
+.weekly-off-days label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
 .tracker-next {
   max-width: 340px;
   margin-top: 14px;
@@ -2576,6 +2603,9 @@ td.tone-warning {
 .ie-computed-line strong {
   color: var(--text);
   font-size: 15px;
+}
+.ie-computed-line strong.tone-danger {
+  color: var(--danger-ink);
 }
 .ie-computed-line .field-hint {
   margin-top: 0;

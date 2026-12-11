@@ -5,8 +5,7 @@ import { datedItemPatch, tickPatch } from './evalChecklistDates';
 import { useDialogs } from './Dialog';
 import { Select, toOpts } from './cells';
 import { addDaysISO, ageString, diffDays, fmtDowMD, parseISO, todayISO } from '../lib/dates';
-import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialArdLegal, initialArdTarget, initialEvalLimit, initialReportCopyDue, nextChecklistItem, reportFinished } from '../lib/evals';
-import { hasSchoolYear } from '../lib/schoolDays';
+import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialArdLegal, initialArdPlan, initialArdTarget, initialEvalLimit, initialReportCopyDue, nextChecklistItem, reportFinished } from '../lib/evals';
 import { useNav } from '../lib/nav';
 import { QUALIFIES_CHOICES, awaitingCaseload } from '../lib/initialEvalAgenda';
 import { fullName } from '../lib/people';
@@ -54,10 +53,10 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
   const drift = overrideDueDate && computedDueDate ? diffDays(computedDueDate, overrideDueDate) : 0;
   const limit = initialEvalLimit(ev, settings);
   const ardLegal = initialArdLegal(ev, settings, today);
+  const ardPlan = initialArdPlan(ev, settings, today);
   const ardTarget = initialArdTarget(ev, settings, today);
   const ardDue = initialArdDue(ev, settings, today);
   const finished = reportFinished(ev);
-  const hasCal = hasSchoolYear(settings.tracker);
   const copyDue = initialReportCopyDue(data, ev);
   const next = nextChecklistItem(ev.checklist, INITIAL_EVAL_CHECKLIST_ITEMS);
   const added = ev.addedStudentId && data.students.some((s) => s.id === ev.addedStudentId) ? ev.addedStudentId : '';
@@ -147,9 +146,9 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               <input type="date" value={ev.consentDate} onChange={(e) => setConsentDate(e.target.value)} />
             </label>
             <div className="field">
-              Eval due
+              {overriding ? 'Your target date' : 'Eval target'}
               {overriding ? (
-                <input type="date" aria-label="Eval due" value={ev.evalDue}
+                <input type="date" aria-label="Your target date" value={ev.evalDue}
                   onChange={(e) => set({ evalDue: e.target.value })} />
               ) : (
                 <span className="ie-computed">{due ? fmtDowMD(due) : 'Starts at consent'}</span>
@@ -161,7 +160,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
           )}
           {overriding ? (
             <p className="field-hint">
-              Set by you ·{' '}
+              Set by you for planning. It doesn&rsquo;t change the legal deadline ·{' '}
               <button type="button" className="link-btn" onClick={() => { set({ evalDue: '' }); setOverriding(false); }}>
                 Reset to consent + {days}
               </button>
@@ -182,17 +181,14 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
                 <strong className={!finished && limit.date < today ? 'tone-danger' : undefined}>{fmtDowMD(limit.date)}{limit.estimated ? ' (estimated)' : ''}</strong>
                 <span className="field-hint">
                   {limit.rule}.{' '}
-                  {limit.estimated && (
-                    <>Enter next year&rsquo;s first day in <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Session Tracker</button> to firm it up.</>
-                  )}
-                  {!hasCal && (
-                    <>No school calendar is entered yet (counts weekdays only); enter your school year in <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Session Tracker</button> for exact school-day rules.</>
+                  {limit.note && (
+                    <>{limit.note} <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Update the school calendar</button></>
                   )}
                 </span>
               </p>
-              {due > limit.date && (
+              {!finished && due > limit.date && (
                 <p className="ie-warning" role="status">
-                  <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> The eval due date is after the legal deadline.
+                  <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> This target is after the legal deadline, so lists and alerts use {fmtDowMD(limit.date)}.
                 </p>
               )}
               <div className="ie-absences">
@@ -260,10 +256,11 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
                 <>District target ({settings.initialIepDays} calendar days after the report {finished ? 'was finished' : 'is due'}). Legal deadline: {fmtDowMD(ardLegal.date)}{ardLegal.estimated ? ' (estimated)' : ''} — {ardLegal.rule}.</>
               ) : ardLegal.date ? (
                 <>
-                  Legal deadline: {ardLegal.rule}
-                  {!finished && !ardLegal.june30 ? ' (projected from eval due until report is finished)' : ''}.{' '}
-                  {ardLegal.estimated && (
-                    <>Enter next year&rsquo;s first day in <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Session Tracker</button> to firm it up. </>
+                  {ardDue !== ardLegal.date && <>Planned from the eval target. </>}
+                  Legal deadline{ardDue !== ardLegal.date && <>: {fmtDowMD(ardLegal.date)}{ardLegal.estimated ? ' (estimated)' : ''}</>}: {ardLegal.rule}
+                  {!finished && !ardLegal.june30 ? ' (projected from the report’s legal deadline until it is finished)' : ''}.{' '}
+                  {ardLegal.note && (
+                    <>{ardLegal.note} <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Update the school calendar</button>{' '}</>
                   )}
                   It shows on IEP Meetings.
                 </>
@@ -272,7 +269,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               )}
             </span>
           </p>
-          {ardLegal.afterSummer && (
+          {(ardLegal.afterSummer || ardPlan.afterSummer) && (
             <label className="ie-ready">
               <input type="checkbox" checked={Boolean(ev.summerEsy)} onChange={(e) => set({ summerEsy: e.target.checked })} />
               Eval indicates summer ESY need (hold ARD urgently; summer deferral does not apply)

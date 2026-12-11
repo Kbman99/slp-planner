@@ -4,11 +4,12 @@ import { DataTable, type Column } from '../components/DataTable';
 import { Card, Page, Stat } from '../components/Page';
 import { DateInput, NumberInput, Select, toOpts } from '../components/cells';
 import { useNav } from '../lib/nav';
-import { addDays, fmtDate, fmtDowMD, fmtMD, mondayOf, parseISO, toISO, today } from '../lib/dates';
+import { addDays, fmtDate, fmtDowMD, fmtMD, mondayOf, parseISO, toISO, today, WEEKDAY_NAMES } from '../lib/dates';
 import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow, type TrackerWeek, type WeekType } from '../lib/tracker';
+import { firstSchoolDay, weeklyDaysOff } from '../lib/schoolDays';
 import { fromTimeInput, SCHEDULE_SLOTS, SCHEDULE_START, SLOT_MIN, toTimeInput } from '../lib/schedule';
-import type { TrackerSettings } from '../lib/types';
+import { WEEKDAYS, type TrackerSettings } from '../lib/types';
 
 export type TrackerFilter = 'all' | 'owed' | 'behind';
 type Row = TrackerRow & { id: string };
@@ -178,6 +179,32 @@ const DaysOff = memo(function DaysOff({
   );
 });
 
+/** Weekdays the school never meets. At least one weekday stays open so deadline counts can finish. */
+const WeeklyDaysOff = memo(function WeeklyDaysOff({ cfg, onChange }: { cfg: TrackerSettings; onChange: (p: Partial<TrackerSettings>) => void }) {
+  const off = weeklyDaysOff(cfg);
+  return (
+    <fieldset className="days-off weekly-off">
+      <legend>No school every week on</legend>
+      <div className="weekly-off-days">
+        {WEEKDAYS.map((d) => (
+          <label key={d}>
+            <input
+              type="checkbox"
+              checked={off.includes(d)}
+              disabled={!off.includes(d) && off.length === WEEKDAYS.length - 1}
+              onChange={(e) => onChange({ weeklyDaysOff: WEEKDAYS.filter((x) => (x === d ? e.target.checked : off.includes(x))) })}
+            />
+            {WEEKDAY_NAMES[d]}
+          </label>
+        ))}
+      </div>
+      <p className="field-hint">
+        For four-day weeks. If classes meet on some of these days, leave the day unchecked and add each day off below, or legal deadlines will show too late.
+      </p>
+    </fieldset>
+  );
+});
+
 const SchoolYearCard = memo(function SchoolYearCard({
   cfg,
   weekSummary,
@@ -193,6 +220,7 @@ const SchoolYearCard = memo(function SchoolYearCard({
 }) {
   const start = parseISO(cfg.firstMonday);
   const end = parseISO(cfg.lastDay);
+  const firstDay = firstSchoolDay(cfg);
   const calendarValid = start?.getDay() === 1 && !!end && end >= start;
   return (
     <Card title="School year" tourAnchor="school-calendar">
@@ -213,6 +241,18 @@ const SchoolYearCard = memo(function SchoolYearCard({
           />
         </label>
       </div>
+      <label className="field tracker-next">
+        First day of school
+        <DateInput value={cfg.firstDay ?? ''} onCommit={(firstDay) => onSetCfg({ firstDay })} />
+        <span className={`field-hint${cfg.firstDay && !firstDay.entered ? ' tone-warning' : ''}`}>
+          {cfg.firstDay && !firstDay.entered
+            ? "This doesn't match the school year above, so legal deadlines count from First Monday."
+            : firstDay.entered
+              ? 'Legal deadlines count school days from here. Weekly session counts still start on First Monday.'
+              : 'The first day students have class. Until you enter it, legal deadlines count from First Monday and can show too late.'}
+        </span>
+      </label>
+      <WeeklyDaysOff cfg={cfg} onChange={onSetCfg} />
       <DaysOff noSchoolDays={cfg.noSchoolDays} noSchoolWeeks={cfg.noSchoolWeeks} onChange={onSetCfg} />
       <label className="field tracker-next">
         First day next year

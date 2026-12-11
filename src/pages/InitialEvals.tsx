@@ -86,10 +86,10 @@ export function buildInitialEvalColumns({
       kind: 'computed',
       width: 230,
       render: (r) => {
-        const { due, tone, pastTarget } = item(r);
+        const { due, tone, basis } = item(r);
         if (!due) return <span className="ie-faint">Starts at consent</span>;
         const words = dueWords(due, iso, tone);
-        return [words.label, words.sub, pastTarget && 'legal limit'].filter(Boolean).join(' · ');
+        return [words.label, words.sub, basis].filter(Boolean).join(' · ');
       },
       cellClass: (r) => toneClass(item(r).tone) || undefined,
       sortValue: (r) => item(r).due,
@@ -397,7 +397,7 @@ function Agenda({ agenda, iso, onOpen, onAddToCaseload }: {
   onAddToCaseload: (ev: InitialEval) => void;
 }) {
   const { urgent, consent, active, decision, decided, overdue, soon } = agenda;
-  const row = ({ ev, stage, due, tone, pastTarget }: AgendaItem) => {
+  const row = ({ ev, stage, due, tone, basis }: AgendaItem) => {
     const words = dueWords(due, iso, tone);
     const detail = stage === 'done'
       ? [qualifiesLabel(ev.qualifies), ev.addedStudentId && 'On caseload'].filter(Boolean).join(' · ')
@@ -411,7 +411,7 @@ function Agenda({ agenda, iso, onOpen, onAddToCaseload }: {
         <button type="button" className="ie-row" onClick={() => onOpen(ev)}>
           <span className={`ie-row-due ${toneClass(tone)}`}>
             {due ? (stage === 'done' ? `Eval due ${fmtMD(due)}` : words.label) : <span className="ie-faint">{stage === 'consent' ? 'No consent yet' : 'No due date'}</span>}
-            {(words.sub || pastTarget) && <span className="ie-row-sub">{[words.sub, pastTarget && 'legal limit'].filter(Boolean).join(' · ')}</span>}
+            {(words.sub || basis) && <span className="ie-row-sub">{[words.sub, basis].filter(Boolean).join(' · ')}</span>}
           </span>
           <span className="ie-row-main">
             <strong>{fullName(ev) || 'No name yet'}</strong>

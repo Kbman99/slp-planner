@@ -6,6 +6,7 @@ import { useDialogs } from './Dialog';
 import { useNav } from '../lib/nav';
 import { addDaysISO, ageNow, ageString, fmtDate, fmtMD, todayISO } from '../lib/dates';
 import { CASELOAD_EVAL_CHECKLIST_ITEMS, caseloadEvalIepDue, checklistCount, hasConsent, nextChecklistItem, reevalTriennial } from '../lib/evals';
+import { calendarNote } from '../lib/schoolDays';
 import { reedBy } from '../lib/texasRules';
 import { defaultReasons } from '../lib/caseloadEvalAgenda';
 import { activeStudents, listName, personName } from '../lib/people';
@@ -136,7 +137,7 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
             <input type="date" value={ev.reedDate ?? ''} onChange={(e) => set({ reedDate: e.target.value })} />
             {reed && !ev.reedDate && !ev.consentDate && reed < todayISO() && <Hint>TEA recommendation: aim to finish by {fmtMD(reed)}.</Hint>}
             <span className="field-hint">
-              {reed && !ev.reedDate ? `TEA guidance (not a statutory deadline): aim for ${fmtDate(reed)}, 45 school days before the triennial.` : 'The review of existing data.'}
+              {reed && !ev.reedDate ? `TEA guidance (not a statutory deadline): aim for ${fmtDate(reed)}, 45 school days before the triennial. ${calendarNote(settings.tracker, reed, triennial)}`.trim() : 'The review of existing data.'}
             </span>
           </label>
           <label className="field">

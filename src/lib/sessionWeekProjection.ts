@@ -7,7 +7,7 @@ import { addDaysISO, fmtDowMD, validISO } from './dates';
 import { normalizePlannedOccurrence, normalizeStartMinute } from './defaults';
 import { findPerson, listName, listShortName } from './people';
 import { fmtClock, fmtRange, plansOn } from './schedule';
-import { summerEnds } from './schoolDays';
+import { isWeeklyDayOff, summerEnds } from './schoolDays';
 import { liveDrafts, plannedOccurrenceKey, samePlannedOccurrence } from './sessionDraft';
 import { effectivePlanSetting } from './sessionSetting';
 import type {
@@ -250,7 +250,7 @@ function summarizeSavedGroup(logs: readonly SessionLog[]): {
 function dayClosure(data: AppData, monday: string, iso: string): SessionWeekDayClosure | null {
   const tracker = data.settings.tracker;
   if (tracker.noSchoolWeeks.includes(monday)) return { label: 'No school' };
-  if (tracker.noSchoolDays.includes(iso)) return { label: 'No school' };
+  if (tracker.noSchoolDays.includes(iso) || isWeeklyDayOff(tracker, iso)) return { label: 'No school' };
   if (summerEnds(tracker, iso)) return { label: 'No school', note: 'Summer break' };
   return null;
 }

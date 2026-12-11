@@ -11,6 +11,7 @@ import { IEP_CHECKLIST_ITEMS, evalDone, iepMeetingDue, initialArdLegal, initialR
 import type { PostMeetingPlan, PostMeetingSelection } from '../lib/meetingCycle';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { findPerson, personName, personOptions } from '../lib/people';
+import { calendarNote } from '../lib/schoolDays';
 import { openReedBy, reevalDueNote } from '../lib/iepAgenda';
 import type { AppData, IepMeeting } from '../lib/types';
 
@@ -61,6 +62,8 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
   const sendsNotice = slpSendsIepNotice(data, meeting.person);
   const student = data.students.find((s) => s.id === meeting.person);
   const notice = noticeBy(data, meeting);
+  // Only the school-day rule rests on the calendar; from July 2027 the notice is counted in calendar days.
+  const noticeNote = notice.rule.includes('school days') ? calendarNote(data.settings.tracker, notice.date, meeting.date) : '';
   const reed = openReedBy(data, meeting.person);
   const dirty = JSON.stringify(meeting) !== JSON.stringify(initial);
   // The parent's copy of the report is tied to this ARD's date, saved or not.
@@ -124,6 +127,7 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
         {copyBy && (
           <p className={`iep-form-note ${copyBy < todayStr ? 'tone-danger' : 'tone-warning'}`}>
             {copyBy < todayStr ? 'Overdue: parents needed' : 'Give parents'} the eval report by {fmtDowMD(copyBy)}.
+            {!notice.date && meeting.date && ` ${calendarNote(data.settings.tracker, copyBy, meeting.date)}`}
           </p>
         )}
         <fieldset className="iep-prep">
@@ -138,6 +142,7 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
               {notice.date < todayStr
                 ? `The ARD notice was due ${fmtDowMD(notice.date)}, ${notice.rule}. Parents can agree to a shorter notice.`
                 : `Send the ARD notice by ${fmtDowMD(notice.date)}, ${notice.rule}.`}
+              {noticeNote && ` ${noticeNote} Update it in Session Tracker.`}
             </p>
           )}
           {checklistItems.map(([key, label]) => (

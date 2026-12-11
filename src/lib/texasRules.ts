@@ -1,7 +1,7 @@
 // Texas special-education deadlines (19 TAC §89.1011, §89.1050 and §89.1055). Pure functions.
 // Each district may aim for earlier dates; those targets live in Settings and are combined in evals.ts.
 import { addDaysISO, parseISO, toISO } from './dates';
-import { addSchoolDays, isEstimatedSchoolDate, lastDayFor, schoolDaysBetween, summerEnds } from './schoolDays';
+import { addSchoolDays, calendarNote, isEstimatedCount, lastDayFor, schoolDaysBetween, summerEnds } from './schoolDays';
 import type { TrackerSettings } from './types';
 
 /** Rule changes adopted in 2026 that start with this date. */
@@ -25,8 +25,10 @@ export interface EvalReportRule {
   rule: string;
   /** Consent came 35 to 44 school days before the last day, so the report is due June 30. */
   june30: boolean;
-  /** The date rests on next year's calendar, which hasn't been entered yet. */
+  /** The date rests on calendar details that haven't been entered yet. */
   estimated: boolean;
+  /** Which calendar details are missing, in words; '' when none. */
+  note: string;
 }
 
 /** When the written report of an initial evaluation is legally due. */
@@ -37,19 +39,28 @@ export function evalReportDue(
   /** Private school, homeschool, or under 5 and not enrolled: absences don't move the date. */
   notEnrolled?: boolean,
 ): EvalReportRule {
-  if (!parseISO(consent)) return { date: '', rule: '', june30: false, estimated: false };
+  if (!parseISO(consent)) return { date: '', rule: '', june30: false, estimated: false, note: '' };
   const extra = notEnrolled ? 0 : extraDays(absences);
   const last = lastDayFor(t, consent);
   const left = last ? schoolDaysBetween(t, consent, last) : Infinity;
   if (left >= 35 && left < 45 && !extra) {
-    return { date: `${last.slice(0, 4)}-06-30`, rule: `Consent came ${left} school days before the last day, so it is due June 30`, june30: true, estimated: false };
+    // A last day other than the one entered is a projection.
+    const projected = last !== t.lastDay;
+    return {
+      date: `${last.slice(0, 4)}-06-30`,
+      rule: `Consent came ${left} school days before the last day, so it is due June 30`,
+      june30: true,
+      estimated: projected || isEstimatedCount(t, consent, last),
+      note: [projected && "That school year's last day isn't entered, so it is estimated.", calendarNote(t, consent, last)].filter(Boolean).join(' '),
+    };
   }
   const date = addSchoolDays(t, consent, 45 + extra);
   return {
     date,
     rule: extra ? `45 school days after consent, plus ${extra} absences` : '45 school days after consent',
     june30: false,
-    estimated: isEstimatedSchoolDate(t, date),
+    estimated: isEstimatedCount(t, consent, date),
+    note: calendarNote(t, consent, date),
   };
 }
 
@@ -63,8 +74,10 @@ export interface InitialArdRule {
   june30: boolean;
   /** True when summer ESY need overrides the 15th-school-day deferral (no fixed statutory deadline). */
   summerEsy: boolean;
-  /** The date rests on a projected school year whose calendar hasn't been entered yet. */
+  /** The date rests on calendar details that haven't been entered yet. */
   estimated: boolean;
+  /** Which calendar details are missing, in words; '' when none. */
+  note: string;
 }
 
 /**
@@ -90,12 +103,13 @@ export function initialArdRule(
         afterSummer: true,
         june30: true,
         summerEsy: false,
-        estimated: isEstimatedSchoolDate(t, date),
+        estimated: isEstimatedCount(t, reportRule.date, date),
+        note: calendarNote(t, reportRule.date, date),
       };
     }
   }
   if (!parseISO(reportDate)) {
-    return { date: '', rule: '', afterSummer: false, june30: false, summerEsy: false, estimated: false };
+    return { date: '', rule: '', afterSummer: false, june30: false, summerEsy: false, estimated: false, note: '' };
   }
   const legal30 = addDaysISO(reportDate, 30);
   const start = summerEnds(t, legal30);
@@ -107,7 +121,8 @@ export function initialArdRule(
       afterSummer: true,
       june30: false,
       summerEsy: false,
-      estimated: isEstimatedSchoolDate(t, date),
+      estimated: isEstimatedCount(t, legal30, date),
+      note: calendarNote(t, legal30, date),
     };
   }
   return {
@@ -117,6 +132,7 @@ export function initialArdRule(
     june30: false,
     summerEsy: false,
     estimated: false,
+    note: '',
   };
 }
 

@@ -15,11 +15,13 @@ import {
   initialArdDue,
   initialArdLegal,
   initialEvalDue,
+  initialEvalLimit,
   initialReportCopyDue,
   iepCopyOwed,
   noticeBy,
   reportFinished,
   transferIepDue,
+  transferIepEstimated,
   initialEvalStage,
   quarterSummary,
   stageCounts,
@@ -205,7 +207,10 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
       }
     } else {
       const due = ard ? initialArdDue(ev, settings, t) : initialEvalDue(ev, settings, t);
-      if (inRange(due)) raw.push({ date: due, text: `${ard ? 'Initial ARD' : 'Initial eval'} due – ${name}`, page: 'initialEvals', params });
+      // Only legal dates carry the label; targets are calendar days and never estimated.
+      const legal = ardLegal ?? initialEvalLimit(ev, settings);
+      const est = due === legal.date && legal.estimated ? ' (estimated)' : '';
+      if (inRange(due)) raw.push({ date: due, text: `${ard ? 'Initial ARD' : 'Initial eval'} due${est} – ${name}`, page: 'initialEvals', params });
     }
     const copy = ev.reportSentDate ? '' : initialReportCopyDue(data, ev);
     if (inRange(copy)) raw.push({ date: copy, text: `Give parents the eval report – ${name}`, page: 'initialEvals', params });
@@ -219,7 +224,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     if (inRange(triennial))
       raw.push({ date: triennial, text: `Triennial due – ${name}`, page: 'caseload', params: { studentId: s.id } });
     const transfer = transferIepDue(s, settings);
-    if (inRange(transfer)) raw.push({ date: transfer, text: `Transfer IEP due – ${name}`, page: 'caseload', params: { studentId: s.id } });
+    if (inRange(transfer)) raw.push({ date: transfer, text: `Transfer IEP due${transferIepEstimated(s, settings) ? ' (estimated)' : ''} – ${name}`, page: 'caseload', params: { studentId: s.id } });
   }
   for (const need of buildCaseloadEvalAgenda(data, t).needs) {
     if (inRange(need.reedBy))

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { fmtDate, todayISO } from '../lib/dates';
 import { dueTone, iepCopyOwed, slpSendsIepNotice } from '../lib/evals';
+import { calendarNote } from '../lib/schoolDays';
 import { IEP_SENT_OPTIONS, type AppData, type IepMeeting } from '../lib/types';
 
 /** After an IEP meeting: when the IEP was finalized, and when and how the parent got a copy. */
@@ -37,7 +38,7 @@ export function MeetingFollowUp({ data, meeting, onChange, children }: {
           {owed && (
             <p className={`field-hint iep-after-note ${tone === 'overdue' ? 'tone-danger' : tone === 'soon' ? 'tone-warning' : ''}`}>
               {owed.due
-                ? `${tone === 'overdue' ? 'Overdue: the parent’s copy was due' : 'Send the parent’s copy by'} ${fmtDate(owed.due)}, 10 school days after it was finalized.`
+                ? `${tone === 'overdue' ? 'Overdue: the parent’s copy was due' : 'Send the parent’s copy by'} ${fmtDate(owed.due)}, 10 school days after it was finalized. ${calendarNote(data.settings.tracker, meeting.finalizedDate ?? '', owed.due)}`.trim()
                 : 'Send the parent a copy as soon as you can. From July 1, 2027 the limit is 10 school days.'}
             </p>
           )}
