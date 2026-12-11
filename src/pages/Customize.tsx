@@ -67,13 +67,21 @@ function ListEditor({ items, onChange }: { items: string[]; onChange: (v: string
               if (t && t !== it) onChange(items.map((x, k) => (k === i ? t : x)));
             }}
           />
-          <button type="button" className="icon-btn" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Move up"
+            aria-label={`Move ${it} up`}
+            disabled={i === 0}
+            onClick={() => move(i, -1)}
+          >
             <ChevronUp size={16} strokeWidth={2.2} aria-hidden />
           </button>
           <button
             type="button"
             className="icon-btn"
             title="Move down"
+            aria-label={`Move ${it} down`}
             disabled={i === items.length - 1}
             onClick={() => move(i, 1)}
           >
@@ -83,6 +91,7 @@ function ListEditor({ items, onChange }: { items: string[]; onChange: (v: string
             type="button"
             className="icon-btn del"
             title="Delete"
+            aria-label={`Delete ${it}`}
             onClick={() => onChange(items.filter((_, k) => k !== i))}
           >
             <X size={16} strokeWidth={2.2} aria-hidden />
@@ -92,6 +101,7 @@ function ListEditor({ items, onChange }: { items: string[]; onChange: (v: string
       <div className="list-item">
         <input
           className="cell-input"
+          aria-label="Add an option"
           placeholder="Add an option…"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
