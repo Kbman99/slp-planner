@@ -1,13 +1,15 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
-export function FormDrawer({ title, onCancel, onSubmit, submit, footerStart, children }: {
+export function FormDrawer({ title, onCancel, onSubmit, submit, footerStart, wide, children }: {
   title: string;
   onCancel: () => void;
   onSubmit: (form: HTMLFormElement) => void;
   submit?: { label: string; disabled?: boolean };
   /** Secondary actions at the footer's left, e.g. Delete. */
   footerStart?: ReactNode;
+  /** More room, for forms whose fields hold paragraphs. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDialogElement>(null);
@@ -23,7 +25,7 @@ export function FormDrawer({ title, onCancel, onSubmit, submit, footerStart, chi
   return (
     <dialog
       ref={panel}
-      className="ls-panel form-drawer"
+      className={`ls-panel form-drawer${wide ? ' form-drawer-wide' : ''}`}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();

@@ -3543,6 +3543,9 @@ td.tone-warning {
   max-height: none;
   color: var(--text);
 }
+.form-drawer-wide {
+  width: min(760px, 100%);
+}
 .form-drawer:not([open]) {
   display: none;
 }
@@ -6614,6 +6617,36 @@ select:not([multiple]) option {
   border: 1px solid var(--line);
   background: var(--sunken);
   margin-bottom: 12px;
+}
+
+/* GoalDrawer: goals and objectives are whole sentences, so their boxes grow to show all of the text. */
+.goal-fields {
+  gap: 16px;
+}
+.goal-fields textarea {
+  field-sizing: content;
+  min-height: calc(2lh + 16px);
+  line-height: 1.5;
+  resize: vertical;
+}
+.goal-fields .goal-full-text {
+  min-height: calc(5lh + 16px);
+}
+.goal-fields textarea[rows='1'] {
+  min-height: calc(1lh + 16px);
+}
+.goal-basics {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 600px) {
+  .goal-basics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .goal-basics > :first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 /* GoalDrawer objectives editor */

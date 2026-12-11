@@ -63,21 +63,22 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
 
   return (
     <FormDrawer
+      wide
       title={isNew ? 'Add goal' : 'Edit goal'}
       onCancel={() => void requestCancel()}
       onSubmit={() => onSave(d)}
       submit={{ label: isNew ? 'Add goal' : 'Save goal', disabled: !valid }}
       footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete goal</button>}
     >
-      <div className="drawer-fields">
-        <label className="field">
-          Student
-          <select required data-initial-focus={!d.studentId ? '' : undefined} value={d.studentId} onChange={(e) => set({ studentId: e.target.value })}>
-            <option value="">Choose a student</option>
-            {students.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </label>
-        <div className="drawer-field-pair">
+      <div className="drawer-fields goal-fields">
+        <div className="goal-basics">
+          <label className="field">
+            Student
+            <select required data-initial-focus={!d.studentId ? '' : undefined} value={d.studentId} onChange={(e) => set({ studentId: e.target.value })}>
+              <option value="">Choose a student</option>
+              {students.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
           <label className="field">
             Goal
             <select required value={d.goal} onChange={(e) => set({ goal: e.target.value })}>
@@ -98,7 +99,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
         </label>
         <label className="field">
           Full goal
-          <textarea rows={3} value={d.fullGoal} onChange={(e) => set({ fullGoal: e.target.value })} />
+          <textarea className="goal-full-text" rows={5} value={d.fullGoal} onChange={(e) => set({ fullGoal: e.target.value })} />
           <span className="field-hint">
             Texas goals need four parts: when (timeframe), given what (condition), doing what (behavior), and how well (criterion, like
             “with 80% accuracy”). Scores are compared with the criterion.
@@ -151,11 +152,18 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
                       <Trash2 size={15} strokeWidth={2.2} aria-hidden />
                     </button>
                   </div>
-                  <input
-                    type="text"
+                  {/* Grows to show the whole target, but stays one line of text: Enter saves, like the other short fields. */}
+                  <textarea
+                    rows={1}
+                    aria-label={`Objective ${idx + 1} target`}
                     placeholder="Objective target (e.g. /s/ in initial words)"
                     value={obj.text}
-                    onChange={(e) => updateObjective(obj.id, { text: e.target.value })}
+                    onChange={(e) => updateObjective(obj.id, { text: e.target.value.replace(/\s*\n\s*/g, ' ') })}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }}
                   />
                   {(fourParts || obj.timeframe) && (
                     <input
@@ -168,6 +176,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
                   )}
                   <textarea
                     rows={2}
+                    aria-label={`Objective ${idx + 1} notes`}
                     placeholder="Notes for this objective…"
                     value={obj.notes}
                     onChange={(e) => updateObjective(obj.id, { notes: e.target.value })}
