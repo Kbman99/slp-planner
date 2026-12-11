@@ -589,24 +589,28 @@
 }
 
 .swg-event.swg-tone-done:hover,
+.swg-hover-card.swg-tone-done:not(.is-closing),
 .swg-untimed-chip.swg-tone-done:hover {
   background: var(--success-soft);
   border-color: color-mix(in srgb, var(--success) 55%, var(--line));
 }
 
 .swg-event.swg-tone-owed:hover,
+.swg-hover-card.swg-tone-owed:not(.is-closing),
 .swg-untimed-chip.swg-tone-owed:hover {
   background: var(--warning-soft);
   border-color: color-mix(in srgb, var(--warning) 62%, var(--line));
 }
 
 .swg-event.swg-tone-danger:hover,
+.swg-hover-card.swg-tone-danger:not(.is-closing),
 .swg-untimed-chip.swg-tone-danger:hover {
   background: var(--danger-soft);
   border-color: color-mix(in srgb, var(--danger) 58%, var(--line));
 }
 
 .swg-event.swg-tone-accent:hover,
+.swg-hover-card.swg-tone-accent:not(.is-closing),
 .swg-untimed-chip.swg-tone-accent:hover {
   background: var(--accent-soft);
   border-color: var(--accent);
@@ -874,29 +878,140 @@
 
 /* ---------- hover-expanded interactive roster for cramped cards ---------- */
 
+/* The bubble is laid over its calendar card and grows from there. Its box is the one place that
+   transitions width and height: scaling would warp the corners, border and shadow, and a clip
+   would cut the shadow off. It is fixed and small, so nothing else is laid out. The time, status
+   and names carry offsets (set in SessionWeekGrid.tsx) that start them where the card has them. */
 .swg-hover-card {
+  --grow: 200ms var(--ease-out);
   position: fixed;
   z-index: 45;
-  max-width: min(300px, calc(100vw - 20px));
-  max-height: calc(100vh - 20px);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: var(--radius-m);
-  border: 1px solid var(--accent-line);
-  background: var(--surface);
+  border-radius: var(--radius-s);
+  border-width: 1px;
+  border-style: solid;
   color: var(--text);
-  box-shadow: var(--shadow-pop);
-  overflow-y: auto;
+  overflow: hidden;
+  overscroll-behavior: contain;
   cursor: pointer;
-  animation: swg-pop-in 120ms var(--ease-out);
-  transition: opacity 100ms var(--ease-out);
+  user-select: none;
+  transition: top var(--grow), right var(--grow), bottom var(--grow), left var(--grow), width var(--grow),
+    height var(--grow), box-shadow var(--grow), background-color 120ms var(--ease-out),
+    border-color 120ms var(--ease-out), opacity 100ms var(--ease-out);
+}
+
+.swg-hover-card.swg-tone-neutral:not(.is-closing) {
+  background: var(--hover);
+  border-color: var(--accent-line);
+}
+
+.swg-hover-card.is-open {
+  box-shadow: var(--shadow-pop);
+}
+
+.swg-hover-card.is-open.is-capped {
+  overflow-y: auto;
+}
+
+/* Keep in step with HOVER_EXIT_MS. */
+.swg-hover-card.is-closing {
+  --grow: 120ms var(--ease-out);
+  pointer-events: none;
 }
 
 .swg-hover-card.is-drag-passthrough {
   pointer-events: none;
   opacity: 0;
+}
+
+/* Being measured and laid over the card: nothing may ease into place yet. */
+.swg-hover-card.is-rest,
+.swg-hover-card.is-rest * {
+  transition: none !important;
+}
+
+/* Laid out at its final size from the start, so text never reflows while the box grows. */
+.swg-hover-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: max-content;
+  padding: 6px 8px;
+}
+
+.swg-hover-card.is-capped .swg-hover-inner {
+  padding-right: 18px;
+}
+
+.swg-hover-part {
+  transform-origin: 0 50%;
+  clip-path: inset(-2px 0 -2px 0);
+  transition: transform var(--grow), clip-path var(--grow), opacity var(--grow);
+}
+
+.swg-hover-card:not(.is-open) .swg-hover-part {
+  transform: translate(var(--dx, 0), var(--dy, 0)) scale(var(--ds, 1));
+  clip-path: inset(-2px var(--clip, 0px) -2px 0);
+}
+
+.swg-hover-card .swg-status-badge.swg-hover-part {
+  flex: none;
+  clip-path: inset(0 0 0 0 round 999px);
+}
+
+/* Over an icon-only status, show just the icon's circle of the full pill. */
+.swg-hover-card.is-narrow:not(.is-open) .swg-status-badge.swg-hover-part {
+  clip-path: inset(0 calc(100% - 18px) 0 3px round 999px);
+}
+
+/* What the card had no room for fades in once the box has opened over it. */
+.swg-hover-person.is-revealed,
+.swg-hover-person .swg-card-handle,
+.swg-hover-person-status,
+.swg-hover-note.is-revealed,
+.swg-hover-foot,
+.swg-hover-card.is-narrow .swg-session-drag-trigger > svg {
+  transition: opacity 130ms var(--ease-out) 60ms, background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.swg-hover-card.has-lead-handles .swg-hover-person .swg-card-handle {
+  order: 0;
+  transition: transform var(--grow), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.swg-hover-card.has-lead-handles:not(.is-open) .swg-hover-person .swg-card-handle {
+  transform: translate(var(--dx, 0), var(--dy, 0));
+}
+
+.swg-hover-card:not(.is-open) .swg-hover-person.is-revealed,
+.swg-hover-card:not(.is-open):not(.has-lead-handles) .swg-card-handle,
+.swg-hover-card:not(.is-open) .swg-hover-person-status,
+.swg-hover-card:not(.is-open) .swg-hover-note.is-revealed,
+.swg-hover-card:not(.is-open) .swg-hover-foot,
+.swg-hover-card.is-narrow:not(.is-open) .swg-session-drag-trigger > svg {
+  opacity: 0;
+  transition-duration: 80ms;
+  transition-delay: 0ms;
+}
+
+/* The card's own "+N more", which the roster replaces. */
+.swg-hover-more {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  transform: translate(var(--dx, 0), var(--dy, 0));
+  opacity: 0;
+  transition: opacity 80ms var(--ease-out);
+}
+
+.swg-hover-card.is-compact .swg-hover-more {
+  font-size: 10px;
+  line-height: 1.1;
+}
+
+.swg-hover-card:not(.is-open) .swg-hover-more {
+  opacity: 1;
 }
 
 .swg-hover-meta {
@@ -908,10 +1023,15 @@
   min-width: 0;
 }
 
+/* A narrow card has no grip before its time. Put it after, so the time stays where it is. */
+.swg-hover-card.is-narrow .swg-session-drag-trigger > svg {
+  order: 1;
+}
+
 .swg-hover-roster {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -922,22 +1042,18 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  padding: 3px 6px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--surface) 72%, var(--sunken));
-  border: 1px solid color-mix(in srgb, var(--line-strong) 72%, transparent);
+  min-height: 24px;
   font-size: 12.5px;
   font-weight: 700;
   line-height: 1.25;
   color: var(--text);
 }
 
-.swg-hover-person.has-handle {
-  padding-left: 2px;
-}
-
+/* Handles trail the names so a name never has to step aside for one. A card that already shows
+   its handle first keeps it first. */
 .swg-hover-person .swg-card-handle {
-  min-width: 20px;
+  order: 3;
+  min-width: 22px;
   min-height: 22px;
   padding: 0 2px;
   border: 0;
@@ -953,6 +1069,8 @@
 
 .swg-hover-person .swg-event-person-name {
   flex: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .swg-hover-person-status {
@@ -991,8 +1109,8 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
+  padding-top: 5px;
+  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
 }
 
 .swg-hover-open-btn {
@@ -1306,7 +1424,6 @@
   .swg-untimed-count-btn,
   .swg-untimed-chip,
   .swg-event,
-  .swg-hover-card,
   .swg-hover-open-btn,
   .swg-detail-close,
   .swg-detail-btn {
@@ -1314,6 +1431,10 @@
   }
 
   .swg-hover-card,
+  .swg-hover-card * {
+    transition: none !important;
+  }
+
   .swg-detail {
     animation: none;
   }

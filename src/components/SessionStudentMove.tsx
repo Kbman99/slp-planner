@@ -974,13 +974,11 @@ function resolveOccurrenceCardContext(
         break;
       }
     }
-    const anchorRect = matchedCard ? matchedCard.getBoundingClientRect() : hoverCard.getBoundingClientRect();
-    const rawOffset = clientY - anchorRect.top;
-    const maxReasonable = Math.max(anchorRect.height + 48, 120);
+    // Always measure from the real card, never the bubble: the bubble may have grown up past it or
+    // far below it, and either way the session should move by the distance the pointer moves.
     return {
       sourceEventId: hoverEventId,
-      grabOffsetY:
-        Math.abs(rawOffset) <= maxReasonable ? rawOffset : clientY - hoverCard.getBoundingClientRect().top,
+      grabOffsetY: clientY - (matchedCard ?? hoverCard).getBoundingClientRect().top,
     };
   }
   return { sourceEventId: explicitEventId };

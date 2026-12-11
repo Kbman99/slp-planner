@@ -23,12 +23,13 @@ const { renderToStaticMarkup } = require('react-dom/server');
 const root = fileURLToPath(new URL('..', import.meta.url));
 const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
-let loader, geom, grid;
+let loader, geom, grid, hover;
 before(async () => {
   loader = await createTestLoader({ react: true });
-  [geom, grid] = await Promise.all([
+  [geom, grid, hover] = await Promise.all([
     loader.loadLib('sessionWeekGridGeometry'),
     loader.load('/src/components/SessionWeekGrid.tsx'),
+    loader.loadLib('sessionHoverGeometry'),
   ]);
 });
 after(() => loader?.close());
@@ -41,6 +42,30 @@ function syntheticDays() {
     { iso: '2026-12-10', closure: { label: 'Staff PD', note: 'Half day' } },
     { iso: '2026-12-11', summaryLabel: '2 sessions' },
   ];
+}
+
+function crowdedEvent(id, date, startMin, kind, statusLabel, statusTone) {
+  const names = ['Iris Vale', 'Jude Marsh', 'Kira Stone', 'Liam Frost', 'Mina Brook', 'Noel Hart'];
+  return {
+    id,
+    date,
+    startMin,
+    durationMin: 30,
+    kind,
+    statusLabel,
+    statusTone,
+    participants: names.map((name, i) => ({
+      id: `${id}-${i}`,
+      name,
+      shortName: `${name.split(' ')[0]} ${name.split(' ')[1][0]}.`,
+      status:
+        kind === 'mixed' && i % 2
+          ? { label: 'Absent', tone: 'owed' }
+          : kind === 'mixed'
+            ? { label: 'Seen', tone: 'done' }
+            : { label: statusLabel, tone: statusTone },
+    })),
+  };
 }
 
 function syntheticEvents() {
@@ -102,6 +127,11 @@ function syntheticEvents() {
         { id: 's-tue-1', name: 'Leo Park', shortName: 'Leo P.', status: { label: 'Seen', tone: 'done' } },
       ],
     },
+    // Crowded cards in each status, for the hover bubble's tint and growth direction
+    crowdedEvent('ev-tue-crowd', '2026-12-08', 9 * 60, 'logged', 'Logged', 'done'),
+    crowdedEvent('ev-mon-crowd', '2026-12-07', 10 * 60 + 30, 'missed', 'Missed', 'owed'),
+    crowdedEvent('ev-fri-crowd', '2026-12-11', 8 * 60 + 30, 'mixed', 'Part seen', 'owed'),
+    crowdedEvent('ev-fri-late', '2026-12-11', 14 * 60 + 30, 'planned', 'Planned', 'neutral'),
     // Many untimed rows (5 total, 3 on Wed) to trigger compact default collapse
     {
       id: 'ev-ut-mon-1',
@@ -192,6 +222,35 @@ test('computeWeekGridLayout reports untimed totals and preserves exact Wed 9:30 
   assert.notEqual(grp.laneIndex, solo.laneIndex);
 });
 
+test('hover growth pins the card edge that stays put and always covers the card', () => {
+  const viewport = { width: 1000, height: 640 };
+  const bounds = { top: 10, left: 10, right: 990, bottom: 630 };
+  const content = { width: 228, height: 200 };
+
+  const down = hover.computeHoverGrowth({ top: 100, left: 300, width: 90, height: 48 }, content, bounds, viewport);
+  assert.deepEqual(down.vertical, { edge: 'start', rest: 100, open: 100 }, 'grows down from a fixed top');
+  assert.deepEqual(down.horizontal, { edge: 'start', rest: 300, open: 300 }, 'grows right from a fixed left');
+  assert.deepEqual([down.width, down.height, down.capped], [228, 200, false]);
+
+  const upLeft = hover.computeHoverGrowth({ top: 560, left: 880, width: 90, height: 48 }, content, bounds, viewport);
+  assert.deepEqual(upLeft.vertical, { edge: 'end', rest: 32, open: 32 }, 'grows up from a fixed bottom');
+  assert.deepEqual(upLeft.horizontal, { edge: 'end', rest: 30, open: 30 }, 'grows left from a fixed right');
+
+  const tall = hover.computeHoverGrowth({ top: 300, left: 300, width: 90, height: 48 }, { width: 228, height: 900 }, bounds, viewport);
+  assert.equal(tall.capped, true);
+  assert.deepEqual([tall.vertical.open, tall.height], [10, 620], 'a roster taller than the window scrolls');
+
+  const both = hover.computeHoverGrowth({ top: 300, left: 300, width: 90, height: 48 }, { width: 228, height: 500 }, bounds, viewport);
+  assert.ok(both.vertical.open <= 300 && both.vertical.open + both.height >= 348, 'growing both ways still covers the card');
+
+  const wide = hover.computeHoverGrowth({ top: 100, left: 300, width: 320, height: 240 }, content, bounds, viewport);
+  assert.deepEqual([wide.width, wide.height], [320, 240], 'never smaller than its card');
+
+  const clip = { top: 60, left: 0, right: 1000, bottom: 600 };
+  assert.deepEqual(hover.visibleCardRect({ top: 40, left: 10, width: 90, height: 48 }, clip), { top: 60, left: 10, width: 90, height: 28 });
+  assert.equal(hover.visibleCardRect({ top: 5, left: 10, width: 90, height: 48 }, clip), null, 'scrolled out of view');
+});
+
 test('SSR collapses many untimed rows with per-day counts, opens when an untimed event is selected, and renders narrow icon status + session drag trigger', () => {
   const collapsedHtml = renderToStaticMarkup(
     React.createElement(grid.SessionWeekGrid, {
@@ -259,6 +318,7 @@ declare global {
     };
     __UX_CONTROLS__: {
       setTheme: (t: 'light' | 'dark') => void;
+      setAccent: (c: string) => void;
       selectEvent: (id: string | null) => void;
       setControlledUntimed: (v: boolean | undefined) => void;
     };
@@ -276,6 +336,7 @@ window.__UX_STATE__ = {
 
 function Harness() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [accent, setAccent] = useState('#7c5cfa');
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [controlledUntimed, setControlledUntimed] = useState<boolean | undefined>(undefined);
   const [isDragging, setIsDragging] = useState(false);
@@ -283,6 +344,7 @@ function Harness() {
 
   window.__UX_CONTROLS__ = {
     setTheme,
+    setAccent,
     selectEvent: (id) => {
       setSelectedEventId(id);
       window.__UX_STATE__.selectedEventId = id;
@@ -325,7 +387,7 @@ function Harness() {
   };
 
   return (
-    <div className="app" data-theme={theme}>
+    <div className="app" data-theme={theme} style={{ '--purple': accent } as React.CSSProperties}>
       <aside className="sidebar" aria-label="Sidebar">
         <div className="brand"><span>SLP Planner</span></div>
       </aside>

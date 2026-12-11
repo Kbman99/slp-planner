@@ -289,6 +289,57 @@ if (process.type === 'renderer') {
     await js(`document.querySelector('.undo-toast .undo-btn').click()`);
     await until(`!document.querySelector('[data-day-col="${meta.tue}"] .swg-event')`, 'dense drag undone');
 
+    step('6b. Dragging a whole session by its upward-grown hover bubble moves it by the pointer distance');
+    await sleep(400);
+    const park = async () => {
+      wc.sendInputEvent({ type: 'mouseMove', x: 300, y: 2 });
+      await until(`!document.querySelector('.swg-hover-card')`, 'hover bubble closed');
+    };
+    const denseCard = `[data-event-id="plan:p-dense:${meta.wed}"]`;
+    const dragBubbleBy = async (dy, row) => {
+      const at = await js(`const r = document.querySelector('${denseCard}').getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2, top: r.top, bottom: r.bottom };`);
+      wc.sendInputEvent({ type: 'mouseMove', x: Math.round(at.x), y: Math.round(at.y) });
+      await until(`document.querySelector('.swg-hover-card.is-open')`, 'hover bubble open');
+      await until(`document.querySelector('.swg-hover-card').getAnimations({ subtree: true }).length === 0`, 'hover bubble settled');
+      const grab = await js(`
+        const b = document.querySelector('.swg-hover-card').getBoundingClientRect();
+        const r = document.querySelector('.swg-hover-card .swg-hover-person:nth-child(${row}) .swg-event-person-name').getBoundingClientRect();
+        return { x: Math.round(r.left + 8), y: Math.round(r.top + r.height / 2), top: b.top, bottom: b.bottom };`);
+      wc.sendInputEvent({ type: 'mouseMove', x: grab.x, y: grab.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: grab.x, y: grab.y, button: 'left', clickCount: 1 });
+      for (const step of [0.5, 1]) {
+        wc.sendInputEvent({ type: 'mouseMove', x: grab.x, y: Math.round(grab.y + dy * step), modifiers: ['leftButtonDown'] });
+        await sleep(40);
+      }
+      await until(`document.querySelector('[data-slot-highlight-start]')`, 'drop slot shown');
+      const start = Number(await js(`return document.querySelector('[data-slot-highlight-start]').dataset.slotHighlightStart`));
+      const mounted = await js(`return Boolean(document.querySelector('.swg-hover-card.is-drag-passthrough'))`);
+      await key('Escape');
+      wc.sendInputEvent({ type: 'mouseUp', x: grab.x, y: Math.round(grab.y + dy), button: 'left', clickCount: 1 });
+      await until(`!document.querySelector('.ssm-drag-preview')`, 'bubble drag cancelled');
+      await park();
+      return { start, mounted, at, grab };
+    };
+    // Put the 9:00 card low in the window, so its bubble has to grow up.
+    await js(`
+      const spacer = document.createElement('div');
+      spacer.id = 'test-spacer';
+      spacer.style.height = '600px';
+      document.querySelector('.page').prepend(spacer);
+      const card = document.querySelector('${denseCard}');
+      let scroller = document.querySelector('.page');
+      while (scroller.scrollHeight <= scroller.clientHeight || getComputedStyle(scroller).overflowY === 'visible') scroller = scroller.parentElement;
+      scroller.scrollTop += card.getBoundingClientRect().top - 480;`);
+    await sleep(60);
+    const up = await dragBubbleBy(-24, 3);
+    assert.ok(up.grab.top < up.at.top - 40 && Math.abs(up.grab.bottom - up.at.bottom) <= 1, `bubble grew up from the card (${JSON.stringify(up)})`);
+    assert.ok(up.grab.y < up.at.top, 'grabbed above the card itself');
+    assert.equal(up.mounted, true, 'bubble stays mounted and pass-through while dragging');
+    assert.equal(up.start, 8 * 60 + 45, '24px up is 15 minutes earlier, wherever the bubble was grabbed');
+    await js(`document.querySelector('#test-spacer').remove(); document.querySelector('.swg').scrollIntoView({ behavior: 'instant', block: 'start' });`);
+    await sleep(60);
+    assert.equal(await js(`return Boolean(document.querySelector('.swg-detail, .form-drawer[open]'))`), false, 'no click-through after the bubble drag');
+
     step('7. Drag cancellation (Escape) clears preview with zero commits and no click-through');
     await js(`
       const handle = document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"] [data-drag-student-id="s2"]');

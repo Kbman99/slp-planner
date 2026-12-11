@@ -41,6 +41,7 @@ import {
   type SessionWeekStatusTone,
   type TimedEventPlacement,
 } from '../lib/sessionWeekGridGeometry';
+import { computeHoverGrowth, visibleCardRect, type HoverGrowth, type HoverRect } from '../lib/sessionHoverGeometry';
 import './SessionWeekGrid.css';
 
 export type {
@@ -149,12 +150,29 @@ interface PopoverPosition {
   left: number;
 }
 
+/**
+ * Hover bubble lifecycle. `rest` sits exactly on the card (measured, never painted on its own),
+ * `open` grows to the full roster, `closing` runs the same transition back.
+ */
 interface HoverCardState {
+  /** New for every opening, so each one starts from a fresh element. */
+  key: number;
   eventId: string;
-  anchorRect: { top: number; left: number; width: number; height: number };
-  pos: PopoverPosition;
-  minWidth: number;
+  phase: 'rest' | 'open' | 'closing';
+  /** Visible bounds of the calendar card the bubble grows from. */
+  card: HoverRect;
+  growth: HoverGrowth | null;
 }
+
+/** Pointer rest needed before a card grows, so crossing the calendar stays quiet. */
+const HOVER_INTENT_MS = 120;
+/** Grace for small slips off the bubble's edge. */
+const HOVER_LEAVE_MS = 90;
+/** Matches the closing transition in SessionWeekGrid.css. */
+const HOVER_EXIT_MS = 120;
+const HOVER_MIN_WIDTH = 228;
+const HOVER_MAX_WIDTH = 300;
+const HOVER_MARGIN = 10;
 
 const DOW_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
@@ -255,17 +273,80 @@ function computePopoverPosition(rect: DOMRect, popoverWidth = 340, popoverHeight
   return { top, left };
 }
 
-function computeHoverCardPosition(
-  rect: { top: number; left: number; width: number; height: number },
-  cardWidth = 236,
-  cardHeight = 180,
-): PopoverPosition {
-  const margin = 10;
-  const width = Math.min(Math.max(cardWidth, rect.width), window.innerWidth - margin * 2);
-  const height = Math.min(cardHeight, window.innerHeight - margin * 2);
-  const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
-  const top = Math.max(margin, Math.min(rect.top, window.innerHeight - height - margin));
-  return { top, left };
+/** How much of the roster a card shows itself. The hover bubble starts from the same layout. */
+function cardDensity(placement: TimedEventPlacement, hasHandleRenderer: boolean) {
+  const { event, heightPx, laneCount, isDense, inlineNameLimit } = placement;
+  const count = event.participants.length;
+  const isNarrow = laneCount > 1;
+  const compact = isNarrow || heightPx < 46;
+  const visibleCount = Math.min(count, inlineNameLimit);
+  const hiddenCount = count - visibleCount;
+  const showCardHandles =
+    hasHandleRenderer &&
+    hiddenCount === 0 &&
+    ((!compact && !isDense && (count <= 2 || heightPx >= 68)) || (count === 1 && laneCount <= 2 && heightPx >= 38));
+  const canHoverExpand = isNarrow || hiddenCount > 0 || (hasHandleRenderer && !showCardHandles && count > 0);
+  return { isNarrow, compact, visibleCount, hiddenCount, showCardHandles, canHoverExpand };
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** CSS box for the bubble's current phase. One edge per axis stays pinned while the size changes. */
+function hoverBoxStyle({ phase, card, growth }: Pick<HoverCardState, 'phase' | 'card' | 'growth'>) {
+  if (!growth) {
+    return { top: `${card.top}px`, right: 'auto', bottom: 'auto', left: `${card.left}px`, width: `${card.width}px`, height: `${card.height}px` };
+  }
+  const open = phase === 'open';
+  const { vertical, horizontal } = growth;
+  const y = `${open ? vertical.open : vertical.rest}px`;
+  const x = `${open ? horizontal.open : horizontal.rest}px`;
+  return {
+    top: vertical.edge === 'start' ? y : 'auto',
+    right: horizontal.edge === 'end' ? x : 'auto',
+    bottom: vertical.edge === 'end' ? y : 'auto',
+    left: horizontal.edge === 'start' ? x : 'auto',
+    width: `${open ? growth.width : card.width}px`,
+    height: `${open ? growth.height : card.height}px`,
+  };
+}
+
+/**
+ * Set the resting offsets that lay each bubble part over its twin on the calendar card, so the
+ * time and names glide from where they already are instead of being swapped. Run while the bubble
+ * is at rest and before its offsets are set. `--clip` hides whatever the card was not showing.
+ */
+function alignHoverPartsToCard(bubble: HTMLElement, cardEl: HTMLElement, card: HoverRect) {
+  const origin = bubble.getBoundingClientRect();
+  const align = (part: HTMLElement | null, twin: Element | null, opts: { anchor?: Element | null; clip?: boolean } = {}) => {
+    if (!part || !twin) return;
+    const from = twin.getBoundingClientRect();
+    const to = (opts.anchor ?? part).getBoundingClientRect();
+    const scale = opts.anchor
+      ? 1
+      : parseFloat(getComputedStyle(twin).fontSize) / parseFloat(getComputedStyle(part).fontSize) || 1;
+    const dx = from.left - card.left - (to.left - origin.left);
+    const dy = from.top + from.height / 2 - card.top - (to.top + to.height / 2 - origin.top);
+    part.style.setProperty('--dx', `${dx}px`);
+    part.style.setProperty('--dy', `${dy}px`);
+    part.style.setProperty('--ds', `${scale}`);
+    if (opts.clip !== false) part.style.setProperty('--clip', `calc(100% - ${from.width / scale}px)`);
+  };
+  const badge = bubble.querySelector<HTMLElement>('.swg-status-badge');
+  const badgeAnchor = badge?.querySelector('svg') ?? null;
+  const twinNames = cardEl.querySelectorAll('.swg-event-person-name');
+  const names = [...bubble.querySelectorAll<HTMLElement>('.swg-event-person-name')];
+
+  align(bubble.querySelector<HTMLElement>('.swg-event-time'), cardEl.querySelector('.swg-event-time'));
+  align(badge, cardEl.querySelector('.swg-status-badge svg'), { anchor: badgeAnchor, clip: false });
+  names.forEach((name, i) => align(name, twinNames[i] ?? null));
+  for (const marker of ['.swg-person-dot', '.swg-card-handle', '.swg-session-drag-trigger > svg']) {
+    const twins = cardEl.querySelectorAll(marker);
+    bubble.querySelectorAll<HTMLElement>(marker).forEach((el, i) => align(el, twins[i] ?? null, { anchor: el, clip: false }));
+  }
+  align(bubble.querySelector<HTMLElement>('.swg-hover-note'), cardEl.querySelector('.swg-event-note'));
+  align(bubble.querySelector<HTMLElement>('.swg-hover-more'), cardEl.querySelector('.swg-event-more'), { clip: false });
 }
 
 function shouldDefaultCollapseUntimed(totalUntimedCount: number, maxUntimedInDay: number): boolean {
@@ -282,6 +363,7 @@ interface TimedEventCardProps {
   onSelect: (event: SessionWeekEvent, triggerEl: HTMLButtonElement, isKeyboard: boolean) => void;
   onHoverStart: (placement: TimedEventPlacement, triggerEl: HTMLButtonElement) => void;
   onHoverEnd: (eventId: string) => void;
+  onHoverCancel: () => void;
 }
 
 const TimedEventCard = memo(function TimedEventCard({
@@ -294,24 +376,17 @@ const TimedEventCard = memo(function TimedEventCard({
   onSelect,
   onHoverStart,
   onHoverEnd,
+  onHoverCancel,
 }: TimedEventCardProps) {
-  const { event, topPx, heightPx, laneIndex, laneCount, laneSpan, isDense, inlineNameLimit } = placement;
+  const { event, topPx, heightPx, laneIndex, laneCount, laneSpan, isDense } = placement;
   const tone = resolveStatusTone(event);
-  const isNarrow = laneCount > 1;
-  const compact = isNarrow || heightPx < 46;
+  const { isNarrow, compact, visibleCount, hiddenCount, showCardHandles, canHoverExpand } = cardDensity(
+    placement,
+    Boolean(renderCardParticipantHandle),
+  );
   const timeText = event.timeLabel || fmtClock(placement.startMin);
   const mixedTones = hasMixedParticipantTones(event.participants);
-  const visibleParticipants = event.participants.slice(0, inlineNameLimit);
-  const hiddenCount = Math.max(0, event.participants.length - visibleParticipants.length);
-  const showCardHandles =
-    Boolean(renderCardParticipantHandle) &&
-    hiddenCount === 0 &&
-    ((!compact && !isDense && (event.participants.length <= 2 || heightPx >= 68)) ||
-      (event.participants.length === 1 && laneCount <= 2 && heightPx >= 38));
-  const canHoverExpand =
-    isNarrow ||
-    hiddenCount > 0 ||
-    (Boolean(renderCardParticipantHandle) && !showCardHandles && event.participants.length > 0);
+  const visibleParticipants = event.participants.slice(0, visibleCount);
   const sessionDragProps = getSessionDragTriggerProps?.(event) ?? null;
 
   const style: CSSProperties = {
@@ -335,6 +410,7 @@ const TimedEventCard = memo(function TimedEventCard({
       aria-label={eventAriaLabel(event)}
       aria-expanded={isSelected}
       aria-haspopup="dialog"
+      onPointerDownCapture={onHoverCancel}
       onPointerDown={(e) => {
         // Touch keeps the card surface scrollable. Its time grip handles touch dragging.
         if (!sessionDragProps || e.pointerType === 'touch') return;
@@ -470,12 +546,21 @@ export function SessionWeekGrid({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const hoverCardRef = useRef<HTMLDivElement | null>(null);
   const hoverTriggerElRef = useRef<HTMLButtonElement | null>(null);
+  const hoverIntentRef = useRef<{ timer: number; eventId: string; triggerEl: HTMLButtonElement } | null>(null);
   const hoverCloseTimerRef = useRef<number | null>(null);
+  const hoverExitTimerRef = useRef<number | null>(null);
+  const hoverKeyRef = useRef(0);
+  /** Event whose bubble was dismissed with Escape. It stays closed until the pointer leaves its card. */
+  const hoverDismissedIdRef = useRef<string | null>(null);
   const isDraggingRef = useRef(isDragging);
   isDraggingRef.current = isDragging;
 
   const [popoverPos, setPopoverPos] = useState<PopoverPosition | null>(null);
   const [hoverCard, setHoverCard] = useState<HoverCardState | null>(null);
+  const hoverStateRef = useRef(hoverCard);
+  hoverStateRef.current = hoverCard;
+  const activeEventIdRef = useRef(activeEventId);
+  activeEventIdRef.current = activeEventId;
   const [dragPinnedHoverId, setDragPinnedHoverId] = useState<string | null>(null);
   const dragPinnedHoverIdRef = useRef<string | null>(null);
   dragPinnedHoverIdRef.current = dragPinnedHoverId;
@@ -545,54 +630,129 @@ export function SessionWeekGrid({
     }
   }, []);
 
+  const cancelHoverIntent = useCallback(() => {
+    if (hoverIntentRef.current) window.clearTimeout(hoverIntentRef.current.timer);
+    hoverIntentRef.current = null;
+  }, []);
+
+  const cancelHoverExit = useCallback(() => {
+    if (hoverExitTimerRef.current !== null) window.clearTimeout(hoverExitTimerRef.current);
+    hoverExitTimerRef.current = null;
+  }, []);
+
+  /** Remove the bubble at once, for when the card under it has moved (scroll, resize) or a drag ended. */
   const clearHoverCard = useCallback(() => {
     cancelHoverClose();
+    cancelHoverExit();
     setHoverCard(null);
-  }, [cancelHoverClose]);
+  }, [cancelHoverClose, cancelHoverExit]);
+
+  /** Shrink the bubble back onto its card, then remove it. */
+  const closeHoverCard = useCallback(() => {
+    cancelHoverClose();
+    if (!hoverStateRef.current || hoverExitTimerRef.current !== null) return;
+    if (prefersReducedMotion()) {
+      clearHoverCard();
+      return;
+    }
+    setHoverCard((prev) => prev && { ...prev, phase: 'closing' });
+    hoverExitTimerRef.current = window.setTimeout(clearHoverCard, HOVER_EXIT_MS);
+  }, [cancelHoverClose, clearHoverCard]);
+
+  const openHoverCard = useCallback(
+    (eventId: string, triggerEl: HTMLButtonElement) => {
+      if (isDraggingRef.current || activeEventIdRef.current === eventId || !triggerEl.isConnected) return;
+      const scrollEl = internalScrollRef.current;
+      if (!scrollEl) return;
+      const clip = scrollEl.getBoundingClientRect();
+      const headBottom = scrollEl.querySelector('.swg-head')?.getBoundingClientRect().bottom ?? clip.top;
+      const card = visibleCardRect(triggerEl.getBoundingClientRect(), {
+        top: Math.max(0, headBottom),
+        left: clip.left,
+        right: clip.left + scrollEl.clientWidth,
+        bottom: Math.min(clip.bottom, document.documentElement.clientHeight),
+      });
+      if (!card) return;
+      cancelHoverClose();
+      cancelHoverExit();
+      hoverTriggerElRef.current = triggerEl;
+      hoverKeyRef.current += 1;
+      setHoverCard({ key: hoverKeyRef.current, eventId, phase: 'rest', card, growth: null });
+    },
+    [cancelHoverClose, cancelHoverExit],
+  );
+
+  const scheduleHoverIntent = useCallback(
+    (eventId: string, triggerEl: HTMLButtonElement) => {
+      cancelHoverIntent();
+      const timer = window.setTimeout(() => {
+        hoverIntentRef.current = null;
+        openHoverCard(eventId, triggerEl);
+      }, HOVER_INTENT_MS);
+      hoverIntentRef.current = { timer, eventId, triggerEl };
+    },
+    [cancelHoverIntent, openHoverCard],
+  );
 
   const handleHoverStart = useCallback(
     (placement: TimedEventPlacement, triggerEl: HTMLButtonElement) => {
-      if (isDraggingRef.current || activeEventId === placement.event.id) return;
-      cancelHoverClose();
-      hoverTriggerElRef.current = triggerEl;
-      const r = triggerEl.getBoundingClientRect();
-      const anchorRect = { top: r.top, left: r.left, width: r.width, height: r.height };
-      const minWidth = Math.max(Math.round(r.width), 228);
-      setHoverCard({
-        eventId: placement.event.id,
-        anchorRect,
-        pos: computeHoverCardPosition(anchorRect, minWidth),
-        minWidth,
-      });
+      const eventId = placement.event.id;
+      if (isDraggingRef.current || dragPinnedHoverIdRef.current || activeEventIdRef.current === eventId) return;
+      if (hoverDismissedIdRef.current === eventId) return;
+      hoverDismissedIdRef.current = null;
+      // Reaching a card means the pointer has already left any open bubble.
+      closeHoverCard();
+      scheduleHoverIntent(eventId, triggerEl);
     },
-    [activeEventId, cancelHoverClose],
+    [closeHoverCard, scheduleHoverIntent],
   );
 
   const handleHoverEnd = useCallback(
     (eventId: string) => {
       if (isDraggingRef.current || dragPinnedHoverIdRef.current === eventId) return;
+      if (hoverStateRef.current?.eventId !== eventId) return;
       cancelHoverClose();
       hoverCloseTimerRef.current = window.setTimeout(() => {
         hoverCloseTimerRef.current = null;
         if (isDraggingRef.current || dragPinnedHoverIdRef.current === eventId) return;
-        setHoverCard((prev) => (prev && prev.eventId === eventId ? null : prev));
-      }, 90);
+        if (hoverStateRef.current?.eventId === eventId) closeHoverCard();
+      }, HOVER_LEAVE_MS);
     },
-    [cancelHoverClose],
+    [cancelHoverClose, closeHoverCard],
   );
 
-  useEffect(() => () => cancelHoverClose(), [cancelHoverClose]);
+  const handleCardLeave = useCallback(
+    (eventId: string) => {
+      if (hoverDismissedIdRef.current === eventId) hoverDismissedIdRef.current = null;
+      if (hoverIntentRef.current?.eventId === eventId) cancelHoverIntent();
+      handleHoverEnd(eventId);
+    },
+    [cancelHoverIntent, handleHoverEnd],
+  );
+
+  useEffect(
+    () => () => {
+      cancelHoverIntent();
+      cancelHoverClose();
+      cancelHoverExit();
+    },
+    [cancelHoverIntent, cancelHoverClose, cancelHoverExit],
+  );
 
   // Keep hover card open while a drag originating from it is active; clear once drag ends.
   const prevIsDraggingRef = useRef(isDragging);
   useEffect(() => {
     const wasDragging = prevIsDraggingRef.current;
     prevIsDraggingRef.current = isDragging;
+    if (isDragging && !wasDragging) {
+      cancelHoverIntent();
+      if (!dragPinnedHoverIdRef.current) clearHoverCard();
+    }
     if (wasDragging && !isDragging && dragPinnedHoverIdRef.current) {
       setDragPinnedHoverId(null);
-      setHoverCard(null);
+      clearHoverCard();
     }
-  }, [isDragging]);
+  }, [isDragging, cancelHoverIntent, clearHoverCard]);
 
   // Dismiss hover card if its event opens in details or is no longer present (unless pinned by an active drag).
   const liveHoverPlacement = hoverCard ? (timedPlacementsById.get(hoverCard.eventId) ?? null) : null;
@@ -600,62 +760,94 @@ export function SessionWeekGrid({
   useEffect(() => {
     if (!hoverCardEventId) return;
     if (activeEventId === hoverCardEventId && !isDraggingRef.current && !dragPinnedHoverIdRef.current) {
-      clearHoverCard();
+      closeHoverCard();
     } else if (!liveHoverPlacement && !isDraggingRef.current && !dragPinnedHoverIdRef.current) {
       clearHoverCard();
     }
-  }, [hoverCardEventId, activeEventId, liveHoverPlacement, clearHoverCard]);
+  }, [hoverCardEventId, activeEventId, liveHoverPlacement, clearHoverCard, closeHoverCard]);
 
-  // Re-clamp hover card position after render so it never clips off bottom/right edges.
+  // Measure the bubble while it rests on its card, then open it in the same frame so the first
+  // thing painted is the card itself. Measures again if the event changes while it is open.
+  const hoverPhase = hoverCard?.phase ?? null;
+  const hoverKey = hoverCard?.key ?? null;
+  const liveHoverEvent = liveHoverPlacement?.event ?? null;
   useLayoutEffect(() => {
-    if (!hoverCard || !hoverCardRef.current || typeof window === 'undefined') return;
-    const rect = hoverCardRef.current.getBoundingClientRect();
-    const next = computeHoverCardPosition(
-      hoverCard.anchorRect,
-      Math.max(rect.width || hoverCard.minWidth, hoverCard.minWidth),
-      rect.height || 180,
+    const bubble = hoverCardRef.current;
+    const inner = bubble?.querySelector<HTMLElement>('.swg-hover-inner');
+    const state = hoverStateRef.current;
+    if (!bubble || !inner || !state || !liveHoverEvent || state.phase === 'closing') return;
+    if (state.phase === 'rest' && hoverTriggerElRef.current) {
+      alignHoverPartsToCard(bubble, hoverTriggerElRef.current, state.card);
+    }
+    const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
+    const grid = internalScrollRef.current?.getBoundingClientRect();
+    const growth = computeHoverGrowth(
+      state.card,
+      { width: inner.offsetWidth + 2, height: inner.offsetHeight + 2 },
+      {
+        top: HOVER_MARGIN,
+        bottom: viewport.height - HOVER_MARGIN,
+        left: Math.max(HOVER_MARGIN, grid?.left ?? 0),
+        right: Math.min(viewport.width - HOVER_MARGIN, grid?.right ?? viewport.width),
+      },
+      viewport,
     );
-    setHoverCard((prev) =>
-      prev && prev.pos.top === next.top && prev.pos.left === next.left ? prev : prev ? { ...prev, pos: next } : null,
-    );
-  }, [hoverCard?.eventId, hoverCard?.anchorRect.top, hoverCard?.anchorRect.left, hoverCard?.minWidth]);
+    if (state.phase === 'rest') {
+      // Pin the edges that stay put and flush, so the transition starts exactly on the card.
+      Object.assign(bubble.style, hoverBoxStyle({ ...state, growth }));
+      bubble.getBoundingClientRect();
+    }
+    setHoverCard((cur) => (cur && cur.phase !== 'closing' ? { ...cur, phase: 'open', growth } : cur));
+  }, [hoverKey, hoverPhase, liveHoverEvent]);
 
-  // Close non-pinned hover card on vertical scroll or Escape.
+  // The bubble is fixed to the viewport, so any scroll or resize under it drops it at once.
+  // A card still waiting to open starts its wait again.
   useEffect(() => {
-    if (!hoverCardEventId) return;
-    const scrollEl = internalScrollRef.current;
-    const onScroll = () => {
-      if (isDraggingRef.current || dragPinnedHoverIdRef.current) return;
+    const onCardsMoved = (e: Event) => {
+      if (e.target instanceof Node && hoverCardRef.current?.contains(e.target)) return;
+      const pending = hoverIntentRef.current;
+      if (pending) scheduleHoverIntent(pending.eventId, pending.triggerEl);
+      if (!hoverStateRef.current || isDraggingRef.current || dragPinnedHoverIdRef.current) return;
       clearHoverCard();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isDraggingRef.current && !activeEventId) {
-        clearHoverCard();
-      }
+      if (e.key !== 'Escape' || isDraggingRef.current || dragPinnedHoverIdRef.current || activeEventIdRef.current) return;
+      const dismissedId = hoverIntentRef.current?.eventId ?? hoverStateRef.current?.eventId;
+      if (!dismissedId) return;
+      cancelHoverIntent();
+      hoverDismissedIdRef.current = dismissedId;
+      closeHoverCard();
     };
-    scrollEl?.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('scroll', onCardsMoved, { capture: true, passive: true });
+    window.addEventListener('resize', onCardsMoved);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      scrollEl?.removeEventListener('scroll', onScroll);
+      document.removeEventListener('scroll', onCardsMoved, { capture: true });
+      window.removeEventListener('resize', onCardsMoved);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [hoverCardEventId, activeEventId, clearHoverCard]);
+  }, [cancelHoverIntent, clearHoverCard, closeHoverCard, scheduleHoverIntent]);
 
   const pinHoverCardForPointerDrag = useCallback((eventId: string) => {
     cancelHoverClose();
+    cancelHoverIntent();
+    dragPinnedHoverIdRef.current = eventId;
     setDragPinnedHoverId(eventId);
     const onEnd = () => {
       window.removeEventListener('pointerup', onEnd, true);
       window.removeEventListener('pointercancel', onEnd, true);
       queueMicrotask(() => {
         if (!isDraggingRef.current) {
+          dragPinnedHoverIdRef.current = null;
           setDragPinnedHoverId((cur) => (cur === eventId ? null : cur));
+          // Released after slipping off the edge: the leave was ignored while pressed.
+          if (!hoverCardRef.current?.matches(':hover')) handleHoverEnd(eventId);
         }
       });
     };
     window.addEventListener('pointerup', onEnd, true);
     window.addEventListener('pointercancel', onEnd, true);
-  }, [cancelHoverClose]);
+  }, [cancelHoverClose, cancelHoverIntent, handleHoverEnd]);
 
   const setActiveEventId = useCallback(
     (nextId: string | null) => {
@@ -682,6 +874,7 @@ export function SessionWeekGrid({
   const handleSelectEvent = useCallback(
     (event: SessionWeekEvent, triggerEl: HTMLButtonElement, isKeyboard = false) => {
       if (isDraggingRef.current || (!isKeyboard && shouldIgnoreClick?.())) return;
+      cancelHoverIntent();
       if (activeEventId === event.id) {
         closeDetail(true);
         return;
@@ -692,7 +885,7 @@ export function SessionWeekGrid({
       }
       setActiveEventId(event.id);
     },
-    [activeEventId, closeDetail, setActiveEventId, shouldIgnoreClick],
+    [activeEventId, cancelHoverIntent, closeDetail, setActiveEventId, shouldIgnoreClick],
   );
 
   // Re-clamp popover position using its actual rendered dimensions so dense 6+ student panels never overflow 640px height.
@@ -997,7 +1190,8 @@ export function SessionWeekGrid({
                     getSessionDragTriggerProps={getSessionDragTriggerProps}
                     onSelect={handleSelectEvent}
                     onHoverStart={handleHoverStart}
-                    onHoverEnd={handleHoverEnd}
+                    onHoverEnd={handleCardLeave}
+                    onHoverCancel={cancelHoverIntent}
                   />
                 ))}
               </div>
@@ -1028,6 +1222,9 @@ export function SessionWeekGrid({
         const hoverTone = resolveStatusTone(hoverEvent);
         const hoverMixed = hasMixedParticipantTones(hoverEvent.participants);
         const hoverSessionDragProps = getSessionDragTriggerProps?.(hoverEvent) ?? null;
+        const density = cardDensity(liveHoverPlacement, Boolean(renderCardParticipantHandle));
+        const innerMinWidth = Math.max(hoverCard.card.width, HOVER_MIN_WIDTH) - 2;
+        const innerMaxWidth = Math.max(hoverCard.card.width, HOVER_MAX_WIDTH) - 2;
         const openDetailsFromHover = (isKeyboard: boolean) => {
           if (isDraggingRef.current || (!isKeyboard && shouldIgnoreClick?.())) return;
           const cardEl =
@@ -1036,7 +1233,7 @@ export function SessionWeekGrid({
               : internalScrollRef.current?.querySelector<HTMLButtonElement>(
                   `button[data-event-id="${typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(hoverEvent.id) : hoverEvent.id.replace(/"/g, '\\"')}"]`,
                 );
-          clearHoverCard();
+          closeHoverCard();
           if (cardEl) {
             handleSelectEvent(hoverEvent, cardEl, isKeyboard);
           } else {
@@ -1046,21 +1243,32 @@ export function SessionWeekGrid({
 
         return (
           <div
+            key={hoverCard.key}
             ref={hoverCardRef}
-            className={`swg-hover-card swg-tone-${hoverTone}${isDragging ? ' is-drag-passthrough' : ''}`}
-            style={{
-              top: `${hoverCard.pos.top}px`,
-              left: `${hoverCard.pos.left}px`,
-              minWidth: `${hoverCard.minWidth}px`,
-            }}
+            className={`swg-hover-card swg-tone-${hoverTone} is-${hoverCard.phase}${hoverCard.growth?.capped ? ' is-capped' : ''}${density.compact ? ' is-compact' : ''}${density.isNarrow ? ' is-narrow' : ''}${density.showCardHandles ? ' has-lead-handles' : ''}${isDragging ? ' is-drag-passthrough' : ''}`}
+            style={hoverBoxStyle(hoverCard)}
             data-hover-event-id={hoverEvent.id}
+            data-hover-phase={hoverCard.phase}
             onPointerEnter={cancelHoverClose}
             onPointerLeave={() => handleHoverEnd(hoverEvent.id)}
+            onWheel={(e) => {
+              // The bubble covers the grid but sits outside its scroller, so hand the wheel back.
+              if (hoverCard.growth?.capped || isDraggingRef.current || dragPinnedHoverIdRef.current) return;
+              clearHoverCard();
+              internalScrollRef.current?.scrollBy({ top: e.deltaY });
+            }}
             onPointerDownCapture={(e) => {
-              const target = e.target as HTMLElement | null;
-              if (target?.closest('[data-drag-student-id], [data-session-drag-handle]')) {
-                pinHoverCardForPointerDrag(hoverEvent.id);
-              }
+              if (e.target instanceof Element && e.target.closest('.swg-hover-open-btn')) return;
+              pinHoverCardForPointerDrag(hoverEvent.id);
+            }}
+            onPointerDown={(e) => {
+              // Like the card itself: press anywhere to drag the session, except for touch.
+              if (!hoverSessionDragProps || e.pointerType === 'touch') return;
+              if (
+                e.target instanceof Element &&
+                e.target.closest('[data-drag-student-id], [data-session-drag-handle], .swg-hover-open-btn')
+              ) return;
+              hoverSessionDragProps.onPointerDown?.(e);
             }}
             onClick={(e) => {
               e.stopPropagation();
@@ -1069,65 +1277,86 @@ export function SessionWeekGrid({
               openDetailsFromHover(false);
             }}
           >
-            <div className="swg-hover-meta">
-              {hoverSessionDragProps ? (
-                <span
-                  role="presentation"
-                  className="swg-session-drag-trigger"
-                  data-session-drag-handle="true"
-                  {...hoverSessionDragProps}
-                >
-                  <GripVertical size={11} strokeWidth={2.3} aria-hidden="true" />
-                  <span className="swg-event-time">{formatEventTime(hoverEvent)}</span>
+            <div
+              className="swg-hover-inner"
+              style={{
+                minWidth: `min(${innerMinWidth}px, calc(100vw - 22px))`,
+                maxWidth: `min(${innerMaxWidth}px, calc(100vw - 22px))`,
+              }}
+            >
+              <div className="swg-hover-meta">
+                {hoverSessionDragProps ? (
+                  <span
+                    role="presentation"
+                    className="swg-session-drag-trigger"
+                    data-session-drag-handle="true"
+                    {...hoverSessionDragProps}
+                  >
+                    <GripVertical className="swg-hover-part" size={11} strokeWidth={2.3} aria-hidden="true" />
+                    <span className="swg-event-time swg-hover-part">{formatEventTime(hoverEvent)}</span>
+                  </span>
+                ) : (
+                  <span className="swg-event-time swg-hover-part">{formatEventTime(hoverEvent)}</span>
+                )}
+                <span className={`swg-status-badge swg-hover-part swg-status-${hoverTone}`}>
+                  <StatusIcon tone={hoverTone} kind={hoverEvent.kind} isDraft={hoverEvent.isDraft} />
+                  <span>{hoverEvent.statusLabel}</span>
                 </span>
+              </div>
+
+              {hoverEvent.participants.length > 0 ? (
+                <ul className="swg-hover-roster">
+                  {hoverEvent.participants.map((p, idx) => {
+                    const handle = renderCardParticipantHandle?.(hoverEvent, p) ?? null;
+                    return (
+                      <li key={p.id} className={`swg-hover-person${handle ? ' has-handle' : ''}${idx >= density.visibleCount ? ' is-revealed' : ''}`}>
+                        {handle}
+                        {hoverMixed && (
+                          <span className={`swg-person-dot swg-hover-part is-${p.status.tone}`} aria-hidden="true" />
+                        )}
+                        <span className="swg-event-person-name swg-hover-part">{p.name}</span>
+                        {hoverMixed && (
+                          <span className={`swg-hover-person-status is-${p.status.tone}`}>
+                            {p.status.label}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
               ) : (
-                <span className="swg-event-time">{formatEventTime(hoverEvent)}</span>
+                <span className="swg-event-person">
+                  <span className="swg-event-person-name swg-hover-part">{deriveEventTitle(hoverEvent)}</span>
+                </span>
               )}
-              <span className={`swg-status-badge swg-status-${hoverTone}`}>
-                <StatusIcon tone={hoverTone} kind={hoverEvent.kind} isDraft={hoverEvent.isDraft} />
-                <span>{hoverEvent.statusLabel}</span>
-              </span>
-            </div>
 
-            {hoverEvent.participants.length > 0 ? (
-              <ul className="swg-hover-roster">
-                {hoverEvent.participants.map((p) => {
-                  const handle = renderCardParticipantHandle?.(hoverEvent, p) ?? null;
-                  return (
-                    <li key={p.id} className={`swg-hover-person${handle ? ' has-handle' : ''}`}>
-                      {handle}
-                      {hoverMixed && (
-                        <span className={`swg-person-dot is-${p.status.tone}`} aria-hidden="true" />
-                      )}
-                      <span className="swg-event-person-name">{p.name}</span>
-                      {hoverMixed && (
-                        <span className={`swg-hover-person-status is-${p.status.tone}`}>
-                          {p.status.label}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <span className="swg-event-person">
-                <span className="swg-event-person-name">{deriveEventTitle(hoverEvent)}</span>
-              </span>
-            )}
+              {hoverEvent.note && (
+                <p className={`swg-hover-note swg-hover-part${density.compact || density.hiddenCount > 0 ? ' is-revealed' : ''}`}>
+                  {hoverEvent.note}
+                </p>
+              )}
 
-            {hoverEvent.note && <p className="swg-hover-note">{hoverEvent.note}</p>}
+              <div className="swg-hover-foot">
+                <button
+                  type="button"
+                  className="swg-hover-open-btn"
+                  // Keyboard users open Details from the calendar card itself.
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openDetailsFromHover(e.nativeEvent.isTrusted && e.detail === 0);
+                  }}
+                >
+                  Details
+                </button>
+              </div>
 
-            <div className="swg-hover-foot">
-              <button
-                type="button"
-                className="swg-hover-open-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openDetailsFromHover(e.nativeEvent.isTrusted && e.detail === 0);
-                }}
-              >
-                Details
-              </button>
+              {density.hiddenCount > 0 && (
+                <span className="swg-event-more swg-hover-more" aria-hidden="true">
+                  <Users size={11} strokeWidth={2.3} aria-hidden="true" />
+                  <span>+{density.hiddenCount} more ({hoverEvent.participants.length})</span>
+                </span>
+              )}
             </div>
           </div>
         );

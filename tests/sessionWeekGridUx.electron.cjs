@@ -65,6 +65,29 @@ const run = async () => {
     fs.writeFileSync(path.join(process.env.SLP_WEEK_GRID_UX_SHOTS, `${name}.png`), img.toPNG());
   };
 
+  const BUBBLE = '.swg-hover-card';
+  const mouse = async (x, y, type = 'mouseMove', extra = {}) => {
+    wc.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), ...extra });
+    await sleep(16);
+  };
+  const press = (x, y) => mouse(x, y, 'mouseDown', { button: 'left', clickCount: 1 });
+  const release = (x, y) => mouse(x, y, 'mouseUp', { button: 'left', clickCount: 1 });
+  const rectOf = (selector) =>
+    js(`const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };`);
+  const cardSel = (id) => `.swg-event[data-event-id="${id}"]`;
+  const settled = async (id) => {
+    await until(`document.querySelector('${BUBBLE}.is-open[data-hover-event-id="${id}"]')`);
+    await until(`document.querySelector('${BUBBLE}').getAnimations({ subtree: true }).length === 0`);
+  };
+  const gone = () => until(`!document.querySelector('${BUBBLE}')`);
+  const detailCount = () => js('return window.__UX_STATE__.detailOpenCount');
+  /** Park the pointer on the page heading, away from every card. */
+  const park = async () => {
+    await mouse(400, 12);
+    await gone();
+  };
+
   await wc.loadFile(path.join(dir, 'dist', 'ux-harness.html'));
   wc.focus();
   await until(`document.querySelector('.swg-head')`);
@@ -138,7 +161,7 @@ const run = async () => {
     const grp = document.querySelector('[data-event-id="ev-wed-overlap-group"]');
     grp.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
   `);
-  await until(`document.querySelector('.swg-hover-card[data-hover-event-id="ev-wed-overlap-group"]')`);
+  await settled('ev-wed-overlap-group');
 
   const hoverCheck = await js(`
     const card = document.querySelector('.swg-hover-card');
@@ -281,12 +304,283 @@ const run = async () => {
   `);
   assert.ok(wideCheck.innerWidth >= 1340, `resized to normal desktop width (${wideCheck.innerWidth})`);
   assert.ok(wideCheck.overflowX <= 1, `zero horizontal overflow at normal width (${wideCheck.overflowX})`);
-  await until(`document.querySelector('.swg-hover-card[data-hover-event-id="ev-wed-overlap-group"]')`);
+  await settled('ev-wed-overlap-group');
   await shot('dark-1360x820-hover');
 
   await js(`window.__UX_CONTROLS__.setTheme('light')`);
   await sleep(120);
   await shot('light-1360x820-hover');
+
+  // ---- Hover bubble with real mouse input ----
+  win.setContentSize(1000, 640);
+  await until('window.innerWidth === 1000');
+  await js(`document.querySelector('.swg-scroll').scrollTop = 0`);
+  await park();
+
+  // 8. Crossing a card quickly never opens it, and neither does pressing before the wait is over.
+  const tue = await rectOf(cardSel('ev-tue-crowd'));
+  await mouse(tue.cx, tue.cy);
+  await mouse(400, 12);
+  await sleep(220);
+  assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 0, 'a quick pass opens nothing');
+  const openBefore = await detailCount();
+  await mouse(tue.cx, tue.cy);
+  await press(tue.cx, tue.cy);
+  await sleep(220);
+  assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 0, 'pressing cancels the pending bubble');
+  await release(tue.cx, tue.cy);
+  await until(`document.querySelector('.swg-detail[data-detail-event-id="ev-tue-crowd"]')`);
+  assert.equal(await detailCount(), openBefore + 1, 'the click opens Details');
+  await key('Escape');
+  await until(`!document.querySelector('.swg-detail')`);
+  await park();
+
+  // 9. The first frame is the card itself: same box, colors and text positions. Then it only grows.
+  const freeze = `
+    window.__frozen = new Promise((resolve) => {
+      new MutationObserver((_, seen) => {
+        const bubble = document.querySelector('${BUBBLE}');
+        if (!bubble) return;
+        seen.disconnect();
+        const anims = bubble.getAnimations({ subtree: true });
+        anims.forEach((a) => a.pause());
+        window.__seek = (ms) => anims.forEach((a) => { a.currentTime = ms; });
+        window.__seek(0);
+        resolve(anims.length);
+      }).observe(document.querySelector('.swg'), { childList: true });
+    });`;
+  const frame = (id) => js(`
+    const bubble = document.querySelector('${BUBBLE}');
+    const card = document.querySelector('${cardSel('ID')}'.replace('ID', ${JSON.stringify(id)}));
+    const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+    const start = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top + r.height / 2]; };
+    const cs = getComputedStyle(bubble);
+    const ks = getComputedStyle(card);
+    // Painted RGB: the card's own hover fade may have a step or two left when the bubble takes over.
+    const ctx = document.createElement('canvas').getContext('2d');
+    const paint = (color) => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data]; };
+    const cardNames = [...card.querySelectorAll('.swg-event-person-name')];
+    return {
+      bubble: box(bubble), card: box(card),
+      time: [start(bubble.querySelector('.swg-event-time')), start(card.querySelector('.swg-event-time'))],
+      icon: [start(bubble.querySelector('.swg-status-badge svg')), start(card.querySelector('.swg-status-badge svg'))],
+      names: [...bubble.querySelectorAll('.swg-event-person-name')].slice(0, cardNames.length).map((n, i) => [start(n), start(cardNames[i])]),
+      dots: [...card.querySelectorAll('.swg-person-dot')].map((d, i) => [start(bubble.querySelectorAll('.swg-person-dot')[i]), start(d)]),
+      nameOpacity: getComputedStyle(bubble.querySelector('.swg-event-person-name')).opacity,
+      bg: cs.backgroundColor,
+      paint: [cs.backgroundColor, ks.backgroundColor, cs.borderTopColor, ks.borderTopColor].map(paint),
+      radius: [cs.borderRadius, ks.borderRadius], shadow: cs.boxShadow, opacity: cs.opacity,
+    };`);
+  const near = (a, b, tol, what) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= tol, `${what}: ${a} vs ${b}`));
+
+  for (const [id, grows] of [['ev-wed-overlap-group', 'down'], ['ev-tue-crowd', 'down'], ['ev-fri-crowd', 'left']]) {
+    const at = await rectOf(cardSel(id));
+    await js(freeze);
+    await mouse(at.cx, at.cy);
+    assert.ok((await js('return window.__frozen')) > 5, `${id} opens with transitions`);
+    const f0 = await frame(id);
+    near(f0.bubble, f0.card, 0.6, `${id} starts on the card's bounds`);
+    near(f0.time[0], f0.time[1], 1, `${id} time starts in place`);
+    near(f0.icon[0], f0.icon[1], 1, `${id} status starts in place`);
+    f0.names.forEach(([a, b]) => near(a, b, 1, `${id} name starts in place`));
+    f0.dots.forEach(([a, b]) => near(a, b, 1, `${id} status dot starts in place`));
+    near(f0.paint[0], f0.paint[1], 6, `${id} keeps the card's hovered fill`);
+    near(f0.paint[2], f0.paint[3], 6, `${id} keeps the card's hovered border`);
+    assert.equal(f0.radius[0], f0.radius[1], `${id} keeps the card's corners`);
+    assert.equal(f0.opacity, '1');
+    await shot(`motion-${id}-0`);
+    let last = f0;
+    for (const ms of [30, 60, 110, 190]) {
+      await js(`window.__seek(${ms})`);
+      const f = await frame(id);
+      assert.ok(f.bubble[2] >= last.bubble[2] - 0.1 && f.bubble[3] >= last.bubble[3] - 0.1, `${id} only grows`);
+      near([f.bubble[1]], [f0.bubble[1]], 0.6, `${id} top stays put`);
+      if (grows === 'left') near([f.bubble[0] + f.bubble[2]], [f0.bubble[0] + f0.bubble[2]], 0.6, `${id} right edge stays put`);
+      else near([f.bubble[0]], [f0.bubble[0]], 0.6, `${id} left edge stays put`);
+      assert.equal(f.nameOpacity, '1', 'names stay solid');
+      assert.equal(f.opacity, '1', 'the bubble never fades');
+      last = f;
+      await shot(`motion-${id}-${ms}`);
+    }
+    await js(`document.querySelector('${BUBBLE}').getAnimations({ subtree: true }).forEach((a) => a.finish())`);
+    await settled(id);
+    const open = await frame(id);
+    assert.notEqual(open.shadow, 'none', 'the open bubble floats');
+    assert.equal(open.bg, f0.bg, `${id} tint holds while open`);
+    await shot(`open-${id}`);
+
+    // It closes back onto the card, and lets the pointer through while it does.
+    await js(`window.__sizes = []; const b = document.querySelector('${BUBBLE}');
+      const tick = () => { if (!b.isConnected) return; window.__sizes.push([b.getBoundingClientRect().height, getComputedStyle(b).pointerEvents, b.dataset.hoverPhase]); requestAnimationFrame(tick); }; tick();`);
+    await park();
+    const closing = (await js('return window.__sizes')).filter((s) => s[2] === 'closing');
+    assert.ok(closing.length >= 2, 'closes over several frames');
+    assert.ok(closing.every((s) => s[1] === 'none'), 'a closing bubble never blocks the card under it');
+    assert.ok(closing.at(-1)[0] < open.bubble[3] - 10, `shrinks back (${closing.at(-1)[0]} from ${open.bubble[3]})`);
+  }
+
+  // 10. Full roster and a handle for each student; one tab stop per session; Details by click.
+  await mouse(tue.cx, tue.cy);
+  await settled('ev-tue-crowd');
+  const roster = await js(`
+    const b = document.querySelector('${BUBBLE}');
+    const box = b.getBoundingClientRect();
+    const inside = (el) => { const r = el.getBoundingClientRect(); return r.left >= box.left && r.right <= box.right + 0.5 && r.bottom <= box.bottom + 0.5; };
+    return {
+      names: b.querySelectorAll('.swg-event-person-name').length,
+      handles: [...b.querySelectorAll('[data-drag-student-id]')].filter((h) => inside(h) && getComputedStyle(h).opacity === '1').length,
+      allInside: [...b.querySelectorAll('.swg-event-person-name, .swg-hover-open-btn, .swg-status-badge')].every(inside),
+      tabStops: [...b.querySelectorAll('button, [tabindex], a, input')].filter((el) => el.tabIndex >= 0).length,
+    };`);
+  assert.deepEqual(roster, { names: 6, handles: 6, allInside: true, tabStops: 0 });
+  const btn = await rectOf('.swg-hover-open-btn');
+  await mouse(btn.cx, btn.cy);
+  await press(btn.cx, btn.cy);
+  await release(btn.cx, btn.cy);
+  await until(`document.querySelector('.swg-detail[data-detail-event-id="ev-tue-crowd"]')`);
+  await gone();
+  await key('Escape');
+  await until(`!document.querySelector('.swg-detail')`);
+  assert.equal(await js('return document.activeElement.dataset.eventId'), 'ev-tue-crowd', 'focus returns to the card');
+  await park();
+
+  // 11. Escape closes it and it stays closed under a still pointer; the neighbor then opens normally.
+  const group = await rectOf(cardSel('ev-wed-overlap-group'));
+  const solo = await rectOf(cardSel('ev-wed-overlap-solo'));
+  await mouse(group.cx, group.cy);
+  await settled('ev-wed-overlap-group');
+  await key('Escape');
+  await gone();
+  await mouse(group.cx + 2, group.cy);
+  await sleep(260);
+  assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 0, 'Escape keeps it closed');
+  await mouse(solo.cx, solo.cy);
+  await settled('ev-wed-overlap-solo');
+  await shot('open-ev-wed-overlap-solo');
+  // Moving straight from one card to the next swaps bubbles.
+  await mouse(tue.cx, tue.cy);
+  await settled('ev-tue-crowd');
+  assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 1);
+
+  // 12. Wheel goes back to the grid; scrolling or resizing drops the bubble at once.
+  wc.sendInputEvent({ type: 'mouseWheel', x: Math.round(tue.cx), y: Math.round(tue.cy), deltaX: 0, deltaY: -60, canScroll: true });
+  await until(`document.querySelector('.swg-scroll').scrollTop > 0`);
+  await js(`document.querySelector('.swg-scroll').scrollTop = 0`);
+  await park();
+  for (const move of [`document.querySelector('.swg-scroll').scrollTop = 20`, `document.querySelector('.main').dispatchEvent(new Event('scroll'))`, `window.dispatchEvent(new Event('resize'))`]) {
+    await mouse(group.cx, group.cy);
+    await settled('ev-wed-overlap-group');
+    await js(move);
+    await sleep(40);
+    assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 0, `${move} drops the bubble`);
+    await js(`document.querySelector('.swg-scroll').scrollTop = 0`);
+    await park();
+  }
+
+  // 13. The whole bubble drags the session, a handle drags its student, and neither clicks through.
+  const starts = await js('return window.__UX_STATE__.sessionDragStarts.length');
+  const opened = await detailCount();
+  await mouse(tue.cx, tue.cy);
+  await settled('ev-tue-crowd');
+  const lastName = await rectOf(`${BUBBLE} .swg-hover-person:last-child .swg-event-person-name`);
+  await mouse(lastName.left + 10, lastName.cy);
+  await press(lastName.left + 10, lastName.cy);
+  assert.equal(await js('return window.__UX_STATE__.sessionDragStarts.length'), starts + 1, 'pressing the roster area starts a session drag');
+  await release(lastName.left + 10, lastName.cy);
+  await until(`document.querySelector('.swg-detail')`);
+  assert.equal(await detailCount(), opened + 1, 'a press without a drag is a click');
+  await key('Escape');
+  await until(`!document.querySelector('.swg-detail')`);
+  await park();
+
+  await mouse(tue.cx, tue.cy);
+  await settled('ev-tue-crowd');
+  const grip = await rectOf(`${BUBBLE} [data-drag-student-id="ev-tue-crowd-5"]`);
+  await mouse(grip.cx, grip.cy);
+  await press(grip.cx, grip.cy);
+  await mouse(solo.cx - 20, solo.cy - 4, 'mouseMove', { modifiers: ['leftButtonDown'] });
+  await mouse(solo.cx, solo.cy, 'mouseMove', { modifiers: ['leftButtonDown'] });
+  await until(`document.querySelector('${BUBBLE}.is-drag-passthrough [data-drag-student-id="ev-tue-crowd-5"]')`);
+  await release(solo.cx, solo.cy);
+  const drop = await js('return window.__UX_STATE__.dragEvents.at(-1)');
+  assert.deepEqual([drop.kind, drop.studentId, drop.dropEventId], ['drop', 'ev-tue-crowd-5', 'ev-wed-overlap-solo']);
+  await sleep(200);
+  assert.equal(await detailCount(), opened + 1, 'a drag never clicks through');
+  await park();
+
+  // 14. Low on the last day it grows up and left, still holding the card.
+  await js(`document.querySelector('.swg-scroll').scrollTop = 9999`);
+  const late = await rectOf(cardSel('ev-fri-late'));
+  await mouse(late.cx, late.cy);
+  await settled('ev-fri-late');
+  const grown = await rectOf(BUBBLE);
+  near([grown.right, grown.bottom], [late.right, late.bottom], 0.6, 'bottom right corner stays on the card');
+  assert.ok(grown.top < late.top - 60 && grown.left < late.left - 20, 'grows up and left');
+  await shot('open-up-left');
+  await park();
+
+  // A card partly under the sticky weekday header starts from the part that shows.
+  await js(`const s = document.querySelector('.swg-scroll'); const c = document.querySelector('${cardSel('ev-mon-crowd')}');
+    s.scrollTop += c.getBoundingClientRect().top - document.querySelector('.swg-head').getBoundingClientRect().bottom + 20;`);
+  const head = await rectOf('.swg-head');
+  const cut = await rectOf(cardSel('ev-mon-crowd'));
+  assert.ok(cut.top < head.bottom && cut.bottom > head.bottom + 8, 'fixture card is partly under the header');
+  await mouse(cut.cx, cut.bottom - 6);
+  await settled('ev-mon-crowd');
+  near([(await rectOf(BUBBLE)).top], [head.bottom], 1, 'bubble does not cover the weekday header');
+  await park();
+  await js(`document.querySelector('.swg-scroll').scrollTop = 0`);
+
+  // 15. Touch goes straight to Details.
+  const touched = await detailCount();
+  await js(`
+    const card = document.querySelector('${cardSel('ev-tue-crowd')}');
+    for (const type of ['pointerover', 'pointerdown', 'pointerup']) card.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 40, pointerType: 'touch' }));
+    card.click();`);
+  await sleep(200);
+  assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 0, 'touch opens no bubble');
+  assert.equal(await detailCount(), touched + 1, 'touch opens Details');
+  await key('Escape');
+  await until(`!document.querySelector('.swg-detail')`);
+
+  // 16. Looks: dark, a custom accent, and a narrow window.
+  const look = async (name, id) => {
+    const at = await rectOf(cardSel(id));
+    await mouse(at.cx, at.cy);
+    await settled(id);
+    const b = await rectOf(BUBBLE);
+    const size = await js('return [innerWidth, innerHeight]');
+    assert.ok(b.left >= 0 && b.top >= 0 && b.right <= size[0] && b.bottom <= size[1], `${name} stays in the window`);
+    await shot(name);
+    await park();
+  };
+  await js(`window.__UX_CONTROLS__.setTheme('dark')`);
+  for (const id of ['ev-wed-overlap-group', 'ev-tue-crowd', 'ev-fri-crowd']) await look(`dark-${id}`, id);
+  await js(`window.__UX_CONTROLS__.setAccent('#C9603E')`);
+  await look('dark-coral-solo', 'ev-wed-overlap-solo');
+  await js(`window.__UX_CONTROLS__.setTheme('light')`);
+  await look('light-coral-solo', 'ev-wed-overlap-solo');
+  await look('light-coral-group', 'ev-wed-overlap-group');
+  win.setContentSize(720, 600);
+  await until('window.innerWidth === 720');
+  await look('narrow-group', 'ev-wed-overlap-group');
+  await look('narrow-fri', 'ev-fri-crowd');
+
+  // 17. Reduced motion: the same bubble, with no growth either way.
+  win.setContentSize(1000, 640);
+  await until('window.innerWidth === 1000');
+  wc.debugger.attach('1.3');
+  await wc.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await js(`window.__UX_CONTROLS__.setTheme('light')`);
+  await js(freeze);
+  const still = await rectOf(cardSel('ev-tue-crowd'));
+  await mouse(still.cx, still.cy);
+  assert.equal(await js('return window.__frozen'), 0, 'reduced motion runs no transitions');
+  assert.ok((await rectOf(BUBBLE)).height > still.height + 60, 'reduced motion opens at full size');
+  await mouse(400, 12);
+  await sleep(130);
+  assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 0, 'reduced motion closes at once');
+  wc.debugger.detach();
 
   assert.deepEqual(outbound, [], `no outbound network requests: ${outbound.join(', ')}`);
   assert.deepEqual(errors, [], `no console errors: ${errors.join('\n')}`);
