@@ -31,6 +31,9 @@ export const PII_SELECTOR_LIST: readonly string[] = [
   '.ssm-join-people',
   '.ssm-drag-preview-name',
   '.ssm-preview-detail',
+  '.som-participant-name',
+  '.som-blocked-item',
+  '.som-override-item',
   // Other pages.
   '.billing-note > span',
   '.ro-name',

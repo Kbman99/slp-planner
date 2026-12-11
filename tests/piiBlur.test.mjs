@@ -313,6 +313,9 @@ test('Sessions Week masks roster labels and move UI names that the name matcher 
     'ssm-join-people',
     'ssm-drag-preview-name',
     'ssm-preview-detail',
+    'som-participant-name',
+    'som-blocked-item',
+    'som-override-item',
   ].map((className) => h('span', { class: className }, 'Q.'));
   const drawerHeading = h('h2', {}, 'Move Q.');
   const drawer = h('dialog', { class: 'form-drawer ssm-drawer' }, drawerHeading);
