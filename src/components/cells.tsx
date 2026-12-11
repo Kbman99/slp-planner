@@ -150,6 +150,12 @@ export interface Opt {
 
 export const toOpts = (list: readonly string[]): Opt[] => list.map((v) => ({ value: v, label: v }));
 
+/**
+ * Sizes a closed select without measuring its options, which is most of a big table's layout time.
+ * One line tall, as before, at any text size; the width has to come from the column.
+ */
+const FIXED_WIDTH: CSSProperties = { contain: 'size', containIntrinsicSize: '0 1lh' };
+
 export function Select({
   value,
   options,
@@ -159,6 +165,7 @@ export function Select({
   placeholder = '',
   ariaLabel,
   describedBy,
+  fixedWidth = false,
   ref,
 }: {
   value: string;
@@ -170,6 +177,8 @@ export function Select({
   ariaLabel?: string;
   /** Id of the element that describes this field. */
   describedBy?: string;
+  /** The column or class sets the width, so long option text can't widen it. Renders faster in big tables. */
+  fixedWidth?: boolean;
   ref?: Ref<HTMLSelectElement>;
 }) {
   // Keep values that are no longer in the list visible instead of silently blanking them.
@@ -182,6 +191,7 @@ export function Select({
       value={value}
       aria-label={ariaLabel}
       aria-describedby={describedBy}
+      style={fixedWidth ? FIXED_WIDTH : undefined}
       onChange={(e) => onCommit(e.target.value)}
     >
       <option value="">{placeholder}</option>
