@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Flame,
   History,
+  NotebookPen,
   Pencil,
   Plus,
   RotateCcw,
@@ -40,10 +41,12 @@ import {
   type AppData,
   type GoalScore,
   type PlannedSession,
+  type SessionDraft,
   type SessionLog,
 } from '../lib/types';
 import { conflictLines, fmtRange, planConflicts, plansOn, weekdayOf } from '../lib/schedule';
-import { plannedOpenRequest } from '../lib/sessionDraft';
+import { liveDrafts, plannedOpenRequest } from '../lib/sessionDraft';
+import './sessionDrafts.css';
 
 const SLOTS = ['A', 'B', 'C'] as const;
 
@@ -292,6 +295,8 @@ interface Place {
   toSee: number;
   week: { offset: number; day: string };
   month: { month: Date; day: string };
+  /** Every unfinished session was listed, not just the first few. */
+  allDrafts: boolean;
   /** The button last used, as its section and place in it: once a student is logged, that place is the next student's. */
   focus: { area: string; index: number } | null;
 }
@@ -305,6 +310,7 @@ const place: Place = {
   toSee: 0,
   week: { offset: 0, day: '' },
   month: { month: new Date(0), day: '' },
+  allDrafts: false,
   focus: null,
 };
 /** The place to pick up from, and the school day of the session logged meanwhile ('' when none was). */
@@ -318,9 +324,11 @@ function useFocusPlace(back: Back | null) {
     if (back?.focus) {
       const area = document.querySelector(`.page [data-area="${back.focus.area}"]`);
       const buttons = area ? areaButtons(area) : [];
-      const target: HTMLElement | null = buttons[Math.min(back.focus.index, buttons.length - 1)] ?? area?.querySelector('h2') ?? null;
+      // The whole section can be gone (the last unfinished session was saved): start again from the page title.
+      const target =
+        buttons[Math.min(back.focus.index, buttons.length - 1)] ?? (area ?? document).querySelector<HTMLElement>(area ? 'h2' : '.page h1');
       if (target) {
-        if (target.tagName === 'H2') target.tabIndex = -1;
+        if (target.tagName !== 'BUTTON') target.tabIndex = -1;
         target.focus({ preventScroll: true });
         const { top, bottom } = target.getBoundingClientRect();
         if (top < 0 || bottom > window.innerHeight) target.scrollIntoView({ behavior: 'instant', block: 'center' });
@@ -449,6 +457,7 @@ export default function SessionLogs() {
         </>
       }
     >
+      <UnfinishedSessions showAll={back?.allDrafts ?? false} />
       {milestone === 'playing' && <Confetti onDone={() => setMilestone('done')} />}
       {view === 'week' ? (
         <WeekView
@@ -483,6 +492,66 @@ export default function SessionLogs() {
         />
       )}
     </Page>
+  );
+}
+
+/** Unfinished sessions listed before "Show all". */
+const DRAFTS_SHOWN = 4;
+
+/** When and what kind of session a draft is: "Today · Makeup · Group". Never its notes or scores. */
+function draftDetail({ draft }: SessionDraft): string {
+  const attendance = draft.entries[0]?.attendance;
+  return [
+    !draft.date ? 'No date' : draft.date === todayISO() ? 'Today' : fmtDowMD(draft.date),
+    attendance && attendance !== 'Present' && draft.entries.every((e) => e.attendance === attendance) ? attendance : '',
+    draft.setting,
+    draft.originalIds.length ? 'Editing a logged session' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** Sessions started but not saved, above every view so they can be picked up from here. Nothing at all when there are none. */
+function UnfinishedSessions({ showAll }: { showAll: boolean }) {
+  const { data } = useStore();
+  const logSession = useLogSession();
+  const [all, setAll] = useState(showAll);
+  useEffect(() => {
+    place.allDrafts = all;
+  }, [all]);
+  const drafts = liveDrafts(data);
+  if (!drafts.length) return null;
+  return (
+    <section className="sd" aria-labelledby="sd-title" data-area="drafts">
+      <h2 id="sd-title" className="sd-title">
+        <IconChip icon={NotebookPen} small />
+        {drafts.length === 1 ? 'Unfinished session' : `${drafts.length} unfinished sessions`}
+      </h2>
+      <div className="sd-main">
+        <ul className="sd-list">
+          {(all ? drafts : drafts.slice(0, DRAFTS_SHOWN)).map((x) => {
+            const names = x.draft.entries.map((e) => sessionPersonLabel(data, e.studentId, true)).filter(Boolean).join(', ');
+            const detail = draftDetail(x);
+            return (
+              <li key={x.id}>
+                <span className="sd-text">
+                  <span className="sd-who">{names}</span>
+                  <span className="sd-detail">{detail}</span>
+                </span>
+                <button type="button" className="btn btn-small" aria-label={`Resume ${names}, ${detail}`} onClick={() => logSession({ draftId: x.id })}>
+                  Resume
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {drafts.length > DRAFTS_SHOWN && (
+          <button type="button" className="btn btn-quiet btn-small sd-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+            {all ? 'Show fewer' : `Show all (${drafts.length})`}
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 

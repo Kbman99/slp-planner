@@ -384,3 +384,59 @@ test('F9: SessionLogs options, labels, and rendered views resolve pending/promot
   assert.ok(sessionsHtml.includes('Owen Brooks (dismissed)'));
   assert.equal(sessionsHtml.includes('orphan-deleted-id'), false);
 });
+
+test('Sessions lists unfinished sessions that can be resumed, without their notes, and nothing when there are none', () => {
+  const todayIso = dates.todayISO();
+  const data = buildFixture(todayIso);
+  const render = () => {
+    globalThis.__TEST_BS_STORE__ = { data, setData: () => {}, add: () => {}, patch: () => {}, remove: () => {} };
+    return renderToStaticMarkup(
+      React.createElement(
+        navMod.NavCtx.Provider,
+        { value: { page: 'sessionLogs', params: {}, go: () => {} } },
+        React.createElement(
+          dialogMod.DialogProvider,
+          null,
+          React.createElement(logSessionMod.LogSessionProvider, null, React.createElement(sessionLogsPageMod.default)),
+        ),
+      ),
+    );
+  };
+  const draft = (id, studentIds, over = {}, attendance = 'Present') => ({
+    id, activeIdx: 0, skippedGoals: [], skippedObjectives: [], removed: [],
+    draft: {
+      groupId: '', date: todayIso, setting: '', minutes: null, groupNotes: 'PRIVATE group note', originalIds: [],
+      entries: studentIds.map((studentId) => ({ logId: null, billed: false, studentId, attendance, goals: [], notes: 'PRIVATE note' })),
+      ...over,
+    },
+  });
+  const resumes = (html) => [...html.matchAll(/aria-label="Resume ([^"]*)"/g)].map((m) => m[1]);
+
+  // No drafts, or only drafts whose students are gone: no module.
+  assert.equal(render().includes('data-area="drafts"'), false);
+  data.sessionDrafts = [draft('gone', ['deleted'])];
+  assert.equal(render().includes('data-area="drafts"'), false);
+
+  data.sessionDrafts = [draft('one', ['s-active', 'ie-pending', 'deleted'], { setting: 'Group' })];
+  let html = render();
+  assert.ok(html.includes('Unfinished session<'));
+  assert.deepEqual(resumes(html), ['Maya L., Noah P., Today · Group']);
+  assert.equal(html.includes('PRIVATE'), false);
+
+  data.sessionDrafts = [
+    draft('a', ['s-active'], { date: '2026-03-03' }, 'Makeup'),
+    draft('b', ['ie-promoted'], { date: '' }),
+    draft('c', ['s-active'], { date: '2026-03-04', originalIds: ['log-x'] }),
+    draft('d', ['ie-pending']),
+    draft('e', ['s-promoted']),
+  ];
+  html = render();
+  assert.ok(html.includes('5 unfinished sessions'));
+  assert.deepEqual(resumes(html), [
+    'Maya L., Tue 3/3 · Makeup',
+    'Elena C., No date',
+    'Maya L., Wed 3/4 · Editing a logged session',
+    'Noah P., Today',
+  ]);
+  assert.ok(html.includes('Show all (5)'));
+});
