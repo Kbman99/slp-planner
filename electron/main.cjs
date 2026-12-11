@@ -3,11 +3,10 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 const { open } = require('./db.cjs');
-const { localDate } = require('./dates.cjs');
 const lockCrypto = require('./crypto.cjs');
 const { createLockSession } = require('./lockSession.cjs');
 const { readLockRecord, finishLockMaintenance } = require('./lockState.cjs');
-const { writeFileAtomic } = require('./atomicFile.cjs');
+const { createFolderBackups } = require('./folderBackups.cjs');
 const { createCloseGuard } = require('./closeGuard.cjs');
 const { applyEdits, replaceEverything } = require('./dataWrites.cjs');
 const updates = require('./updates.cjs');
@@ -205,13 +204,7 @@ ipcMain.handle('sheet:download', async (_e, url) => {
 ipcMain.handle('data:folder', () => shell.openPath(dataDir()));
 
 // ----- Backups to a user-chosen folder (e.g. a Google Drive / OneDrive synced folder) -----
-const FOLDER_BACKUP_PREFIX = 'slp-planner-backup-';
-const FOLDER_BACKUP_KEEP = 30;
-const folderBackups = (folder) =>
-  fs
-    .readdirSync(folder)
-    .filter((f) => f.startsWith(FOLDER_BACKUP_PREFIX) && f.endsWith('.json'))
-    .sort();
+const folderBackups = createFolderBackups(dataDir(), lock.seal);
 
 ipcMain.handle('backup:chooseFolder', async (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
@@ -222,27 +215,11 @@ ipcMain.handle('backup:chooseFolder', async (e) => {
   return canceled || !filePaths[0] ? null : filePaths[0];
 });
 
-/** { ok, hasToday, latest: { name, time } | null }; ok=false when the folder is missing (e.g. Drive not running). */
-ipcMain.handle('backup:status', (_e, folder) => {
-  if (!folder || !fs.existsSync(folder)) return { ok: false, hasToday: false, latest: null };
-  const files = folderBackups(folder);
-  const last = files[files.length - 1];
-  return {
-    ok: true,
-    hasToday: files.includes(`${FOLDER_BACKUP_PREFIX}${localDate()}.json`),
-    latest: last ? { name: last, time: fs.statSync(path.join(folder, last)).mtimeMs } : null,
-  };
-});
+ipcMain.handle('backup:status', (_e, folder) => folderBackups.status(folder));
 
-/** Write today's backup (replacing an earlier one from today) and keep the newest 30. */
 ipcMain.handle('backup:write', (_e, folder, text) => {
   assertUnlocked();
-  if (!folder || !fs.existsSync(folder)) throw new Error(`Backup folder not found: ${folder}`);
-  const name = `${FOLDER_BACKUP_PREFIX}${localDate()}.json`;
-  writeFileAtomic(path.join(folder, name), lock.seal(text));
-  const files = folderBackups(folder);
-  for (const f of files.slice(0, Math.max(0, files.length - FOLDER_BACKUP_KEEP))) fs.rmSync(path.join(folder, f));
-  return { name, time: Date.now() };
+  return folderBackups.write(folder, text);
 });
 
 ipcMain.handle('backup:openFolder', (_e, folder) => folder && shell.openPath(folder));
