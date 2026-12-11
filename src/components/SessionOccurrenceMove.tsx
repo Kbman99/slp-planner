@@ -54,18 +54,6 @@ export type {
   SourceOccurrenceReadiness,
 } from '../lib/sessionOccurrenceMove';
 
-/**
- * Dedicated CSS selectors for every student-name / clinical-PII element rendered by
- * `SessionOccurrenceMoveDialog`. Integrators should include these in `PII_SELECTOR_LIST`
- * (`src/lib/piiBlur.ts`) so bug-report screenshots mask all participant names and
- * conflict/blocker lines naming students.
- */
-export const OCCURRENCE_MOVE_PII_SELECTORS: readonly string[] = [
-  '.som-participant-name',
-  '.som-blocked-item',
-  '.som-override-item',
-];
-
 export interface PendingOccurrenceMoveConfirmation {
   source: OccurrenceMoveSource;
   initialDestination: OccurrenceMoveDestination;

@@ -5,12 +5,12 @@ import { after, before, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
 
 const { scrub } = createRequire(import.meta.url)('../electron/scrub.cjs');
-let loader, problems, blur, defaults;
+let loader, problems, pii, defaults;
 before(async () => {
   loader = await createTestLoader();
-  [problems, blur, defaults] = await Promise.all([
+  [problems, pii, defaults] = await Promise.all([
     loader.loadLib('problems'),
-    loader.loadLib('piiBlur'),
+    loader.loadLib('knownPii'),
     loader.loadLib('defaults'),
   ]);
 });
@@ -56,9 +56,9 @@ test('names the planner knows are removed as whole words, however deep', () => {
   d.students = [{ ...defaults.newStudent(), id: 's1', firstName: 'Ana', lastName: 'Li', idNumber: '55512', teacher: 'Ms. Alder' }];
   const out = problems.removeKnownNames({ logs: [{ message: 'Bad row for Ana Li (55512), ms. alder' }], n: 3 }, d);
   assert.deepEqual(out, { logs: [{ message: 'Bad row for [private] ([private]), [private]' }], n: 3 });
-  const names = blur.piiPattern(blur.collectPiiTerms(d));
-  assert.equal(blur.containsPii("What Li's goal is", names), true);
-  assert.equal(blur.containsPii('Caseload Management', names), false);
+  const names = pii.piiPattern(pii.collectPiiTerms(d), 'giu');
+  assert.deepEqual(pii.findPii(["What Li's goal is"], names), ['Li']);
+  assert.deepEqual(pii.findPii(['Caseload Management'], names), []);
 });
 
 test('layout notices and calls made while locked are not problems', () => {

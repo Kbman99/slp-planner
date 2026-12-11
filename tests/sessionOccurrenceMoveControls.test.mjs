@@ -1,7 +1,6 @@
 // Pure unit tests for SessionOccurrenceMove dialog helpers, preflight/confirmation states,
 // PII selector coverage, and atomic commit revalidation.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
 
@@ -99,17 +98,6 @@ function makeFixture() {
   ];
   return d;
 }
-
-test('OCCURRENCE_MOVE_PII_SELECTORS names every rendered PII class in SessionOccurrenceMove.tsx', () => {
-  const source = readFileSync(new URL('../src/components/SessionOccurrenceMove.tsx', import.meta.url), 'utf8');
-  assert.ok(ui.OCCURRENCE_MOVE_PII_SELECTORS.includes('.som-participant-name'));
-  assert.ok(ui.OCCURRENCE_MOVE_PII_SELECTORS.includes('.som-blocked-item'));
-  assert.ok(ui.OCCURRENCE_MOVE_PII_SELECTORS.includes('.som-override-item'));
-  for (const sel of ui.OCCURRENCE_MOVE_PII_SELECTORS) {
-    const cls = sel.replace(/^\./, '');
-    assert.match(source, new RegExp(`["'\`\\s]${cls}["'\`\\s]`), `${sel} should be rendered in SessionOccurrenceMove.tsx`);
-  }
-});
 
 test('resolveOccurrenceMoveDialogContext resolves all effective participants, preserved minutes, setting, and readiness', () => {
   const d = makeFixture();

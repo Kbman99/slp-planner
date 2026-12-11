@@ -304,3 +304,57 @@ test('report:send scrubs diagnostics.reportedError by shape while preserving lab
   assert.deepEqual(reports[2].diagnostics, { page: 'caseload', saveError: 'no' });
   assert.equal('reportedError' in reports[2].diagnostics, false);
 });
+
+test('a report leaves with only the known fields, without names, and never with a picture', async () => {
+  load();
+  ipc('report:names', ['jordan']);
+  await ipc('report:send', {
+    kind: 'bug',
+    title: 'Jordan is missing',
+    message: 'Saving Jordan failed',
+    contact: 'me@school.example',
+    screenshot: 'data:image/jpeg;base64,/9j/',
+    extra: 'x',
+    diagnostics: { page: 'goals', memoryMB: 5, logs: [{ message: 'Jordan' }] },
+  });
+  const { body } = fetches.find((f) => f.url.endsWith('/v1/report'));
+  assert.deepEqual(body, {
+    v: 1,
+    kind: 'bug',
+    title: '[private] is missing',
+    message: 'Saving [private] failed',
+    contact: 'me@school.example',
+    diagnostics: { page: 'goals', logs: [{ message: '[private]' }] },
+    app: body.app,
+  });
+  assert.equal(handlers['report:screenshot'], undefined);
+});
+
+test('diagnostics leave out clock times, locale, memory and warnings', async () => {
+  const t = load();
+  const calls = {};
+  const ipcStub = { handle: (ch, fn) => (calls[ch] = fn) };
+  t.watchCalls(ipcStub);
+  ipcStub.handle('data:apply', () => Promise.reject(new Error('Synthetic')));
+  await assert.rejects(calls['data:apply']());
+  mock.timers.tick(5 * 60_000);
+  const diag = await ipc('report:diagnostics');
+  assert.deepEqual(Object.keys(diag).sort(), ['app', 'display', 'logs', 'os', 'versions']);
+  assert.deepEqual(Object.keys(diag.os).sort(), ['arch', 'platform', 'release']);
+  assert.equal(diag.logs.at(-1).minutesAgo, 5);
+  assert.doesNotMatch(JSON.stringify(diag), /2026-12-09|en-US|memory/);
+});
+
+test('names that were not known yet when an error was written are taken out of the file on disk', async () => {
+  const t = load();
+  const calls = {};
+  const ipcStub = { handle: (ch, fn) => (calls[ch] = fn) };
+  t.watchCalls(ipcStub);
+  ipcStub.handle('data:apply', () => Promise.reject(new Error('No row for Jordan')));
+  await assert.rejects(calls['data:apply']());
+  await runTimers(2000);
+  const read = () => fs.readFileSync(path.join(dir, 'error-log.json'), 'utf8');
+  assert.match(read(), /Jordan/);
+  ipc('report:names', ['jordan']);
+  assert.doesNotMatch(read(), /Jordan/);
+});

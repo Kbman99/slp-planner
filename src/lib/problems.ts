@@ -1,4 +1,4 @@
-import { collectPiiTerms, piiPattern } from './piiBlur';
+import { collectPiiTerms, piiPattern, PRIVATE } from './knownPii';
 import type { AppData } from './types';
 
 /** Something that went wrong and can be sent in as a bug report. */
@@ -29,7 +29,7 @@ export function removeKnownNames<T>(value: T, data: AppData): T {
   const pattern = piiPattern(collectPiiTerms(data), 'giu');
   if (!pattern) return value;
   const walk = (v: unknown): unknown => {
-    if (typeof v === 'string') return v.replace(pattern, '[private]');
+    if (typeof v === 'string') return v.normalize('NFC').replace(pattern, PRIVATE);
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
     return v;

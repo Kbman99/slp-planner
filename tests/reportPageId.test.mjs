@@ -74,8 +74,6 @@ test('bug and feedback payloads for every PageId pass actual server validateRepo
     contact: '',
     withDiag: false,
     diag: null,
-    withShot: false,
-    screenshot: '',
   };
 
   for (const page of pageIds) {

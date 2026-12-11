@@ -5148,14 +5148,6 @@ dialog.dlg-overlay::backdrop {
 /* ===== end Lock, updates, import ===== */
 
 /* ===== Bug reports, feedback, privacy ===== */
-[data-pii-blur='1'] {
-  filter: blur(8px) !important;
-  user-select: none;
-}
-/* A student's name heads the page in type large enough to read through the blur. */
-.pv-pages[data-pii-blur='1'] {
-  opacity: 0;
-}
 .dlg.dlg-wide {
   width: min(640px, 94vw);
 }
@@ -5197,10 +5189,14 @@ dialog.dlg-overlay::backdrop {
   white-space: pre-wrap;
   word-break: break-word;
 }
-.report-shot {
-  max-width: 100%;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-s);
+.report-pii {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.report-pii p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .fb-cats {
   flex-wrap: wrap;

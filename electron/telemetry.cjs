@@ -309,7 +309,14 @@ function setNames(terms) {
   const any = list.sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
   names = any.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${any.join('|')})(?![\\p{L}\\p{N}])`, 'giu') : null;
   // Anything logged before the names were known.
-  for (const l of logs) l.message = clean(l.message);
+  let changed = false;
+  for (const l of logs) {
+    const message = clean(l.message);
+    changed ||= message !== l.message;
+    l.message = message;
+  }
+  // The file on disk was written without knowing them too.
+  if (changed) saveLogs();
 }
 function log(level, message, source) {
   const text = clean(scrub(message)).slice(0, 2000);
@@ -372,25 +379,48 @@ function watchWindow(win) {
 process.on('uncaughtException', (err) => log('error', err?.stack ?? err, 'main'));
 process.on('unhandledRejection', (err) => log('error', err?.stack ?? err, 'main'));
 
+/** Only what has helped find a bug: no locale, clock times, memory or warnings. */
 function diagnostics(win) {
   const [w, h] = win?.getSize() ?? [0, 0];
-  const d = screen.getPrimaryDisplay();
   return {
     app: { version: app.getVersion(), packaged: app.isPackaged },
-    versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
-    os: { platform: process.platform, release: os.release(), arch: process.arch, locale: app.getLocale() },
-    display: { width: d.size.width, height: d.size.height, scale: d.scaleFactor, window: `${w}x${h}` },
-    memoryMB: Math.round(process.memoryUsage().rss / 1048576),
-    uptimeMin: Math.round(process.uptime() / 60),
-    logs: logs.slice(-60),
+    versions: { electron: process.versions.electron },
+    os: { platform: process.platform, release: os.release(), arch: process.arch },
+    display: { scale: screen.getPrimaryDisplay().scaleFactor, window: `${w}x${h}` },
+    logs: logs
+      .filter((l) => l.level !== 'warning')
+      .slice(-20)
+      .map(({ t, level, message, source, times }) => ({
+        minutesAgo: Math.max(0, Math.round((Date.now() - Date.parse(t)) / 60000)),
+        level,
+        message: message.slice(0, 1000),
+        source,
+        times,
+      })),
   };
 }
 
-function scrubReport(report) {
-  if (!report || typeof report !== 'object') return report;
-  const diag = report.diagnostics;
-  if (!diag || typeof diag !== 'object' || Array.isArray(diag) || typeof diag.reportedError !== 'string') return report;
-  return { ...report, diagnostics: { ...diag, reportedError: clean(scrub(diag.reportedError)) } };
+/** The only fields a report may carry. Anything else the window hands over, such as a picture, is left behind. */
+const REPORT_TEXT = ['title', 'message', 'expected', 'steps'];
+const REPORT_FACTS = ['kind', 'page', 'category', 'rating', 'contact'];
+const DIAGNOSTIC_FIELDS = ['reportedError', 'app', 'versions', 'os', 'display', 'logs', 'page', 'settings', 'saveError', 'data', 'recentActivity'];
+const pick = (from, keys) => Object.fromEntries(keys.filter((k) => from[k] !== undefined).map((k) => [k, from[k]]));
+const cleanDeep = (v) => {
+  if (typeof v === 'string') return clean(v);
+  if (Array.isArray(v)) return v.map(cleanDeep);
+  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanDeep(x)])) : v;
+};
+
+/** The dialog already stops known names; this is the last look before anything leaves the computer. */
+function outgoingReport(report) {
+  const from = report && typeof report === 'object' ? report : {};
+  const out = { ...pick(from, REPORT_FACTS), ...cleanDeep(pick(from, REPORT_TEXT)) };
+  const diag = from.diagnostics;
+  if (diag && typeof diag === 'object' && !Array.isArray(diag)) {
+    out.diagnostics = cleanDeep(pick(diag, DIAGNOSTIC_FIELDS));
+    if (typeof diag.reportedError === 'string') out.diagnostics.reportedError = clean(scrub(diag.reportedError));
+  }
+  return out;
 }
 
 function start() {
@@ -448,16 +478,10 @@ function start() {
     crash = '';
     return reason;
   });
-  ipcMain.handle('report:screenshot', async (e) => {
-    const img = await e.sender.capturePage();
-    const { width } = img.getSize();
-    const small = width > 1440 ? img.resize({ width: 1440, quality: 'good' }) : img;
-    return `data:image/jpeg;base64,${small.toJPEG(70).toString('base64')}`;
-  });
   ipcMain.handle('report:send', async (_e, report) => {
     let res;
     try {
-      res = await post('/v1/report', { v: 1, ...scrubReport(report), app: appInfo() });
+      res = await post('/v1/report', { v: 1, ...outgoingReport(report), app: appInfo() });
     } catch {
       throw new Error("Couldn't reach the server. Check the internet connection and try again.");
     }

@@ -12,7 +12,6 @@ if (process.type === 'renderer') {
     answers: [],
     sent: [],
     failSend: false,
-    shots: [],
     /** While true, each PDF waits for its own finish() or fail(). */
     holdPdf: false,
     pdfs: [],
@@ -57,13 +56,6 @@ if (process.type === 'renderer') {
       diagnostics: async () => ({}),
       names() {},
       lastCrash: async () => '',
-      screenshot: async () => {
-        t.shots.push({
-          dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.dataset.area ?? ''),
-          pagesShown: document.querySelector('.pv-pages')?.checkVisibility({ opacityProperty: true }) ?? null,
-        });
-        return ipcRenderer.invoke('shot', t.shots.length);
-      },
       send: async (report) => {
         await new Promise((r) => setTimeout(r, 50));
         if (t.failSend) throw new Error('Synthetic failure');
@@ -99,11 +91,6 @@ if (process.type === 'renderer') {
     const errors = [];
     wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
     ipcMain.handle('pdf', () => wc.printToPDF({ pageSize: 'Letter', printBackground: true }));
-    ipcMain.handle('shot', async (_e, n) => {
-      const img = await wc.capturePage();
-      fs.writeFileSync(path.join(dir, `shot-${n}.png`), img.toPNG());
-      return img.toDataURL();
-    });
 
     const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -194,8 +181,6 @@ if (process.type === 'renderer') {
     await until(`document.querySelectorAll('dialog[open]').length === 2`);
     await eq(TOP, 'report_dialog');
     await eq('document.activeElement.tagName', 'TEXTAREA');
-    await eq('__t.shots', [{ dialogs: ['print_preview'], pagesShown: false }], 'one picture, before the report, without the pages');
-    await eq(`document.querySelector('.pv-pages').checkVisibility({ opacityProperty: true })`, true);
     await key('Escape');
     await eq(OPEN, ['print_preview'], 'Esc closed only the report');
     await eq(FOCUS, 'Report this');
@@ -222,6 +207,27 @@ if (process.type === 'renderer') {
     await eq('__t.urls.size', 0, 'the pages were let go');
     await until(`document.activeElement === ${printBtn}`, 'focus back on Print');
     await eq(TITLE, name);
+
+    step('a report that names a student waits until the name is taken out');
+    await js(`document.querySelector('.sidebar, nav').querySelectorAll('.footer-btn').forEach((b) => /bug/i.test(b.innerText) && b.click())`);
+    await until(report);
+    await wc.insertText('Save failed');
+    await js(`${report}.querySelector('textarea').focus()`);
+    await wc.insertText(`It broke for ${name.split(' ')[0]} today`);
+    const send = `[...${report}.querySelectorAll('button')].find((b) => b.innerText === 'Send bug report')`;
+    await until(`${report}.querySelector('.report-pii')`);
+    await eq(`${send}.disabled`, true);
+    await clickText('Replace with “[private]”', report);
+    await until(`!${send}.disabled`);
+    await eq(`${report}.querySelector('textarea').value`, 'It broke for [private] today');
+    await until(`${FOCUS} === 'Send bug report'`, 'focus on Send');
+    await eq(`/not to your school or district.*90 days/s.test(${report}.innerText)`, true);
+    await js(`${send}.click()`);
+    await until(`${report}?.innerText.includes('TEST-1')`);
+    await eq('__t.sent[1].message', 'It broke for [private] today');
+    await eq(`'screenshot' in __t.sent[1]`, false);
+    await key('Escape');
+    await eq(OPEN, []);
 
     step('print previews asked for together, abandoned, or failing');
     await js(`__t.holdPdf = true`);

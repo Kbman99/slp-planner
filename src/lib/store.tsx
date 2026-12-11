@@ -67,8 +67,6 @@ export interface DesktopBridge {
     names?(terms: string[]): void;
     /** Why the window crashed just before this one opened; '' when it didn't. Missing in older desktop builds. */
     lastCrash?(): Promise<string>;
-    /** JPEG data URL of the window. */
-    screenshot(): Promise<string>;
     send(report: ReportPayload): Promise<{ id: string }>;
   };
 }
@@ -91,7 +89,6 @@ export interface ReportPayload {
   rating?: number;
   contact?: string;
   diagnostics?: Record<string, unknown>;
-  screenshot?: string;
 }
 
 export interface UpdateState {

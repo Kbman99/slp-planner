@@ -46,7 +46,6 @@ contextBridge.exposeInMainWorld('desktop', {
     diagnostics: () => ipcRenderer.invoke('report:diagnostics'),
     names: (terms) => ipcRenderer.send('report:names', terms),
     lastCrash: () => ipcRenderer.invoke('report:lastCrash'),
-    screenshot: () => ipcRenderer.invoke('report:screenshot'),
     send: (report) => ipcRenderer.invoke('report:send', report),
   },
 });

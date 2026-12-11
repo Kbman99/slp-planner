@@ -1,14 +1,17 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNav, type PageId } from '../lib/nav';
-import { captureWithPiiBlur, collectPiiTerms, containsPii, piiPattern } from '../lib/piiBlur';
+import { collectPiiTerms, findPii, piiPattern, redactPii } from '../lib/knownPii';
 import { describeError, removeKnownNames, type Problem } from '../lib/problems';
 import { useStore, type ReportPayload } from '../lib/store';
-import { recentActivity, taskEnd, telemetryPageId, track, useTask, type CancelStage } from '../lib/telemetry';
+import { bucket, recentActivity, taskEnd, telemetryPageId, track, useTask, type CancelStage } from '../lib/telemetry';
 import { Modal } from './Page';
 import { SaveGate } from './SaveGate';
 import type { AppData } from '../lib/types';
 
 /** Bug reports, feedback and the first-run usage-data question. */
+
+/** How long the server keeps a report. Has to match REPORT_RETENTION_DAYS in server/wrangler.jsonc (a test checks). */
+export const REPORT_RETENTION_DAYS = 90;
 
 type Kind = 'bug' | 'feedback';
 interface Reports {
@@ -20,79 +23,51 @@ export const useReports = () => useContext(Ctx);
 
 export function ReportProvider({ children }: { children: ReactNode }) {
   const { data } = useStore();
-  const [state, setState] = useState<{ kind: Kind; screenshot: string; about?: Problem } | null>(null);
-  const opening = useRef(false);
-  const open = useCallback(
-    async (kind: Kind, about?: Problem) => {
-      // A second click while the screenshot is taken would replace the report, or put the dialog in its picture.
-      if (opening.current) return;
-      opening.current = true;
-      // Captured before the dialog is drawn, with student/family PII automatically blurred out of the image.
-      const screenshot =
-        kind === 'bug' && window.desktop
-          ? await captureReport(data).catch(() => '')
-          : '';
-      opening.current = false;
-      setState({ kind, screenshot, about });
-    },
-    [data],
-  );
+  const [state, setState] = useState<{ kind: Kind; about?: Problem } | null>(null);
   // The error log is written by the desktop side, which can't tell a name from any other word.
-  const { students, initialEvals, staff } = data;
+  const { students, initialEvals, staff, ageCalc } = data;
   const { userName } = data.settings;
-  useEffect(() => window.desktop?.report.names?.(collectPiiTerms(data)), [students, initialEvals, staff, userName]);
-  const api = useMemo(() => ({ open: (k: Kind, about?: Problem) => void open(k, about) }), [open]);
+  useEffect(() => window.desktop?.report.names?.(collectPiiTerms(data)), [students, initialEvals, staff, ageCalc, userName]);
+  const api = useMemo<Reports>(() => ({ open: (kind, about) => setState({ kind, about }) }), []);
   return (
     <Ctx.Provider value={api}>
       {children}
-      {state && <ReportDialog kind={state.kind} screenshot={state.screenshot} about={state.about} onClose={() => setState(null)} />}
+      {state && <ReportDialog kind={state.kind} about={state.about} onClose={() => setState(null)} />}
       <ConsentPrompt />
     </Ctx.Provider>
   );
 }
 
-/** A print preview is a PDF, whose text can't be searched for names, so its pages are left out of the picture. */
-async function captureReport(data: AppData): Promise<string> {
-  const pages = document.querySelectorAll('.pv-pages');
-  for (const el of pages) el.setAttribute('data-pii-blur', '1');
-  try {
-    return await captureWithPiiBlur(data, () => window.desktop!.report.screenshot());
-  } finally {
-    for (const el of pages) el.removeAttribute('data-pii-blur');
-  }
-}
-
-/** Counts and consistency checks only: no names, notes or dates. */
+/** Rough sizes and consistency checks only: no names, notes, dates or exact counts. */
 function dataSummary(d: AppData) {
   const ids = new Set(d.students.map((s) => s.id));
   const goalIds = new Set(d.goals.map((g) => g.id));
-  const orphan = (rows: { studentId: string }[]) => rows.filter((r) => r.studentId && !ids.has(r.studentId)).length;
+  const orphan = (rows: { studentId: string }[]) => bucket(rows.filter((r) => r.studentId && !ids.has(r.studentId)).length);
   return {
-    counts: {
-      students: d.students.length,
-      activeStudents: d.students.filter((s) => !s.dismissed).length,
-      goals: d.goals.length,
-      sessionLogs: d.sessionLogs.length,
-      groupSessions: new Set(d.sessionLogs.map((l) => l.groupId).filter(Boolean)).size,
-      iepMeetings: d.iepMeetings.length,
-      caseloadEvals: d.caseloadEvals.length,
-      initialEvals: d.initialEvals.length,
-      dismissals: d.dismissals.length,
-      caregiverContacts: d.caregiverContacts.length,
-      staff: d.staff.length,
-      staffContacts: d.staffContacts.length,
-      availabilityRows: d.availability.length,
+    sizes: {
+      students: bucket(d.students.length),
+      goals: bucket(d.goals.length),
+      sessionLogs: bucket(d.sessionLogs.length),
+      iepMeetings: bucket(d.iepMeetings.length),
+      evals: bucket(d.caseloadEvals.length + d.initialEvals.length),
+      plannedSessions: bucket(d.plannedSessions.length),
     },
     checks: {
-      sessionsWithoutStudent: d.sessionLogs.filter((l) => !l.studentId).length,
+      sessionsWithoutStudent: bucket(d.sessionLogs.filter((l) => !l.studentId).length),
       sessionsWithMissingStudent: orphan(d.sessionLogs),
       goalsWithMissingStudent: orphan(d.goals),
-      scoresWithMissingGoal: d.sessionLogs.reduce(
-        (n, l) => n + l.goals.filter((g) => g.goalId && !goalIds.has(g.goalId)).length,
-        0,
-      ),
+      scoresWithMissingGoal: bucket(d.sessionLogs.reduce((n, l) => n + l.goals.filter((g) => g.goalId && !goalIds.has(g.goalId)).length, 0)),
     },
   };
+}
+
+/** Why a reply address can't be sent, or ''. It is kept as typed, so it has to be an email and not a family's. */
+export function contactProblem(contact: string, data: AppData): string {
+  const c = contact.trim().toLowerCase();
+  if (!c) return '';
+  if (!/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(c)) return 'Please enter just an email address, or leave this empty.';
+  const families = [...data.students, ...data.initialEvals].flatMap((p) => [p.caregiver1, p.caregiver2]);
+  return families.some((f) => f?.email?.trim().toLowerCase() === c) ? "That's a family's email in your planner. Please use your own." : '';
 }
 
 const CATEGORIES: [NonNullable<ReportPayload['category']>, string][] = [
@@ -114,8 +89,6 @@ export interface ReportDraft {
   contact: string;
   withDiag: boolean;
   diag: Record<string, unknown> | null;
-  withShot: boolean;
-  screenshot: string;
 }
 
 export function buildReportPayload(draft: ReportDraft): ReportPayload {
@@ -130,7 +103,6 @@ export function buildReportPayload(draft: ReportDraft): ReportPayload {
         steps: draft.steps.trim() || undefined,
         contact: draft.contact.trim() || undefined,
         diagnostics: draft.withDiag && draft.diag ? draft.diag : undefined,
-        screenshot: draft.withShot && draft.screenshot ? draft.screenshot : undefined,
       }
     : {
         kind: draft.kind,
@@ -142,11 +114,14 @@ export function buildReportPayload(draft: ReportDraft): ReportPayload {
       };
 }
 
-function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screenshot: string; about?: Problem; onClose: () => void }) {
+function ReportDialog({ kind, about, onClose }: { kind: Kind; about?: Problem; onClose: () => void }) {
   const { data, saveError } = useStore();
   const nav = useNav();
   const bug = kind === 'bug';
-  const [title, setTitle] = useState(about?.title ?? '');
+  const names = useMemo(() => piiPattern(collectPiiTerms(data), 'giu'), [data]);
+  const redact = (text: string) => redactPii(text, names);
+  // An error's title is written by the app, but can name what it was working on.
+  const [title, setTitle] = useState(() => redact(about?.title ?? ''));
   const [message, setMessage] = useState('');
   const [expected, setExpected] = useState('');
   const [steps, setSteps] = useState('');
@@ -154,17 +129,19 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
   const [rating, setRating] = useState(0);
   const [contact, setContact] = useState('');
   const [withDiag, setWithDiag] = useState(true);
-  const [withShot, setWithShot] = useState(false);
   const [diag, setDiag] = useState<Record<string, unknown> | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [sentId, setSentId] = useState('');
   const titleId = useId();
   const primary = useRef<HTMLButtonElement>(null);
-  // Sending disables the button in use, which drops focus: put it on Close once sent, or back on Send to try again.
+  const found = useMemo(() => findPii([title, message, expected, steps], names), [title, message, expected, steps, names]);
+  const hasPii = found.length > 0;
+  // Sending disables the button in use and "Replace" goes away with the warning, which drops focus: put it on Close
+  // once sent, or on Send.
   useEffect(() => {
     if (!sending && document.activeElement === document.body) primary.current?.focus();
-  }, [sending]);
+  }, [sending, hasPii]);
   const stage = useRef<CancelStage>('empty');
   stage.current = (!about && title.trim()) || message.trim() ? 'partial' : 'empty';
   useTask(bug ? 'bug_report' : 'feedback', nav.page, stage);
@@ -177,12 +154,7 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
         // Error text is the only free text here: the desktop side strips it by shape, this strips known names.
         ...removeKnownNames({ ...(about?.error ? { reportedError: describeError(about.error).slice(0, 4000) } : {}), ...main }, data),
         page: telemetryPageId(nav.page),
-        settings: {
-          theme: s.theme,
-          autoLockMinutes: s.autoLockMinutes,
-          autoBackup: s.backupFolder !== '',
-          dayCounts: [s.initialEvalDays, s.caseloadEvalDays, s.initialIepDays],
-        },
+        settings: { theme: s.theme, autoBackup: s.backupFolder !== '' },
         saveError: saveError ? 'yes' : 'no',
         data: dataSummary(data),
         recentActivity: recentActivity(),
@@ -192,11 +164,17 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
   }, []);
 
   // Reporting an error: the app already knows what went wrong, so nothing has to be typed.
-  const valid = about ? true : message.trim() !== '' && (bug ? title.trim() !== '' : true);
-  const names = useMemo(() => piiPattern(collectPiiTerms(data)), [data]);
-  const hasNames = [title, message, expected, steps].some((t) => containsPii(t, names));
+  const missing = about ? null : bug && !title.trim() ? 'title' : !message.trim() ? 'message' : null;
+  const contactError = contactProblem(contact, data);
+  const blocked = missing ?? (hasPii ? 'personal_details' : contactError ? 'contact' : null);
+  const replaceFound = () => {
+    setTitle((t) => redact(t).slice(0, 200));
+    setMessage((t) => redact(t).slice(0, 10_000));
+    setExpected((t) => redact(t).slice(0, 5000));
+    setSteps((t) => redact(t).slice(0, 5000));
+  };
   const send = async () => {
-    if (!window.desktop || !valid) return;
+    if (!window.desktop || blocked) return;
     setSending(true);
     setError('');
     const payload = buildReportPayload({
@@ -211,8 +189,6 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
       contact,
       withDiag,
       diag,
-      withShot,
-      screenshot,
     });
     try {
       const r = await window.desktop.report.send(payload);
@@ -236,6 +212,7 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
         <p>
           {bug ? 'Thank you — this helps a lot.' : 'Every note gets read.'} Reference: <b>{sentId}</b>
         </p>
+        <p className="muted">Keep the reference if you might ask about this later, or want it deleted early.</p>
         <div className="gf-actions">
           <span className="spacer" />
           <button ref={primary} type="button" className="btn btn-primary" onClick={onClose}>
@@ -248,12 +225,16 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
   return (
     <Overlay titleId={titleId} onClose={onClose} wide>
       <h2 id={titleId}>{about ? 'Report this problem' : bug ? 'Report a bug' : 'Send feedback'}</h2>
+      <p>
+        Please leave out student and family details: no names, initials, ID numbers or birthdays, and nothing copied from a
+        student's record. The app stops names and contacts saved in your planner, but it can't catch everything.
+      </p>
       {about ? (
         <>
           <p className="report-about">{about.title}.</p>
           <label className="field">
             <span>What were you doing when it happened? (optional)</span>
-            <textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} data-initial-focus />
+            <textarea rows={3} maxLength={10_000} value={message} onChange={(e) => setMessage(e.target.value)} data-initial-focus />
           </label>
         </>
       ) : bug ? (
@@ -264,15 +245,15 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
           </label>
           <label className="field">
             <span>What happened</span>
-            <textarea rows={4} value={message} onChange={(e) => setMessage(e.target.value)} />
+            <textarea rows={4} maxLength={10_000} value={message} onChange={(e) => setMessage(e.target.value)} />
           </label>
           <label className="field">
             <span>What did you expect to happen? (optional)</span>
-            <textarea rows={2} value={expected} onChange={(e) => setExpected(e.target.value)} />
+            <textarea rows={2} maxLength={5000} value={expected} onChange={(e) => setExpected(e.target.value)} />
           </label>
           <label className="field">
             <span>Steps to make it happen again (optional)</span>
-            <textarea rows={3} placeholder={'1. Open Sessions\n2. Click …'} value={steps} onChange={(e) => setSteps(e.target.value)} />
+            <textarea rows={3} maxLength={5000} placeholder={'1. Open Sessions\n2. Click …'} value={steps} onChange={(e) => setSteps(e.target.value)} />
           </label>
         </>
       ) : (
@@ -299,25 +280,36 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
           </div>
           <label className="field">
             <span>Your feedback</span>
-            <textarea rows={5} value={message} onChange={(e) => setMessage(e.target.value)} data-initial-focus />
+            <textarea rows={5} maxLength={10_000} value={message} onChange={(e) => setMessage(e.target.value)} data-initial-focus />
           </label>
         </>
       )}
-      {hasNames && (
-        <p className="backup-warn" role="status">
-          This seems to include a name or contact from your planner. Please take it out or use initials before sending.
-        </p>
+      {hasPii && (
+        <div className="report-pii" role="status">
+          <p className="backup-warn">
+            Take out personal details before sending: {found.slice(0, 5).join(', ')}
+            {found.length > 5 ? ` and ${found.length - 5} more` : ''}
+          </p>
+          <button type="button" className="btn" onClick={replaceFound}>
+            Replace with “[private]”
+          </button>
+        </div>
       )}
       <label className="field">
         <span>Email, if you'd like a reply (optional)</span>
         <input type="email" value={contact} maxLength={200} onChange={(e) => setContact(e.target.value)} />
       </label>
+      {contactError && (
+        <p className="backup-warn" role="status">
+          {contactError}
+        </p>
+      )}
 
       {bug && (
         <div className="report-extras">
           <label className="check">
             <input type="checkbox" checked={withDiag} onChange={(e) => setWithDiag(e.target.checked)} />
-            Include technical details (app version, computer type, record counts, recent errors — names and contacts removed)
+            Include technical details (app version, computer type, rough record counts, recent errors — known names and contacts removed)
           </label>
           {withDiag && diag && (
             <details className="report-diag">
@@ -325,32 +317,22 @@ function ReportDialog({ kind, screenshot, about, onClose }: { kind: Kind; screen
               <pre>{JSON.stringify(diag, null, 2)}</pre>
             </details>
           )}
-          {screenshot && (
-            <label className="check">
-              <input type="checkbox" checked={withShot} onChange={(e) => setWithShot(e.target.checked)} />
-              Include a screenshot of the app (student &amp; family details blurred)
-            </label>
-          )}
-          {withShot && (
-            <>
-              <p className="backup-warn">
-                Student names, IDs, dates of birth, contacts, and notes are blurred automatically before capture.
-                Please review the preview below before sending to make sure nothing sensitive is still visible.
-              </p>
-              <img className="report-shot" src={screenshot} alt="Blurred screenshot that will be sent" />
-            </>
-          )}
         </div>
       )}
 
+      <p className="muted">
+        This goes to SLP Planner's developer, not to your school or district. It is stored on the app's server, hosted by
+        Cloudflare, and deleted after {REPORT_RETENTION_DAYS} days (backup copies up to 30 days
+        later), unless the law requires keeping it.
+      </p>
       {error && <p className="lock-error">{error}</p>}
       <div className="gf-actions">
         <span className="spacer" />
         <button type="button" className="btn" onClick={onClose}>
           Cancel
         </button>
-        <SaveGate form={bug ? 'bug_report' : 'feedback'} missing={valid ? null : bug && !title.trim() ? 'title' : 'message'}>
-          <button ref={primary} type="button" className="btn btn-primary" disabled={!valid || sending} onClick={send}>
+        <SaveGate form={bug ? 'bug_report' : 'feedback'} missing={blocked}>
+          <button ref={primary} type="button" className="btn btn-primary" disabled={blocked !== null || sending} onClick={send}>
             {sending ? 'Sending…' : about ? 'Send report' : bug ? 'Send bug report' : 'Send feedback'}
           </button>
         </SaveGate>
