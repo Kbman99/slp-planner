@@ -166,9 +166,10 @@ if (process.type === 'renderer') {
     await eq(TITLE, name, 'arrow keys stayed in the dialog');
     await eq('__t.prints', 0);
     await key('Escape');
+    await until(`!document.querySelector('[data-area="dismiss_dialog"]')`, 'Esc closed the dismissal dialog');
     await eq(OPEN, []);
     await eq(TITLE, name, 'Esc closed only the dialog');
-    await eq(`document.activeElement === ${dismiss}`, true, 'focus is back on the button');
+    await until(`document.activeElement === ${dismiss}`, 'focus is back on the button');
 
     step('a report opens above the print preview');
     const printBtn = `document.querySelector('[aria-label="Print this page"]')`;
@@ -203,9 +204,11 @@ if (process.type === 'renderer') {
     await until(`${FOCUS} === 'Close'`, 'focus on Close');
     await eq('__t.sent.length', 1);
     await key('Escape');
+    await until(`!document.querySelector('[data-area="report_dialog"]')`, 'Esc closed the report');
     await eq(OPEN, ['print_preview']);
     await eq('__t.urls.size', 1);
     await key('Escape');
+    await until(`!document.querySelector('dialog[open]')`, 'Esc closed the print preview');
     await eq(OPEN, []);
     await eq('__t.urls.size', 0, 'the pages were let go');
     await until(`document.activeElement === ${printBtn}`, 'focus back on Print');
@@ -230,6 +233,7 @@ if (process.type === 'renderer') {
     await eq('__t.sent[1].message', 'It broke for [private] today');
     await eq(`'screenshot' in __t.sent[1]`, false);
     await key('Escape');
+    await until(`!document.querySelector('dialog[open]')`, 'Esc closed the bug report');
     await eq(OPEN, []);
 
     step('print previews asked for together, abandoned, or failing');
