@@ -1,0 +1,199 @@
+/* Find a time: a slim band above the Calendar week. Neutral paper, hairlines, inline segmented times. */
+.cft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-variant-numeric: tabular-nums;
+}
+
+.cft-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cft-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.cft-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.cft-title svg {
+  color: var(--muted);
+}
+
+.cft-pick {
+  flex: 0 1 340px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.cft-facts {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cft-close {
+  margin-left: auto;
+}
+
+.cft-status {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.cft-status strong {
+  color: var(--text);
+  font-weight: 750;
+}
+
+.cft-status.is-blocked strong {
+  color: var(--warning-ink);
+}
+
+.cft-days {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+}
+
+.cft-day {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.cft-day + .cft-day {
+  border-left: 1px solid var(--line);
+}
+
+.cft-day-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.cft-day-label small {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+
+.cft-day-note {
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Inline segmented times, matching .seg. */
+.cft-times {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  background: var(--sunken);
+  border-radius: var(--radius-s);
+}
+
+.cft-time {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.cft-time:hover,
+.cft-time:focus-visible {
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(43, 40, 56, 0.08);
+}
+
+.cft-time:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cft-time small {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--warning-ink);
+}
+
+@media (max-width: 760px) {
+  .cft-days {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .cft-day {
+    flex-direction: row;
+    align-items: center;
+    padding: 0;
+  }
+
+  .cft-day + .cft-day {
+    border-left: 0;
+  }
+
+  .cft-day-label {
+    flex: 0 0 104px;
+  }
+}
+
+@media (forced-colors: active) {
+  .cft-time {
+    border: 1px solid ButtonText;
+  }
+}
