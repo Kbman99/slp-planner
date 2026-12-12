@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -15,10 +16,13 @@ import {
 } from 'react';
 import {
   AlertTriangle,
+  CalendarDays,
   CalendarOff,
   Check,
+  CircleCheck,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   Clock,
   FileEdit,
   GripVertical,
@@ -31,8 +35,13 @@ import {
   DEFAULT_EVENT_DURATION_MIN,
   DEFAULT_HOUR_HEIGHT_PX,
   DEFAULT_MIN_EVENT_HEIGHT_PX,
+  WEEK_LENS_DURATION_MIN,
+  clampWeekLensStart,
   computeWeekGridLayout,
-  minuteFromOffsetPx,
+  minuteToOffsetPx,
+  snapOffsetPxToSlot,
+  weekTimeScaleDataAttributes,
+  type SessionWeekCalendarKind,
   type SessionWeekDay,
   type SessionWeekEvent,
   type SessionWeekEventAction,
@@ -40,11 +49,14 @@ import {
   type SessionWeekParticipant,
   type SessionWeekStatusTone,
   type TimedEventPlacement,
+  type WeekTimeScale,
 } from '../lib/sessionWeekGridGeometry';
+import { SessionWeekTimeScaleContext } from './SessionWeekTimeScale';
 import { computeHoverGrowth, visibleCardRect, type HoverGrowth, type HoverRect } from '../lib/sessionHoverGeometry';
 import './SessionWeekGrid.css';
 
 export type {
+  SessionWeekCalendarKind,
   SessionWeekDay,
   SessionWeekDayClosure,
   SessionWeekEvent,
@@ -54,7 +66,9 @@ export type {
   SessionWeekParticipantStatus,
   SessionWeekStatusTone,
   TimedEventPlacement,
+  WeekTimeScale,
 } from '../lib/sessionWeekGridGeometry';
+export { SessionWeekTimeScaleContext, useSessionWeekTimeScale } from './SessionWeekTimeScale';
 
 export interface SessionWeekSlotSelection {
   date: string;
@@ -122,8 +136,12 @@ export interface SessionWeekGridProps {
   renderParticipantActions?: (event: SessionWeekEvent, participant: SessionWeekParticipant) => ReactNode;
   /** Optional inline drag handle renderer for visible participants on uncrowded timed cards (must not render nested buttons). */
   renderCardParticipantHandle?: (event: SessionWeekEvent, participant: SessionWeekParticipant) => ReactNode;
-  /** Optional overlay renderer inside each timed day column (e.g. snapped drag drop-slot highlight). */
-  renderDayOverlay?: (dayIso: string, rangeStartMin: number, hourHeightPx: number) => ReactNode;
+  /**
+   * Optional overlay renderer inside each timed day column (e.g. snapped drag drop-slot highlight).
+   * `scale` is the live time transform; overlays rendered here can also read it from
+   * `SessionWeekTimeScaleContext`, which the availability layer and slot highlight already do.
+   */
+  renderDayOverlay?: (dayIso: string, rangeStartMin: number, hourHeightPx: number, scale: WeekTimeScale) => ReactNode;
   /** True while a student pointer drag is active; makes the details popover pass-through so it never intercepts drops. */
   isDragging?: boolean;
   /** Event id currently hovered as a drag drop target. */
@@ -143,6 +161,17 @@ export interface SessionWeekGridProps {
    * Attached to a non-button grip/header zone on the card and its hover-expanded card.
    */
   getSessionDragTriggerProps?: (event: SessionWeekEvent) => SessionWeekEventDragTriggerProps | null | undefined;
+  /**
+   * Optional Week Lens start minute. The same two hours expand across all five weekdays and the
+   * rest of the day compresses on one shared scale. Null or omitted keeps the uniform full-week scale.
+   * The lens is frozen while `isDragging` so drop targets never move under the pointer.
+   */
+  lensStartMin?: number | null;
+  /**
+   * Called with a new lens start when the clinician activates an hour on the time rail or moves
+   * the lens with the arrow keys there. Without it the rail stays a static label column.
+   */
+  onLensStartChange?: (startMin: number) => void;
 }
 
 interface PopoverPosition {
@@ -217,6 +246,83 @@ function resolveStatusTone(event: SessionWeekEvent): SessionWeekStatusTone {
   return 'neutral';
 }
 
+/** Visible word for a timed commitment type. */
+const CALENDAR_KIND_LABEL: Record<SessionWeekCalendarKind, string> = {
+  meeting: 'Meeting',
+  appointment: 'Assessment',
+};
+
+function CalendarKindIcon({ kind, size = 12 }: { kind: SessionWeekCalendarKind; size?: number }) {
+  return kind === 'meeting' ? (
+    <CalendarDays size={size} strokeWidth={2.3} aria-hidden="true" />
+  ) : (
+    <ClipboardList size={size} strokeWidth={2.3} aria-hidden="true" />
+  );
+}
+
+function isLoggedEvent(event: SessionWeekEvent): boolean {
+  return !event.calendarKind && !event.isDraft && event.kind === 'logged';
+}
+
+/** Solo or group wording for a therapy session, or the commitment type for meetings and assessments. */
+function eventTypeLabel(event: SessionWeekEvent): string {
+  if (event.calendarKind) return CALENDAR_KIND_LABEL[event.calendarKind];
+  const count = event.participants.length;
+  return count > 1 ? `Group · ${count}` : 'Individual';
+}
+
+/**
+ * Edge colour family for the Tempo pulse. Urgency, drafts and logged work take precedence over
+ * solo/group so the edge never contradicts the status words beside it.
+ */
+function eventEdge(event: SessionWeekEvent, tone: SessionWeekStatusTone): string {
+  if (event.calendarKind) return event.calendarKind;
+  if (tone === 'danger') return 'danger';
+  if (tone === 'owed') return 'owed';
+  if (event.isDraft || event.kind === 'draft') return 'draft';
+  if (isLoggedEvent(event)) return 'logged';
+  return event.participants.length > 1 ? 'group' : 'solo';
+}
+
+/** One sound-wave pulse per participant along the left edge; a straight edge for logged work and appointments. */
+function buildWavePath(count: number, heightPx: number, plain: boolean): { d: string; strokeWidth: number } {
+  const h = Math.max(8, heightPx);
+  const short = h < 42;
+  const gap = short ? 3 : 5;
+  const x = 6;
+  if (plain || count < 1) return { d: `M${x} ${gap} V${h - gap}`, strokeWidth: 2.6 };
+  const room = h - gap * 2 - 4;
+  let step = short ? 4 : 6.5;
+  let pulses = count;
+  if (pulses * step > room) step = room / pulses;
+  if (step < 2.6) {
+    step = 2.6;
+    pulses = Math.max(1, Math.floor(room / step));
+  }
+  const amp = Math.min(short ? 3.2 : 4.4, step * 0.9);
+  const base = h / 2 - (step * pulses) / 2;
+  const r = (n: number) => Math.round(n * 100) / 100;
+  let d = `M${x} ${gap} V${r(base)}`;
+  for (let j = 0; j < pulses; j++) {
+    const y = base + j * step;
+    d += ` C${x} ${r(y + step * 0.24)} ${r(x - amp)} ${r(y + step * 0.18)} ${r(x - amp)} ${r(y + step * 0.34)}`;
+    d += ` S${r(x + amp)} ${r(y + step * 0.47)} ${r(x + amp)} ${r(y + step * 0.66)}`;
+    d += ` S${x} ${r(y + step * 0.76)} ${x} ${r(y + step)}`;
+  }
+  d += ` V${h - gap}`;
+  return { d, strokeWidth: short ? 1.9 : 2.3 };
+}
+
+const TempoWave = memo(function TempoWave({ count, heightPx, plain }: { count: number; heightPx: number; plain: boolean }) {
+  const h = Math.max(8, Math.round(heightPx));
+  const { d, strokeWidth } = buildWavePath(count, h, plain);
+  return (
+    <svg className="swg-wave" viewBox={`0 0 12 ${h}`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <path d={d} fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+});
+
 function StatusIcon({ tone, kind, isDraft }: { tone: SessionWeekStatusTone; kind?: SessionWeekEventKind; isDraft?: boolean }) {
   if (isDraft || kind === 'draft') {
     return <FileEdit size={11} strokeWidth={2.3} aria-hidden="true" />;
@@ -231,6 +337,7 @@ function StatusIcon({ tone, kind, isDraft }: { tone: SessionWeekStatusTone; kind
 }
 
 function defaultActionLabel(event: SessionWeekEvent): { id: string; label: string } {
+  if (event.calendarKind) return { id: 'open', label: 'Open record' };
   if (event.isDraft || event.kind === 'draft') return { id: 'resume', label: 'Resume draft' };
   if (event.kind === 'logged') return { id: 'edit', label: 'Edit session' };
   if (event.kind === 'planned') return { id: 'log', label: 'Log session' };
@@ -249,7 +356,8 @@ function eventAriaLabel(event: SessionWeekEvent): string {
     event.participants.length > 0
       ? event.participants.map((p) => p.name).join(', ')
       : deriveEventTitle(event);
-  return [timeText, event.statusLabel, whoText, event.settingLabel].filter(Boolean).join(', ');
+  const typeText = event.calendarKind ? eventTypeLabel(event) : event.participants.length > 1 ? `Group of ${event.participants.length}` : null;
+  return [typeText, timeText, event.statusLabel, whoText, event.settingLabel].filter(Boolean).join(', ');
 }
 
 function computePopoverPosition(rect: DOMRect, popoverWidth = 340, popoverHeight = 360): PopoverPosition {
@@ -279,6 +387,10 @@ function cardDensity(placement: TimedEventPlacement, hasHandleRenderer: boolean)
   const count = event.participants.length;
   const isNarrow = laneCount > 1;
   const compact = isNarrow || heightPx < 46;
+  /** Too short for two rows (compressed lens hours): time and names share one line. */
+  const micro = heightPx < 30;
+  // Appointments are moved through their source record, never by dragging a student.
+  hasHandleRenderer = hasHandleRenderer && !event.calendarKind;
   const visibleCount = Math.min(count, inlineNameLimit);
   const hiddenCount = count - visibleCount;
   const showCardHandles =
@@ -286,7 +398,7 @@ function cardDensity(placement: TimedEventPlacement, hasHandleRenderer: boolean)
     hiddenCount === 0 &&
     ((!compact && !isDense && (count <= 2 || heightPx >= 68)) || (count === 1 && laneCount <= 2 && heightPx >= 38));
   const canHoverExpand = isNarrow || hiddenCount > 0 || (hasHandleRenderer && !showCardHandles && count > 0);
-  return { isNarrow, compact, visibleCount, hiddenCount, showCardHandles, canHoverExpand };
+  return { isNarrow, compact, micro, visibleCount, hiddenCount, showCardHandles, canHoverExpand: canHoverExpand || micro };
 }
 
 function prefersReducedMotion(): boolean {
@@ -380,7 +492,7 @@ const TimedEventCard = memo(function TimedEventCard({
 }: TimedEventCardProps) {
   const { event, topPx, heightPx, laneIndex, laneCount, laneSpan, isDense } = placement;
   const tone = resolveStatusTone(event);
-  const { isNarrow, compact, visibleCount, hiddenCount, showCardHandles, canHoverExpand } = cardDensity(
+  const { isNarrow, compact, micro, visibleCount, hiddenCount, showCardHandles, canHoverExpand } = cardDensity(
     placement,
     Boolean(renderCardParticipantHandle),
   );
@@ -388,24 +500,40 @@ const TimedEventCard = memo(function TimedEventCard({
   const mixedTones = hasMixedParticipantTones(event.participants);
   const visibleParticipants = event.participants.slice(0, visibleCount);
   const sessionDragProps = getSessionDragTriggerProps?.(event) ?? null;
+  const edge = eventEdge(event, tone);
+  const logged = isLoggedEvent(event);
+  const typeLabel = eventTypeLabel(event);
+  // Solo/group words sit beside the time when there is room; appointments always show theirs below.
+  const showTypeInline = !event.calendarKind && !compact;
 
-  const style: CSSProperties = {
+  const style = {
     top: `${topPx}px`,
     height: `${heightPx}px`,
     left: `calc(${(laneIndex / laneCount) * 100}% + 2px)`,
     width: `calc(${(laneSpan / laneCount) * 100}% - 4px)`,
-  };
+    // Floor for the unclipped keyboard-focus state, which grows the card to fit its content.
+    '--swg-h': `${heightPx}px`,
+  } as CSSProperties;
+
+  const timeNode = (
+    <>
+      {logged && <CircleCheck className="swg-event-check" size={12} strokeWidth={2.4} aria-hidden="true" />}
+      {event.calendarKind && compact && <CalendarKindIcon kind={event.calendarKind} size={11} />}
+      <span className="swg-event-time">{timeText}</span>
+    </>
+  );
 
   return (
     <button
       type="button"
-      className={`swg-event swg-tone-${tone}${compact ? ' is-compact' : ''}${isNarrow ? ' is-narrow' : ''}${isSelected ? ' is-selected' : ''}${isHoverExpanded ? ' is-hover-source' : ''}${dropTone ? ` is-drop-${dropTone}` : ''}`}
+      className={`swg-event swg-tempo swg-edge-${edge} swg-tone-${tone}${compact ? ' is-compact' : ''}${micro ? ' is-micro' : ''}${isNarrow ? ' is-narrow' : ''}${isSelected ? ' is-selected' : ''}${isHoverExpanded ? ' is-hover-source' : ''}${dropTone ? ` is-drop-${dropTone}` : ''}`}
       style={style}
       data-event-id={event.id}
       data-start-min={placement.startMin}
       data-lane-count={laneCount}
       data-dense={isDense ? 'true' : 'false'}
       data-cramped={canHoverExpand ? 'true' : 'false'}
+      data-calendar-kind={event.calendarKind}
       data-can-drag-session={sessionDragProps ? 'true' : undefined}
       aria-label={eventAriaLabel(event)}
       aria-expanded={isSelected}
@@ -432,6 +560,7 @@ const TimedEventCard = memo(function TimedEventCard({
         onSelect(event, e.currentTarget, e.nativeEvent.isTrusted && e.detail === 0);
       }}
     >
+      <TempoWave count={Math.max(1, event.participants.length)} heightPx={heightPx - 2} plain={logged || Boolean(event.calendarKind)} />
       <span className="swg-event-meta">
         {sessionDragProps ? (
           <span
@@ -441,22 +570,33 @@ const TimedEventCard = memo(function TimedEventCard({
             {...sessionDragProps}
           >
             {!isNarrow && <GripVertical size={11} strokeWidth={2.3} aria-hidden="true" />}
-            <span className="swg-event-time">{timeText}</span>
+            {timeNode}
           </span>
         ) : (
-          <span className="swg-event-time">{timeText}</span>
+          <span className="swg-event-when">{timeNode}</span>
+        )}
+        {showTypeInline && (
+          <span className="swg-event-type" aria-hidden="true">
+            {typeLabel}
+          </span>
         )}
         <span
-          className={`swg-status-badge swg-status-${tone}${isNarrow ? ' is-icon-only' : ''}`}
-          title={isNarrow ? event.statusLabel : undefined}
-          aria-label={isNarrow ? event.statusLabel : undefined}
+          className={`swg-status-badge swg-status-${tone}${isNarrow || micro ? ' is-icon-only' : ''}`}
+          title={isNarrow || micro ? event.statusLabel : undefined}
+          aria-label={isNarrow || micro ? event.statusLabel : undefined}
         >
           <StatusIcon tone={tone} kind={event.kind} isDraft={event.isDraft} />
-          <span className={isNarrow ? 'swg-sr-only' : undefined}>{event.statusLabel}</span>
+          <span className={isNarrow || micro ? 'swg-sr-only' : undefined}>{event.statusLabel}</span>
         </span>
       </span>
 
-      {visibleParticipants.length > 0 ? (
+      {event.calendarKind ? (
+        <span className="swg-event-person swg-event-kind">
+          {!compact && <CalendarKindIcon kind={event.calendarKind} />}
+          <span className="swg-event-kind-label">{typeLabel}</span>
+          <span className="swg-event-person-name">{deriveEventTitle(event)}</span>
+        </span>
+      ) : visibleParticipants.length > 0 ? (
         <ul className={`swg-event-roster${showCardHandles ? ' has-handles' : ''}${showCardHandles && visibleParticipants.length === 2 && heightPx < 64 ? ' is-single-row' : ''}`}>
           {visibleParticipants.map((p, idx) => {
             const handle = showCardHandles ? renderCardParticipantHandle?.(event, p) : null;
@@ -480,10 +620,10 @@ const TimedEventCard = memo(function TimedEventCard({
         </span>
       )}
 
-      {hiddenCount > 0 && (
+      {hiddenCount > 0 && !event.calendarKind && (
         <span className="swg-event-more">
           <Users size={11} strokeWidth={2.3} aria-hidden="true" />
-          <span>+{hiddenCount} more ({event.participants.length})</span>
+          <span>{micro ? `+${hiddenCount}` : `+${hiddenCount} more (${event.participants.length})`}</span>
         </span>
       )}
 
@@ -524,8 +664,11 @@ export function SessionWeekGrid({
   untimedExpanded,
   onUntimedExpandedChange,
   getSessionDragTriggerProps,
+  lensStartMin = null,
+  onLensStartChange,
 }: SessionWeekGridProps) {
   const detailTitleId = useId();
+  const lensStatusId = useId();
   const untimedTrayId = useId();
   const isControlled = selectedEventId !== undefined;
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
@@ -566,6 +709,14 @@ export function SessionWeekGrid({
   dragPinnedHoverIdRef.current = dragPinnedHoverId;
   const [untimedOverride, setUntimedOverride] = useState<boolean | null>(null);
 
+  // Freeze the lens for the length of a drag: drop slots, overlays and the pointer must agree
+  // on one transform from pickup to release, even if the caller moves the lens meanwhile.
+  const requestedLens = typeof lensStartMin === 'number' && Number.isFinite(lensStartMin) ? lensStartMin : null;
+  const frozenLensRef = useRef<{ value: number | null } | null>(null);
+  if (!isDragging) frozenLensRef.current = null;
+  else if (!frozenLensRef.current) frozenLensRef.current = { value: requestedLens };
+  const effectiveLens = frozenLensRef.current ? frozenLensRef.current.value : requestedLens;
+
   const layout = useMemo(
     () =>
       computeWeekGridLayout({
@@ -576,9 +727,12 @@ export function SessionWeekGrid({
         hourHeightPx,
         minEventHeightPx: DEFAULT_MIN_EVENT_HEIGHT_PX,
         defaultDurationMin: DEFAULT_EVENT_DURATION_MIN,
+        lensStartMin: effectiveLens,
       }),
-    [days, events, schoolStartMin, schoolEndMin, hourHeightPx],
+    [days, events, schoolStartMin, schoolEndMin, hourHeightPx, effectiveLens],
   );
+  const { scale } = layout;
+  const scaleKey = `${scale.startMin}:${scale.endMin}:${scale.hourHeightPx}:${scale.lensStartMin ?? 'full'}`;
 
   const { eventsById, timedPlacementsById, untimedEventIds } = useMemo(() => {
     const byId = new Map<string, SessionWeekEvent>();
@@ -895,7 +1049,41 @@ export function SessionWeekGrid({
     const triggerRect = triggerRef.current.getBoundingClientRect();
     const next = computePopoverPosition(triggerRect, detailRect.width || 340, detailRect.height || 360);
     setPopoverPos((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
-  }, [activeEvent]);
+  }, [activeEvent, scaleKey]);
+
+  // A lens change moves every card: drop a hover bubble measured against the old layout.
+  const lastScaleKeyRef = useRef(scaleKey);
+  useEffect(() => {
+    if (lastScaleKeyRef.current === scaleKey) return;
+    lastScaleKeyRef.current = scaleKey;
+    if (!dragPinnedHoverIdRef.current) {
+      cancelHoverIntent();
+      clearHoverCard();
+    }
+  }, [scaleKey, cancelHoverIntent, clearHoverCard]);
+
+  // Bring a newly chosen lens into view (never on first paint, so callers can restore scroll).
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const lastLensRef = useRef(scale.lensStartMin);
+  useEffect(() => {
+    if (lastLensRef.current === scale.lensStartMin) return;
+    lastLensRef.current = scale.lensStartMin;
+    const scrollEl = internalScrollRef.current;
+    const bodyEl = bodyRef.current;
+    if (scale.lensStartMin === null || scale.lensEndMin === null || !scrollEl || !bodyEl) return;
+    const headH = scrollEl.querySelector<HTMLElement>('.swg-head')?.offsetHeight ?? 0;
+    const bandTop = bodyEl.offsetTop + minuteToOffsetPx(scale, scale.lensStartMin);
+    const bandBottom = bodyEl.offsetTop + minuteToOffsetPx(scale, scale.lensEndMin);
+    const viewTop = scrollEl.scrollTop + headH;
+    const viewBottom = scrollEl.scrollTop + scrollEl.clientHeight;
+    if (bandTop >= viewTop && bandBottom <= viewBottom) return;
+    const top = Math.max(0, bandTop - headH - 12);
+    if (typeof scrollEl.scrollTo === 'function') {
+      scrollEl.scrollTo({ top, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    } else {
+      scrollEl.scrollTop = top;
+    }
+  }, [scale]);
 
   // Move focus into the named details dialog on open, and handle Escape / outside click.
   const openDetailId = activeEvent?.id ?? null;
@@ -953,16 +1141,87 @@ export function SessionWeekGrid({
       if ((e.target as HTMLElement).closest('button')) return;
       const rect = e.currentTarget.getBoundingClientRect();
       const offsetY = e.clientY - rect.top;
-      const startMin = minuteFromOffsetPx(
-        offsetY,
-        layout.range.startMin,
-        layout.range.endMin,
-        hourHeightPx,
-        slotMinutes,
-      );
+      // Same inverse transform as drag drops, so a click lands on the slot drawn under it.
+      const startMin = snapOffsetPxToSlot(scale, offsetY, slotMinutes, 'floor');
       onSelectSlot({ date: iso, startMin });
     },
-    [onSelectSlot, shouldIgnoreClick, layout.range.startMin, layout.range.endMin, hourHeightPx, slotMinutes],
+    [onSelectSlot, shouldIgnoreClick, scale, slotMinutes],
+  );
+
+  const lensActive = scale.lensStartMin !== null && scale.lensEndMin !== null;
+  const canChangeLens = Boolean(onLensStartChange);
+  const lensRangeText = lensActive ? `${fmtClock(scale.lensStartMin!)}–${fmtClock(scale.lensEndMin!)}` : '';
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const pendingRailFocusRef = useRef<number | null>(null);
+  const [railFocusHour, setRailFocusHour] = useState<number | null>(null);
+  const hourMarks = layout.range.hourMarks;
+  // One tab stop on the rail: the lens's first hour, else the last hour focused, else the first.
+  const lensFirstHour = lensActive ? Math.floor(scale.lensStartMin! / 60) * 60 : null;
+  const railTabStop =
+    lensFirstHour !== null && hourMarks.includes(lensFirstHour)
+      ? lensFirstHour
+      : railFocusHour !== null && hourMarks.includes(railFocusHour)
+        ? railFocusHour
+        : hourMarks[0];
+
+  /** The lens a rail hour asks for: that hour first, nudged up so two hours always fit. */
+  const lensStartForHour = useCallback(
+    (hourMin: number) => clampWeekLensStart(hourMin, scale.startMin, scale.endMin) ?? scale.startMin,
+    [scale.startMin, scale.endMin],
+  );
+
+  const requestLens = useCallback(
+    (startMin: number, focusHour?: number) => {
+      if (!onLensStartChange || isDraggingRef.current) return;
+      if (typeof focusHour === 'number') pendingRailFocusRef.current = focusHour;
+      onLensStartChange(startMin);
+    },
+    [onLensStartChange],
+  );
+
+  // Keep keyboard focus on the hour the arrow keys moved to once the rail re-renders.
+  useEffect(() => {
+    const hour = pendingRailFocusRef.current;
+    if (hour === null) return;
+    pendingRailFocusRef.current = null;
+    railRef.current?.querySelector<HTMLButtonElement>(`[data-lens-hour="${hour}"]`)?.focus();
+  });
+
+  const focusRailHour = useCallback((hour: number) => {
+    railRef.current?.querySelector<HTMLButtonElement>(`[data-lens-hour="${hour}"]`)?.focus();
+  }, []);
+
+  const handleRailKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLButtonElement>, hourMin: number) => {
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      if (scale.lensStartMin !== null) {
+        // With a lens, the arrow keys move the lens an hour at a time; focus follows its first hour.
+        const current = scale.lensStartMin;
+        const target =
+          e.key === 'ArrowUp'
+            ? lensStartForHour(current - 60)
+            : e.key === 'ArrowDown'
+              ? lensStartForHour(current + 60)
+              : e.key === 'Home'
+                ? lensStartForHour(scale.startMin)
+                : lensStartForHour(scale.endMin);
+        const focusHour = Math.floor(target / 60) * 60;
+        if (target !== current) requestLens(target, focusHour);
+        else focusRailHour(focusHour);
+        return;
+      }
+      // Full week: the arrow keys move between hours; Enter or Space opens the lens there.
+      const idx = hourMarks.indexOf(hourMin);
+      const nextIdx =
+        e.key === 'ArrowUp' ? Math.max(0, idx - 1)
+          : e.key === 'ArrowDown' ? Math.min(hourMarks.length - 1, idx + 1)
+            : e.key === 'Home' ? 0
+              : hourMarks.length - 1;
+      const next = hourMarks[nextIdx];
+      if (next !== undefined) focusRailHour(next);
+    },
+    [scale.lensStartMin, scale.startMin, scale.endMin, lensStartForHour, requestLens, focusRailHour, hourMarks],
   );
 
   const scrollStyle: CSSProperties | undefined =
@@ -985,15 +1244,43 @@ export function SessionWeekGrid({
     Number.isFinite(nowMin) &&
     nowMin >= layout.range.startMin &&
     nowMin <= layout.range.endMin
-      ? ((nowMin - layout.range.startMin) / 60) * hourHeightPx
+      ? minuteToOffsetPx(scale, nowMin)
       : null;
+
+  // Hour, half-hour and (inside the lens) quarter-hour guides, all through the shared transform.
+  const guideLines = useMemo(() => {
+    const lines: { min: number; kind: 'hour' | 'half' | 'quarter' }[] = [];
+    for (let m = scale.startMin; m < scale.endMin; m += 15) {
+      const kind = m % 60 === 0 ? 'hour' : m % 30 === 0 ? 'half' : 'quarter';
+      const inLens = scale.lensStartMin !== null && scale.lensEndMin !== null && m > scale.lensStartMin && m < scale.lensEndMin;
+      if (kind === 'quarter' && !inLens) continue;
+      lines.push({ min: m, kind });
+    }
+    return lines;
+  }, [scale]);
+
+  const lensTopPx = lensActive ? minuteToOffsetPx(scale, scale.lensStartMin!) : 0;
+  const lensBottomPx = lensActive ? minuteToOffsetPx(scale, scale.lensEndMin!) : 0;
 
   return (
     <section className="swg" aria-label={ariaLabel}>
       <div ref={setScrollNode} className="swg-scroll" style={scrollStyle}>
         <div className="swg-head" role="row">
-          <div className="swg-corner" role="columnheader">
-            <span>Time</span>
+          <div className={`swg-corner${lensActive ? ' is-lens' : ''}`} role="columnheader">
+            {lensActive ? (
+              <span className="swg-corner-lens" title={`Lens ${lensRangeText}, expanded across all five days`}>
+                <svg className="swg-lens-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true" focusable="false">
+                  <path d="M4 3h16M4 21h16" />
+                  <rect x="2" y="7" width="20" height="10" rx="3" />
+                </svg>
+                <span>Lens</span>
+              </span>
+            ) : (
+              <span>Time</span>
+            )}
+            <span id={lensStatusId} className="swg-sr-only" role="status" aria-live="polite">
+              {lensActive ? `Lens ${lensRangeText} expanded across all five days. Other hours are compressed.` : ''}
+            </span>
           </div>
           {days.map((day) => {
             const dow = deriveWeekdayLabel(day);
@@ -1095,6 +1382,7 @@ export function SessionWeekGrid({
                             onClick={(e) => handleSelectEvent(ev, e.currentTarget, e.nativeEvent.isTrusted && e.detail === 0)}
                           >
                             <span className="swg-untimed-chip-head">
+                              {ev.calendarKind && <CalendarKindIcon kind={ev.calendarKind} size={11} />}
                               <span className="swg-untimed-chip-who">{label}</span>
                               <span className={`swg-status-badge swg-status-${tone}`}>
                                 <StatusIcon tone={tone} kind={ev.kind} isDraft={ev.isDraft} />
@@ -1125,23 +1413,67 @@ export function SessionWeekGrid({
           </div>
         )}
 
+        <SessionWeekTimeScaleContext.Provider value={scale}>
         <div
-          className="swg-body"
+          ref={bodyRef}
+          className={`swg-body${lensActive ? ' is-lens' : ''}`}
           style={{ height: `${layout.range.totalHeightPx}px` }}
-          data-range-start-min={layout.range.startMin}
-          data-range-end-min={layout.range.endMin}
-          data-hour-height-px={hourHeightPx}
+          {...weekTimeScaleDataAttributes(scale)}
         >
-          <div className="swg-rail" aria-hidden="true">
-            {layout.range.hourMarks.map((m, idx) => (
-              <span
-                key={m}
-                className={`swg-hour-label${idx === 0 ? ' is-first' : ''}`}
-                style={{ top: `${((m - layout.range.startMin) / 60) * hourHeightPx}px` }}
-              >
-                {fmtClock(m)}
-              </span>
-            ))}
+          <div
+            ref={railRef}
+            className={`swg-rail${canChangeLens ? ' is-interactive' : ''}`}
+            aria-hidden={canChangeLens ? undefined : true}
+            role={canChangeLens ? 'group' : undefined}
+            aria-label={canChangeLens ? 'Week lens hours' : undefined}
+            aria-describedby={canChangeLens ? lensStatusId : undefined}
+          >
+            {lensActive && (
+              <div
+                className="swg-rail-lens"
+                style={{ top: `${lensTopPx}px`, height: `${lensBottomPx - lensTopPx}px` }}
+                aria-hidden="true"
+              />
+            )}
+            {layout.range.hourMarks.map((m, idx) => {
+              const top = minuteToOffsetPx(scale, m);
+              if (!canChangeLens) return <span key={m} className={`swg-hour-label${idx === 0 ? ' is-first' : ''}`} style={{ top: `${top}px` }}>{fmtClock(m)}</span>;
+              const bottom = minuteToOffsetPx(scale, Math.min(scale.endMin, m + 60));
+              const inLens = lensActive && m >= scale.lensStartMin! && m < scale.lensEndMin!;
+              const target = lensStartForHour(m);
+              const targetText = `${fmtClock(target)} to ${fmtClock(target + WEEK_LENS_DURATION_MIN)}`;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  className={`swg-hour-btn${inLens ? ' is-active' : ''}`}
+                  style={{ top: `${top}px`, height: `${bottom - top}px` }}
+                  data-lens-hour={m}
+                  aria-pressed={inLens}
+                  aria-label={inLens ? `${fmtClock(m)}, in lens ${lensRangeText}` : `Expand ${targetText} across all five days`}
+                  title={inLens ? `In lens ${lensRangeText}` : `Expand ${targetText} across all five days`}
+                  tabIndex={m === railTabStop ? 0 : -1}
+                  onFocus={() => setRailFocusHour(m)}
+                  disabled={isDragging}
+                  onClick={() => {
+                    if (inLens && scale.lensStartMin === target) return;
+                    requestLens(target);
+                  }}
+                  onKeyDown={(e) => handleRailKeyDown(e, m)}
+                >
+                  <span className={`swg-hour-label${idx === 0 ? ' is-first' : ''}`}>{fmtClock(m)}</span>
+                  {inLens && m + 30 < scale.lensEndMin! && (
+                    <span
+                      className="swg-hour-sub"
+                      style={{ top: `${minuteToOffsetPx(scale, m + 30) - top}px` }}
+                      aria-hidden="true"
+                    >
+                      {fmtClock(m + 30)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {days.map((day) => {
@@ -1155,15 +1487,26 @@ export function SessionWeekGrid({
                 onClick={onSelectSlot ? (e) => handleColumnClick(day.iso, e) : undefined}
               >
                 <div className="swg-grid-lines" aria-hidden="true">
-                  {layout.range.hourMarks.map((m) => {
-                    const top = ((m - layout.range.startMin) / 60) * hourHeightPx;
-                    return (
-                      <div key={m}>
-                        <div className="swg-hour-line" style={{ top: `${top}px` }} />
-                        <div className="swg-half-line" style={{ top: `${top + hourHeightPx / 2}px` }} />
-                      </div>
-                    );
-                  })}
+                  {lensActive && (
+                    <>
+                      <div className="swg-compressed-zone" style={{ top: 0, height: `${lensTopPx}px` }} />
+                      <div className="swg-lens-zone" style={{ top: `${lensTopPx}px`, height: `${lensBottomPx - lensTopPx}px` }} />
+                      <div className="swg-compressed-zone" style={{ top: `${lensBottomPx}px`, bottom: 0 }} />
+                    </>
+                  )}
+                  {guideLines.map(({ min, kind }) => (
+                    <div
+                      key={min}
+                      className={kind === 'hour' ? 'swg-hour-line' : kind === 'half' ? 'swg-half-line' : 'swg-quarter-line'}
+                      style={{ top: `${minuteToOffsetPx(scale, min)}px` }}
+                    />
+                  ))}
+                  {lensActive && (
+                    <>
+                      <div className="swg-lens-edge" style={{ top: `${lensTopPx}px` }} />
+                      <div className="swg-lens-edge" style={{ top: `${lensBottomPx}px` }} />
+                    </>
+                  )}
                 </div>
 
                 {day.closure && (
@@ -1177,7 +1520,7 @@ export function SessionWeekGrid({
                   <div className="swg-now-line" style={{ top: `${nowOffsetPx}px` }} aria-hidden="true" />
                 )}
 
-                {renderDayOverlay?.(day.iso, layout.range.startMin, hourHeightPx)}
+                {renderDayOverlay?.(day.iso, layout.range.startMin, hourHeightPx, scale)}
 
                 {col?.timed.map((placement) => (
                   <TimedEventCard
@@ -1215,11 +1558,14 @@ export function SessionWeekGrid({
             </div>
           )}
         </div>
+        </SessionWeekTimeScaleContext.Provider>
       </div>
 
       {hoverCard && liveHoverPlacement && (() => {
         const hoverEvent = liveHoverPlacement.event;
         const hoverTone = resolveStatusTone(hoverEvent);
+        const hoverEdge = eventEdge(hoverEvent, hoverTone);
+        const hoverLogged = isLoggedEvent(hoverEvent);
         const hoverMixed = hasMixedParticipantTones(hoverEvent.participants);
         const hoverSessionDragProps = getSessionDragTriggerProps?.(hoverEvent) ?? null;
         const density = cardDensity(liveHoverPlacement, Boolean(renderCardParticipantHandle));
@@ -1245,7 +1591,7 @@ export function SessionWeekGrid({
           <div
             key={hoverCard.key}
             ref={hoverCardRef}
-            className={`swg-hover-card swg-tone-${hoverTone} is-${hoverCard.phase}${hoverCard.growth?.capped ? ' is-capped' : ''}${density.compact ? ' is-compact' : ''}${density.isNarrow ? ' is-narrow' : ''}${density.showCardHandles ? ' has-lead-handles' : ''}${isDragging ? ' is-drag-passthrough' : ''}`}
+            className={`swg-hover-card swg-tempo swg-edge-${hoverEdge} swg-tone-${hoverTone} is-${hoverCard.phase}${hoverCard.growth?.capped ? ' is-capped' : ''}${density.compact ? ' is-compact' : ''}${density.isNarrow ? ' is-narrow' : ''}${density.micro ? ' is-micro' : ''}${density.showCardHandles ? ' has-lead-handles' : ''}${isDragging ? ' is-drag-passthrough' : ''}`}
             style={hoverBoxStyle(hoverCard)}
             data-hover-event-id={hoverEvent.id}
             data-hover-phase={hoverCard.phase}
@@ -1277,6 +1623,11 @@ export function SessionWeekGrid({
               openDetailsFromHover(false);
             }}
           >
+            <TempoWave
+              count={Math.max(1, hoverEvent.participants.length)}
+              heightPx={Math.max(hoverCard.card.height, liveHoverPlacement.heightPx) - 2}
+              plain={hoverLogged || Boolean(hoverEvent.calendarKind)}
+            />
             <div
               className="swg-hover-inner"
               style={{
@@ -1293,18 +1644,28 @@ export function SessionWeekGrid({
                     {...hoverSessionDragProps}
                   >
                     <GripVertical className="swg-hover-part" size={11} strokeWidth={2.3} aria-hidden="true" />
+                    {hoverLogged && <CircleCheck className="swg-event-check" size={12} strokeWidth={2.4} aria-hidden="true" />}
                     <span className="swg-event-time swg-hover-part">{formatEventTime(hoverEvent)}</span>
                   </span>
                 ) : (
-                  <span className="swg-event-time swg-hover-part">{formatEventTime(hoverEvent)}</span>
+                  <span className="swg-event-when">
+                    {hoverLogged && <CircleCheck className="swg-event-check" size={12} strokeWidth={2.4} aria-hidden="true" />}
+                    <span className="swg-event-time swg-hover-part">{formatEventTime(hoverEvent)}</span>
+                  </span>
                 )}
+                <span className="swg-event-type swg-hover-type">{eventTypeLabel(hoverEvent)}</span>
                 <span className={`swg-status-badge swg-hover-part swg-status-${hoverTone}`}>
                   <StatusIcon tone={hoverTone} kind={hoverEvent.kind} isDraft={hoverEvent.isDraft} />
                   <span>{hoverEvent.statusLabel}</span>
                 </span>
               </div>
 
-              {hoverEvent.participants.length > 0 ? (
+              {hoverEvent.calendarKind ? (
+                <span className="swg-event-person swg-event-kind">
+                  <CalendarKindIcon kind={hoverEvent.calendarKind} />
+                  <span className="swg-event-person-name swg-hover-part">{deriveEventTitle(hoverEvent)}</span>
+                </span>
+              ) : hoverEvent.participants.length > 0 ? (
                 <ul className="swg-hover-roster">
                   {hoverEvent.participants.map((p, idx) => {
                     const handle = renderCardParticipantHandle?.(hoverEvent, p) ?? null;
@@ -1386,6 +1747,11 @@ export function SessionWeekGrid({
                 <span>{activeDay ? `${deriveWeekdayLabel(activeDay)} ${deriveDateLabel(activeDay)}` : fmtDowMD(activeEvent.date)}</span>
                 <span aria-hidden="true">·</span>
                 <span>{formatEventTime(activeEvent)}</span>
+                <span aria-hidden="true">·</span>
+                <span className="swg-detail-type">
+                  {activeEvent.calendarKind && <CalendarKindIcon kind={activeEvent.calendarKind} />}
+                  {eventTypeLabel(activeEvent)}
+                </span>
                 {activeEvent.settingLabel && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -1402,7 +1768,7 @@ export function SessionWeekGrid({
               <button
                 type="button"
                 className="swg-detail-close"
-                aria-label="Close session details"
+                aria-label={activeEvent.calendarKind ? 'Close details' : 'Close session details'}
                 onClick={() => closeDetail(true)}
               >
                 <X size={16} strokeWidth={2.3} aria-hidden="true" />

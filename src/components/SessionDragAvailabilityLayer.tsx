@@ -10,7 +10,8 @@ import {
   type DragAvailabilitySource,
   type DragAvailabilityStatus,
 } from '../lib/sessionDragAvailability';
-import { DEFAULT_HOUR_HEIGHT_PX } from '../lib/sessionWeekGridGeometry';
+import { DEFAULT_HOUR_HEIGHT_PX, minuteToOffsetPx } from '../lib/sessionWeekGridGeometry';
+import { useOverlayTimeScale } from './SessionWeekTimeScale';
 import type { AppData, ISODate } from '../lib/types';
 import './SessionDragAvailabilityLayer.css';
 
@@ -122,6 +123,8 @@ export const SessionDragAvailabilityLayer = memo(function SessionDragAvailabilit
   hourHeightPx = DEFAULT_HOUR_HEIGHT_PX,
   activeStartMin = null,
 }: SessionDragAvailabilityLayerProps) {
+  // Follows the enclosing grid's Week Lens so shading lines up with the slots it describes.
+  const scale = useOverlayTimeScale(rangeStartMin, hourHeightPx);
   if (!map) return null;
   const day = map.days[dayIso];
   if (!day || day.runs.length === 0) return null;
@@ -143,8 +146,8 @@ export const SessionDragAvailabilityLayer = memo(function SessionDragAvailabilit
         const clampedEnd = Math.min(visibleEndMin, run.endMin);
         if (clampedEnd <= clampedStart) return null;
 
-        const topPx = ((clampedStart - rangeStartMin) / 60) * hourHeightPx;
-        const heightPx = ((clampedEnd - clampedStart) / 60) * hourHeightPx;
+        const topPx = minuteToOffsetPx(scale, clampedStart);
+        const heightPx = minuteToOffsetPx(scale, clampedEnd) - topPx;
         const isActiveRun =
           typeof activeStartMin === 'number' &&
           activeStartMin >= run.startMin &&

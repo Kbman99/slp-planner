@@ -960,7 +960,7 @@
 }
 
 /* Over an icon-only status, show just the icon's circle of the full pill. */
-.swg-hover-card.is-narrow:not(.is-open) .swg-status-badge.swg-hover-part {
+.swg-hover-card:is(.is-narrow, .is-micro):not(.is-open) .swg-status-badge.swg-hover-part {
   clip-path: inset(0 calc(100% - 18px) 0 3px round 999px);
 }
 
@@ -1437,5 +1437,461 @@
 
   .swg-detail {
     animation: none;
+  }
+}
+
+/* ======================================================================
+   Tempo calendar marks and Week Lens
+   One pulse per participant on the left edge (straight edge + check for
+   logged work), explicit type words beside colour, one strong fill for
+   the active selection. Colours derive from shared tokens, so both themes
+   and every custom accent follow automatically.
+   ====================================================================== */
+
+.swg-tempo {
+  --swg-edge: var(--muted);
+  --swg-fill-pct: 9%;
+  --swg-rim-pct: 26%;
+  --swg-fill: color-mix(in srgb, var(--swg-edge) var(--swg-fill-pct), var(--surface));
+  --swg-rim: color-mix(in srgb, var(--swg-edge) var(--swg-rim-pct), var(--surface));
+  --swg-ink: color-mix(in srgb, var(--swg-edge) 62%, var(--text));
+  --swg-hover-fill: color-mix(in srgb, var(--swg-edge) calc(var(--swg-fill-pct) + 6%), var(--surface));
+  --swg-hover-rim: color-mix(in srgb, var(--swg-edge) 55%, var(--surface));
+  --swg-sel: color-mix(in oklab, var(--accent) 56%, #0d0b14);
+}
+
+.app[data-theme='dark'] .swg-tempo {
+  --swg-fill-pct: 17%;
+  --swg-rim-pct: 36%;
+  --swg-ink: color-mix(in srgb, var(--swg-edge) 55%, var(--text));
+  --swg-sel: color-mix(in oklab, var(--accent) 60%, #0d0b14);
+}
+
+.swg-edge-solo { --swg-edge: var(--blue); }
+.swg-edge-group { --swg-edge: var(--accent); }
+.swg-edge-draft { --swg-edge: var(--accent); }
+.swg-edge-owed { --swg-edge: var(--warning); }
+.swg-edge-danger { --swg-edge: var(--danger); }
+.swg-edge-meeting { --swg-edge: var(--pink); }
+.swg-edge-appointment { --swg-edge: color-mix(in srgb, var(--blue) 55%, var(--muted)); }
+
+/* Logged work recedes: neutral surface, straight edge, a check. */
+.swg-tempo.swg-edge-logged {
+  --swg-edge: color-mix(in srgb, var(--success) 45%, var(--muted));
+  --swg-fill: color-mix(in srgb, var(--sunken) 78%, var(--surface));
+  --swg-rim: var(--line-strong);
+  --swg-ink: var(--muted);
+  --swg-hover-fill: var(--hover);
+  --swg-hover-rim: color-mix(in srgb, var(--swg-edge) 50%, var(--line-strong));
+}
+
+.swg-event.swg-tempo {
+  padding: 4px 6px 4px 19px;
+  border-radius: 10px;
+  background: var(--swg-fill);
+  border-color: var(--swg-rim);
+}
+
+.swg-event.swg-tempo.is-compact {
+  padding: 2px 4px 2px 15px;
+  border-radius: 7px;
+}
+
+.swg-event.swg-tempo:is(:hover, .is-hover-source) {
+  background: var(--swg-hover-fill);
+  border-color: var(--swg-hover-rim);
+}
+
+.swg-wave {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 3px;
+  width: 12px;
+  height: calc(100% - 2px);
+  color: var(--swg-edge);
+  pointer-events: none;
+  overflow: visible;
+}
+
+.swg-event.is-compact .swg-wave {
+  left: 2px;
+  width: 10px;
+}
+
+.swg-event-when {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.swg-session-drag-trigger .swg-event-check,
+.swg-session-drag-trigger > .lucide-calendar-days,
+.swg-session-drag-trigger > .lucide-clipboard-list {
+  margin-right: 1px;
+}
+
+.swg-tempo .swg-event-time {
+  color: var(--swg-ink);
+}
+
+.swg-event-check {
+  flex: none;
+  color: var(--success-ink);
+}
+
+.swg-tempo .swg-event-meta > .swg-status-badge {
+  margin-left: auto;
+}
+
+/* Solo / group words beside the time; they give way first when space runs out. */
+.swg-event-type {
+  flex: 0 100 auto;
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+.swg-tempo .swg-status-neutral {
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+
+.swg-tempo.swg-edge-logged .swg-status-done {
+  background: color-mix(in srgb, var(--surface) 70%, var(--sunken));
+  color: var(--muted);
+}
+
+.swg-tempo.swg-edge-logged .swg-status-done svg {
+  color: var(--success-ink);
+}
+
+/* Meetings and assessments: type icon and word, then the record's title. */
+.swg-event-kind {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  color: var(--swg-ink);
+}
+
+.swg-event-kind svg {
+  flex: none;
+}
+
+.swg-event-kind-label {
+  flex: none;
+  font-weight: 800;
+}
+
+.swg-event-kind-label::after {
+  content: '·';
+  margin-left: 4px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.swg-event-kind .swg-event-person-name {
+  color: var(--text);
+}
+
+.swg-detail-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* Single-row micro cards in compressed lens hours. */
+.swg-event.swg-tempo.is-micro {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.swg-event.is-micro .swg-event-meta {
+  flex: none;
+  width: auto;
+  gap: 3px;
+}
+
+.swg-event.is-micro .swg-event-meta > .swg-status-badge {
+  margin-left: 0;
+}
+
+.swg-event.is-micro .swg-event-roster {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.swg-event.is-micro .swg-event-kind,
+.swg-event.is-micro > .swg-event-person {
+  flex: 1 1 auto;
+  width: auto;
+  overflow: hidden;
+}
+
+.swg-event.is-micro .swg-event-more {
+  flex: none;
+}
+
+/* Keyboard focus shows a cramped card unclipped, at least as tall as its slot. */
+.swg-event.swg-tempo[data-cramped='true']:focus-visible {
+  height: auto !important;
+  min-height: var(--swg-h);
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 3px;
+  padding-bottom: 4px;
+  box-shadow: var(--shadow-pop);
+}
+
+.swg-event.swg-tempo[data-cramped='true']:focus-visible .swg-event-roster {
+  flex-wrap: wrap;
+}
+
+.swg-event.swg-tempo[data-cramped='true']:focus-visible .swg-event-meta {
+  width: 100%;
+}
+
+/* Active selection: the one strong fill on the calendar. */
+.swg-event.swg-tempo.is-selected,
+.swg-event.swg-tempo.is-selected:is(:hover, .is-hover-source) {
+  z-index: 13;
+  background: var(--swg-sel);
+  border-color: var(--swg-sel);
+  color: #ffffff;
+  box-shadow: 0 0 0 2px var(--accent-line), 0 2px 6px color-mix(in srgb, var(--swg-sel) 30%, transparent);
+}
+
+.swg-event.swg-tempo.is-selected .swg-wave {
+  color: rgb(255 255 255 / 0.85);
+}
+
+.swg-event.swg-tempo.is-selected :is(.swg-event-time, .swg-event-person, .swg-event-more, .swg-event-check, .swg-event-kind, .swg-event-kind .swg-event-person-name, .swg-session-drag-trigger, .swg-card-handle) {
+  color: #ffffff;
+}
+
+.swg-event.swg-tempo.is-selected :is(.swg-event-type, .swg-event-note),
+.swg-event.swg-tempo.is-selected .swg-event-kind-label::after {
+  color: rgb(255 255 255 / 0.84);
+}
+
+.swg-event.swg-tempo.is-selected .swg-status-badge {
+  background: #ffffff;
+  color: #2a2440;
+}
+
+.swg-event.swg-tempo.is-selected .swg-event-person.has-handle {
+  background: rgb(255 255 255 / 0.16);
+  border-color: rgb(255 255 255 / 0.3);
+}
+
+.swg-event.swg-tempo.is-selected .swg-person-dot {
+  box-shadow: 0 0 0 1.5px #ffffff;
+}
+
+.swg-event.swg-tempo.is-selected .swg-session-drag-trigger:hover,
+.swg-event.swg-tempo.is-selected .swg-card-handle:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+
+/* Drop feedback stays above every Tempo surface state. */
+.swg-event.swg-tempo.is-drop-join {
+  z-index: 15;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.swg-event.swg-tempo.is-drop-warn {
+  z-index: 15;
+  border-color: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+}
+
+.swg-event.swg-tempo.is-drop-blocked {
+  z-index: 15;
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+/* Hover bubble carries the same surface and pulse as its card. */
+.swg-hover-card.swg-tempo {
+  background: var(--swg-fill);
+  border-color: var(--swg-rim);
+  border-radius: 10px;
+}
+
+/* Starts as the hovered card it grows from. */
+.swg-hover-card.swg-tempo:not(.is-closing) {
+  background: var(--swg-hover-fill);
+  border-color: var(--swg-hover-rim);
+}
+
+.swg-hover-card.swg-tempo.is-compact {
+  border-radius: 7px;
+}
+
+.swg-hover-card.swg-tempo .swg-hover-inner {
+  padding-left: 19px;
+}
+
+.swg-hover-card.swg-tempo.is-compact .swg-hover-inner {
+  padding-left: 15px;
+}
+
+.swg-hover-card .swg-wave {
+  height: auto;
+}
+
+.swg-hover-card.is-compact .swg-wave {
+  left: 2px;
+  width: 10px;
+}
+
+.swg-hover-type {
+  transition: opacity 130ms var(--ease-out) 60ms;
+}
+
+.swg-hover-card:not(.is-open) .swg-hover-type {
+  opacity: 0;
+  transition-duration: 80ms;
+  transition-delay: 0ms;
+}
+
+/* ---------- Week Lens ---------- */
+
+.swg-corner.is-lens {
+  color: var(--accent-ink);
+}
+
+.swg-corner-lens {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.swg-lens-icon {
+  flex: none;
+}
+
+.swg-compressed-zone {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: color-mix(in srgb, var(--sunken) 60%, transparent);
+}
+
+.swg-lens-zone {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: color-mix(in srgb, var(--accent) 2.5%, transparent);
+}
+
+.swg-lens-edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 45%, var(--surface));
+}
+
+.swg-quarter-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dotted color-mix(in srgb, var(--line) 80%, transparent);
+}
+
+.swg-rail-lens {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+  pointer-events: none;
+}
+
+.swg-hour-btn {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out);
+}
+
+.swg-hour-btn .swg-hour-label {
+  top: 0;
+}
+
+.swg-hour-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.swg-hour-btn:hover:not(:disabled) .swg-hour-label,
+.swg-hour-btn.is-active .swg-hour-label {
+  color: var(--accent-ink);
+}
+
+.swg-hour-btn.is-active .swg-hour-label {
+  font-weight: 850;
+}
+
+.swg-hour-btn.is-active {
+  cursor: default;
+}
+
+.swg-hour-btn:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.swg-hour-btn:disabled {
+  cursor: default;
+}
+
+.swg-hour-sub {
+  position: absolute;
+  right: 7px;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: color-mix(in srgb, var(--accent-ink) 70%, var(--muted));
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swg-hour-btn,
+  .swg-hover-type {
+    transition: none;
+  }
+}
+
+@media print {
+  .swg-event.swg-tempo.is-selected {
+    background: var(--swg-fill);
+    color: var(--text);
+    box-shadow: none;
   }
 }

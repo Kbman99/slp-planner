@@ -80,7 +80,13 @@ import {
   type StudentMoveSource,
   type UnifiedGridDropDestinationResolver,
 } from '../lib/sessionMoveReadiness';
-import { DEFAULT_HOUR_HEIGHT_PX } from '../lib/sessionWeekGridGeometry';
+import {
+  DEFAULT_HOUR_HEIGHT_PX,
+  minuteToOffsetPx,
+  readWeekTimeScale,
+  snapOffsetPxToSlot,
+} from '../lib/sessionWeekGridGeometry';
+import { useOverlayTimeScale } from './SessionWeekTimeScale';
 import { restoreFocusElement } from '../lib/sessionMoveShared';
 import { effectivePlanSetting, effectivePlannedSetting } from '../lib/sessionSetting';
 import type { AppData, ISODate } from '../lib/types';
@@ -792,9 +798,13 @@ export function createWeekGridDropResolver(options: WeekGridDropResolverOptions)
     const rect = dayCol.getBoundingClientRect();
     const hasGrabOffset = typeof point.grabOffsetY === 'number' && Number.isFinite(point.grabOffsetY);
     const offsetY = point.clientY - (hasGrabOffset ? point.grabOffsetY! : 0) - rect.top;
-    const snappedStart = hasGrabOffset
-      ? snapCardOffsetToSlot(offsetY, effStart, effEnd, effHourPx, slotMinutes)
-      : snapOffsetToSlot(offsetY, effStart, effEnd, effHourPx, slotMinutes);
+    // A Week Lens makes the column non-linear: map through the grid's own inverse transform.
+    const liveScale = readWeekTimeScale(bodyEl?.dataset);
+    const snappedStart = liveScale?.lensStartMin != null
+      ? snapOffsetPxToSlot(liveScale, offsetY, slotMinutes, hasGrabOffset ? 'round' : 'floor')
+      : hasGrabOffset
+        ? snapCardOffsetToSlot(offsetY, effStart, effEnd, effHourPx, slotMinutes)
+        : snapOffsetToSlot(offsetY, effStart, effEnd, effHourPx, slotMinutes);
 
     const durationMin =
       context?.durationMin ??
@@ -1809,11 +1819,13 @@ export function SessionStudentSlotHighlight({
   rangeStartMin,
   hourHeightPx = DEFAULT_HOUR_HEIGHT_PX,
 }: SessionStudentSlotHighlightProps) {
+  // Follows the enclosing grid's Week Lens so the highlight sits on the slot a drop will use.
+  const scale = useOverlayTimeScale(rangeStartMin, hourHeightPx);
   const hl = dragState?.resolvedTarget?.highlight;
   if (!dragState || !hl || hl.date !== dayIso || hl.targetEventId) return null;
 
-  const topPx = ((hl.startMin - rangeStartMin) / 60) * hourHeightPx;
-  const heightPx = Math.max(24, (hl.durationMin / 60) * hourHeightPx);
+  const topPx = minuteToOffsetPx(scale, hl.startMin);
+  const heightPx = Math.max(24, minuteToOffsetPx(scale, hl.startMin + hl.durationMin) - topPx);
   const status = dragState.evaluation?.status;
   const toneClass =
     status === 'blocked'
