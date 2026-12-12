@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle, Check } from 'lucide-react';
+import { AppointmentTimeFields, appointmentTimeError } from './AppointmentTimeFields';
 import { FormDrawer } from './FormDrawer';
 import { useDiscardGuard } from './discardGuard';
 import { datedItemPatch, tickPatch } from './evalChecklistDates';
@@ -11,6 +12,8 @@ import { calendarNote } from '../lib/schoolDays';
 import { reedBy } from '../lib/texasRules';
 import { defaultReasons } from '../lib/caseloadEvalAgenda';
 import { activeStudents, listName, personName } from '../lib/people';
+import { DEFAULT_SCHOOL_DAY } from '../lib/schedule';
+import { finalizeAppointmentTime } from '../lib/timedCommitments';
 import type { AppData, CaseloadEval, CaseloadEvalChecklist } from '../lib/types';
 
 /** Add or edit one re-eval: who, why, the dates in the order of the work, and the checklist. */
@@ -60,6 +63,8 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
 
   const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
   const requestCancel = useDiscardGuard(dirty, onCancel, 're-eval');
+  // An optional testing time must be a whole start + length pair; it only saves with a testing date.
+  const timeError = ev.assessmentDate ? appointmentTimeError(ev) : '';
   const openSettings = async () => {
     if (dirty && !(await confirm({ title: 'Leave without saving this re-eval?', confirmLabel: 'Leave', cancelLabel: 'Keep editing' }))) return;
     go('customize', {}, 'link');
@@ -81,8 +86,8 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
     <FormDrawer
       title={editing ? (name ? `${name}'s re-eval` : 'Edit re-eval') : 'Add re-eval'}
       onCancel={requestCancel}
-      onSubmit={() => onSave(ev)}
-      submit={{ label: editing ? 'Save re-eval' : 'Add re-eval', disabled: !ev.studentId }}
+      onSubmit={() => onSave(finalizeAppointmentTime(ev, ev.assessmentDate))}
+      submit={{ label: editing ? 'Save re-eval' : 'Add re-eval', disabled: !ev.studentId || !!timeError }}
       footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete re-eval</button>}
     >
       <div className="drawer-fields ce-form" data-area="caseload-eval-form">
@@ -160,6 +165,14 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
             {peerAfterDue && <Hint danger>Peer review is after the IEP due date ({fmtMD(due)}).</Hint>}
           </label>
         </div>
+        <AppointmentTimeFields
+          what="Testing"
+          date={ev.assessmentDate}
+          dateLabel="Testing date"
+          value={ev}
+          schoolDay={settings.schoolDay ?? DEFAULT_SCHOOL_DAY}
+          onChange={(time) => set(time)}
+        />
 
         <fieldset className="ce-checklist">
           <legend>

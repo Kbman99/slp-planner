@@ -1,6 +1,6 @@
 // Shared dated-event sources for ICS calendar export and the in-app Schedule/Calendar view.
-// All IEP meetings, assessments, and compliance deadlines are untimed (all-day) dates;
-// only PlannedSessions carry clock start times and durations.
+// Compliance deadlines are always untimed (all-day) dates. IEP meetings and eval assessments are untimed unless their
+// record has an explicit local start + length pair (never inferred); PlannedSessions carry their own clock times.
 
 import { addDays, mondayOf, parseISO, toISO, validISO } from './dates';
 import {
@@ -21,6 +21,7 @@ import type { NavParams, PageId } from './nav';
 import { initials, listName, type Person } from './people';
 import { canParticipateInPlans, conflictLines, occurrenceStudentIds, occurrences, planConflicts, plansOn, weekdayOf } from './schedule';
 import { calendarNote, isSchoolDay, isWeeklyDayOff, summerEnds } from './schoolDays';
+import { scheduledTime } from './timedCommitments';
 import {
   QUARTERS,
   type AppData,
@@ -34,7 +35,15 @@ import {
 
 export type CalendarEventKind = 'meeting' | 'appointment' | 'milestone';
 
-/** One untimed (all-day) calendar event: scheduled ARD, eval assessment, or dated milestone. */
+/** Nav param naming the source record (IEP meeting, caseload eval or initial eval id) behind a calendar event. */
+export const CALENDAR_RECORD_PARAM = 'calendarRecordId';
+
+/**
+ * One dated calendar event: scheduled ARD, eval assessment, or dated milestone.
+ * `timed` is true only for a meeting/assessment whose record has a valid local start + length; it then carries
+ * `startMinute`/`durationMinutes` (local minutes after midnight on `date`). Everything else is all-day ("Time unset"
+ * for meetings/assessments, "Due" for milestones). `uid` is stable per record, whether or not it is timed.
+ */
 export interface CalendarEvent {
   uid: string;
   date: string;
@@ -42,10 +51,21 @@ export interface CalendarEvent {
   description?: string;
   tentative?: boolean;
   kind: CalendarEventKind;
-  timed: false;
+  timed: boolean;
+  /** Local start in minutes after midnight; present only when `timed`. */
+  startMinute?: number;
+  /** Length in minutes; present only when `timed`. */
+  durationMinutes?: number;
   page: PageId;
+  /** For meetings and assessments, includes `calendarRecordId` (the source record's id) to open that record. */
   params?: NavParams;
   statusLabel?: string;
+}
+
+/** `timed`/`startMinute`/`durationMinutes` for a meeting or assessment: only a dated record's own valid pair. */
+function eventTime(date: string, rec: { startMinute?: unknown; durationMinutes?: unknown }): Pick<CalendarEvent, 'timed' | 'startMinute' | 'durationMinutes'> {
+  const t = scheduledTime(date, rec);
+  return t ? { timed: true, startMinute: t.startMinute, durationMinutes: t.durationMinutes } : { timed: false };
 }
 
 export interface CollectCalendarOptions {
@@ -102,8 +122,9 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
       description: desc || undefined,
       tentative,
       kind: 'meeting',
-      timed: false,
+      ...eventTime(m.date, m),
       page: 'iep',
+      params: { [CALENDAR_RECORD_PARAM]: m.id },
       statusLabel: m.status || undefined,
     });
     const notice = noticeBy(data, m).date;
@@ -115,6 +136,7 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
         kind: 'milestone',
         timed: false,
         page: 'iep',
+        params: { [CALENDAR_RECORD_PARAM]: m.id },
       });
     }
   }
@@ -129,6 +151,7 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
         kind: 'milestone',
         timed: false,
         page: 'iep',
+        params: { [CALENDAR_RECORD_PARAM]: m.id },
       });
     }
   }
@@ -156,9 +179,9 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     if (evalDone(ev)) continue;
     const s = studentsById.get(ev.studentId);
     if (!s || s.dismissed) continue;
-    const params: NavParams = { evalId: ev.id };
+    const params: NavParams = { evalId: ev.id, [CALENDAR_RECORD_PARAM]: ev.id };
     if (includeAssessments && ev.assessmentDate) {
-      push({ uid: `celassess-${ev.id}`, date: ev.assessmentDate, summary: `Eval assessment – ${name(s)}`, kind: 'appointment', timed: false, page: 'caseloadEvals', params });
+      push({ uid: `celassess-${ev.id}`, date: ev.assessmentDate, summary: `Eval assessment – ${name(s)}`, kind: 'appointment', ...eventTime(ev.assessmentDate, ev), page: 'caseloadEvals', params });
     }
     push({ uid: `celpeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send eval to peer review – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseloadEvals', params });
     if (ev.consentDate) {
@@ -168,9 +191,9 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
 
   for (const ev of data.initialEvals) {
     if (evalDone(ev) || ev.addedStudentId) continue;
-    const params: NavParams = { evalId: ev.id };
+    const params: NavParams = { evalId: ev.id, [CALENDAR_RECORD_PARAM]: ev.id };
     if (includeAssessments && ev.assessmentDate) {
-      push({ uid: `iniassess-${ev.id}`, date: ev.assessmentDate, summary: `Initial eval assessment – ${name(ev)}`, kind: 'appointment', timed: false, page: 'initialEvals', params });
+      push({ uid: `iniassess-${ev.id}`, date: ev.assessmentDate, summary: `Initial eval assessment – ${name(ev)}`, kind: 'appointment', ...eventTime(ev.assessmentDate, ev), page: 'initialEvals', params });
     }
     push({ uid: `inipeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send initial eval to peer review – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
     if (reportFinished(ev)) {
@@ -199,7 +222,8 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     });
   }
 
-  events.sort((a, b) => a.date.localeCompare(b.date));
+  // By date; within a day, untimed items first (in collection order), then timed ones by start.
+  events.sort((a, b) => a.date.localeCompare(b.date) || (a.startMinute ?? -1) - (b.startMinute ?? -1));
   return events;
 }
 
@@ -251,7 +275,7 @@ export interface CalendarDay {
   closure: SchoolClosureReason;
   closureLabel: string;
   sessions: CalendarSessionItem[];
-  /** Untimed scheduled ARDs and eval assessments on this date. */
+  /** Scheduled ARDs and eval assessments on this date, timed (`timed: true`) or untimed ("Time unset"). */
   meetings: CalendarEvent[];
   /** Untimed dated compliance milestones/deadlines on this date. */
   milestones: CalendarEvent[];

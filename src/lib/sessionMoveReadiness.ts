@@ -26,6 +26,7 @@ import {
   type SourceOccurrenceReadiness,
 } from './sessionOccurrenceMove';
 import type { DragMoveCandidateEvaluator } from './sessionDragAvailability';
+import { mapMoveOverride } from './sessionMoveShared';
 import { DEFAULT_HOUR_HEIGHT_PX, minuteFromOffsetPx } from './sessionWeekGridGeometry';
 import type { AppData, ISODate, PlannedSession } from './types';
 
@@ -526,10 +527,7 @@ export function createOccurrenceMoveCandidateEvaluator(
       canApply: result.canApply,
       requiresConfirmation: result.requiresConfirmation,
       blockers: result.blockers.map((b) => ({ code: b.code })),
-      overrides: result.overrides.map((ov) => ({
-        kind: ov.kind,
-        categoryId: ov.conflict.categoryId,
-      })),
+      overrides: result.overrides.map(mapMoveOverride),
     };
   };
 }

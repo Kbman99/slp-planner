@@ -7,6 +7,7 @@ import { parseISO, todayISO } from './dates';
 import { uid } from './defaults';
 import { canHaveSessions, listName } from './people';
 import {
+  commitmentConflicts,
   conflictLines,
   dismissalCutoff,
   effectivePlanStudentIds,
@@ -18,7 +19,7 @@ import {
   type Conflict,
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
-import { isValidClockRange, normalizeException, setDateException } from './sessionMoveShared';
+import { isValidClockRange, moveOverrideKind, normalizeException, setDateException, type MoveOverrideKind } from './sessionMoveShared';
 import { effectivePlannedSetting } from './sessionSetting';
 import type { AppData, ISODate, PlannedSession } from './types';
 
@@ -113,7 +114,8 @@ export interface StudentMoveBlocker {
   fromReadinessGuard?: boolean;
 }
 
-export type StudentMoveOverrideKind = 'availability' | 'student-booking' | 'clinician-booking';
+/** 'timed-commitment': a timed IEP meeting or eval assessment (tentative or confirmed) overlaps the target time. */
+export type StudentMoveOverrideKind = MoveOverrideKind;
 
 export interface StudentMoveOverride {
   kind: StudentMoveOverrideKind;
@@ -293,19 +295,18 @@ function collectMoveOverrides(
         });
       }
     }
+    conflicts.push(...commitmentConflicts(nextData, targetDate, targetPlan.start, targetPlan.minutes));
   }
 
+  // Clinician-time conflicts (other groups, timed meetings/assessments) always matter; on an existing target only the
+  // moved student's own conflicts are new.
   const relevant = conflicts.filter((c) => {
-    if (c.clinician) return true;
+    if (c.clinician || c.commitment) return true;
     return !isExistingTarget || c.studentId === movedStudentId;
   });
 
   return relevant.map((conflict) => {
-    const kind: StudentMoveOverrideKind = conflict.clinician
-      ? 'clinician-booking'
-      : conflict.categoryId
-        ? 'availability'
-        : 'student-booking';
+    const kind: StudentMoveOverrideKind = moveOverrideKind(conflict);
     const message = conflictLines(nextData, [conflict])[0] ?? 'Schedule conflict';
     return { kind, message, conflict };
   });

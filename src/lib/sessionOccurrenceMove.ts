@@ -7,6 +7,7 @@ import { fmtDowMD, parseISO, todayISO } from './dates';
 import { uid } from './defaults';
 import { canHaveSessions, listName, listShortName } from './people';
 import {
+  commitmentConflicts,
   conflictLines,
   dismissalCutoff,
   effectivePlanStudentIds,
@@ -19,7 +20,7 @@ import {
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
 import { liveDrafts, normalizePlannedOccurrence, samePlannedOccurrence } from './sessionDraft';
-import { isValidClockRange, normalizeException, setDateException } from './sessionMoveShared';
+import { isValidClockRange, moveOverrideKind, normalizeException, setDateException, type MoveOverrideKind } from './sessionMoveShared';
 import { effectivePlannedSetting } from './sessionSetting';
 import type { AppData, ISODate, PlannedSession } from './types';
 
@@ -118,7 +119,8 @@ export interface OccurrenceMoveBlocker {
   fromReadinessGuard?: boolean;
 }
 
-export type OccurrenceMoveOverrideKind = 'availability' | 'student-booking' | 'clinician-booking';
+/** 'timed-commitment': a timed IEP meeting or eval assessment (tentative or confirmed) overlaps the target time. */
+export type OccurrenceMoveOverrideKind = MoveOverrideKind;
 
 export interface OccurrenceMoveOverride {
   kind: OccurrenceMoveOverrideKind;
@@ -280,14 +282,11 @@ function collectOccurrenceOverrides(
         });
       }
     }
+    conflicts.push(...commitmentConflicts(nextData, targetDate, targetPlan.start, targetPlan.minutes));
   }
 
   return conflicts.map((conflict) => {
-    const kind: OccurrenceMoveOverrideKind = conflict.clinician
-      ? 'clinician-booking'
-      : conflict.categoryId
-        ? 'availability'
-        : 'student-booking';
+    const kind: OccurrenceMoveOverrideKind = moveOverrideKind(conflict);
     const message = conflictLines(nextData, [conflict])[0] ?? 'Schedule conflict';
     return { kind, message, conflict };
   });

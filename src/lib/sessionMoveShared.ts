@@ -1,4 +1,37 @@
+import type { Conflict } from './schedule';
 import type { ISODate, PlannedSession, PlannedSessionParticipantException } from './types';
+
+/**
+ * How a move engine words a confirmable schedule conflict. 'timed-commitment' is a timed IEP meeting or eval assessment
+ * holding the clinician's time (see `conflict.commitment`, whose `tentative` flag marks a Tentative ARD).
+ */
+export type MoveOverrideKind = 'availability' | 'student-booking' | 'clinician-booking' | 'timed-commitment';
+
+export function moveOverrideKind(conflict: Conflict): MoveOverrideKind {
+  if (conflict.commitment) return 'timed-commitment';
+  if (conflict.clinician) return 'clinician-booking';
+  return conflict.categoryId ? 'availability' : 'student-booking';
+}
+
+/** PII-free override summary for availability previews (shape of `DragMoveEvaluationOverride`). */
+export interface MoveOverrideSummary {
+  kind: string;
+  categoryId?: string;
+  /** For 'timed-commitment': which kind of record holds the time. */
+  commitmentKind?: 'meeting' | 'assessment';
+  /** For 'timed-commitment': a Tentative ARD. */
+  tentative?: boolean;
+}
+
+/** Shared by the student and whole-occurrence candidate evaluators so both previews read commitments the same way. */
+export function mapMoveOverride(ov: { kind: string; conflict: Conflict }): MoveOverrideSummary {
+  const out: MoveOverrideSummary = { kind: ov.kind, categoryId: ov.conflict.categoryId };
+  if (ov.conflict.commitment) {
+    out.commitmentKind = ov.conflict.commitment.kind;
+    out.tentative = ov.conflict.commitment.tentative;
+  }
+  return out;
+}
 
 export function normalizeException(
   ex: PlannedSessionParticipantException,

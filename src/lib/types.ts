@@ -107,6 +107,13 @@ export interface IepMeeting {
   /** Day the parent got a copy of it, and how (IEP_SENT_OPTIONS). */
   iepSentDate?: ISODate;
   iepSentHow?: string;
+  /**
+   * Optional local start of the meeting on `date`, minutes after midnight (0–1439). Stored only together with
+   * `durationMinutes`; a meeting without both is untimed ("Time unset"). Never inferred for older records.
+   */
+  startMinute?: number;
+  /** Optional meeting length in minutes; stored only together with `startMinute`. */
+  durationMinutes?: number;
 }
 
 /** Ways a finished IEP reaches the parent, as the state asks districts to record. */
@@ -137,6 +144,13 @@ export interface CaseloadEval {
   reedDate?: ISODate;
   /** Day the written report was finished. */
   reportDate?: ISODate;
+  /**
+   * Optional local start of testing on `assessmentDate`, minutes after midnight (0–1439). Stored only together with
+   * `durationMinutes`; without both the assessment is untimed. Never inferred for older records.
+   */
+  startMinute?: number;
+  /** Optional testing length in minutes; stored only together with `startMinute`. */
+  durationMinutes?: number;
   checklist: CaseloadEvalChecklist;
   ready: boolean;
   notes: string;
@@ -165,6 +179,13 @@ export interface InitialEval {
   /** Eval due date; when '' the app shows consentDate + settings.initialEvalDays. */
   evalDue: ISODate;
   assessmentDate: ISODate;
+  /**
+   * Optional local start of testing on `assessmentDate`, minutes after midnight (0–1439). Stored only together with
+   * `durationMinutes`; without both the assessment is untimed. Never inferred for older records.
+   */
+  startMinute?: number;
+  /** Optional testing length in minutes; stored only together with `startMinute`. */
+  durationMinutes?: number;
   /** Day the written report was finished; starts the 30 days to the initial ARD. */
   reportDate?: ISODate;
   /** Day the parent got a copy of the report. */

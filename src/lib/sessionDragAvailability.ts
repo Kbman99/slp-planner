@@ -25,6 +25,8 @@ import {
   weekdayOf,
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
+import { timedCommitmentLabel, type TimedCommitmentKind } from './timedCommitments';
+import { mapMoveOverride } from './sessionMoveShared';
 import type { StudentMoveOptions, StudentMovePlanResult, StudentMoveReadinessGuard } from './sessionMove';
 import { evaluateStudentMoveWithReadiness } from './sessionMoveReadiness';
 import { DEFAULT_EVENT_DURATION_MIN } from './sessionWeekGridGeometry';
@@ -44,6 +46,7 @@ export type DragAvailabilityReasonCode =
   | 'availability-conflict'
   | 'student-booked'
   | 'clinician-booked'
+  | 'commitment-booked'
   | 'student-ineligible'
   | 'current-slot'
   | 'readiness-blocked'
@@ -65,9 +68,13 @@ export interface DragMoveEvaluationBlocker {
 }
 
 export interface DragMoveEvaluationOverride {
-  kind: 'availability' | 'student-booking' | 'clinician-booking' | (string & {});
+  kind: 'availability' | 'student-booking' | 'clinician-booking' | 'timed-commitment' | (string & {});
   categoryId?: string;
   message?: string;
+  /** For 'timed-commitment': which kind of record holds the time (PII-free). */
+  commitmentKind?: TimedCommitmentKind;
+  /** For 'timed-commitment': a Tentative ARD (reported as tentative, never as settled). */
+  tentative?: boolean;
 }
 
 /**
@@ -225,10 +232,7 @@ function mapStudentMoveResult(result: StudentMovePlanResult): DragMoveCandidateE
     canApply: result.canApply,
     requiresConfirmation: result.requiresConfirmation,
     blockers: result.blockers.map((b) => ({ code: b.code })),
-    overrides: result.overrides.map((ov) => ({
-      kind: ov.kind,
-      categoryId: ov.conflict.categoryId,
-    })),
+    overrides: result.overrides.map(mapMoveOverride),
   };
 }
 
@@ -543,6 +547,9 @@ export function computeDragAvailabilityMap(
               if (ov.kind === 'clinician-booking') {
                 firstCode ??= 'clinician-booked';
                 overrideReasons.push('Clinician booked');
+              } else if (ov.kind === 'timed-commitment') {
+                firstCode ??= 'commitment-booked';
+                overrideReasons.push(timedCommitmentLabel({ kind: ov.commitmentKind ?? 'meeting', tentative: !!ov.tentative }));
               } else if (ov.kind === 'student-booking') {
                 firstCode ??= 'student-booked';
                 overrideReasons.push('Already booked');

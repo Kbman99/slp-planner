@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, MessageSquarePlus, UserPlus } from 'lucide-react';
 import { useState } from 'react';
+import { AppointmentTimeFields, appointmentTimeError } from './AppointmentTimeFields';
 import { FormDrawer } from './FormDrawer';
 import { useDiscardGuard } from './discardGuard';
 import { datedItemPatch, tickPatch } from './evalChecklistDates';
@@ -10,6 +11,8 @@ import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialArd
 import { useNav } from '../lib/nav';
 import { QUALIFIES_CHOICES, awaitingCaseload } from '../lib/initialEvalAgenda';
 import { fullName } from '../lib/people';
+import { DEFAULT_SCHOOL_DAY } from '../lib/schedule';
+import { finalizeAppointmentTime } from '../lib/timedCommitments';
 import type { AppData, Caregiver, InitialEval } from '../lib/types';
 
 const hasCaregiver = (c: Caregiver) => Boolean(c.name || c.phone || c.email);
@@ -63,6 +66,9 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
   const added = ev.addedStudentId && data.students.some((s) => s.id === ev.addedStudentId) ? ev.addedStudentId : '';
   const age = ageString(ev.dob, ev.assessmentDate);
   const complete = Boolean(ev.firstName.trim() && ev.lastName.trim());
+  // An optional testing time must be a whole start + length pair; it only saves with a testing date.
+  const timeError = ev.assessmentDate ? appointmentTimeError(ev) : '';
+  const saveable = (e: InitialEval) => finalizeAppointmentTime(e, e.assessmentDate);
   const count = checklistCount(ev.checklist);
   const testingBeforeConsent = Boolean(parseISO(ev.assessmentDate) && parseISO(ev.consentDate) && ev.assessmentDate < ev.consentDate);
 
@@ -77,8 +83,8 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
     <FormDrawer
       title={editing ? name || 'Initial eval' : 'Add referral'}
       onCancel={requestCancel}
-      onSubmit={() => onSave(ev)}
-      submit={{ label: editing ? 'Save' : 'Add referral', disabled: !complete }}
+      onSubmit={() => onSave(saveable(ev))}
+      submit={{ label: editing ? 'Save' : 'Add referral', disabled: !complete || !!timeError }}
       footerStart={editing && <button type="button" className="btn btn-danger" onClick={() => onDelete(initial)}>Delete eval</button>}
     >
       <div className="ie-form">
@@ -223,6 +229,14 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               <input type="date" value={ev.peerReviewBy} onChange={(e) => set({ peerReviewBy: e.target.value })} />
             </label>
           </div>
+          <AppointmentTimeFields
+            what="Testing"
+            date={ev.assessmentDate}
+            dateLabel="Testing date"
+            value={ev}
+            schoolDay={settings.schoolDay ?? DEFAULT_SCHOOL_DAY}
+            onChange={(time) => set(time)}
+          />
           {testingBeforeConsent && (
             <p className="ie-warning" role="status">
               <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> Testing is before consent ({fmtDowMD(ev.consentDate)}).
@@ -322,7 +336,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               <button type="button" className="link-btn" onClick={() => onOpenStudent(added)}>Open {first}&rsquo;s page</button>
             </p>
           ) : awaitingCaseload(ev) && (
-            <button type="button" className="btn btn-small" disabled={!complete} onClick={() => onAddToCaseload(ev)}>
+            <button type="button" className="btn btn-small" disabled={!complete || !!timeError} onClick={() => onAddToCaseload(saveable(ev))}>
               <UserPlus size={16} strokeWidth={2.2} aria-hidden /> Add {ev.firstName || 'student'} to caseload
             </button>
           )}

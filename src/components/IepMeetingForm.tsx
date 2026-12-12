@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { useDialogs } from './Dialog';
+import { AppointmentTimeFields, appointmentTimeError } from './AppointmentTimeFields';
 import { FormDrawer } from './FormDrawer';
 import { useDiscardGuard } from './discardGuard';
 import { Select, toOpts } from './cells';
@@ -12,7 +13,9 @@ import { IEP_CHECKLIST_ITEMS, evalDone, iepMeetingDue, initialArdLegal, initialR
 import type { PostMeetingPlan, PostMeetingSelection } from '../lib/meetingCycle';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { findPerson, personName, personOptions } from '../lib/people';
+import { DEFAULT_SCHOOL_DAY } from '../lib/schedule';
 import { calendarNote } from '../lib/schoolDays';
+import { finalizeAppointmentTime } from '../lib/timedCommitments';
 import { openReedBy, reevalDueNote } from '../lib/iepAgenda';
 import type { AppData, IepMeeting } from '../lib/types';
 
@@ -78,13 +81,16 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
   const checklistItems = sendsNotice ? IEP_CHECKLIST_ITEMS : IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice');
   const links = meetingLinks(data, meeting);
   const requestCancel = useDiscardGuard(dirty, onCancel, 'meeting');
+  // An optional meeting time must be a whole start + length pair; it only saves with a meeting date.
+  const timeError = meeting.date ? appointmentTimeError(meeting) : '';
+  const saveable = (m: IepMeeting) => finalizeAppointmentTime(m, m.date);
   const leaveFor = async (page: PageId, params: NavParams) => {
     if (dirty && !(await confirm({ title: 'Leave without saving this meeting?', confirmLabel: 'Leave', cancelLabel: 'Keep editing', danger: true }))) return;
     go(page, params, 'link');
   };
   return (
     <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} className="iep-meeting-drawer" onCancel={requestCancel}
-      onSubmit={() => onSave(meeting)} submit={{ label: 'Save meeting', disabled: !meeting.person }}>
+      onSubmit={() => onSave(saveable(meeting))} submit={{ label: 'Save meeting', disabled: !meeting.person || !!timeError }}>
       <div className="drawer-fields">
         <label className="field">
           Student
@@ -112,6 +118,14 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
             <Select className="" value={meeting.meetingType} options={toOpts(lists.meetingType)} onCommit={(meetingType) => set({ meetingType })} />
           </label>
         </div>
+        <AppointmentTimeFields
+          what="Meeting"
+          date={meeting.date}
+          dateLabel="Meeting date"
+          value={meeting}
+          schoolDay={data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY}
+          onChange={(time) => set(time)}
+        />
         <label className="field">
           Status
           <Select className="" value={meeting.status} options={toOpts(lists.iepStatus)} onCommit={(status) => set({ status })} />
@@ -164,7 +178,7 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
               meeting={meeting}
               today={todayStr}
               applyLabel={dirty || !editing ? 'Save meeting & update dates' : undefined}
-              onApply={(selection, plan) => (onApplyCycleUpdate ? onApplyCycleUpdate(meeting, selection, plan) : false)}
+              onApply={(selection, plan) => (onApplyCycleUpdate && !timeError ? onApplyCycleUpdate(saveable(meeting), selection, plan) : false)}
               onReviewGoals={(studentId) => void leaveFor('caseload', { studentId, tab: 'goals' })}
             />
           </MeetingFollowUp>

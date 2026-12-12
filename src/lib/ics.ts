@@ -34,6 +34,18 @@ function fold(line: string): string {
   return out.join('\r\n ');
 }
 
+/**
+ * RFC 5545 floating local date-time ("20261209T100000"): meetings are stored as local wall-clock times with no zone,
+ * so they stay at the same clock time wherever the calendar is opened. `minute` may reach 1440 (an end at midnight).
+ */
+function localDateTime(date: string, minute: number): string {
+  const day = minute >= 24 * 60 ? toISO(addDays(parseISO(date)!, 1)) : date;
+  const m = minute % (24 * 60);
+  const hh = String(Math.floor(m / 60)).padStart(2, '0');
+  const mm = String(m % 60).padStart(2, '0');
+  return `${day.replace(/-/g, '')}T${hh}${mm}00`;
+}
+
 export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions = { initialsOnly: true }): string {
   const events = collectCalendarEvents(data, today, { initialsOnly: opts.initialsOnly });
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
@@ -46,18 +58,21 @@ export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions 
     'X-WR-CALNAME:SLP Planner',
   ];
   for (const e of events) {
+    const timed = e.timed && e.startMinute !== undefined && e.durationMinutes !== undefined;
     lines.push(
       'BEGIN:VEVENT',
       `UID:${e.uid}@slp-planner`,
       `DTSTAMP:${stamp}`,
-      `DTSTART;VALUE=DATE:${e.date.replace(/-/g, '')}`,
-      `DTEND;VALUE=DATE:${toISO(addDays(parseISO(e.date)!, 1)).replace(/-/g, '')}`,
+      ...(timed
+        ? [`DTSTART:${localDateTime(e.date, e.startMinute!)}`, `DTEND:${localDateTime(e.date, e.startMinute! + e.durationMinutes!)}`]
+        : [`DTSTART;VALUE=DATE:${e.date.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${toISO(addDays(parseISO(e.date)!, 1)).replace(/-/g, '')}`]),
       `SUMMARY:${escapeText(e.summary)}`,
     );
     if (e.description) lines.push(`DESCRIPTION:${escapeText(e.description)}`);
     lines.push(
       `STATUS:${e.tentative ? 'TENTATIVE' : 'CONFIRMED'}`,
-      'TRANSP:TRANSPARENT',
+      // A timed meeting holds the time (busy); all-day items never block a calendar.
+      `TRANSP:${timed ? 'OPAQUE' : 'TRANSPARENT'}`,
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
       `DESCRIPTION:${escapeText(e.summary)}`,

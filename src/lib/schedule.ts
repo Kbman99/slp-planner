@@ -4,6 +4,7 @@
 import { addDays, addDaysISO, diffDays, fmtMD, mondayOf, parseISO, todayISO, toISO, validISO, weekdayMon0 } from './dates';
 import { canHaveSessions, fullName, listName, listShortName } from './people';
 import { hasSchoolYear, isSchoolDay } from './schoolDays';
+import { overlappingCommitments, timedCommitmentLabel, type TimedCommitment } from './timedCommitments';
 import { WEEKDAYS, type AppData, type AvailabilityRow, type PlannedSession, type Student, type Weekday } from './types';
 
 /** The stored grid: 15-minute slots from 7:00 to 4:00. The school day shown is a window of it (settings.schoolDay). */
@@ -275,14 +276,37 @@ export interface Conflict {
   clinician?: boolean;
   /** Participants actually eligible for the overlapping booking on this date. */
   clinicianStudentIds?: string[];
+  /**
+   * … or a timed IEP meeting or eval assessment holding the clinician's time (`studentId` is ''; `clinician` is unset).
+   * `commitment.tentative` marks a Tentative ARD: still a warning, worded as tentative.
+   */
+  commitment?: TimedCommitment;
   start: number;
   end: number;
 }
 
 /**
- * Where a plan runs into a student's schedule or another plan (including disjoint groups booking the clinician), on `day`.
- * Other plans are matched by the exact date, single-date participant exceptions, and enrollment.
- * Warnings only: nothing here blocks saving.
+ * Timed meetings and assessments on `iso` that overlap [start, start+minutes), as clinician-time conflicts.
+ * Shared by planConflicts and the move engines' weekend/closure paths so every check sees the same commitments.
+ */
+export function commitmentConflicts(
+  data: Pick<AppData, 'iepMeetings' | 'caseloadEvals' | 'initialEvals' | 'students'>,
+  iso: string,
+  start: number,
+  minutes: number,
+): Conflict[] {
+  return overlappingCommitments(data, iso, start, minutes).map((c) => ({
+    studentId: '',
+    commitment: c,
+    start: Math.max(c.start, start),
+    end: Math.min(c.start + c.minutes, start + minutes),
+  }));
+}
+
+/**
+ * Where a plan runs into a student's schedule, another plan (including disjoint groups booking the clinician), or a timed
+ * IEP meeting / eval assessment on `day`. Other plans are matched by the exact date, single-date participant exceptions,
+ * and enrollment; commitments by their own date and local time. Warnings only: nothing here blocks saving.
  */
 export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday, iso: string, asOf = todayISO()): Conflict[] {
   const out: Conflict[] = [];
@@ -331,17 +355,34 @@ export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday,
       });
     }
   }
+  out.push(...commitmentConflicts(data, iso, plan.start, plan.minutes));
   return out;
 }
 
-/** "Theo N.: Lunch 11:00–11:30" or "Clinician booked (Maya L.): 10:15–10:30" lines for a plan's conflicts. */
+/**
+ * "Theo N.: Lunch 11:00–11:30", "Clinician booked (Maya L.): 10:15–10:30" or "Tentative ARD (Maya L.): 10:00–10:30"
+ * lines for a plan's conflicts.
+ */
 export function conflictLines(data: AppData, conflicts: Conflict[]): string[] {
   const cats = new Map(data.availabilityCategories.map((c) => [c.id, c.name]));
   const short = (id: string) => {
     const s = data.students.find((x) => x.id === id);
     return s ? listShortName(data, s) : 'Unknown student';
   };
+  const personShort = (id: string) => {
+    if (!id) return '';
+    const s = data.students.find((x) => x.id === id);
+    if (s) return listShortName(data, s);
+    const e = data.initialEvals.find((x) => x.id === id);
+    if (!e) return '';
+    const added = e.addedStudentId ? data.students.find((x) => x.id === e.addedStudentId) : undefined;
+    return listShortName(data, added ?? e);
+  };
   return conflicts.map((c) => {
+    if (c.commitment) {
+      const who = personShort(c.commitment.personId);
+      return `${timedCommitmentLabel(c.commitment)}${who ? ` (${who})` : ''}: ${fmtClock(c.start)}–${fmtClock(c.end)}`;
+    }
     if (c.clinician) {
       const who = c.clinicianStudentIds?.map(short).join(', ') ?? '';
       return `Clinician booked${who ? ` (${who})` : ''}: ${fmtClock(c.start)}–${fmtClock(c.end)}`;
@@ -389,6 +430,12 @@ export interface SessionSuggestion {
   /** Exact occurrence dates checked free in the finite window. */
   checkedDates: string[];
   repeating: boolean;
+  /**
+   * Tentative ARDs this start would overlap, one line per checked date and meeting, prefixed with the date like
+   * recurringPlanWarnings ("<date> · Tentative ARD (Maya L.): 10:00–10:30"). Present only when non-empty: tentative
+   * meetings warn, while confirmed meetings and assessments rule a start out.
+   */
+  warnings?: string[];
 }
 
 export interface SuggestionOptions {
@@ -418,8 +465,10 @@ export interface SuggestionResult {
 
 /**
  * Suggest a small list of actionable start dates & times on/after `draft.date` using exact-date clinician-wide
- * booked sessions (including disjoint groups), student + grade day-override availability, enrollment, and school hours.
- * Excludes `draft.id`, refuses to guess when availability info is missing, and checks only a finite bounded window.
+ * booked sessions (including disjoint groups), timed meetings and assessments, student + grade day-override
+ * availability, enrollment, and school hours. Confirmed timed commitments rule a start out; a Tentative ARD leaves it in
+ * with `warnings`. Excludes `draft.id`, refuses to guess when availability info is missing, and checks only a finite
+ * bounded window.
  */
 export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts: SuggestionOptions = {}): SuggestionResult {
   const limit = opts.limit ?? 5;
@@ -524,8 +573,8 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
 
   const repeatLabel = draft.everyWeeks === 1 ? 'weekly' : `every-${draft.everyWeeks}-week`;
   const scope = repeating
-    ? `Checked starts ${fmtMD(searchStart)}–${fmtMD(searchEnd)} (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}), verifying up to ${repeatOccurrences} ${repeatLabel} occurrences against student availability, enrollment, and your booked sessions.`
-    : `Checked open school days ${fmtMD(searchStart)}–${fmtMD(searchEnd)} (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}) against student availability, enrollment, and your booked sessions.`;
+    ? `Checked starts ${fmtMD(searchStart)}–${fmtMD(searchEnd)} (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}), verifying up to ${repeatOccurrences} ${repeatLabel} occurrences against student availability, enrollment, your booked sessions, and timed meetings.`
+    : `Checked open school days ${fmtMD(searchStart)}–${fmtMD(searchEnd)} (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}) against student availability, enrollment, your booked sessions, and timed meetings.`;
 
   const activeOn = (iso: string): Student[] =>
     eligibleStudents.filter((s) => {
@@ -554,6 +603,13 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
     return slots;
   };
 
+  // Timed commitments overlapping a candidate: confirmed ones rule it out, tentative ones are collected as warnings.
+  const tentativeOn = (iso: string, start: number): Conflict[] | null => {
+    const hits = commitmentConflicts(data, iso, start, draft.minutes);
+    if (hits.some((c) => !c.commitment!.tentative)) return null;
+    return hits;
+  };
+
   const fitsOnDate = (iso: string, start: number): boolean => {
     const wd = weekdayOf(iso);
     if (!wd || !isSchoolDay(tracker, iso)) return false;
@@ -573,7 +629,7 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
     for (const o of bookedOn(iso)) {
       if (o.start < end && start < o.start + o.minutes) return false;
     }
-    return true;
+    return tentativeOn(iso, start) !== null;
   };
 
   const suggestions: SessionSuggestion[] = [];
@@ -618,7 +674,16 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
     for (let start = earliestStart; start + draft.minutes <= latestEnd && suggestions.length < limit && dayCount < maxPerDay; start += stepMinutes) {
       if (iso === earliestDate && start < earliestMinute) continue;
       if (checkedDates.every((occ) => fitsOnDate(occ, start))) {
-        suggestions.push({ date: iso, start, minutes: draft.minutes, weekday: wd, checkedDates, repeating });
+        const warnings: string[] = [];
+        for (const occ of checkedDates) {
+          const tentative = tentativeOn(occ, start);
+          if (tentative?.length) {
+            for (const line of conflictLines(data, tentative)) warnings.push(`${fmtMD(occ)} · ${line}`);
+          }
+        }
+        const suggestion: SessionSuggestion = { date: iso, start, minutes: draft.minutes, weekday: wd, checkedDates, repeating };
+        if (warnings.length) suggestion.warnings = warnings;
+        suggestions.push(suggestion);
         dayCount++;
       }
     }

@@ -18,6 +18,7 @@ import type {
 } from './types';
 import { addDays, schoolYearStart, toISO, today, validISO } from './dates';
 import { DEFAULT_SCHOOL_DAY, defaultGradeRows, isLegacyAvailability, migrateAvailability, type LegacyAvailabilityRow } from './schedule';
+import { normalizeTimedRecord } from './timedCommitments';
 
 export function uid(): string {
   return crypto.randomUUID();
@@ -435,8 +436,10 @@ export function normalizeData(raw: Partial<AppData>): AppData {
     ...base,
     ...raw,
     version: 1,
-    caseloadEvals: dropStatus(raw.caseloadEvals),
-    initialEvals: dropStatus(raw.initialEvals),
+    // Optional meeting/assessment times: a valid start + length pair is kept, a broken or half pair is dropped (untimed).
+    iepMeetings: (raw.iepMeetings ?? []).map(normalizeTimedRecord),
+    caseloadEvals: dropStatus(raw.caseloadEvals).map(normalizeTimedRecord),
+    initialEvals: dropStatus(raw.initialEvals).map(normalizeTimedRecord),
     settings: {
       ...base.settings,
       ...s,
