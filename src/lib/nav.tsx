@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type Dispatch, type Set
 
 export type PageId =
   | 'dashboard'
+  | 'calendar'
   | 'caseload'
   | 'availability'
   | 'iep'

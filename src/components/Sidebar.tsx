@@ -1,148 +1,776 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Bug, ChevronRight, Lock, MessageCircleHeart, NotebookPen, Settings } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
+import { Bug, ChevronRight, Lock, MessageCircleHeart, NotebookPen, Pin, Settings, X } from 'lucide-react';
 import { useNav, type PageId } from '../lib/nav';
-import { GROUPS, PAGE_META, PINNED, SETTINGS_ENTRY, groupOf, tabsFor, type NavEntry } from '../lib/navModel';
+import {
+  NAV_SECTIONS,
+  PAGE_META,
+  SETTINGS_SECTION,
+  defaultTabParams,
+  isChildActive,
+  isSectionActive,
+  sectionOf,
+  tabsFor,
+  type NavChild,
+  type NavSection,
+} from '../lib/navModel';
 import { useAppLock } from './AppLock';
 import { useReports } from './Feedback';
 import { useSessionDrafts } from './LogSession';
+import { Mascot } from './Mascot';
 import { QuickJumpButton } from './QuickJump';
+import './Sidebar.css';
 
-const OPEN_KEY = 'slp-nav-open';
+export const PINNED_STORAGE_KEY = 'slp-sidebar-pinned';
+/** Minimum viewport width (px) required to reserve 252px for a pinned sidebar without cramping 1000x640 or high zoom. */
+export const PIN_MIN_VIEWPORT_WIDTH = 1100;
+export const HOVER_OPEN_DELAY_MS = 110;
+export const HOVER_CLOSE_DELAY_MS = 160;
 
-function EntryButton({ entry }: { entry: NavEntry }) {
-  const nav = useNav();
-  const ref = useRef<HTMLButtonElement>(null);
-  const active = entry.pages.includes(nav.page) || Boolean(entry.within?.includes(nav.page));
-  // On a short window the list scrolls, so a page opened from a link elsewhere may sit out of view.
+const BLOCKING_OVERLAY = 'dialog[open], [aria-modal="true"], .welcome-tour';
+
+/** Read saved sidebar pin preference; defaults to false (compact 68px icon rail). */
+export function readPinnedPreference(storage?: Pick<Storage, 'getItem'> | null): boolean {
+  try {
+    const store = storage === undefined ? (typeof localStorage !== 'undefined' ? localStorage : null) : storage;
+    return store?.getItem(PINNED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Persist sidebar pin preference locally. */
+export function writePinnedPreference(pinned: boolean, storage?: Pick<Storage, 'setItem'> | null): void {
+  try {
+    const store = storage === undefined ? (typeof localStorage !== 'undefined' ? localStorage : null) : storage;
+    store?.setItem(PINNED_STORAGE_KEY, pinned ? '1' : '0');
+  } catch {
+    // Ignore storage errors (private mode / restricted environments).
+  }
+}
+
+/** Whether the current viewport width has room to reserve a pinned sidebar without crowding page content. */
+export const canDockPinned = (viewportWidth: number): boolean => viewportWidth >= PIN_MIN_VIEWPORT_WIDTH;
+
+export interface SidebarPresentationInput {
+  pinned: boolean;
+  viewportWidth: number;
+  hoverOpen: boolean;
+  focusOpen: boolean;
+  manualOpen: boolean;
+}
+
+export interface SidebarPresentation {
+  /** True only when pinned AND viewport is wide enough to reserve space. */
+  effectivePinned: boolean;
+  /** True whenever labels and accordion subpages are revealed (pinned or temporary overlay). */
+  expanded: boolean;
+  mode: 'collapsed' | 'overlay' | 'pinned';
+}
+
+/** Pure presentation state derived from pin preference, viewport width, and temporary expansion triggers. */
+export function resolveSidebarState({
+  pinned,
+  viewportWidth,
+  hoverOpen,
+  focusOpen,
+  manualOpen,
+}: SidebarPresentationInput): SidebarPresentation {
+  const effectivePinned = pinned && canDockPinned(viewportWidth);
+  const expanded = effectivePinned || hoverOpen || focusOpen || manualOpen;
+  const mode = effectivePinned ? 'pinned' : expanded ? 'overlay' : 'collapsed';
+  return { effectivePinned, expanded, mode };
+}
+
+export interface HoverSuppressionInput {
+  pointerType: string;
+  buttons: number;
+  pointerDownOutside: boolean;
+  nativeDrag: boolean;
+  hasDragPreview: boolean;
+  hasBlockingOverlay: boolean;
+}
+
+/** Suppress hover-expansion for touch/pen, active pointer/native drags, or open modals/tour. */
+export function shouldSuppressHoverExpand(input: HoverSuppressionInput): boolean {
+  return (
+    input.pointerType !== 'mouse' ||
+    input.buttons !== 0 ||
+    input.pointerDownOutside ||
+    input.nativeDrag ||
+    input.hasDragPreview ||
+    input.hasBlockingOverlay
+  );
+}
+
+/** Format today's weekday and month/day for the quiet Pip footer (no student-specific text). */
+export function formatSidebarDate(now: Date): { weekday: string; monthDay: string; full: string } {
+  const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(now);
+  const monthDay = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric' }).format(now);
+  return { weekday, monthDay, full: `${weekday}, ${monthDay}` };
+}
+
+function hasBlockingOverlayInDom(): boolean {
+  return typeof document !== 'undefined' && Boolean(document.querySelector(BLOCKING_OVERLAY));
+}
+
+function hasDragPreviewInDom(): boolean {
+  return typeof document !== 'undefined' && Boolean(document.querySelector('.ssm-drag-preview'));
+}
+
+function matchesFocusVisible(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return false;
+  }
+}
+
+function useTodayDateLabel() {
+  const [label, setLabel] = useState(() => formatSidebarDate(new Date()));
   useEffect(() => {
-    if (active) ref.current?.scrollIntoView({ block: 'nearest' });
-  }, [active]);
+    const sync = () => {
+      const next = formatSidebarDate(new Date());
+      setLabel((prev) => (prev.full === next.full ? prev : next));
+    };
+    const timer = window.setInterval(() => {
+      if (!document.hidden) sync();
+    }, 60_000);
+    const onVisible = () => {
+      if (!document.hidden) sync();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+  return label;
+}
+
+function SectionRow({
+  section,
+  expandedSidebar,
+  accordionOpen,
+  onOpenSection,
+  onToggleAccordion,
+  onNavigateChild,
+}: {
+  section: NavSection;
+  expandedSidebar: boolean;
+  accordionOpen: boolean;
+  onOpenSection: () => void;
+  onToggleAccordion: () => void;
+  onNavigateChild: (child: NavChild) => void;
+}) {
+  const nav = useNav();
+  const rowRef = useRef<HTMLDivElement>(null);
+  const activeChildRef = useRef<HTMLButtonElement>(null);
+  const active = isSectionActive(section, nav.page);
+  const hasChildren = section.children.length > 0;
+  const subId = `sb-sub-${section.id}`;
+  const showChildren = expandedSidebar && hasChildren && accordionOpen;
+
+  // Keep the active section or child scrolled into view when navigating from elsewhere (e.g. Dashboard links).
+  useEffect(() => {
+    if (showChildren && active && activeChildRef.current) {
+      activeChildRef.current.scrollIntoView({ block: 'nearest' });
+    } else if (active && rowRef.current) {
+      rowRef.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [active, showChildren, nav.page, nav.params]);
+
+  return (
+    <div ref={rowRef} className="sb-section">
+      <div className={`sb-row${active ? ' is-active' : ''}`}>
+        <button
+          type="button"
+          className={`nav-item sb-btn${active ? ' active' : ''}`}
+          aria-label={section.label}
+          title={section.label}
+          aria-current={active ? (hasChildren ? 'true' : 'page') : undefined}
+          onClick={onOpenSection}
+        >
+          <section.icon className="nav-icon" size={19} strokeWidth={2.1} aria-hidden />
+          <span className="sb-label">{section.label}</span>
+        </button>
+        {active && hasChildren && expandedSidebar && !accordionOpen && (
+          <span className="sb-active-dot" aria-hidden />
+        )}
+        {hasChildren && expandedSidebar && (
+          <button
+            type="button"
+            className="sb-disclosure"
+            aria-expanded={accordionOpen}
+            aria-controls={subId}
+            aria-label={`${accordionOpen ? 'Collapse' : 'Expand'} ${section.label} pages`}
+            title={`${accordionOpen ? 'Collapse' : 'Expand'} ${section.label} pages`}
+            onClick={onToggleAccordion}
+          >
+            <ChevronRight className="sb-chev" size={15} strokeWidth={2.4} aria-hidden />
+          </button>
+        )}
+      </div>
+      {showChildren && (
+        <div id={subId} className="sb-subtree" role="group" aria-label={`${section.label} pages`}>
+          {section.children.map((child) => {
+            const childCurrent = isChildActive(child, nav.page, nav.params);
+            return (
+              <button
+                key={child.id}
+                ref={childCurrent ? activeChildRef : undefined}
+                type="button"
+                className={`sb-sub-btn${childCurrent ? ' current' : ''}`}
+                aria-current={childCurrent ? 'page' : undefined}
+                onClick={() => onNavigateChild(child)}
+              >
+                {child.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Resume unfinished session drafts; hides student names while the rail is collapsed. */
+function DraftButton({
+  labels,
+  expanded,
+  onResume,
+}: {
+  labels: string[];
+  expanded: boolean;
+  onResume: () => void;
+}) {
+  const single = labels.length === 1;
+  const heading = single ? 'Resume draft' : 'Unfinished sessions';
+  const collapsedName = single ? 'Resume draft' : `Unfinished sessions (${labels.length} drafts)`;
   return (
     <button
-      ref={ref}
       type="button"
-      className={`nav-item${active ? ' active' : ''}`}
-      // With several pages, the tab marks the exact one.
-      aria-current={active ? (entry.pages.length > 1 ? 'true' : 'page') : undefined}
-      onClick={() => nav.go(entry.pages[0], {}, 'sidebar')}
+      className="nav-item nav-draft sb-draft-btn"
+      aria-label={collapsedName}
+      title={collapsedName}
+      onClick={onResume}
     >
-      <entry.icon className="nav-icon" size={18} strokeWidth={2.2} aria-hidden />
-      {entry.label}
+      <NotebookPen className="nav-icon" size={18} strokeWidth={2.2} aria-hidden />
+      {!expanded && (
+        <span className="sb-draft-badge" aria-hidden>
+          {labels.length}
+        </span>
+      )}
+      {expanded && (
+        <span className="nav-draft-text">
+          <span>{heading}</span>
+          <span className="nav-draft-sub" title={labels.join('\n')}>
+            {single ? labels[0] : `${labels.length} drafts`}
+          </span>
+        </span>
+      )}
     </button>
   );
 }
 
-/** Pinned pages, then collapsible groups (remembered; the current page's group opens itself), then the footer. */
+/**
+ * Tempo sidebar: compact 68px icon rail by default, overlay expand to ~252px on hover/focus/tap,
+ * pinnable with persistent local preference, and accordion subpages that keep the current page intact.
+ */
 export function Sidebar({ brand }: { brand: ReactNode }) {
   const nav = useNav();
   const drafts = useSessionDrafts();
-  const [open, setOpen] = useState<string[]>(() => {
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]');
-      return Array.isArray(saved) ? saved : [];
-    } catch {
-      return [];
-    }
-  });
-  /** Update from the latest state, so quick successive toggles don't overwrite each other. */
-  const update = (fn: (prev: string[]) => string[]) =>
-    setOpen((prev) => {
-      const next = fn(prev);
-      localStorage.setItem(OPEN_KEY, JSON.stringify(next));
-      return next;
-    });
+  const navRef = useRef<HTMLElement>(null);
 
-  // Navigating into a collapsed group (e.g. from a dashboard link) opens it.
-  const current = groupOf(nav.page)?.id;
+  const [pinned, setPinned] = useState<boolean>(() => readPinnedPreference());
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280,
+  );
+  const [hoverOpen, setHoverOpen] = useState(false);
+  const [focusOpen, setFocusOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+
+  const activeSection = sectionOf(nav.page);
+  const [expandedSectionId, setExpandedSectionId] = useState<string | null>(() =>
+    activeSection && activeSection.children.length > 0 ? activeSection.id : null,
+  );
+
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const pointerDownOutsideRef = useRef(false);
+  const nativeDragRef = useRef(false);
+  const lastInputWasKeyboardRef = useRef(false);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+
+  const clearHoverTimers = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const { effectivePinned, expanded: isExpanded, mode } = resolveSidebarState({
+    pinned,
+    viewportWidth,
+    hoverOpen,
+    focusOpen,
+    manualOpen,
+  });
+  const narrowViewport = !canDockPinned(viewportWidth);
+
+  const closeTemporary = useCallback(
+    (restoreFocus: boolean) => {
+      clearHoverTimers();
+      setHoverOpen(false);
+      setFocusOpen(false);
+      setManualOpen(false);
+      if (restoreFocus && typeof document !== 'undefined') {
+        const activeEl = document.activeElement;
+        if (activeEl instanceof HTMLElement && navRef.current?.contains(activeEl)) {
+          const prev = returnFocusRef.current;
+          if (prev && prev.isConnected && !navRef.current.contains(prev)) {
+            prev.focus({ preventScroll: true });
+          } else {
+            activeEl.blur();
+          }
+        }
+      }
+    },
+    [clearHoverTimers],
+  );
+
+  // Keep the active page's section expanded when navigating between pages.
   useEffect(() => {
-    if (current) update((prev) => (prev.includes(current) ? prev : [...prev, current]));
-    // Only when the page changes; the user may collapse the group afterwards.
+    const next = sectionOf(nav.page);
+    setExpandedSectionId(next && next.children.length > 0 ? next.id : null);
   }, [nav.page]);
 
+  // Track viewport width so pinning gracefully falls back to temporary overlay at 1000x640 or high zoom.
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Global keyboard, pointer, drag, and Escape coordination.
+  useEffect(() => {
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' || e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+        lastInputWasKeyboardRef.current = true;
+      }
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      if (effectivePinned || !isExpanded) return;
+      if (hasBlockingOverlayInDom()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeTemporary(true);
+    };
+
+    const onPointerDownCapture = (e: PointerEvent) => {
+      lastInputWasKeyboardRef.current = false;
+      const target = e.target instanceof Node ? e.target : null;
+      const inside = Boolean(target && navRef.current?.contains(target));
+      if (!inside) {
+        pointerDownOutsideRef.current = true;
+        if (manualOpen && !hasBlockingOverlayInDom()) {
+          clearHoverTimers();
+          setManualOpen(false);
+          setHoverOpen(false);
+        }
+      }
+    };
+
+    const onPointerEnd = () => {
+      pointerDownOutsideRef.current = false;
+    };
+
+    const onDragStart = () => {
+      nativeDragRef.current = true;
+      clearHoverTimers();
+      setHoverOpen(false);
+    };
+
+    const onDragEnd = () => {
+      nativeDragRef.current = false;
+    };
+
+    const onWindowBlur = () => {
+      pointerDownOutsideRef.current = false;
+      nativeDragRef.current = false;
+    };
+
+    const onDocFocusIn = (e: FocusEvent) => {
+      const target = e.target;
+      if (target instanceof HTMLElement && !navRef.current?.contains(target)) {
+        returnFocusRef.current = target;
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDownCapture, true);
+    document.addEventListener('pointerdown', onPointerDownCapture, true);
+    document.addEventListener('focusin', onDocFocusIn, true);
+    window.addEventListener('pointerup', onPointerEnd, true);
+    window.addEventListener('pointercancel', onPointerEnd, true);
+    window.addEventListener('dragstart', onDragStart, true);
+    window.addEventListener('dragend', onDragEnd, true);
+    window.addEventListener('drop', onDragEnd, true);
+    window.addEventListener('blur', onWindowBlur);
+
+    return () => {
+      document.removeEventListener('keydown', onKeyDownCapture, true);
+      document.removeEventListener('pointerdown', onPointerDownCapture, true);
+      document.removeEventListener('focusin', onDocFocusIn, true);
+      window.removeEventListener('pointerup', onPointerEnd, true);
+      window.removeEventListener('pointercancel', onPointerEnd, true);
+      window.removeEventListener('dragstart', onDragStart, true);
+      window.removeEventListener('dragend', onDragEnd, true);
+      window.removeEventListener('drop', onDragEnd, true);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [clearHoverTimers, closeTemporary, effectivePinned, isExpanded, manualOpen]);
+
+  useEffect(() => clearHoverTimers, [clearHoverTimers]);
+
+  const scheduleHoverOpen = (e: ReactPointerEvent<HTMLElement>) => {
+    if (effectivePinned) return;
+    if (
+      shouldSuppressHoverExpand({
+        pointerType: e.pointerType,
+        buttons: e.buttons,
+        pointerDownOutside: pointerDownOutsideRef.current,
+        nativeDrag: nativeDragRef.current,
+        hasDragPreview: hasDragPreviewInDom(),
+        hasBlockingOverlay: hasBlockingOverlayInDom(),
+      })
+    ) {
+      return;
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (!hoverOpen && openTimerRef.current === null) {
+      openTimerRef.current = window.setTimeout(() => {
+        openTimerRef.current = null;
+        if (
+          !pointerDownOutsideRef.current &&
+          !nativeDragRef.current &&
+          !hasDragPreviewInDom() &&
+          !hasBlockingOverlayInDom()
+        ) {
+          setHoverOpen(true);
+        }
+      }, HOVER_OPEN_DELAY_MS);
+    }
+  };
+
+  const onPointerLeave = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.pointerType !== 'mouse') return;
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (effectivePinned) return;
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setHoverOpen(false);
+    }, HOVER_CLOSE_DELAY_MS);
+  };
+
+  const onFocusIn = (e: ReactFocusEvent<HTMLElement>) => {
+    if (effectivePinned) return;
+    if (lastInputWasKeyboardRef.current || matchesFocusVisible(e.target)) {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setFocusOpen(true);
+    }
+  };
+
+  const onFocusOut = (e: ReactFocusEvent<HTMLElement>) => {
+    const next = e.relatedTarget;
+    if (next instanceof Node && navRef.current?.contains(next)) return;
+    setFocusOpen(false);
+  };
+
+  const togglePin = () => {
+    clearHoverTimers();
+    const next = !pinned;
+    setPinned(next);
+    writePinnedPreference(next);
+    if (!next) {
+      setHoverOpen(false);
+      setFocusOpen(false);
+      setManualOpen(false);
+    }
+  };
+
+  const openManual = () => {
+    clearHoverTimers();
+    setManualOpen(true);
+  };
+
+  const closeAfterAction = () => {
+    if (manualOpen) {
+      clearHoverTimers();
+      setManualOpen(false);
+      setHoverOpen(false);
+    }
+  };
+
+  const openSection = (section: NavSection) => {
+    nav.go(section.target.page, section.target.params ? { ...section.target.params } : {}, 'sidebar');
+    setExpandedSectionId(section.children.length > 0 ? section.id : null);
+    closeAfterAction();
+  };
+
+  const openChild = (sectionId: string, child: NavChild) => {
+    nav.go(child.target.page, child.target.params ? { ...child.target.params } : {}, 'sidebar');
+    setExpandedSectionId(sectionId);
+    closeAfterAction();
+  };
+
+  const toggleAccordion = (sectionId: string) => {
+    setExpandedSectionId((prev) => (prev === sectionId ? null : sectionId));
+  };
+
+  const dateLabel = useTodayDateLabel();
+
   return (
-    <nav className="sidebar" data-area="sidebar" aria-label="Main">
-      <div className="nav-scroll">
-        {brand}
-        <QuickJumpButton />
-        <div className="nav-section">
-          {PINNED.map((e) => (
-            <EntryButton key={e.label} entry={e} />
-          ))}
-          {drafts.labels.length > 0 && nav.page !== 'logSession' && (
-            <button
-              type="button"
-              className="nav-item nav-draft"
-              onClick={drafts.resume}
-            >
-              <NotebookPen className="nav-icon" size={18} strokeWidth={2.2} aria-hidden />
-              <span className="nav-draft-text">
-                <span>{drafts.labels.length === 1 ? 'Resume draft' : 'Unfinished sessions'}</span>
-                <span className="nav-draft-sub" title={drafts.labels.join('\n')}>
-                  {drafts.labels.length === 1 ? drafts.labels[0] : `${drafts.labels.length} drafts`}
-                </span>
-              </span>
-            </button>
-          )}
-        </div>
-        {GROUPS.map((g) => {
-          const isOpen = Boolean(nav.params.tour) || open.includes(g.id);
-          const holdsCurrent = !isOpen && current === g.id;
-          return (
-            <div key={g.id} className={`nav-section${isOpen ? ' open' : ''}`}>
+    <nav
+      ref={navRef}
+      className={`sidebar sb-dock${isExpanded ? ' is-expanded' : ''}${effectivePinned ? ' is-pinned' : ''}`}
+      data-area="sidebar"
+      data-expanded={isExpanded ? 'true' : 'false'}
+      data-pinned={effectivePinned ? 'true' : 'false'}
+      data-mode={mode}
+      aria-label="Main"
+      onPointerEnter={scheduleHoverOpen}
+      onPointerLeave={onPointerLeave}
+      onFocus={onFocusIn}
+      onBlur={onFocusOut}
+    >
+      <div className="sb-panel">
+        <header className="sb-head">
+          <div className="sb-brand-slot">
+            {brand}
+            {!isExpanded && (
               <button
                 type="button"
-                id={`nav-group-${g.id}`}
-                className={`nav-group${holdsCurrent ? ' holds-current' : ''}`}
-                aria-expanded={isOpen}
-                aria-current={holdsCurrent ? 'true' : undefined}
-                title={holdsCurrent ? "You're on a page in here" : undefined}
-                onClick={() => update((prev) => (prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]))}
+                className="sb-brand-toggle"
+                aria-label="Expand sidebar"
+                aria-expanded={false}
+                title="Expand sidebar"
+                onClick={openManual}
+              />
+            )}
+          </div>
+          {isExpanded &&
+            (narrowViewport ? (
+              <button
+                type="button"
+                className="sb-pin-btn"
+                aria-label="Close sidebar"
+                title="Close sidebar (Esc)"
+                onClick={() => closeTemporary(true)}
               >
-                <ChevronRight className={`nav-chevron${isOpen ? ' open' : ''}`} size={14} strokeWidth={2.6} aria-hidden />
-                {g.title}
-                {holdsCurrent && <span className="nav-dot" aria-hidden />}
+                <X size={16} strokeWidth={2.2} aria-hidden />
               </button>
-              {isOpen && (
-                <div className="nav-group-items" role="group" aria-labelledby={`nav-group-${g.id}`}>
-                  {g.entries.map((e) => (
-                    <EntryButton key={e.label} entry={e} />
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
+            ) : (
+              <button
+                type="button"
+                className={`sb-pin-btn${pinned ? ' is-pinned' : ''}`}
+                aria-pressed={pinned}
+                aria-label={pinned ? 'Unpin sidebar' : 'Pin sidebar'}
+                title={pinned ? 'Unpin sidebar' : 'Pin sidebar'}
+                onClick={togglePin}
+              >
+                <Pin size={16} strokeWidth={2.2} aria-hidden />
+              </button>
+            ))}
+        </header>
+
+        <div className="nav-scroll">
+          <div className="sb-sections">
+            {NAV_SECTIONS.map((section) => (
+              <SectionRow
+                key={section.id}
+                section={section}
+                expandedSidebar={isExpanded}
+                accordionOpen={expandedSectionId === section.id}
+                onOpenSection={() => openSection(section)}
+                onToggleAccordion={() => toggleAccordion(section.id)}
+                onNavigateChild={(child) => openChild(section.id, child)}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="sb-utilities">
+          {drafts.labels.length > 0 && nav.page !== 'logSession' && (
+            <DraftButton
+              labels={drafts.labels}
+              expanded={isExpanded}
+              onResume={() => {
+                closeAfterAction();
+                drafts.resume();
+              }}
+            />
+          )}
+          <QuickJumpButton />
+        </div>
+
+        <SidebarFooter
+          expandedSidebar={isExpanded}
+          settingsOpen={expandedSectionId === SETTINGS_SECTION.id}
+          onOpenSettings={() => openSection(SETTINGS_SECTION)}
+          onToggleSettingsAccordion={() => toggleAccordion(SETTINGS_SECTION.id)}
+          onNavigateChild={(child) => openChild(SETTINGS_SECTION.id, child)}
+          onAction={closeAfterAction}
+        />
+
+        <div className="sb-pip-foot" title={dateLabel.full}>
+          <span className="sb-pip-wrap" aria-hidden>
+            <Mascot pose="calm" size={34} className="sb-pip-svg" />
+          </span>
+          <span className="sb-label sb-date-note">
+            <strong>{dateLabel.weekday}</strong>
+            <span>{dateLabel.monthDay}</span>
+          </span>
+        </div>
       </div>
-      <SidebarFooter />
     </nav>
   );
 }
 
-/** Settings, bug report, feedback, and the lock button when the app lock is on. */
-function SidebarFooter() {
+/** Settings (+ Customize disclosure), bug report, feedback, and the lock button when the app lock is on. */
+function SidebarFooter({
+  expandedSidebar,
+  settingsOpen,
+  onOpenSettings,
+  onToggleSettingsAccordion,
+  onNavigateChild,
+  onAction,
+}: {
+  expandedSidebar: boolean;
+  settingsOpen: boolean;
+  onOpenSettings: () => void;
+  onToggleSettingsAccordion: () => void;
+  onNavigateChild: (child: NavChild) => void;
+  onAction: () => void;
+}) {
   const nav = useNav();
   const { enabled, lockNow } = useAppLock();
   const reports = useReports();
-  const inSettings = SETTINGS_ENTRY.pages.includes(nav.page);
+  const inSettings = isSectionActive(SETTINGS_SECTION, nav.page);
+  const subId = `sb-sub-${SETTINGS_SECTION.id}`;
+  const showSettingsChildren = expandedSidebar && settingsOpen;
+
   return (
     <div className="nav-footer" data-area="sidebar_footer">
+      <div className="sb-foot-section">
+        <div className={`sb-row sb-foot-row${inSettings ? ' is-active' : ''}`}>
+          <button
+            type="button"
+            className={`footer-btn sb-foot-btn${inSettings ? ' active' : ''}`}
+            aria-label="Settings"
+            title="Settings"
+            aria-current={inSettings ? 'true' : undefined}
+            onClick={onOpenSettings}
+          >
+            <Settings size={17} strokeWidth={2.2} aria-hidden />
+            <span className="sb-label">Settings</span>
+          </button>
+          {inSettings && expandedSidebar && !settingsOpen && <span className="sb-active-dot" aria-hidden />}
+          {expandedSidebar && (
+            <button
+              type="button"
+              className="sb-disclosure"
+              aria-expanded={settingsOpen}
+              aria-controls={subId}
+              aria-label={`${settingsOpen ? 'Collapse' : 'Expand'} Settings pages`}
+              title={`${settingsOpen ? 'Collapse' : 'Expand'} Settings pages`}
+              onClick={onToggleSettingsAccordion}
+            >
+              <ChevronRight className="sb-chev" size={15} strokeWidth={2.4} aria-hidden />
+            </button>
+          )}
+        </div>
+        {showSettingsChildren && (
+          <div id={subId} className="sb-subtree sb-foot-subtree" role="group" aria-label="Settings pages">
+            {SETTINGS_SECTION.children.map((child) => {
+              const childCurrent = isChildActive(child, nav.page, nav.params);
+              return (
+                <button
+                  key={child.id}
+                  type="button"
+                  className={`sb-sub-btn${childCurrent ? ' current' : ''}`}
+                  aria-current={childCurrent ? 'page' : undefined}
+                  onClick={() => onNavigateChild(child)}
+                >
+                  {child.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       <button
         type="button"
-        className={`footer-btn${inSettings ? ' active' : ''}`}
-        aria-current={inSettings ? 'page' : undefined}
-        onClick={() => nav.go(SETTINGS_ENTRY.pages[0], {}, 'sidebar')}
+        className="footer-btn sb-foot-btn"
+        aria-label="Report a bug"
+        title="Report a bug"
+        onClick={() => {
+          onAction();
+          reports.open('bug');
+        }}
       >
-        <Settings size={16} strokeWidth={2.2} aria-hidden /> Settings
+        <Bug size={17} strokeWidth={2.2} aria-hidden />
+        <span className="sb-label">Report a bug</span>
       </button>
-      <button type="button" className="footer-btn" onClick={() => reports.open('bug')}>
-        <Bug size={16} strokeWidth={2.2} aria-hidden /> Report a bug
+
+      <button
+        type="button"
+        className="footer-btn sb-foot-btn"
+        aria-label="Feedback"
+        title="Feedback"
+        onClick={() => {
+          onAction();
+          reports.open('feedback');
+        }}
+      >
+        <MessageCircleHeart size={17} strokeWidth={2.2} aria-hidden />
+        <span className="sb-label">Feedback</span>
       </button>
-      <button type="button" className="footer-btn" onClick={() => reports.open('feedback')}>
-        <MessageCircleHeart size={16} strokeWidth={2.2} aria-hidden /> Feedback
-      </button>
+
       {enabled && (
-        <button type="button" className="footer-btn" onClick={() => void lockNow()}>
-          <Lock size={16} strokeWidth={2.2} aria-hidden /> Lock now
+        <button
+          type="button"
+          className="footer-btn sb-foot-btn"
+          aria-label="Lock now"
+          title="Lock now"
+          onClick={() => {
+            onAction();
+            void lockNow();
+          }}
+        >
+          <Lock size={17} strokeWidth={2.2} aria-hidden />
+          <span className="sb-label">Lock now</span>
         </button>
       )}
     </div>
@@ -150,7 +778,7 @@ function SidebarFooter() {
 }
 
 /**
- * Tabs across the top of pages that share one sidebar entry (e.g. Sessions · Session Tracker · Billing Log).
+ * Tabs across the top of pages that share a group (e.g. Calendar · Availability, Sessions · Session Tracker · Billing Log).
  * Each one opens a page, so they are navigation to assistive tech, not an ARIA tablist (which promises arrow keys).
  */
 export function PageTabs() {
@@ -165,7 +793,7 @@ export function PageTabs() {
           type="button"
           aria-current={id === nav.page ? 'page' : undefined}
           className={id === nav.page ? 'on' : ''}
-          onClick={() => id !== nav.page && nav.go(id, {}, 'tab')}
+          onClick={() => id !== nav.page && nav.go(id, defaultTabParams(id), 'tab')}
         >
           {PAGE_META[id].label}
         </button>

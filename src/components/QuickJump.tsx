@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { ArrowDown, ArrowUp, CornerDownLeft, NotebookPen, Search, UserRound, type LucideIcon } from 'lucide-react';
 import { fmtDate, todayISO } from '../lib/dates';
 import { useNav, type PageId, type Place } from '../lib/nav';
-import { GROUPS, PAGE_META, PINNED, SETTINGS_ENTRY } from '../lib/navModel';
+import { PAGE_META, QUICK_JUMP_PAGES } from '../lib/navModel';
 import { canHaveSessions, listName, nameMatches, pendingEnrollment, slugName, sortStudents } from '../lib/people';
 import { liveDrafts, matchingDraft, type OpenRequest } from '../lib/sessionDraft';
 import { useStore } from '../lib/store';
@@ -71,10 +71,8 @@ export function jumpPeople(data: AppData, iso: string): JumpPerson[] {
   });
 }
 
-/** Every page in sidebar order, with the sidebar entry it is a tab of. */
-const PAGES: { id: PageId; within: string }[] = [...PINNED, ...GROUPS.flatMap((g) => g.entries), SETTINGS_ENTRY].flatMap((entry) =>
-  [...entry.pages, ...(entry.within ?? [])].map((id) => ({ id, within: entry.label === PAGE_META[id].label ? '' : entry.label })),
-);
+/** Every page in sidebar order, with the sidebar section it belongs to. */
+const PAGES = QUICK_JUMP_PAGES;
 
 /** How well a name fits what was typed, best first: whole words, its start, word starts, then anywhere. null = not at all. */
 function fit(name: string, query: string): number | null {
@@ -106,7 +104,14 @@ const best = (...ranks: (number | null)[]) => {
 /** What the dialog lists for `typed`: every page when empty, otherwise matching people, sessions to log and pages. */
 export function jumpSections(data: AppData, people: JumpPerson[], at: Place, typed: string): JumpSection[] {
   const query = typed.trim();
-  const isHere = (id: PageId) => at.page === id && !Object.keys(at.params).length;
+  const isHere = (id: PageId) => {
+    if (at.page !== id) return false;
+    const keys = Object.keys(at.params);
+    if (!keys.length) return true;
+    if (id === 'calendar') return keys.every((k) => k === 'view') && at.params.view !== 'month';
+    if (id === 'sessionLogs') return keys.every((k) => k === 'view') && at.params.view !== 'table';
+    return false;
+  };
   const pages = matching(
     // Like Ctrl+L, starting another blank session is not offered from inside the logger.
     PAGES.filter((p) => p.id !== 'logSession' || at.page !== 'logSession'),
@@ -116,12 +121,12 @@ export function jumpSections(data: AppData, people: JumpPerson[], at: Place, typ
     id: 'pages',
     title: 'Pages',
     more: 0,
-    items: pages.map(({ item: { id, within } }) => ({
+    items: pages.map(({ item: { id, within, params } }) => ({
       key: `page-${id}`,
       icon: PAGE_META[id].icon,
       label: PAGE_META[id].label,
       note: isHere(id) ? 'You’re here' : id === 'logSession' ? `${MOD}+L` : within,
-      to: isHere(id) ? null : id === 'logSession' ? { log: {} } : { page: id, params: {} },
+      to: isHere(id) ? null : id === 'logSession' ? { log: {} } : { page: id, params: params ? { ...params } : {} },
     })),
   };
   if (!query) return [pageSection];
@@ -203,11 +208,20 @@ export function QuickJumpProvider({ children }: { children: ReactNode }) {
 export function QuickJumpButton() {
   const show = useContext(OpenCtx);
   if (!show) throw new Error('QuickJumpButton outside QuickJumpProvider');
+  const label = `Quick jump (${MOD}+K)`;
   return (
-    <button type="button" className="qj-open" aria-haspopup="dialog" aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'} onClick={show}>
-      <Search size={16} strokeWidth={2.2} aria-hidden />
-      <span>Quick jump</span>
-      <kbd className="qj-key" aria-hidden>{MOD}+K</kbd>
+    <button
+      type="button"
+      className="qj-open"
+      aria-label={label}
+      title={label}
+      aria-haspopup="dialog"
+      aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
+      onClick={show}
+    >
+      <Search size={17} strokeWidth={2.2} aria-hidden />
+      <span className="sb-label">Quick jump</span>
+      <kbd className="qj-key sb-label" aria-hidden>{MOD}+K</kbd>
     </button>
   );
 }

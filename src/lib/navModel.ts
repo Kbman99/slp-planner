@@ -1,17 +1,18 @@
 import {
   Cake,
   CalendarDays,
+  ChartNoAxesCombined,
   ClipboardList,
   ClipboardPlus,
   Clock,
   DoorOpen,
   Home,
   ListChecks,
-  Printer,
   MessagesSquare,
   NotebookPen,
   Palette,
   Phone,
+  Printer,
   Receipt,
   School,
   Settings,
@@ -20,12 +21,16 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import type { PageId } from './nav';
+import type { NavParams, PageId } from './nav';
 
-/** Sidebar layout: pinned pages, collapsible groups, and related pages combined into one entry with tabs. */
+/**
+ * Tempo navigation registry: top-level icon-rail sections, accordion subpages, page metadata,
+ * Quick jump page list, and horizontal PageTabs groups.
+ */
 
 export const PAGE_META: Record<PageId, { label: string; icon: LucideIcon }> = {
   dashboard: { label: 'Dashboard', icon: Home },
+  calendar: { label: 'Calendar', icon: CalendarDays },
   caseload: { label: 'Caseload', icon: Users },
   goals: { label: 'Goals', icon: Target },
   availability: { label: 'Availability', icon: Clock },
@@ -47,61 +52,277 @@ export const PAGE_META: Record<PageId, { label: string; icon: LucideIcon }> = {
   customize: { label: 'Customize', icon: Palette },
 };
 
-/** One sidebar button. With several pages, the first opens and the others are tabs on top of it. */
-export interface NavEntry {
+export interface NavTarget {
+  page: PageId;
+  params?: NavParams;
+}
+
+export interface NavChild {
+  id: string;
+  label: string;
+  target: NavTarget;
+  /** Matches when this child corresponds to the active page and view params. */
+  matches?: (page: PageId, params: NavParams) => boolean;
+}
+
+export interface NavSection {
+  id: string;
   label: string;
   icon: LucideIcon;
+  /** Destination opened when clicking/tapping the section itself. */
+  target: NavTarget;
+  /** Accordion subpages shown when the section is expanded. Empty for single-page sections. */
+  children: NavChild[];
+  /** Primary pages owned by this section, in Quick jump order. */
   pages: PageId[];
-  /** Pages reached from this entry that have no tab of their own; the entry stays highlighted on them. */
+  /** Implicit pages reached from this section without a tab or child of their own. */
   within?: PageId[];
 }
 
-const page = (id: PageId): NavEntry => ({ ...PAGE_META[id], pages: [id] });
-
-/** Always visible at the top. */
-export const PINNED: NavEntry[] = [
-  page('dashboard'),
-  page('caseload'),
-  { label: 'Sessions', icon: NotebookPen, pages: ['sessionLogs', 'availability', 'tracker', 'billing'], within: ['logSession'] },
-];
-
-export interface NavGroup {
-  id: string;
-  title: string;
-  entries: NavEntry[];
+export interface TabGroup {
+  label: string;
+  pages: PageId[];
 }
 
-/** Collapsible sections below the pinned pages. */
-export const GROUPS: NavGroup[] = [
+/** Main Tempo icon-rail sections in order, with Calendar immediately after Dashboard. */
+export const NAV_SECTIONS: NavSection[] = [
   {
-    id: 'students',
-    title: 'Students',
-    entries: [
-      page('goals'),
-      page('dismissals'),
-      { label: 'Contacts', icon: Phone, pages: ['caregiverLog', 'staffLog', 'staffInfo'] },
+    id: 'dashboard',
+    label: 'Dashboard',
+    icon: Home,
+    target: { page: 'dashboard' },
+    children: [],
+    pages: ['dashboard'],
+  },
+  {
+    id: 'calendar',
+    label: 'Calendar',
+    icon: CalendarDays,
+    target: { page: 'calendar', params: { view: 'week' } },
+    children: [
+      {
+        id: 'calendar-week',
+        label: 'Week',
+        target: { page: 'calendar', params: { view: 'week' } },
+        matches: (page, params) => page === 'calendar' && params.view !== 'month',
+      },
+      {
+        id: 'calendar-month',
+        label: 'Month',
+        target: { page: 'calendar', params: { view: 'month' } },
+        matches: (page, params) => page === 'calendar' && params.view === 'month',
+      },
+      {
+        id: 'calendar-availability',
+        label: 'Availability',
+        target: { page: 'availability' },
+        matches: (page) => page === 'availability',
+      },
     ],
+    pages: ['calendar', 'availability'],
+  },
+  {
+    id: 'caseload',
+    label: 'Caseload',
+    icon: Users,
+    target: { page: 'caseload' },
+    children: [
+      {
+        id: 'caseload-list',
+        label: 'Student list',
+        target: { page: 'caseload' },
+        matches: (page) => page === 'caseload',
+      },
+      {
+        id: 'caseload-dismissals',
+        label: 'Dismissals',
+        target: { page: 'dismissals' },
+        matches: (page) => page === 'dismissals',
+      },
+    ],
+    pages: ['caseload', 'dismissals'],
+  },
+  {
+    id: 'sessions',
+    label: 'Sessions',
+    icon: NotebookPen,
+    target: { page: 'sessionLogs', params: { view: 'today' } },
+    children: [
+      {
+        id: 'sessions-today',
+        label: 'Today',
+        target: { page: 'sessionLogs', params: { view: 'today' } },
+        matches: (page, params) => (page === 'sessionLogs' && params.view !== 'table') || page === 'logSession',
+      },
+      {
+        id: 'sessions-history',
+        label: 'History',
+        target: { page: 'sessionLogs', params: { view: 'table' } },
+        matches: (page, params) => page === 'sessionLogs' && params.view === 'table',
+      },
+      {
+        id: 'sessions-tracker',
+        label: 'Tracker',
+        target: { page: 'tracker' },
+        matches: (page) => page === 'tracker',
+      },
+      {
+        id: 'sessions-billing',
+        label: 'Billing',
+        target: { page: 'billing' },
+        matches: (page) => page === 'billing',
+      },
+    ],
+    pages: ['sessionLogs', 'tracker', 'billing'],
+    within: ['logSession'],
+  },
+  {
+    id: 'goals',
+    label: 'Goals',
+    icon: Target,
+    target: { page: 'goals' },
+    children: [],
+    pages: ['goals'],
   },
   {
     id: 'paperwork',
-    title: 'Paperwork',
-    entries: [
-      page('iep'),
-      { label: 'Evals', icon: ClipboardList, pages: ['caseloadEvals', 'initialEvals'] },
-      page('progressReports'),
-      page('reports'),
-      page('ageCalc'),
+    label: 'Paperwork',
+    icon: ClipboardList,
+    target: { page: 'iep' },
+    children: [
+      {
+        id: 'paperwork-iep',
+        label: 'IEP Meetings',
+        target: { page: 'iep' },
+        matches: (page) => page === 'iep',
+      },
+      {
+        id: 'paperwork-caseload-evals',
+        label: 'Caseload Evals',
+        target: { page: 'caseloadEvals' },
+        matches: (page) => page === 'caseloadEvals',
+      },
+      {
+        id: 'paperwork-initial-evals',
+        label: 'Initial Evals',
+        target: { page: 'initialEvals' },
+        matches: (page) => page === 'initialEvals',
+      },
+      {
+        id: 'paperwork-progress',
+        label: 'Progress Reports',
+        target: { page: 'progressReports' },
+        matches: (page) => page === 'progressReports',
+      },
     ],
+    pages: ['iep', 'caseloadEvals', 'initialEvals', 'progressReports'],
+  },
+  {
+    id: 'contacts',
+    label: 'Contacts',
+    icon: Phone,
+    target: { page: 'caregiverLog' },
+    children: [
+      {
+        id: 'contacts-caregiver',
+        label: 'Caregiver log',
+        target: { page: 'caregiverLog' },
+        matches: (page) => page === 'caregiverLog',
+      },
+      {
+        id: 'contacts-staff-log',
+        label: 'Staff log',
+        target: { page: 'staffLog' },
+        matches: (page) => page === 'staffLog',
+      },
+      {
+        id: 'contacts-staff-info',
+        label: 'Staff info',
+        target: { page: 'staffInfo' },
+        matches: (page) => page === 'staffInfo',
+      },
+    ],
+    pages: ['caregiverLog', 'staffLog', 'staffInfo'],
+  },
+  {
+    id: 'reports',
+    label: 'Reports and tools',
+    icon: ChartNoAxesCombined,
+    target: { page: 'reports' },
+    children: [
+      {
+        id: 'reports-reports',
+        label: 'Reports',
+        target: { page: 'reports' },
+        matches: (page) => page === 'reports',
+      },
+      {
+        id: 'reports-age-calc',
+        label: 'Age calculator',
+        target: { page: 'ageCalc' },
+        matches: (page) => page === 'ageCalc',
+      },
+    ],
+    pages: ['reports', 'ageCalc'],
   },
 ];
 
-/** The Settings button in the sidebar footer. */
-export const SETTINGS_ENTRY: NavEntry = { label: 'Settings', icon: Settings, pages: ['settings', 'customize'] };
+/** Settings section in the sidebar footer, with Customize reachable alongside Settings. */
+export const SETTINGS_SECTION: NavSection = {
+  id: 'settings',
+  label: 'Settings',
+  icon: Settings,
+  target: { page: 'settings' },
+  children: [
+    {
+      id: 'settings-general',
+      label: 'Settings',
+      target: { page: 'settings' },
+      matches: (page) => page === 'settings',
+    },
+    {
+      id: 'settings-customize',
+      label: 'Customize',
+      target: { page: 'customize' },
+      matches: (page) => page === 'customize',
+    },
+  ],
+  pages: ['settings', 'customize'],
+};
 
-const TABBED = [...PINNED, ...GROUPS.flatMap((g) => g.entries), SETTINGS_ENTRY].filter((e) => e.pages.length > 1);
+const ALL_SECTIONS: NavSection[] = [...NAV_SECTIONS, SETTINGS_SECTION];
 
-/** The tabbed entry a page belongs to, if any. */
-export const tabsFor = (id: PageId): NavEntry | undefined => TABBED.find((e) => e.pages.includes(id));
+/** Every page in sidebar order, with its parent section label and default params when needed. */
+export const QUICK_JUMP_PAGES: { id: PageId; within: string; params?: NavParams }[] = ALL_SECTIONS.flatMap((section) =>
+  [...section.pages, ...(section.within ?? [])].map((id) => ({
+    id,
+    within: section.label === PAGE_META[id].label ? '' : section.label,
+    ...(id === 'calendar' ? { params: { view: 'week' } } : {}),
+  })),
+);
 
-/** The collapsible group holding a page, if any. */
-export const groupOf = (id: PageId): NavGroup | undefined => GROUPS.find((g) => g.entries.some((e) => e.pages.includes(id)));
+/** Related pages that share a top tab bar inside the page content. */
+const TAB_GROUPS: TabGroup[] = [
+  { label: 'Calendar', pages: ['calendar', 'availability'] },
+  { label: 'Sessions', pages: ['sessionLogs', 'tracker', 'billing'] },
+  { label: 'Evals', pages: ['caseloadEvals', 'initialEvals'] },
+  { label: 'Contacts', pages: ['caregiverLog', 'staffLog', 'staffInfo'] },
+  { label: 'Settings', pages: ['settings', 'customize'] },
+];
+
+/** Default navigation parameters when opening a page from a generic tab. */
+export const defaultTabParams = (id: PageId): NavParams => (id === 'calendar' ? { view: 'week' } : {});
+
+/** The tabbed group a page belongs to, if any. */
+export const tabsFor = (id: PageId): TabGroup | undefined => TAB_GROUPS.find((g) => g.pages.includes(id));
+
+/** Whether a sidebar section owns the current page (directly or via an implicit route like logSession). */
+export const isSectionActive = (section: NavSection, page: PageId): boolean =>
+  section.pages.includes(page) || Boolean(section.within?.includes(page));
+
+/** Whether an accordion child matches the current page and navigation params. */
+export const isChildActive = (child: NavChild, page: PageId, params: NavParams): boolean =>
+  child.matches ? child.matches(page, params) : child.target.page === page;
+
+/** The sidebar section holding a page, if any. */
+export const sectionOf = (page: PageId): NavSection | undefined => ALL_SECTIONS.find((s) => isSectionActive(s, page));
