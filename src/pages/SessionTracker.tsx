@@ -8,7 +8,7 @@ import { addDays, fmtDate, fmtDowMD, fmtMD, mondayOf, parseISO, toISO, today, WE
 import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow, type TrackerWeek, type WeekType } from '../lib/tracker';
 import { firstSchoolDay, weeklyDaysOff } from '../lib/schoolDays';
-import { fromTimeInput, SCHEDULE_SLOTS, SCHEDULE_START, SLOT_MIN, toTimeInput } from '../lib/schedule';
+import { fromTimeInput, GRID_MIN, SCHEDULE_SLOTS, SCHEDULE_START, SLOT_MIN, toTimeInput } from '../lib/schedule';
 import { WEEKDAYS, type TrackerSettings } from '../lib/types';
 
 export type TrackerFilter = 'all' | 'owed' | 'behind';
@@ -35,7 +35,7 @@ const NOOP_PATCH = () => undefined;
 
 /** The school day fits the Availability grid: 7:00 to 16:00. */
 const DAY_MIN = SCHEDULE_START;
-const DAY_MAX = SCHEDULE_START + SCHEDULE_SLOTS * SLOT_MIN;
+const DAY_MAX = SCHEDULE_START + SCHEDULE_SLOTS * GRID_MIN;
 
 /** Build all/owed/behind table views and total makeups owed in a single pass, preserving row order. */
 export function deriveTrackerRows(rows: readonly TrackerRow[]): TrackerViewRows {
@@ -173,7 +173,7 @@ const DaysOff = memo(function DaysOff({
       <p className="field-hint">
         {from && !picked.length
           ? 'That is already off: a weekend, a No School week, or a day on the list.'
-          : 'Holidays and staff days. Legal deadlines count school days, and planned sessions skip these.'}
+          : 'Holidays and staff days. Legal deadlines count school days. Planned sessions skip these and count as excused (no school), so no makeup is owed.'}
       </p>
     </div>
   );

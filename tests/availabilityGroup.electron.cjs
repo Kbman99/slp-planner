@@ -99,7 +99,7 @@ if (process.type === 'renderer') {
       return [[r.left + 2, r.top + 2], [r.right - 2, r.bottom - 2]].every(([x, y]) => a.contains(document.elementFromPoint(x, y))); })()`;
 
     const openAvailability = async () => {
-      await js(`const b = [...document.querySelectorAll('.sidebar button, nav button')].find((b) => b.innerText.trim() === 'Sessions'); b.click()`);
+      await js(`const b = [...document.querySelectorAll('.sidebar button, nav button')].find((b) => b.innerText.trim() === 'Calendar'); b.click()`);
       await until(button('Availability'));
       await click('Availability');
       await until(`document.querySelector('.av-grid')`);
@@ -116,6 +116,8 @@ if (process.type === 'renderer') {
 
     step('reaching students');
     await shot('01-calm');
+    await eq(`document.querySelector('.av-scroll').scrollWidth <= document.querySelector('.av-scroll').clientWidth + 1`, true, 'the default day fits the frame');
+    await eq(`getComputedStyle(document.querySelector('.av-scroll')).borderBottomLeftRadius !== '0px'`, true, 'schedule has a rounded frame');
     await eq(`document.querySelector('.av-group-bar')`, null, 'no group tools until someone is picked');
     await click('Go to students');
     await eq('document.activeElement.type', 'checkbox');
@@ -161,6 +163,21 @@ if (process.type === 'renderer') {
     await eq(CHIPS, ['Farah A.', 'Gabriel S.', 'Harlow J.'], 'every pick stays, shown or not');
     await eq(`document.querySelector('.av-open .av-label').textContent`, 'Open for all 3');
     await shot('03-group');
+
+    step('compare schedules without painting and return with the group intact');
+    await click('Find a group time');
+    await eq(`document.querySelector('.av-brushes')`, null);
+    await eq(`document.querySelectorAll('.av-grade-name').length`, 0);
+    await eq(CHIPS, ['Farah A.', 'Gabriel S.', 'Harlow J.']);
+    await eq(`document.querySelector('.av-grid').getAttribute('aria-readonly')`, 'true');
+    const comparedSlot = `document.querySelector('.av-row td[data-c="0"]')`;
+    const previousSlot = await get(`${comparedSlot}.getAttribute('aria-label')`);
+    await js(`${comparedSlot}.focus()`);
+    await key('Space');
+    await eq(`${comparedSlot}.getAttribute('aria-label')`, previousSlot);
+    await click('Edit schedules');
+    await eq(`!!document.querySelector('.av-brushes')`, true);
+    await eq(CHIPS, ['Farah A.', 'Gabriel S.', 'Harlow J.']);
 
     step('only the picked rows');
     await click('Show only picked');
@@ -231,7 +248,12 @@ if (process.type === 'renderer') {
 
     step('closing an untouched plan keeps the group');
     await grade('3');
-    const suggested = await get(`document.querySelector('.av-group-bar p strong + strong, .av-group-bar p span strong').textContent`);
+    // The plan starts at the first opening long enough for a session (30 minutes); with 5-minute slots shorter ones are listed too.
+    const suggested = await get(`[...document.querySelectorAll('.av-group-bar p strong')].map((s) => s.textContent).find((t) => {
+      const m = /^(\\d+):(\\d+)–(\\d+):(\\d+)$/.exec(t); if (!m) return false;
+      const toMin = (h, mm) => ((+h % 12) + (+h < 7 ? 12 : 0)) * 60 + +mm;
+      return toMin(m[3], m[4]) - toMin(m[1], m[2]) >= 30;
+    })`);
     await click('Plan group session');
     await until(DRAWER);
     await eq(`document.querySelectorAll('.form-drawer .ls-chip').length`, 2);
@@ -283,7 +305,9 @@ if (process.type === 'renderer') {
     const plans = await get(`document.querySelectorAll('.av-plan-row').length`);
     await js(`${button('Plan session', `document.querySelector('.page-head')`)}.click()`);
     await until(DRAWER);
-    await js(`const s = document.querySelector('#plan-student'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'june'); s.dispatchEvent(new Event('change', { bubbles: true }))`);
+    await js(`const s = document.querySelector('#plan-student'); s.focus(); s.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+    await until(`document.querySelector('.sp-option[data-value="june"]')`);
+    await js(`document.querySelector('.sp-option[data-value="june"]').click()`);
     await click('Plan session', DRAWER);
     await until(`!${DRAWER}`);
     await eq(`document.querySelectorAll('.av-plan-row').length`, plans + 1);

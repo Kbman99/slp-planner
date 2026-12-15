@@ -9,11 +9,11 @@
  */
 @media screen and (max-height: 720px) {
   /* ---------- Sessions and Caseload: header ---------- */
-  .app .page:has(> .page-head > .page-actions > :is([data-tour-anchor='log-session'], .seg + .btn-quiet)) {
+  .app:not([data-page='calendar']) .page:has(> .page-head > .page-actions > :is([data-tour-anchor='log-session'], .seg + .btn-quiet)) {
     padding-top: 14px;
     padding-bottom: 24px;
   }
-  .app .page-head:has(> .page-actions > :is([data-tour-anchor='log-session'], .seg + .btn-quiet)) {
+  .app:not([data-page='calendar']) .page-head:has(> .page-actions > :is([data-tour-anchor='log-session'], .seg + .btn-quiet)) {
     align-items: center;
     gap: 8px 16px;
     margin-bottom: 12px;
@@ -137,7 +137,7 @@
   }
 
   /* ---------- Sessions table and Caseload ---------- */
-  .app .page-head:has(> .page-actions > :is([data-tour-anchor='log-session'], .seg + .btn-quiet)) ~ .page-body {
+  .app:not([data-page='calendar']) .page-head:has(> .page-actions > :is([data-tour-anchor='log-session'], .seg + .btn-quiet)) ~ .page-body {
     .ro-notice {
       margin-bottom: 8px;
     }

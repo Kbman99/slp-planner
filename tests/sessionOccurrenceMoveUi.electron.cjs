@@ -89,7 +89,7 @@ const run = async () => {
   `);
   assert.deepEqual(openInfo.names, ['Maya Sample', 'Owen Tate'], 'all effective participants named');
   assert.equal(openInfo.lengthMin, '30', 'preserves source duration');
-  assert.match(openInfo.scopeText, /Moves Thu 12\/10 only/);
+  assert.match(openInfo.scopeText, /Only the Thu 12\/10 session moves/);
   assert.equal(openInfo.hasJoinControl, false, 'no join-existing mode exposed');
   assert.equal(openInfo.hasLengthInput, false, 'duration is preserved, not editable');
 

@@ -1,10 +1,12 @@
 import { AlertTriangle, ArrowDown, CalendarPlus, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { overlappingCommitments, timedCommitmentLabel } from '../lib/timedCommitments';
 import { AvailabilityBrushes, catColor, catName } from '../components/AvailabilityBrushes';
-import { AvailabilityCalendar } from '../components/AvailabilityCalendar';
 import { TextInput } from '../components/cells';
 import { useDialogs } from '../components/Dialog';
 import { EmptyState } from '../components/Mascot';
+import { useNav } from '../lib/nav';
+import { CalendarViews } from '../components/CalendarOverview';
 import { Page, useFindShortcut } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
 import {
@@ -26,6 +28,7 @@ import {
   fmtClock,
   fmtRange,
   FREE_SLOT,
+  GRID_MIN,
   gradeDay,
   gradeKey,
   gradeRowFor,
@@ -36,12 +39,10 @@ import {
   planDays,
   plansOn,
   recurringPlanWarnings,
-  SLOT_MIN,
   slotOf,
   studentDay,
   studentRowFor,
   WEEKDAY_LABEL,
-  weekdayOf,
   type Layer,
 } from '../lib/schedule';
 import { useStore } from '../lib/store';
@@ -157,14 +158,14 @@ export default function Availability() {
 
   const [daySaved, setDay] = useSessionState<Day>('day', 'all');
   const day: Day = daySaved === 'all' || WEEKDAYS.includes(daySaved) ? daySaved : 'all';
-  const [viewModeSaved, setViewMode] = useSessionState<'editor' | 'calendar'>('view', 'editor');
-  const viewMode: 'editor' | 'calendar' = viewModeSaved === 'calendar' ? 'calendar' : 'editor';
-  const [calDate, setCalDate] = useSessionState<string>('calDate', todayISO());
+  const nav = useNav();
+  const calDate = validISO(nav.params.date) || todayISO();
   const [brushSaved, setBrush] = useSessionState<string>('brush', cats[0]?.id ?? FREE_SLOT);
   const brush = brushSaved === FREE_SLOT || brushSaved === RESET_BRUSH || catById.has(brushSaved) ? brushSaved : FREE_SLOT;
   const [pickedSaved, setPicked] = useSessionState<string[]>('picked', []);
 
   // The typed search is never stored: it is usually a student's name.
+  const [compare, setCompare] = useState(false);
   const [query, setQuery] = useState('');
   const [gradeSaved, setGradeFilter] = useSessionState<string>('grade', '');
   const [onlyPickedSaved, setOnlyPicked] = useSessionState<boolean>('onlyPicked', false);
@@ -258,14 +259,15 @@ export default function Availability() {
 
   // While a stroke is in progress, show it on a draft; one change (and one Undo) lands on release.
   const allRows = buildRows(data);
-  const baseRows = filtering ? allRows.filter(shown) : allRows;
+  const visibleRows = (list: GridRow[]) => list.filter(r => (!compare || r.kind === 'student') && (!filtering || shown(r)));
+  const baseRows = visibleRows(allRows);
   const strokeRow = stroke ? baseRows[stroke.r] : undefined;
   const view =
     stroke && strokeRow
       ? applyPaint(data, strokeRow.target, from + Math.min(stroke.anchor, stroke.cur), from + Math.max(stroke.anchor, stroke.cur), brushValue(brush, strokeRow.kind, day), day)
       : data;
   const viewRows = view === data ? allRows : buildRows(view);
-  const rows = view === data ? baseRows : filtering ? viewRows.filter(shown) : viewRows;
+  const rows = view === data ? baseRows : visibleRows(viewRows);
   const gradeCount = rows.filter((r) => r.kind === 'grade').length;
   const studentCount = rows.length - gradeCount;
 
@@ -305,11 +307,13 @@ export default function Availability() {
       return why.length ? [`${listShortName(data, s)}: ${why.join(', ')}`] : [];
     }),
   );
-  const clinicianBusyAt = cols.map((i) =>
-    dayPlans
+  const clinicianBusyAt = cols.map((i) => [
+    ...overlappingCommitments(data, iso, minOf(i), GRID_MIN)
+      .map(c => `${timedCommitmentLabel(c)} ${fmtRange(c.start, c.minutes)}`),
+    ...dayPlans
       .filter((p) => !p.studentIds.some((id) => pickedSet.has(id)) && slotOf(p.start) <= i && i <= slotOf(p.start + p.minutes - 1))
       .map((p) => `Clinician booked (${names(p.studentIds)}) ${fmtRange(p.start, p.minutes)}`),
-  );
+  ]);
   const freeRanges = picked.length && schoolOpen ? runs(cols.map((_, c) => !busyAt[c]!.length && !clinicianBusyAt[c]!.length), from) : [];
 
   // ----- painting -----
@@ -327,7 +331,7 @@ export default function Availability() {
   };
 
   const strokeLabel = (rowsTouched: GridRow[], a: number, b: number) =>
-    `Painted ${rowsTouched.length === 1 ? rowsTouched[0]!.name : `${rowsTouched.length} rows`}${day === 'all' ? '' : `, ${WEEKDAY_LABEL[day]}`} ${fmtRange(minOf(a), (b - a + 1) * SLOT_MIN)}`;
+    `Painted ${rowsTouched.length === 1 ? rowsTouched[0]!.name : `${rowsTouched.length} rows`}${day === 'all' ? '' : `, ${WEEKDAY_LABEL[day]}`} ${fmtRange(minOf(a), (b - a + 1) * GRID_MIN)}`;
 
   const endStroke = (commit: boolean) => {
     const s = strokeRef.current;
@@ -344,7 +348,7 @@ export default function Availability() {
   const onPointerDown = (e: PointerEvent<HTMLTableElement>) => {
     const el = e.target as HTMLElement;
     const cell = el.closest<HTMLElement>('td[data-c]');
-    if (!cell || e.button !== 0 || el.closest('.av-plan')) return;
+    if (compare || !cell || e.button !== 0 || el.closest('.av-plan')) return;
     e.preventDefault();
     const r = Number(cell.dataset.r);
     const c = Number(cell.dataset.c);
@@ -427,12 +431,13 @@ export default function Availability() {
     else if (e.key === 'End') to = { r: e.ctrlKey ? rows.length - 1 : r0, c: n - 1 };
     if (to) {
       e.preventDefault();
-      if (e.shiftKey && !anchor) setAnchor({ key: rows[r0]!.key, c: c0 });
+      if (!compare && e.shiftKey && !anchor) setAnchor({ key: rows[r0]!.key, c: c0 });
       if (!e.shiftKey) setAnchor(null);
       moved.current = true;
       setFocus({ key: rows[Math.max(0, Math.min(rows.length - 1, to.r))]!.key, c: Math.max(0, Math.min(n - 1, to.c)) });
       return;
     }
+    if (compare) return;
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       paintSelection(false);
@@ -451,7 +456,7 @@ export default function Availability() {
 
   const removeGrade = async (r: AvailabilityRow) => {
     const title = gradeTitle(r.grade);
-    if (hasPaint(r) && !(await confirm({ title: `Remove ${title}?`, message: 'Its painted times are removed too. Its students will show no grade times.', confirmLabel: 'Remove', danger: true }))) return;
+    if (hasPaint(r) && !(await confirm({ title: `Remove ${title}?`, message: 'This removes the grade schedule. Students in this grade will lose their grade-level availability.', confirmLabel: 'Remove', danger: true }))) return;
     remove('availability', r.id, `Removed ${title}`);
   };
 
@@ -473,7 +478,7 @@ export default function Availability() {
   };
 
   const removeOrphan = async (r: AvailabilityRow) => {
-    if (hasPaint(r) && !(await confirm({ title: `Remove ${r.studentName || 'this row'}?`, message: 'Its painted times are removed too.', confirmLabel: 'Remove', danger: true }))) return;
+    if (hasPaint(r) && !(await confirm({ title: `Remove ${r.studentName || 'this row'}?`, message: 'This also removes the times marked for this student.', confirmLabel: 'Remove', danger: true }))) return;
     remove('availability', r.id, `Removed ${r.studentName || 'unmatched row'}`);
   };
 
@@ -587,7 +592,7 @@ export default function Availability() {
     setDrawer(null);
   };
   const deletePlan = async (plan: PlannedSession) => {
-    if (!(await confirm({ title: 'Delete this planned session?', message: 'It comes off the schedule and Sessions.', confirmLabel: 'Delete', danger: true }))) return;
+    if (!(await confirm({ title: 'Delete this planned session?', message: 'This removes the plan from the schedule and Sessions.', confirmLabel: 'Delete', danger: true }))) return;
     remove('plannedSessions', plan.id, 'Deleted planned session');
     setDrawer(null);
   };
@@ -599,12 +604,12 @@ export default function Availability() {
     [data.plannedSessions],
   );
   const planListWarnings = useMemo(
-    () => viewMode === 'calendar' ? new Map<string, string[]>() : new Map(plans.map((p) => [p.id,
+    () => new Map(plans.map((p) => [p.id,
       p.everyWeeks > 0
         ? recurringPlanWarnings(named, p, now)
         : planDays(p).flatMap((wd) => conflictLines(named, planConflicts(named, p, wd, p.date))),
     ])),
-    [named, now, plans, viewMode],
+    [named, now, plans],
   );
 
   // ----- rendering helpers -----
@@ -616,7 +621,7 @@ export default function Availability() {
     if (m % 60 === 0 || !last) hours.push({ label: m % 60 === 0 ? fmtClock(m) : '', span: 1 });
     else last.span++;
   }
-  const tableWidth = `calc(var(--av-label) + var(--av-pick) + var(--slot) * ${n})`;
+  const minWidth = `calc(var(--av-label) + var(--av-pick) + 7px * ${n})`;
 
   const srcText = (r: GridRow, i: number) => {
     const s = r.src[i];
@@ -634,9 +639,12 @@ export default function Availability() {
       const cat = catById.get(r.eff[i] ?? '');
       const own = r.src[i] === 'own';
       const marked = own && (r.kind === 'student' || day !== 'all');
-      // Name a category inside runs of 3 or more slots.
+      // Adjacent slots form one block until the category or its source changes.
+      const connects = (j: number) => r.eff[j] === r.eff[i] && r.src[j] === r.src[i];
+      const first = cat && (c === 0 || !connects(i - 1));
+      const last = cat && (c === n - 1 || !connects(i + 1));
       let runLen = 0;
-      if (cat && r.eff[i - 1] !== r.eff[i] || (cat && c === 0)) while (c + runLen < n && r.eff[i + runLen] === r.eff[i]) runLen++;
+      if (first) while (c + runLen < n && connects(i + runLen)) runLen++;
       const what = cat ? catName(cat) : 'Free';
       const src = srcText(r, i);
       const label = `${r.name}, ${dayName} ${fmtClock(minOf(i))}, ${what}${src ? ` (${src})` : ''}`;
@@ -652,12 +660,12 @@ export default function Availability() {
           aria-selected={inSel || undefined}
           aria-label={label}
           title={`${fmtClock(minOf(i))} · ${what}${src ? ` · ${src}` : ''}`}
-          className={`av-cell${cat ? ' busy' : ''}${cat && !own ? ' inherited' : ''}${marked ? ' own' : ''}${r.ownFree[i] ? ' own-free' : ''}${minOf(i) % 60 === 0 ? ' hr' : ''}${inSel ? ' sel' : ''}`}
+          className={`av-cell${cat ? ' busy' : ''}${first ? ' begins' : ''}${last ? ' ends' : ''}${cat && !own ? ' inherited' : ''}${marked ? ' own' : ''}${r.ownFree[i] ? ' own-free' : ''}${minOf(i) % 60 === 0 ? ' hr' : minOf(i) % 15 ? ' sub' : ''}${inSel ? ' sel' : ''}`}
           style={cat ? ({ '--cat': catColor(cat) } as CSSProperties) : undefined}
         >
-          {runLen >= 3 && (
-            <span className="av-run" style={{ width: `calc(var(--slot) * ${runLen})` }} aria-hidden>
-              {what}
+          {runLen * GRID_MIN >= 30 && (
+            <span className="av-run" style={{ width: `calc(100% * ${runLen})` }} aria-hidden>
+              {what === 'Core instruction' && runLen * GRID_MIN <= 45 ? 'Core' : what}
             </span>
           )}
           {plansHere.map((p) => {
@@ -668,7 +676,7 @@ export default function Availability() {
                 type="button"
                 tabIndex={-1}
                 className={`av-plan${warn.length ? ' warn' : ''}`}
-                style={{ left: `calc(var(--slot) * ${(p.start - minOf(i)) / SLOT_MIN})`, width: `calc(var(--slot) * ${Math.min(p.minutes, minOf(to) - p.start) / SLOT_MIN})` }}
+                style={{ left: `calc(100% * ${(p.start - minOf(i)) / GRID_MIN})`, width: `calc(100% * ${Math.min(p.minutes, minOf(to) - p.start) / GRID_MIN})` }}
                 aria-label={`Planned session ${fmtRange(p.start, p.minutes)} with ${names(p.studentIds)}`}
                 aria-describedby={warn.length ? `av-plan-warn-${p.id}` : undefined}
                 title={[`Planned ${fmtRange(p.start, p.minutes)}: ${names(p.studentIds)}`, ...warn].join('\n')}
@@ -696,86 +704,57 @@ export default function Availability() {
   return (
     <Page
       title="Availability"
-      subtitle={
-        viewMode === 'calendar'
-          ? 'See planned sessions, ARDs, evaluations, and deadlines by week.'
-          : 'Set grade schedules, add student exceptions, or find a time for a group.'
-      }
       actions={
         <>
-          <div className="seg" role="group" aria-label="Availability view">
-            <button
-              type="button"
-              className={viewMode === 'editor' ? 'on' : undefined}
-              aria-pressed={viewMode === 'editor'}
-              onClick={() => {
-                setViewMode('editor');
-                track('feature', 'availability', 'view_editor');
-              }}
-            >
-              Edit schedules
-            </button>
-            <button
-              type="button"
-              className={viewMode === 'calendar' ? 'on' : undefined}
-              aria-pressed={viewMode === 'calendar'}
-              onClick={() => {
-                setViewMode('calendar');
-                track('feature', 'availability', 'view_calendar');
-              }}
-            >
-              Calendar
-            </button>
-          </div>
-          {viewMode === 'editor' && (
-            <div className="seg av-days" role="group" aria-label="Day">
-              {(['all', ...WEEKDAYS] as Day[]).map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  className={day === d ? 'on' : undefined}
-                  aria-pressed={day === d}
-                  title={d !== 'all' && changedDays.has(d) ? `${WEEKDAY_LABEL[d]} has changes from every day` : undefined}
-                  onClick={() => {
-                    setDay(d);
-                    setAnchor(null);
-                    setGroupNote('');
-                    track('feature', 'availability', 'day');
-                  }}
-                >
-                  {d === 'all' ? 'Every day' : WEEKDAY_LABEL[d]}
-                  {d !== 'all' && changedDays.has(d) && <span className="av-day-dot" aria-label="(has changes)" />}
-                </button>
-              ))}
-            </div>
-          )}
+          <CalendarViews active="availability" date={calDate} studentId={nav.params.studentId} />
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => {
-              if (viewMode === 'editor') return openPlan();
-              const date = validISO(calDate) || nextSchoolDay();
-              const weekday = weekdayOf(date);
-              openPlan({ date, weekdays: weekday ? [weekday] : [] });
-            }}
+            onClick={() => openPlan()}
           >
             <CalendarPlus size={17} strokeWidth={2.2} aria-hidden /> Plan session
           </button>
         </>
       }
     >
-      {viewMode === 'calendar' ? (
-        <AvailabilityCalendar
-          data={named}
-          anchorDate={calDate}
-          onAnchorChange={setCalDate}
-          onOpenPlan={(dateISO, wd) => openPlan({ date: dateISO, weekdays: [wd] })}
-          onEditPlan={editPlan}
-        />
-      ) : (
-      <>
+      <div className="tempo-availability-tools">
+        <div className="seg av-mode" role="group" aria-label="Availability task">
+          {[false, true].map(group => (
+            <button key={String(group)} type="button" className={compare === group ? 'on' : undefined}
+              aria-pressed={compare === group} onClick={() => {
+                if (compare === group) return;
+                endStroke(false);
+                setAnchor(null);
+                setCompare(group);
+                if (scroller.current) scroller.current.scrollTop = 0;
+              }}>
+              {group ? 'Find a group time' : 'Edit schedules'}
+            </button>
+          ))}
+        </div>
+        <div className="seg av-days" role="group" aria-label="Day">
+          {(['all', ...WEEKDAYS] as Day[]).map((d) => (
+            <button
+              key={d}
+              type="button"
+              className={day === d ? 'on' : undefined}
+              aria-pressed={day === d}
+              title={d !== 'all' && changedDays.has(d) ? `${WEEKDAY_LABEL[d]} has changes from every day` : undefined}
+              onClick={() => {
+                setDay(d);
+                setAnchor(null);
+                setGroupNote('');
+                track('feature', 'availability', 'day');
+              }}
+            >
+              {d === 'all' ? 'Every day' : WEEKDAY_LABEL[d]}
+              {d !== 'all' && changedDays.has(d) && <span className="av-day-dot" aria-label="(has changes)" />}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="av-toolbar">
-        <AvailabilityBrushes brush={brush} onBrush={setBrush} resetLabel={day === 'all' ? 'Use grade' : 'Same as every day'} />
+        {!compare && <AvailabilityBrushes brush={brush} onBrush={setBrush} resetLabel={day === 'all' ? 'Use grade' : 'Same as every day'} />}
         <div className="av-filters" data-area="filters">
           <input
             ref={searchRef}
@@ -817,10 +796,13 @@ export default function Availability() {
           <details className="av-layer-help">
             <summary>How schedules work</summary>
             <p><strong>Every day</strong> sets the usual schedule. Use a weekday tab for times that vary.</p>
-            <p>Students follow their grade schedule. Paint a student row only where that student needs a different schedule.</p>
+            <p>Lighter blocks come from the grade or everyday schedule. Switch to Edit schedules to paint exceptions on a student’s row.</p>
             <p>Tick students in the <strong>Group</strong> column, then choose a weekday to see conflicts with sessions already booked on that date. Picks stay while you search or change grade.</p>
           </details>
         </div>
+        {compare && !picked.length && (
+          <p className="av-compare-help">Pick students in the Group column to see shared openings. Choose a weekday to include bookings.</p>
+        )}
         {picked.length > 0 && (
           <div className="av-group-bar" data-area="group">
             <p role="status">
@@ -831,7 +813,7 @@ export default function Availability() {
                   {freeRanges.map(([a, b], k) => (
                     <span key={a}>
                       {k > 0 && ', '}
-                      <strong>{fmtRange(minOf(a), (b - a) * SLOT_MIN)}</strong>
+                      <strong>{fmtRange(minOf(a), (b - a) * GRID_MIN)}</strong>
                     </span>
                   ))}
                 </>
@@ -877,10 +859,11 @@ export default function Availability() {
       <div ref={scroller} className="av-scroll" data-area="grid">
         <table
           ref={table}
-          className="av-grid"
+          className={compare ? 'av-grid is-comparing' : 'av-grid'}
+          aria-readonly={compare}
           role="grid"
           aria-label={`Schedule, ${dayName}`}
-          style={{ width: tableWidth }}
+          style={{ width: '100%', minWidth }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={(e) => strokeRef.current?.pointerId === e.pointerId && endStroke(true)}
@@ -902,14 +885,14 @@ export default function Availability() {
               </th>
               {hours.map((h, k) => (
                 <th key={k} scope="colgroup" colSpan={h.span} className="av-hour">
-                  {h.span >= 2 ? h.label : ''}
+                  {h.span * GRID_MIN >= 30 ? h.label : ''}
                 </th>
               ))}
             </tr>
             <tr className="av-ticks" aria-hidden>
               <th className="av-label" />
               <th className="av-pick" />
-              {cols.map((i) => <th key={i} className={minOf(i) % 60 === 0 ? 'hr' : undefined} />)}
+              {cols.map((i) => <th key={i} className={minOf(i) % 60 === 0 ? 'hr' : minOf(i) % 15 ? 'sub' : undefined} />)}
             </tr>
             {picked.length > 0 && (
               <tr className="av-open">
@@ -922,21 +905,37 @@ export default function Availability() {
                   </button>
                 </th>
                 {cols.map((i, c) => {
+                  // One count per stretch of 5-minute slots that read the same, drawn across the stretch.
+                  const countKey = (k: number) => (busyAt[k]!.length ? `b${busyAt[k]!.length}` : clinicianBusyAt[k]!.length ? 'c' : '');
+                  const key = countKey(c);
+                  let span = 0;
+                  if (key && (c === 0 || countKey(c - 1) !== key)) while (c + span < n && countKey(c + span) === key) span++;
                   const busy = busyAt[c]!;
                   const clinBusy = clinicianBusyAt[c]!;
                   const free = picked.length - busy.length;
-                  const allFree = !busy.length && !clinBusy.length;
+                  const allFree = schoolOpen && !busy.length && !clinBusy.length;
+                  const opening = allFree && freeRanges.find(([a]) => a === i);
+                  const length = opening ? opening[1] - opening[0] : 0;
                   const reasons = [...busy, ...clinBusy];
                   const tip = `${fmtClock(minOf(i))} · ${
-                    allFree
+                    !schoolOpen ? 'No school' : allFree
                       ? 'everyone and clinician are free'
                       : busy.length
                         ? `free for ${free} of ${picked.length}\n${reasons.join('\n')}`
                         : `clinician booked\n${clinBusy.join('\n')}`
                   }`;
                   return (
-                    <td key={i} className={`${allFree ? 'all' : ''}${minOf(i) % 60 === 0 ? ' hr' : ''}`} title={tip} aria-label={tip}>
-                      {busy.length ? (picked.length < 10 ? `${free}/${picked.length}` : free) : clinBusy.length ? '·' : ''}
+                    <td key={i} className={`${allFree ? 'all' : ''}${minOf(i) % 60 === 0 ? ' hr' : minOf(i) % 15 ? ' sub' : ''}`} title={tip} aria-label={tip}>
+                      {opening && length * GRID_MIN >= 15 && (
+                        <span className="av-opening" style={{ width: `calc(100% * ${length})` }} aria-hidden>
+                          {fmtClock(minOf(i))}
+                        </span>
+                      )}
+                      {span * GRID_MIN >= 15 && (
+                        <span className="av-count" style={{ width: `calc(100% * ${span})` }} aria-hidden>
+                          {busy.length ? (picked.length < 10 ? `${free}/${picked.length}` : free) : '·'}
+                        </span>
+                      )}
                     </td>
                   );
                 })}
@@ -945,7 +944,7 @@ export default function Availability() {
           </thead>
 
           <tbody>
-            {(!filtering || gradeCount > 0) && section('Grades')}
+            {!compare && (!filtering || gradeCount > 0) && section('Grade schedules')}
             {rows.slice(0, gradeCount).map((r, ri) => {
               const g = r.row!;
               const count = students.filter((s) => gradeRowFor(data.availability, s.grade)?.id === g.id).length;
@@ -969,7 +968,7 @@ export default function Availability() {
                 </tr>
               );
             })}
-            {!filtering && (
+            {!filtering && !compare && (
               <tr className="av-add">
                 <th scope="row" className="av-label">
                   <button type="button" className="btn btn-quiet btn-small" onClick={addGrade}>
@@ -998,7 +997,7 @@ export default function Availability() {
                         {s.teacher && ` · ${s.teacher}`}
                       </span>
                     </div>
-                    {r.row && (
+                    {r.row && !compare && (
                       <span className="av-row-actions">
                         <button
                           type="button"
@@ -1115,9 +1114,6 @@ export default function Availability() {
           </EmptyState>
         )}
       </section>
-      </>
-      )}
-
       {drawer && (
         <PlanSessionDrawer
           data={named}

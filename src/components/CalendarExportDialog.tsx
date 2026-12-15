@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from '../lib/store';
 import { buildCalendar } from '../lib/ics';
 import { today, todayISO } from '../lib/dates';
+import { CALENDAR_NOTICE } from './ExportNotice';
 import { downloadTextFile } from '../lib/download';
 import { logProblem, type Problem } from '../lib/problems';
 import { taskEnd, track, useTask } from '../lib/telemetry';
@@ -110,7 +111,7 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
         setProblem({ title: 'The calendar file could not be saved', error: e });
         setFeedback({
           kind: 'error',
-          text: 'That calendar file couldn’t be saved. If it is open in another program, close it and try again.',
+          text: 'Couldn’t save the calendar. Close the file if it’s open and try again.',
         });
       }
     } finally {
@@ -149,9 +150,10 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
       >
         <h2 id={titleId}>Export calendar</h2>
         <p className="muted">
-          Upcoming IEP meetings, annual/triennial due dates, eval deadlines and progress report dates, each with a
-          reminder the day before.
+          Export meetings, annual and triennial dates, evaluation deadlines and progress reports. Each event has a reminder
+          the day before.
         </p>
+        <p className="muted">Target is the planning date. Event details include the legal deadline when available.</p>
         <label>
           <input
             type="checkbox"
@@ -165,9 +167,16 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
           />{' '}
           Use initials and leave out meeting notes
         </label>
+        {!initialsOnly && <p role="note" className="muted">{CALENDAR_NOTICE}</p>}
         <p className="muted">
-          To import: Google Calendar → Settings → Import &amp; export → Import. Outlook: double-click the file. Apple
-          Calendar: File → Import. Re-importing updates existing events where the calendar supports it.
+          <b>Google Calendar</b> · Settings → Import &amp; export → Import
+          <br />
+          <b>Outlook</b> · Double-click the file.
+          <br />
+          <b>Apple Calendar</b> · File → Import
+          <br />
+          <br />
+          Importing again updates events if your calendar supports it.
         </p>
         {saving && (
           <p className="rp-status" role="status">

@@ -44,6 +44,8 @@ if (process.type === 'renderer') {
       skipTaskbar: true,
       opacity: 0,
       webPreferences: {
+        // Keep CSS transitions advancing when the Windows desktop is locked or occluded.
+        offscreen: true,
         preload: __filename,
         contextIsolation: false,
         sandbox: false,
@@ -51,7 +53,7 @@ if (process.type === 'renderer') {
       },
     });
     win.setIgnoreMouseEvents(true);
-    win.showInactive();
+    // The offscreen surface accepts synthetic input without taking focus.
     const wc = win.webContents;
     wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
     wc.on('page-title-updated', (e) => e.preventDefault());
@@ -80,10 +82,22 @@ if (process.type === 'renderer') {
     const step = (name) => console.log(`- ${name}`);
 
     await wc.loadFile(path.join(dir, 'dist', 'index.html'));
+    wc.debugger.attach('1.3');
+    await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     wc.focus();
     await until(`document.querySelector('.sidebar.sb-dock') && document.querySelector('.main .page')`);
     // Park mouse away from the sidebar first
     await moveMouse(600, 300);
+
+    const iconPositions = `[...document.querySelectorAll(
+      '.sb-panel :is(.brand-icon, .sb-btn > svg, .sb-foot-btn > svg, .qj-open > svg, .sb-draft-btn > svg, .sb-pip-svg)'
+    )].map(icon => {
+      const r = icon.getBoundingClientRect();
+      const parent = icon.closest('.sb-brand-slot, button, .sb-pip-wrap').getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2, r.left >= parent.left && r.right <= parent.right];
+    })`;
+    const rail = await js(`return ${iconPositions}`);
+    assert.ok(rail.length >= 14 && rail.every(([x, , fits]) => x === 34 && fits), 'all icons centered on the 68px rail');
 
     step('default compact 68px icon rail with Calendar right after Dashboard');
     await eq(`Math.round(document.querySelector('.sidebar.sb-dock').getBoundingClientRect().width)`, 68);
@@ -109,12 +123,12 @@ if (process.type === 'renderer') {
     step('drag suppresses hover expand; normal hover opens overlay without shifting main');
     await eq(`Math.round(document.querySelector('.main').getBoundingClientRect().left)`, 68);
     // Press mouse down inside .main and move into sidebar while button is held -> must NOT expand
-    wc.sendInputEvent({ type: 'mouseDown', x: 300, y: 200, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseDown', x: 72, y: 200, button: 'left', clickCount: 1 });
     await sleep(30);
     await moveMouse(30, 200, ['leftButtonDown']);
     await sleep(200);
     await eq(`document.querySelector('.sidebar.sb-dock').dataset.expanded`, 'false', 'drag suppresses hover expansion');
-    wc.sendInputEvent({ type: 'mouseUp', x: 300, y: 200, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: 72, y: 200, button: 'left', clickCount: 1 });
     await moveMouse(600, 200);
     await sleep(40);
 
@@ -130,6 +144,8 @@ if (process.type === 'renderer') {
       '--wash gradient in expanded state',
     );
 
+    await eq(iconPositions, rail, 'hover keeps every icon over its rail position');
+
     step('separate disclosure expands Paperwork children without leaving Dashboard');
     await js(`document.querySelector('button[aria-label="Expand Paperwork pages"]').click()`);
     await until(`document.querySelector('#sb-sub-paperwork')`);
@@ -140,13 +156,13 @@ if (process.type === 'renderer') {
     );
     await eq(
       `[...document.querySelectorAll('#sb-sub-paperwork button')].map((b) => b.innerText.trim())`,
-      ['IEP Meetings', 'Caseload Evals', 'Initial Evals', 'Progress Reports'],
+      ['Meetings', 'Caseload Evals', 'Initial Evals', 'Progress Reports'],
     );
 
     step('clicking a child navigates and keeps active child visible');
-    await js(`[...document.querySelectorAll('#sb-sub-paperwork button')].find((b) => b.innerText.trim() === 'IEP Meetings').click()`);
-    await until(`document.querySelector('.page h1')?.innerText.includes('IEP')`);
-    await eq(`document.querySelector('#sb-sub-paperwork .sb-sub-btn.current')?.innerText.trim()`, 'IEP Meetings');
+    await js(`[...document.querySelectorAll('#sb-sub-paperwork button')].find((b) => b.innerText.trim() === 'Meetings').click()`);
+    await until(`document.querySelector('.page h1')?.innerText.includes('Meetings')`);
+    await eq(`document.querySelector('#sb-sub-paperwork .sb-sub-btn.current')?.innerText.trim()`, 'Meetings');
 
     step('pointer leave collapses unpinned overlay after grace period');
     await moveMouse(600, 300);
@@ -193,6 +209,20 @@ if (process.type === 'renderer') {
     await eq(`Boolean(document.querySelector('.sidebar [aria-label="Report a bug"]'))`, true);
     await eq(`Boolean(document.querySelector('.sidebar [aria-label="Feedback"]'))`, true);
     await eq(`Boolean(document.querySelector('.sidebar [aria-label="Lock now"]'))`, true);
+
+    step('revealing the short rail with an active submenu leaves targets stationary');
+    const shortRail = await js(`return ${iconPositions}`);
+    await js(`document.querySelector('.sb-brand-toggle').click()`);
+    await until(`document.querySelector('.sidebar.is-expanded')`);
+    // Sample the first frame deterministically, before row widths have grown to fit disclosures.
+    await js(`document.querySelector('.sb-panel').getAnimations({ subtree: true })
+      .filter(a => a.transitionProperty === 'width').forEach(a => { a.currentTime = 0; a.pause(); })`);
+    await eq(iconPositions, shortRail, 'icons stay visible when the chevrons mount');
+    await js(`document.querySelector('.sb-panel').getAnimations({ subtree: true })
+      .filter(a => a.transitionProperty === 'width').forEach(a => a.finish())`);
+    await eq(iconPositions, shortRail, 'short window keeps row heights and active page position');
+    await key('Escape');
+    await until(`!document.querySelector('.sidebar.is-expanded')`);
 
     step('dark mode preserves --wash gradient and resizing back restores pinned state');
     await js(`document.documentElement.classList.add('dark'); document.querySelector('.app').dataset.theme = 'dark'`);

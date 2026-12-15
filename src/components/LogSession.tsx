@@ -66,6 +66,9 @@ import {
   ATTENDANCE_OPTIONS,
   GOAL_NUMBERS,
   LEVEL_OPTIONS,
+  POSITION_LEVELS,
+  POSITION_OPTIONS,
+  levelText,
   RATING_OPTIONS,
   SETTING_OPTIONS,
   SUPPORT_OPTIONS,
@@ -80,6 +83,7 @@ import {
   type SessionLog,
 } from '../lib/types';
 import { NumberInput, Select, toOpts } from './cells';
+import { StudentPicker } from './StudentPicker';
 import { GoalDrawer } from './GoalDrawer';
 
 /**
@@ -170,6 +174,7 @@ function cleanGoalScoreFor(
     rating: g.rating,
     support: g.support,
   };
+  if (g.position) out.position = g.position;
   if (g.notes?.trim()) out.notes = g.notes.trim();
   if (filledObjs.length) out.objectives = filledObjs;
   return hasData(out) ? out : null;
@@ -207,6 +212,9 @@ export function buildSessionLogsFromDraft(
     };
     if (startMinute !== null) log.startMinute = startMinute;
     if (plannedOccurrence) log.plannedOccurrence = plannedOccurrence;
+    // A billing note written for a missed session stays while it's still missed.
+    const billingNote = e.logId ? data.sessionLogs.find((l) => l.id === e.logId)?.billingNote : undefined;
+    if (billingNote && !WORKED(e.attendance)) log.billingNote = billingNote;
     return log;
   });
 }
@@ -506,7 +514,7 @@ export function LogSessionEditor({
   });
   const uidBase = useId();
   const pageRef = useRef<HTMLDivElement>(null);
-  const studentRef = useRef<HTMLSelectElement>(null);
+  const studentRef = useRef<HTMLInputElement>(null);
   const confirming = useRef(false);
   /** Set once the session is saved, deleted or discarded: stop writing the draft. */
   const finished = useRef(false);
@@ -920,7 +928,7 @@ export function LogSessionEditor({
   const deleteAll = async () => {
     const ok = await confirm({
       title: d.entries.length > 1 ? 'Delete this group session?' : 'Delete this session?',
-      message: d.entries.length > 1 ? 'It is removed for every student in the group.' : undefined,
+      message: d.entries.length > 1 ? 'This deletes the session for everyone in the group.' : undefined,
       confirmLabel: 'Delete',
       danger: true,
     });
@@ -958,7 +966,7 @@ export function LogSessionEditor({
       return;
     }
     if (document.querySelector('dialog[open]')) return;
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
       e.preventDefault();
       onClose();
     }
@@ -1272,7 +1280,7 @@ export function LogSessionEditor({
         <section className="ls-group-band" aria-label="Group notes">
           <label className="field ls-group-notes">
             <span>
-              <strong>{d.entries.length > 1 ? 'Group notes' : 'Group notes (from when this was a group)'}</strong>
+              <strong>{d.entries.length > 1 ? 'Group notes' : 'Earlier group notes'}</strong>
               {d.entries.length > 1 && (
                 <span className="muted">Applies to all {d.entries.length} students in this session</span>
               )}
@@ -1325,15 +1333,14 @@ export function LogSessionEditor({
               })}
             </div>
             <div className="ls-roster-add">
-              <Select
+              <StudentPicker
                 id={`${uidBase}-student`}
                 ref={studentRef}
                 className="ls-student-pick"
                 ariaLabel="Add student to session"
-                value=""
                 options={addableOptions}
                 placeholder="+ Add student…"
-                onCommit={addStudent}
+                onPick={addStudent}
               />
             </div>
           </aside>
@@ -1446,7 +1453,7 @@ export function LogSessionEditor({
                           return (
                             <li key={`${gs.goalId}-${i}`}>
                               <b>{gl ? `${gl.goal} · ${gl.nickname || gl.goal}` : 'Goal'}:</b>{' '}
-                              {[scoreLabel(gs.score), gs.level, gs.support, gs.rating, gs.notes].filter(Boolean).join(' · ') || 'Targeted'}
+                              {[scoreLabel(gs.score), levelText(gs), gs.support, gs.rating, gs.notes].filter(Boolean).join(' · ') || 'Targeted'}
                             </li>
                           );
                         })}
@@ -1494,7 +1501,7 @@ export function LogSessionEditor({
                               hasObjectiveData(objScoreMap.get(o.id)!),
                           ),
                         ];
-                        const metaSummary = [g.level, g.support, g.rating].filter(Boolean).join(' · ');
+                        const metaSummary = [levelText(g), g.support, g.rating].filter(Boolean).join(' · ');
 
                         return (
                           <div
@@ -1549,7 +1556,7 @@ export function LogSessionEditor({
                                       title="Turn this goal off for today's session"
                                       onClick={() => toggleSkipGoal(goalKey)}
                                     >
-                                      <EyeOff size={14} strokeWidth={2.2} aria-hidden /> Not today
+                                      <EyeOff size={14} strokeWidth={2.2} aria-hidden /> Skip today
                                     </button>
                                   </>
                                 ) : (
@@ -1710,9 +1717,9 @@ export function LogSessionEditor({
                                 >
                                   <summary>
                                     <ChevronRight size={14} strokeWidth={2.4} aria-hidden />
-                                    <span>Level, support &amp; rating</span>
+                                    <span>Goal details</span>
                                     <span className="muted ls-goal-meta-val">
-                                      {metaSummary || 'Set at end of session'}
+                                      {metaSummary || 'You can finish these later'}
                                     </span>
                                   </summary>
                                   <div className="ls-goal-inputs">
@@ -1728,6 +1735,20 @@ export function LogSessionEditor({
                                         onCommit={(level) => setGoal(safeIdx, gi, { level })}
                                       />
                                     </label>
+                                    {(POSITION_LEVELS.includes(g.level) || g.position) && (
+                                      <label className="ls-mini-field">
+                                        <span>Position</span>
+                                        <Select
+                                          className=""
+                                          ariaLabel={`Sound position for ${nick}`}
+                                          describedBy={describedBy}
+                                          placeholder="Position…"
+                                          value={g.position ?? ''}
+                                          options={toOpts(POSITION_OPTIONS)}
+                                          onCommit={(position) => setGoal(safeIdx, gi, { position: position || undefined })}
+                                        />
+                                      </label>
+                                    )}
                                     <label className={`ls-mini-field${blankIds.has(`${goalKey}:support`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:support`}>
                                       <span>Support{blankIds.has(`${goalKey}:support`) && <BlankTag />}</span>
                                       <Select
@@ -1761,7 +1782,7 @@ export function LogSessionEditor({
                       })}
                     </div>
                   ) : (
-                    <p className="muted">No active goals yet for {activeName}.</p>
+                    <p className="muted">No active goals for {activeName}.</p>
                   )}
 
                   <button
@@ -1773,7 +1794,7 @@ export function LogSessionEditor({
                   </button>
                 </div>
               ) : (
-                <p className="muted">Not seen ({activeEntry.attendance}) — no goals to score.</p>
+                <p className="muted">Not seen · {activeEntry.attendance}. No scores needed.</p>
               )}
 
               <label
@@ -1801,7 +1822,7 @@ export function LogSessionEditor({
                     <details className="ls-preview-details">
                       <summary>
                         <ChevronDown size={15} strokeWidth={2.2} aria-hidden />
-                        <span>Generated note preview</span>
+                        <span>Session note preview</span>
                         <span className="spacer" />
                         <button
                           type="button"
@@ -1826,7 +1847,7 @@ export function LogSessionEditor({
       ) : (
         <section className="ls-start-empty" aria-label="Choose a student">
           <h2>Who did you see?</h2>
-          <p className="muted">Pick a student to start logging, or launch a scheduled group in one click.</p>
+          <p className="muted">Choose a student or open a scheduled group.</p>
           {liveDrafts(data).length > 0 && (
             <div className="ls-quick-picks">
               <span className="muted">Pick up where you left off:</span>
@@ -1840,15 +1861,14 @@ export function LogSessionEditor({
             </div>
           )}
           <div className="ls-start-picker">
-            <Select
+            <StudentPicker
               id={`${uidBase}-student`}
               ref={studentRef}
               className="ls-student-pick"
-              ariaLabel="Pick a student"
-              value=""
+              ariaLabel="Choose a student"
               options={addableOptions}
-              placeholder="Pick a student…"
-              onCommit={addStudent}
+              placeholder="Choose a student…"
+              onPick={addStudent}
             />
           </div>
 
@@ -1903,10 +1923,10 @@ export function LogSessionEditor({
             <>
               <span className="ls-guide-text">
                 <b>{gaps.length}</b> still blank
-                <span className="muted"> · you can save without them</span>
+                <span className="muted"> · you can save now</span>
               </span>
               <button type="button" className="btn btn-small" onClick={nextGap}>
-                Next blank <ChevronRight size={15} strokeWidth={2.4} aria-hidden />
+                Next blank field <ChevronRight size={15} strokeWidth={2.4} aria-hidden />
               </button>
             </>
           ) : (
@@ -1924,7 +1944,7 @@ export function LogSessionEditor({
       <footer className="ls-page-foot">
         {missing ? (
           <span id={reasonId} className="ls-reason" role="status">
-            {missing === 'student' ? 'Pick a student first' : 'Add a date'}
+            {missing === 'student' ? 'Choose a student first' : 'Add a date'}
           </span>
         ) : (
           <span className="muted ls-hint">
@@ -1980,27 +2000,26 @@ export function LogSessionEditor({
             <div className="ls-finalize-body">
               {gaps.length === 0 ? (
                 <p className="ls-finalize-intro tone-success">
-                  <Check size={16} strokeWidth={2.6} aria-hidden /> Everything is filled in. Ready to save.
+                  <Check size={16} strokeWidth={2.6} aria-hidden /> Ready to save.
                 </p>
               ) : (
                 <p className="muted ls-finalize-intro">
-                  <b>{gaps.length}</b> {gaps.length === 1 ? 'thing is' : 'things are'} still blank. Fill in what you can; you can save now
-                  and add the rest later.
+                  <b>{gaps.length}</b> {gaps.length === 1 ? 'field is blank. Save now or fill it in first.' : 'fields are blank. Save now or fill them in first.'}
                 </p>
               )}
               {backRows.length > 0 && (
                 <section className="ls-fin-missing" aria-labelledby={`${uidBase}-missing`}>
-                  <h3 id={`${uidBase}-missing`}>Back in the session</h3>
+                  <h3 id={`${uidBase}-missing`}>Complete in the session</h3>
                   <ul>
                     {backRows.map(({ key, title, rows }) => (
                       <li key={key}>
                         <span className="ls-fin-missing-text">
                           <b>{title}</b>
-                          <span>{rows[0].field === 'notes' ? 'nothing recorded yet' : `${gapWords(rows)} blank`}</span>
+                          <span>{rows[0].field === 'notes' ? 'No entries yet' : `${gapWords(rows)} blank`}</span>
                         </span>
                         {rows[0].field === 'score' && (
                           <button type="button" className="btn btn-quiet btn-small" onClick={() => toggleSkipGoal(rows[0].goalKey)}>
-                            Not today
+                            Skip today
                           </button>
                         )}
                         <button type="button" className="btn btn-small" aria-label={`Fill in ${title}`} onClick={() => goToGap(rows[0])}>
@@ -2029,7 +2048,7 @@ export function LogSessionEditor({
                     </div>
 
                     {!seen ? (
-                      <p className="muted ls-fin-empty">Not seen — no goals to finalize.</p>
+                      <p className="muted ls-fin-empty">No scores needed for this attendance status.</p>
                     ) : workedGoals.length > 0 ? (
                       <div className="ls-fin-goals">
                         {workedGoals.map(({ g, gi }) => {
@@ -2059,6 +2078,19 @@ export function LogSessionEditor({
                                     onCommit={(level) => setGoal(ei, gi, { level })}
                                   />
                                 </label>
+                                {(POSITION_LEVELS.includes(g.level) || g.position) && (
+                                  <label className="ls-mini-field">
+                                    <span>Position</span>
+                                    <Select
+                                      className=""
+                                      ariaLabel={`Sound position for ${name} ${nick}`}
+                                      placeholder="Position…"
+                                      value={g.position ?? ''}
+                                      options={toOpts(POSITION_OPTIONS)}
+                                      onCommit={(position) => setGoal(ei, gi, { position: position || undefined })}
+                                    />
+                                  </label>
+                                )}
                                 <label className={`ls-mini-field${g.support ? '' : ' is-blank'}`}>
                                   <span>Support{!g.support && <BlankTag />}</span>
                                   <Select
@@ -2097,7 +2129,7 @@ export function LogSessionEditor({
                       </div>
                     ) : (
                       <p className="muted ls-fin-empty">
-                        {entry.notes.trim() ? 'Notes only — no goals scored.' : 'No goals or notes recorded yet.'}
+                        {entry.notes.trim() ? 'Notes only — no goals scored.' : 'No scores or notes yet.'}
                       </p>
                     )}
                   </section>

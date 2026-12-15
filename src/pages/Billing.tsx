@@ -1,12 +1,12 @@
 import { Check } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useDialogs } from '../components/Dialog';
-import { DataTable, searchRows, type Column } from '../components/DataTable';
+import { COMPACT_TABLE_BELOW, DataTable, searchRows, type Column } from '../components/DataTable';
 import { useLogSession } from '../components/LogSession';
 import { EmptyState } from '../components/Mascot';
 import { Page, Stat } from '../components/Page';
-import { CopyButton, Select, type Opt } from '../components/cells';
-import { billingRows, matchesPersonFilter, monthOptions, WHOLE_YEAR, type BillingRow } from '../lib/billing';
+import { CopyButton, Select, TextArea, type Opt } from '../components/cells';
+import { absenceNote, billingRows, matchesPersonFilter, monthOptions, WHOLE_YEAR, type BillingRow } from '../lib/billing';
 import { fmtDate, parseISO, todayISO } from '../lib/dates';
 import { useNav } from '../lib/nav';
 import { personOptions } from '../lib/people';
@@ -49,6 +49,19 @@ export default function Billing() {
       undoLabel,
     );
 
+  const setNote = (id: string, note: string) =>
+    setData(
+      (d) => ({
+        ...d,
+        sessionLogs: d.sessionLogs.map((l) => {
+          if (l.id !== id) return l;
+          const { billingNote: _old, ...rest } = l;
+          return note.trim() ? { ...rest, billingNote: note } : rest;
+        }),
+      }),
+      'Edited billing note',
+    );
+
   const columns = useMemo(
     (): Column<BillingRow>[] => [
       {
@@ -56,6 +69,7 @@ export default function Billing() {
         header: 'Date',
         kind: 'computed',
         width: 96,
+        narrowWidth: 84,
         get: (r) => r.log.date,
         render: (r) => (
           <button type="button" className="link-btn" title="Open session" onClick={() => logSession({ logId: r.id })}>
@@ -68,6 +82,7 @@ export default function Billing() {
         header: 'Student',
         kind: 'computed',
         width: 150,
+        narrowWidth: 110,
         sortValue: (r) => r.student,
         searchText: (r) => r.student,
         render: (r) =>
@@ -79,22 +94,38 @@ export default function Billing() {
             r.student
           ),
       },
-      { key: 'idNumber', header: 'ID #', kind: 'computed', render: (r) => r.idNumber },
-      { key: 'grade', header: 'Grade', kind: 'computed', render: (r) => r.grade },
+      // A narrow window drops these two first: the student's name links to the rest.
+      { key: 'idNumber', header: 'ID #', kind: 'computed', hideBelow: COMPACT_TABLE_BELOW, render: (r) => r.idNumber },
+      { key: 'grade', header: 'Grade', kind: 'computed', hideBelow: COMPACT_TABLE_BELOW, render: (r) => r.grade },
       { key: 'attendance', header: 'Attendance', kind: 'computed', get: (r) => r.log.attendance, render: (r) => r.log.attendance },
       { key: 'setting', header: 'Setting', kind: 'computed', get: (r) => r.log.setting, render: (r) => r.log.setting },
-      { key: 'minutes', header: 'Minutes', kind: 'computed', get: (r) => r.log.minutes, render: (r) => r.log.minutes ?? '' },
+      { key: 'minutes', header: 'Minutes', kind: 'computed', get: (r) => (r.missed ? null : r.log.minutes), render: (r) => (r.missed ? '' : (r.log.minutes ?? '')) },
       {
         key: 'note',
         header: 'Progress note',
         kind: 'computed',
         width: 340,
-        render: (r) => (
-          <div className="billing-note">
-            <span>{r.note}</span>
-            <CopyButton text={r.note} />
-          </div>
-        ),
+        narrowWidth: 220,
+        searchText: (r) => r.note,
+        render: (r) =>
+          r.missed ? (
+            // Missed sessions are billed too; the note is hers to write, with a suggestion until she does.
+            <div className="billing-note">
+              <TextArea
+                value={r.log.billingNote ?? ''}
+                rows={2}
+                placeholder={absenceNote(r.log, r.student)}
+                ariaLabel={`Billing note for ${r.student}, ${fmtDate(r.log.date)}`}
+                onCommit={(v) => setNote(r.id, v)}
+              />
+              <CopyButton text={r.note} />
+            </div>
+          ) : (
+            <div className="billing-note">
+              <span>{r.note}</span>
+              <CopyButton text={r.note} />
+            </div>
+          ),
       },
       // A checkbox has no words to find; without this, "al" would match the hidden "false" of every unbilled session.
       { key: 'billed', header: 'Billed', kind: 'check', searchText: () => '' },
@@ -106,7 +137,7 @@ export default function Billing() {
   const matches = useMemo(() => searchRows(rows, columns, query), [rows, columns, query]);
   const { minutes, unbilledIds, allNotes } = useMemo(
     () => ({
-      minutes: matches.reduce((a, r) => a + (r.log.minutes ?? 0), 0),
+      minutes: matches.reduce((a, r) => a + (r.missed ? 0 : (r.log.minutes ?? 0)), 0),
       unbilledIds: matches.filter((r) => !r.log.billed).map((r) => r.id),
       allNotes: matches.map((r) => `${fmtDate(r.log.date)} – ${r.student}: ${r.note}`).join('\n\n'),
     }),
@@ -121,9 +152,9 @@ export default function Billing() {
     const ok = await confirm({
       title: `Mark ${sessionCount(ids.size)} as billed?`,
       message: search
-        ? `Only sessions matching “${search}”${matches.length > PAGE_SIZE ? ', on every page' : ''}.`
+        ? matches.length > PAGE_SIZE ? `This includes all sessions matching “${search}” across all pages.` : `This includes only sessions matching “${search}”.`
         : matches.length > PAGE_SIZE
-          ? 'This includes the sessions on every page.'
+          ? 'Includes sessions on every page, not just this one.'
           : undefined,
       confirmLabel: 'Mark billed',
     });
@@ -135,6 +166,7 @@ export default function Billing() {
   return (
     <Page
       title="Billing Log"
+      subtitle={matches.length > 0 ? 'Copied notes can include student names. Paste them only into district-approved systems.' : undefined}
       stats={
         <>
           <Stat label={matches.length === 1 ? 'session' : 'sessions'} value={matches.length} />
@@ -175,6 +207,7 @@ export default function Billing() {
           pageSize={PAGE_SIZE}
           pageSizeOptions={PAGE_SIZES}
           resetPageKey={`${month}|${show}|${who}`}
+          fitNarrow
           onPatch={(id, p) => {
             if (p.billed !== undefined) {
               const row = rows.find((r) => r.id === id);

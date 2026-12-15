@@ -15,9 +15,9 @@ function columns(data: AppData, staff: Opt[]): Column<StaffContact>[] {
   const name = (r: StaffContact) => data.staff.find((s) => s.id === r.staffId)?.name ?? '';
   return [
     { key: 'date', header: 'Date', kind: 'date' },
-    { key: 'staffId', header: 'Name', kind: 'select', width: 325, options: staff, sortValue: name, searchText: name },
+    { key: 'staffId', header: 'Name', kind: 'select', width: 325, narrowWidth: 170, options: staff, sortValue: name, searchText: name },
     { key: 'contactType', header: 'Contact type', kind: 'select', options: toOpts(data.settings.lists.contactType) },
-    { key: 'notes', header: 'Notes', kind: 'longtext', width: 400 },
+    { key: 'notes', header: 'Notes', kind: 'longtext', width: 400, narrowWidth: 200 },
   ];
 }
 
@@ -98,7 +98,7 @@ export default function StaffLog() {
             label: 'Staff member',
             options: staff,
             initial: who,
-            emptyHint: 'Add a staff member in Staff contact info before logging a contact.',
+            emptyHint: 'First add a staff member in Staff contact info.',
           }}
           onCancel={() => setLogging(false)}
           onSave={(draft, staffId) => {
@@ -115,6 +115,7 @@ export default function StaffLog() {
           onPatch={(id, p) => patch('staffContacts', id, p)}
           onDelete={(r) => remove('staffContacts', r.id, 'Deleted staff contact')}
           defaultSort={{ key: 'date', dir: -1 }}
+          fitNarrow
           toolbar={
             <>
               <Select value={who} options={staff} onCommit={setWho} className="filter" placeholder="All staff" />

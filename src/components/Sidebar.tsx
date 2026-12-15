@@ -186,7 +186,7 @@ function SectionRow({
     } else if (active && rowRef.current) {
       rowRef.current.scrollIntoView({ block: 'nearest' });
     }
-  }, [active, showChildren, nav.page, nav.params]);
+  }, [active, showChildren, nav.page, nav.params, nav.activeView]);
 
   return (
     <div ref={rowRef} className="sb-section">
@@ -222,7 +222,8 @@ function SectionRow({
       {showChildren && (
         <div id={subId} className="sb-subtree" role="group" aria-label={`${section.label} pages`}>
           {section.children.map((child) => {
-            const childCurrent = isChildActive(child, nav.page, nav.params);
+            const childCurrent = isChildActive(child, nav.page, nav.activeView
+              ? { ...nav.params, view: nav.activeView } : nav.params);
             return (
               <button
                 key={child.id}
@@ -351,11 +352,14 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
     [clearHoverTimers],
   );
 
-  // Keep the active page's section expanded when navigating between pages.
+  // Revealing the rail must leave the pointer over the same destination.
+  // Only a deliberate section action or a docked panel should insert subrows.
   useEffect(() => {
-    const next = sectionOf(nav.page);
-    setExpandedSectionId(next && next.children.length > 0 ? next.id : null);
-  }, [nav.page]);
+    if (!isExpanded) setExpandedSectionId(null);
+    else if (effectivePinned) {
+      setExpandedSectionId(activeSection?.children.length ? activeSection.id : null);
+    }
+  }, [isExpanded, effectivePinned, activeSection]);
 
   // Track viewport width so pinning gracefully falls back to temporary overlay at 1000x640 or high zoom.
   useEffect(() => {
@@ -534,7 +538,7 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
 
   const openSection = (section: NavSection) => {
     nav.go(section.target.page, section.target.params ? { ...section.target.params } : {}, 'sidebar');
-    setExpandedSectionId(section.children.length > 0 ? section.id : null);
+    setExpandedSectionId(isExpanded && section.children.length > 0 ? section.id : null);
     closeAfterAction();
   };
 

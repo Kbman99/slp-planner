@@ -10,6 +10,7 @@
   --sb-rail: 68px;
   --sb-expanded: 252px;
   --sb-row-pad: 11px;
+  --sb-icon-column: calc(var(--sb-rail) - 2 * var(--sb-row-pad));
   --sb-btn-h: 40px;
   --sb-foot-h: 34px;
   --sb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -102,7 +103,7 @@
 .sidebar.sb-dock .sb-brand-slot {
   position: relative;
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: var(--sb-icon-column);
   height: 44px;
   display: flex;
   align-items: center;
@@ -132,8 +133,19 @@
   margin-left: 7px;
 }
 
+/* DEV sits on the logo's corner: beside the name it ran into the pin button, and it shows on the collapsed rail too. */
 .sidebar.sb-dock .sb-brand-slot .dev-pill {
-  margin-left: 4px;
+  position: absolute;
+  left: 22px;
+  bottom: 1px;
+  margin: 0;
+  padding: 0 4px;
+  font-size: 8.5px;
+  line-height: 13px;
+  letter-spacing: 0.06em;
+  color: var(--surface);
+  background: var(--warning-ink);
+  pointer-events: none;
 }
 
 /* Collapsed-rail touch/click expand trigger over the brand icon. */
@@ -225,7 +237,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  width: 46px;
+  width: var(--sb-icon-column);
   border-radius: 12px;
   color: color-mix(in srgb, var(--text) 82%, var(--muted));
   transition: width 0.19s var(--sb-ease), background-color 0.15s var(--ease-out), color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out);
@@ -265,7 +277,8 @@
   align-items: center;
   gap: 13px;
   flex: 1 1 auto;
-  min-width: 0;
+  /* The disclosure mounts before the row starts growing. Keep its space outside the icon. */
+  min-width: var(--sb-icon-column);
   width: auto;
   height: var(--sb-btn-h);
   padding: 0 6px 0 0;
@@ -425,8 +438,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  width: 46px;
-  min-height: 36px;
+  width: var(--sb-icon-column);
+  height: 48px;
   padding: 6px 0;
   margin: 0;
   border-radius: 11px;
@@ -440,6 +453,17 @@
 .sidebar.sb-dock.is-expanded .nav-item.nav-draft.sb-draft-btn {
   width: 230px;
   padding: 6px 10px 6px 0;
+}
+
+.sidebar.sb-dock .sb-draft-btn .nav-draft-text {
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.sidebar.sb-dock .sb-draft-btn .nav-draft-sub {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 
 .sidebar.sb-dock .nav-item.nav-draft.sb-draft-btn:hover {
@@ -473,7 +497,7 @@
   display: flex;
   align-items: center;
   gap: 13px;
-  width: 46px;
+  width: var(--sb-icon-column);
   height: 36px;
   padding: 0;
   margin: 0;
@@ -525,7 +549,7 @@
 }
 
 .sidebar.sb-dock .sb-foot-row {
-  width: 46px;
+  width: var(--sb-icon-column);
   border-radius: 11px;
 }
 
@@ -537,7 +561,7 @@
   display: flex;
   align-items: center;
   gap: 13px;
-  width: 46px;
+  width: var(--sb-icon-column);
   height: var(--sb-foot-h);
   padding: 0;
   margin: 0;
@@ -561,7 +585,7 @@
 .sidebar.sb-dock .sb-foot-row .footer-btn.sb-foot-btn {
   width: auto;
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: var(--sb-icon-column);
   color: inherit;
 }
 
@@ -603,7 +627,7 @@
 
 .sidebar.sb-dock .sb-pip-wrap {
   flex: none;
-  width: 46px;
+  width: var(--sb-icon-column);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -652,6 +676,12 @@
   .sidebar.sb-dock .sb-pip-svg {
     width: 30px;
     height: 30px;
+  }
+}
+
+@media (max-height: 660px) {
+  .app .sidebar.sb-dock {
+    --sb-btn-h: 32px;
   }
 }
 

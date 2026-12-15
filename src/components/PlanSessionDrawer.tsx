@@ -2,6 +2,7 @@ import { AlertTriangle, Check, Clock, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useDialogs } from './Dialog';
 import { FormDrawer } from './FormDrawer';
+import { StudentPicker } from './StudentPicker';
 import { fmtDowMD, fmtMD, todayISO } from '../lib/dates';
 import { activeStudents, listName } from '../lib/people';
 import {
@@ -41,13 +42,14 @@ const meaning = (p: PlannedSession) =>
  * Closing with changes asks first; an untouched plan just closes.
  * `data` should carry display names for categories (warnings read them).
  */
-export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCancel }: {
+export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCancel, occurrence }: {
   data: AppData;
   initial: PlannedSession;
   isNew: boolean;
   onSave: (plan: PlannedSession) => void;
   onDelete?: () => void;
   onCancel: () => void;
+  occurrence?: { label: string; onLog: () => void; onDetails?: () => void };
 }) {
   const { confirm } = useDialogs();
   const [d, setD] = useState(initial);
@@ -80,7 +82,7 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
       meaning(d) !== meaning(initial) &&
       !(await confirm({
         title: isNew ? 'Discard this plan?' : 'Discard unsaved changes?',
-        message: isNew ? 'This session hasn’t been planned yet.' : 'Your edits to this planned session haven’t been saved yet.',
+        message: isNew ? 'This session won’t be added to the schedule.' : 'Your changes to this planned session will be lost.',
         confirmLabel: isNew ? 'Discard plan' : 'Discard changes',
         cancelLabel: 'Keep editing',
         danger: true,
@@ -99,18 +101,27 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
       footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete plan</button>}
     >
       <div className="drawer-fields">
+        {occurrence && (
+          <div className="field">
+            <strong>{occurrence.label}{repeating && ' · Editing the series'}</strong>
+            {meaning(d) !== meaning(initial) ? <span>Save or discard changes before logging.</span> : (
+              <div className="swg-detail-actions">
+                <button type="button" className="btn btn-small" onClick={occurrence.onLog}>Log session</button>
+                {occurrence.onDetails && <button type="button" className="btn btn-quiet btn-small" onClick={occurrence.onDetails}>Details &amp; moves</button>}
+              </div>
+            )}
+          </div>
+        )}
         <div className="field ls-students">
           <label htmlFor="plan-student">Students</label>
-          <select
+          <StudentPicker
             id="plan-student"
             className="ls-student-pick"
-            data-initial-focus={!d.studentIds.length ? '' : undefined}
-            value=""
-            onChange={(e) => e.target.value && set({ studentIds: [...d.studentIds, e.target.value] })}
-          >
-            <option value="">{d.studentIds.length ? 'Add another student…' : 'Pick a student…'}</option>
-            {addable.map((s) => <option key={s.id} value={s.id}>{listName(data, s)}</option>)}
-          </select>
+            initialFocus={!d.studentIds.length}
+            options={addable.map((s) => ({ value: s.id, label: listName(data, s) }))}
+            placeholder={d.studentIds.length ? 'Add another student…' : 'Choose a student…'}
+            onPick={(id) => set({ studentIds: [...d.studentIds, id] })}
+          />
           {d.studentIds.length > 0 && (
             <ul className="ls-chips" aria-label="Students in this plan">
               {d.studentIds.map((id) => {
@@ -201,16 +212,16 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
                 );
               })}
             </div>
-            {!d.weekdays.length && <span className="field-hint">None picked: repeats on the first date's weekday.</span>}
+            {!d.weekdays.length && <span className="field-hint">Leave blank to repeat on the same weekday as the first session.</span>}
           </div>
         )}
-        {!days.length && d.date && <p className="field-hint">That date is a weekend. Pick a school day.</p>}
+        {!days.length && d.date && <p className="field-hint">Choose a school day instead of a weekend.</p>}
 
         {repeating && (
           <label className="field">
             Ends
             <input type="date" min={d.date} value={d.until} onChange={(e) => set({ until: e.target.value })} />
-            <span className="field-hint">Leave blank to run through the school year.</span>
+            <span className="field-hint">Leave blank to repeat through the end of the school year.</span>
           </label>
         )}
 
@@ -218,7 +229,7 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
           <div className="plan-sug" data-area="plan_suggestions">
             <p className="plan-sug-head">
               <Clock size={14} strokeWidth={2.3} aria-hidden />
-              Suggested open starts
+              Suggested start times
             </p>
             <p className="plan-sug-scope">{suggestionResult.scope}</p>
             {suggestionResult.blockedReason ? (
@@ -247,6 +258,7 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
                         </span>
                         <span className="plan-sug-meta">
                           {isCurrent && <Check size={14} strokeWidth={2.5} aria-hidden />}
+                          {s.warnings?.length ? <span className="tempo-warning">{s.warnings.join(' · ')}</span> : null}
                           <span>{isCurrent ? 'Selected' : rangeLabel}</span>
                         </span>
                       </button>
@@ -278,7 +290,7 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
           <div className="plan-warn" role="status">
             <p className="plan-warn-title">
               <AlertTriangle size={16} strokeWidth={2.2} aria-hidden />
-              {repeating ? 'Conflicts in the 8-week preview. You can still save.' : 'This time has conflicts. You can still save.'}
+              {repeating ? 'Scheduling conflicts in the next 8 weeks. You can still save.' : 'This time has conflicts. You can still save.'}
             </p>
             <ul>
               {warnings.map((w, i) => <li key={i}>{w}</li>)}

@@ -86,9 +86,9 @@ if (process.type === 'renderer') {
     };
     const opener = (id) => `.main [data-return-id="${id}"]`;
     const sidebar = async (name) => {
-      if (!(await js(`return Boolean(${button(`/^${name}$/`, '.sidebar')})`))) {
-        for (const group of ['Students', 'Paperwork'])
-          await js(`const b = ${button(`/^${group}$/`, '.sidebar')}; if (b?.getAttribute('aria-expanded') === 'false') b.click();`);
+      if (name === 'Progress Reports') {
+        await js(`document.querySelector('.sidebar [aria-label="Expand sidebar"]')?.click()`);
+        await js(`document.querySelector('.sidebar [aria-label="Expand Paperwork pages"]')?.click()`);
       }
       await click(`/^${name}$/`, '.sidebar');
     };
@@ -163,7 +163,7 @@ if (process.type === 'renderer') {
     await title('Kid12');
     await click('/^Edit info$/');
     await click('/^Delete/', 'dialog[open]');
-    await click('/^Delete everything$/', 'dialog[open]');
+    await click('/^Delete student$/', 'dialog.dlg-overlay[open]');
     await title('Caseload');
     assert.equal(await value('.ro-search'), 'kid1');
     await until(`document.querySelectorAll('.ro-name-btn').length === 9`);
@@ -302,7 +302,7 @@ if (process.type === 'renderer') {
     await sidebar('Goals');
     await sidebar('Sessions');
     await title('Sessions');
-    assert.equal(await text('.seg .on'), 'This week', 'the sidebar starts fresh');
+    assert.equal(await text('.seg .on'), 'Today', 'the sidebar starts fresh');
 
     step('a reload, as the app lock does, keeps nothing');
     wc.reload();

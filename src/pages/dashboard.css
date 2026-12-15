@@ -1,0 +1,158 @@
+/* Today's agenda and the deadline column share the available page width. */
+.app[data-page=dashboard] .page-head.has-art {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  margin-bottom: 28px;
+}
+.app[data-page=dashboard] .dash-pip { width: 80px; height: auto; }
+.dash-foot, .dash-foot .link-btn, .dash-h2 .link-btn {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px;
+}
+.dash-h2 .link-btn { margin-left: auto; }
+.dash-foot .dash-chev, .dash-h2 .dash-chev { color: inherit; }
+/* Totals, the year view and the calendar export: reference, kept below the day's work. */
+.dash-foot {
+  gap: 8px 22px;
+  margin-top: 40px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-weight: 600;
+}
+.dash-foot > span { margin-right: auto; }
+.app .dash {
+  grid-template-columns: minmax(0, 1.25fr) minmax(376px, 1fr);
+  gap: clamp(20px, 2.6vw, 42px);
+  container-type: inline-size;
+}
+/* Two zones: now (on the page ground) and coming up (one sunk region, no cards). */
+.dash .dash-side {
+  border: 0;
+  padding: 18px 22px 20px;
+  border-radius: var(--radius-l);
+  background: var(--sunken);
+}
+.dash-side { --hover: color-mix(in srgb, var(--accent) 7%, var(--sunken)); }
+.dash .dash-h2 { align-items: center; }
+.dash .dash-main > * + * { margin-top: 36px; }
+.dash .dash-side-section + .dash-side-section { margin-top: 32px; }
+.dash .dash-side [data-area=follow-up] { margin-top: 20px; }
+.dash .dash-pair { gap: 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); }
+.dash .sd { display: block; background: none; padding: 0; border: none; }
+.dash .sd-title { font-size: 18px; }
+.dash .sd-list { display: block; }
+.dash .sd-list li { padding-block: 8px; border-bottom: 1px solid var(--line); }
+.dash .sd-title .link-btn { margin-left: auto; font-size: 14px; }
+.dash .sd-text { text-align: left; grid-template-columns: 82px 1fr; }
+.dash .sd-text .agenda-time { grid-row: 1 / 3; align-self: center; font-weight: 750; }
+.dash .sd-text .sd-detail { grid-column: 2; }
+.dash .agenda-line .btn { flex-shrink: 0; }
+.dash .agenda-hero .agenda-open { flex-wrap: wrap; }
+.dash .agenda-hero .agenda-open > span:nth-child(2) { flex-basis: 140px; }
+.agenda-line, .agenda-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.agenda-line { width: 100%; border-bottom: 1px solid var(--line); }
+.agenda-open {
+  flex: 1;
+  padding: 11px 0;
+  text-align: left;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.agenda-open > span:nth-child(2) { flex: 1; }
+.agenda-open:hover { color: var(--accent-ink); }
+.agenda-open small { display: block; color: var(--muted); font-size: 14px; font-weight: 600; }
+.agenda-time { flex: 0 0 70px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.agenda-hero, .dash-rest {
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: var(--radius-l);
+  padding: 8px 18px;
+  background: color-mix(in srgb, var(--accent-soft) 65%, var(--surface));
+}
+.agenda-hero .agenda-open { font-size: 20px; }
+.agenda-hero .agenda-time { flex-basis: auto; white-space: nowrap; }
+.agenda-hero .agenda-time, .agenda-hero small:first-child { color: var(--accent-ink); font-weight: 800; }
+.dash-rest { padding-block: 20px; font-weight: 700; }
+.dash-summary { margin: -2px 0 8px; font-size: 14px; color: var(--muted); font-weight: 650; }
+.dash-summary b { font-weight: 800; }
+.dash-later { margin: 10px -12px 0; border-top: 1px solid var(--line); }
+.dash-later > .dash-list { margin: 0; }
+.dash-later-toggle {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 12px 12px 4px; border: 0; background: none; border-radius: var(--radius-s);
+  font: inherit; font-size: 15px; font-weight: 750; color: var(--text); text-align: left; cursor: pointer;
+}
+.dash-later-toggle > span { flex: 1; }
+.dash-later-toggle .muted { font-weight: 600; }
+.dash-later-toggle .dash-chev { transition: transform 0.18s var(--ease-out); }
+.dash-later-toggle[aria-expanded=true] .dash-chev { transform: rotate(90deg); }
+.dash-later-toggle:hover .dash-chev { color: var(--muted); }
+.dash-date { flex: none; width: 58px; font-weight: 750; color: var(--muted); }
+.dash-due .dash-item { gap: 8px; overflow-wrap: anywhere; }
+.dash-due .dash-item strong { font-size: 13px; }
+.dash-due .due-mark { display: inline-flex; gap: 6px; flex-wrap: nowrap; }
+.dash-deadline { display: grid; text-align: center; min-width: 60px; font-weight: 750; }
+.dash-deadline small { white-space: nowrap; }
+.dash-due .tone-past time, .dash-due .tone-past .dash-date { color: var(--danger-ink); }
+.app[data-page=dashboard] .lock-recommendation { margin-top: 28px; }
+@container (max-width: 1000px) {
+  .agenda-hero .agenda-open { font-size: 17px; }
+  .agenda-hero { padding: 6px 12px; }
+  .dash .dash-side { padding: 14px 16px 16px; }
+}
+@media (max-width: 860px) {
+  .app .dash { grid-template-columns: minmax(0, 1fr); }
+}
+
+.app[data-page=dashboard] .page-art { align-self: center; }
+.app[data-page=dashboard] .page-head :is(.page-titles, .page-actions) { padding-bottom: 0; }
+.app[data-page=dashboard] .page-head .pip-says {
+  display: inline;
+  padding: 0;
+  margin: 0 8px 0 0;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 600;
+}
+.app[data-page=dashboard] .pip-says::before { display: none; }
+.dash-day {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.agenda-open { background: transparent; border: 0; }
+.agenda-line.agenda-open { border-bottom: 1px solid var(--line); }
+.dash-year { margin: 20px 0 0; max-width: 660px; }
+.dash-report { display: grid; gap: 8px; font-size: 14px; font-weight: 600; }
+.dash-report .dash-bar { margin: 0; }
+.dash-bar > span > span { display: block; height: 100%; background: var(--success); border-radius: inherit; }
+.dash-due .dash-item { font-size: 15px; }
+.dash-due .dash-entry-note { font-size: 13px; }
+.dash-due .dash-pill, .dash-due .dash-count { flex: none; }
+/* Rows with a target/legal pair: the Overdue / Passed tag sits on the right, before the dates, as in the short list. */
+.dash-due .dash-item:has(.dash-deadline) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 16px; align-items: center; }
+.dash-due .dash-item:has(.dash-deadline) .dash-entry-text { grid-column: 1; grid-row: 1; }
+.dash-due .dash-item:has(.dash-deadline) > strong { grid-column: 2; grid-row: 1; }
+.dash-due .dash-item:has(.dash-deadline) .due-mark { grid-column: 3; grid-row: 1; }
+.dash-due .dash-item:has(.dash-deadline) .dash-chev { grid-column: 4; grid-row: 1; }
+@media (max-width: 1100px) {
+  .app[data-page=dashboard] .page { padding: 16px 20px 32px; }
+  .app[data-page=dashboard] .dash-pip { width: 58px; }
+  .app[data-page=dashboard] .page-head { gap: 10px; }
+  .app[data-page=dashboard] .page-head h1 { font-size: 24px; }
+}

@@ -7,7 +7,7 @@ export async function requestDiscard(dirty: boolean, confirm: Confirm, onCancel:
   if (dirty) {
     const ok = await confirm({
       title: 'Discard unsaved changes?',
-      message: `Your edits to this ${what} haven’t been saved yet.`,
+      message: `Your changes to this ${what} will be lost.`,
       confirmLabel: 'Discard changes',
       cancelLabel: 'Keep editing',
       danger: true,

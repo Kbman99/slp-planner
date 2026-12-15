@@ -98,6 +98,10 @@ export interface SessionWeekEventDragTriggerProps {
 export interface SessionWeekGridProps {
   /** Five Monday–Friday day descriptors for the displayed week. */
   days: readonly SessionWeekDay[];
+  /** Calendar-only lane beneath the weekday headings, inside the same scrolling columns. */
+  dateLane?: ReactNode;
+  calendarHeader?: boolean;
+  followStudent?: string;
   /** Read-only session events keyed by stable id (timed or untimed). */
   events: readonly SessionWeekEvent[];
   /** Configured school day start in minutes after midnight (auto-expands if earlier timed events exist). */
@@ -132,7 +136,14 @@ export interface SessionWeekGridProps {
   renderEventActions?: (event: SessionWeekEvent) => ReactNode;
   /** Supplements the event's standard actions in the details panel. */
   renderAdditionalEventActions?: (event: SessionWeekEvent) => ReactNode;
-  /** Optional per-participant action renderer inside the details roster (e.g. Move student button + drag handle). */
+  /** Session review stays separate from generic calendar and hover card content. */
+  peek?: {
+    navigation: ReactNode;
+    notes: ReactNode;
+    student: (id: string) => ReactNode;
+    onKeyDown: (e: ReactKeyboardEvent) => void;
+  };
+  /** Optional per-participant actions (e.g. Move student button + drag handle). */
   renderParticipantActions?: (event: SessionWeekEvent, participant: SessionWeekParticipant) => ReactNode;
   /** Optional inline drag handle renderer for visible participants on uncrowded timed cards (must not render nested buttons). */
   renderCardParticipantHandle?: (event: SessionWeekEvent, participant: SessionWeekParticipant) => ReactNode;
@@ -277,7 +288,7 @@ function eventTypeLabel(event: SessionWeekEvent): string {
  */
 function eventEdge(event: SessionWeekEvent, tone: SessionWeekStatusTone): string {
   if (event.calendarKind) return event.calendarKind;
-  if (tone === 'danger') return 'danger';
+  if (tone === 'danger' && !event.conflictReasons) return 'danger';
   if (tone === 'owed') return 'owed';
   if (event.isDraft || event.kind === 'draft') return 'draft';
   if (isLoggedEvent(event)) return 'logged';
@@ -291,23 +302,19 @@ function buildWavePath(count: number, heightPx: number, plain: boolean): { d: st
   const gap = short ? 3 : 5;
   const x = 6;
   if (plain || count < 1) return { d: `M${x} ${gap} V${h - gap}`, strokeWidth: 2.6 };
-  const room = h - gap * 2 - 4;
-  let step = short ? 4 : 6.5;
-  let pulses = count;
-  if (pulses * step > room) step = room / pulses;
-  if (step < 2.6) {
-    step = 2.6;
-    pulses = Math.max(1, Math.floor(room / step));
-  }
-  const amp = Math.min(short ? 3.2 : 4.4, step * 0.9);
-  const base = h / 2 - (step * pulses) / 2;
-  const r = (n: number) => Math.round(n * 100) / 100;
-  let d = `M${x} ${gap} V${r(base)}`;
+  // Keep the turns well separated even when Lens compresses the card.
+  const room = h - gap * 2 - 2;
+  if (room < 7) return { d: `M${x} ${gap} V${h - gap}`, strokeWidth: 2 };
+  const pulses = Math.min(count, Math.floor(room / 7));
+  const step = Math.min(13, room / pulses);
+  const amp = Math.min(3.6, step * 0.28);
+  const base = (h - step * pulses) / 2;
+  let d = `M${x} ${gap} V${base}`;
   for (let j = 0; j < pulses; j++) {
     const y = base + j * step;
-    d += ` C${x} ${r(y + step * 0.24)} ${r(x - amp)} ${r(y + step * 0.18)} ${r(x - amp)} ${r(y + step * 0.34)}`;
-    d += ` S${r(x + amp)} ${r(y + step * 0.47)} ${r(x + amp)} ${r(y + step * 0.66)}`;
-    d += ` S${x} ${r(y + step * 0.76)} ${x} ${r(y + step)}`;
+    // A rounded outward crest with vertical tangents at both ends.
+    d += ` C${x} ${y + step * .25} ${x + amp} ${y + step * .25} ${x + amp} ${y + step * .5}`;
+    d += ` S${x} ${y + step * .75} ${x} ${y + step}`;
   }
   d += ` V${h - gap}`;
   return { d, strokeWidth: short ? 1.9 : 2.3 };
@@ -382,23 +389,85 @@ function computePopoverPosition(rect: DOMRect, popoverWidth = 340, popoverHeight
 }
 
 /** How much of the roster a card shows itself. The hover bubble starts from the same layout. */
+/**
+ * Line boxes of a card below its time row, in px, matching SessionWeekGrid.css: name rows (12px / 10.5px names,
+ * 20px handle chips) and the "+N more" / note lines. Estimates round up, so a card never shows half a line.
+ */
+const CARD_LINES = {
+  normal: { border: 2, pad: 4, meta: 15, gap: 2, name: 14.4, rowGap: 1, extra: 13.75 },
+  compact: { border: 2, pad: 2, meta: 13, gap: 1, name: 12.1, rowGap: 1, extra: 11 },
+  handle: { name: 20, rowGap: 2 },
+  /** Narrow lanes show the status as a 15px icon. */
+  narrowMeta: 15,
+  /** Sub-pixel rounding and font differences. */
+  slack: 1,
+} as const;
+
+/**
+ * How many whole name rows fit under a card's time row while keeping `extraLines` ("+N more", note) visible too.
+ * 0 means not even one: the card goes single-line (micro). Exported for tests.
+ */
+export function cardNameRows(
+  heightPx: number,
+  { compact, narrow = false, handles = false, extraLines = 0 }: { compact: boolean; narrow?: boolean; handles?: boolean; extraLines?: number },
+): number {
+  const box = compact ? CARD_LINES.compact : CARD_LINES.normal;
+  const meta = compact && narrow ? CARD_LINES.narrowMeta : box.meta;
+  const name = handles ? CARD_LINES.handle.name : box.name;
+  const rowGap = handles ? CARD_LINES.handle.rowGap : box.rowGap;
+  const room = heightPx - box.border - box.pad * 2 - meta - box.gap - CARD_LINES.slack - extraLines * (box.extra + box.gap);
+  if (room < name) return 0;
+  return Math.min(8, Math.floor((room + rowGap) / (name + rowGap)));
+}
+
+/** How much of the roster a card shows itself. The hover bubble starts from the same layout. */
 function cardDensity(placement: TimedEventPlacement, hasHandleRenderer: boolean) {
   const { event, heightPx, laneCount, isDense, inlineNameLimit } = placement;
   const count = event.participants.length;
   const isNarrow = laneCount > 1;
   const compact = isNarrow || heightPx < 46;
-  /** Too short for two rows (compressed lens hours): time and names share one line. */
-  const micro = heightPx < 30;
   // Appointments are moved through their source record, never by dragging a student.
   hasHandleRenderer = hasHandleRenderer && !event.calendarKind;
   const visibleCount = Math.min(count, inlineNameLimit);
   const hiddenCount = count - visibleCount;
+  const rowsFor = (handles: boolean, extraLines: number) =>
+    cardNameRows(heightPx, { compact, narrow: isNarrow, handles, extraLines });
+  /** Too short for even one row under the time (compressed lens hours): time and names share one line. */
+  const micro = heightPx < 30 || rowsFor(false, 0) < 1;
+  // Handle chips are taller than names: only where every chip gets a whole row (two share one below 64px).
+  const handleRows = count === 2 && heightPx < 64 ? 1 : count;
   const showCardHandles =
     hasHandleRenderer &&
+    !micro &&
     hiddenCount === 0 &&
-    ((!compact && !isDense && (count <= 2 || heightPx >= 68)) || (count === 1 && laneCount <= 2 && heightPx >= 38));
-  const canHoverExpand = isNarrow || hiddenCount > 0 || (hasHandleRenderer && !showCardHandles && count > 0);
-  return { isNarrow, compact, micro, visibleCount, hiddenCount, showCardHandles, canHoverExpand: canHoverExpand || micro };
+    ((!compact && !isDense && (count <= 2 || heightPx >= 68)) || (count === 1 && laneCount <= 2 && heightPx >= 38)) &&
+    rowsFor(true, 0) >= handleRows;
+  // "+N more" keeps its own line when one fits; otherwise it ends the single name row.
+  const moreOwnLine = !micro && hiddenCount > 0 && !event.calendarKind && rowsFor(showCardHandles, 1) >= 1;
+  /** Whole name rows the roster may use; the rest of a long roster waits in the hover bubble. */
+  const nameRows = micro ? 1 : Math.max(1, rowsFor(showCardHandles, moreOwnLine ? 1 : 0));
+  const oneLine = !micro && nameRows === 1;
+  // The note only where the whole roster and the note both fit (each name could take its own row).
+  const showNote = !compact && hiddenCount === 0 && Boolean(event.note) && rowsFor(showCardHandles, 1) >= (showCardHandles ? handleRows : visibleCount);
+  // Appointment type and title stack on two rows in narrow lanes only when both rows fit.
+  const stackKind = Boolean(event.calendarKind) && isNarrow && heightPx >= 60 && nameRows >= 2;
+  const clipped = count > 1 && nameRows < visibleCount;
+  const canHoverExpand =
+    isNarrow || hiddenCount > 0 || clipped || (Boolean(event.note) && !showNote) || (hasHandleRenderer && !showCardHandles && count > 0);
+  return {
+    isNarrow,
+    compact,
+    micro,
+    visibleCount,
+    hiddenCount,
+    showCardHandles,
+    nameRows,
+    oneLine,
+    moreOwnLine,
+    showNote,
+    stackKind,
+    canHoverExpand: canHoverExpand || micro,
+  };
 }
 
 function prefersReducedMotion(): boolean {
@@ -466,6 +535,7 @@ function shouldDefaultCollapseUntimed(totalUntimedCount: number, maxUntimedInDay
 }
 
 interface TimedEventCardProps {
+  followed?: boolean;
   placement: TimedEventPlacement;
   isSelected: boolean;
   isHoverExpanded: boolean;
@@ -480,6 +550,7 @@ interface TimedEventCardProps {
 
 const TimedEventCard = memo(function TimedEventCard({
   placement,
+  followed,
   isSelected,
   isHoverExpanded,
   dropTone,
@@ -492,10 +563,8 @@ const TimedEventCard = memo(function TimedEventCard({
 }: TimedEventCardProps) {
   const { event, topPx, heightPx, laneIndex, laneCount, laneSpan, isDense } = placement;
   const tone = resolveStatusTone(event);
-  const { isNarrow, compact, micro, visibleCount, hiddenCount, showCardHandles, canHoverExpand } = cardDensity(
-    placement,
-    Boolean(renderCardParticipantHandle),
-  );
+  const { isNarrow, compact, micro, visibleCount, hiddenCount, showCardHandles, nameRows, oneLine, moreOwnLine, showNote, stackKind, canHoverExpand } =
+    cardDensity(placement, Boolean(renderCardParticipantHandle));
   const timeText = event.timeLabel || fmtClock(placement.startMin);
   const mixedTones = hasMixedParticipantTones(event.participants);
   const visibleParticipants = event.participants.slice(0, visibleCount);
@@ -526,14 +595,17 @@ const TimedEventCard = memo(function TimedEventCard({
   return (
     <button
       type="button"
-      className={`swg-event swg-tempo swg-edge-${edge} swg-tone-${tone}${compact ? ' is-compact' : ''}${micro ? ' is-micro' : ''}${isNarrow ? ' is-narrow' : ''}${isSelected ? ' is-selected' : ''}${isHoverExpanded ? ' is-hover-source' : ''}${dropTone ? ` is-drop-${dropTone}` : ''}`}
+      className={`swg-event swg-tempo swg-edge-${edge} swg-tone-${tone}${compact ? ' is-compact' : ''}${micro ? ' is-micro' : ''}${oneLine ? ' is-one-line' : ''}${isNarrow ? ' is-narrow' : ''}${isSelected ? ' is-selected' : ''}${isHoverExpanded ? ' is-hover-source' : ''}${dropTone ? ` is-drop-${dropTone}` : ''}`}
       style={style}
       data-event-id={event.id}
+      data-conflict={event.conflictReasons?.length ? true : undefined}
+      data-followed={followed}
       data-start-min={placement.startMin}
       data-lane-count={laneCount}
       data-dense={isDense ? 'true' : 'false'}
       data-cramped={canHoverExpand ? 'true' : 'false'}
       data-calendar-kind={event.calendarKind}
+      data-stack-kind={stackKind ? 'true' : undefined}
       data-can-drag-session={sessionDragProps ? 'true' : undefined}
       aria-label={eventAriaLabel(event)}
       aria-expanded={isSelected}
@@ -582,7 +654,7 @@ const TimedEventCard = memo(function TimedEventCard({
         )}
         <span
           className={`swg-status-badge swg-status-${tone}${isNarrow || micro ? ' is-icon-only' : ''}`}
-          title={isNarrow || micro ? event.statusLabel : undefined}
+          title={event.statusLabel}
           aria-label={isNarrow || micro ? event.statusLabel : undefined}
         >
           <StatusIcon tone={tone} kind={event.kind} isDraft={event.isDraft} />
@@ -597,7 +669,11 @@ const TimedEventCard = memo(function TimedEventCard({
           <span className="swg-event-person-name">{deriveEventTitle(event)}</span>
         </span>
       ) : visibleParticipants.length > 0 ? (
-        <ul className={`swg-event-roster${showCardHandles ? ' has-handles' : ''}${showCardHandles && visibleParticipants.length === 2 && heightPx < 64 ? ' is-single-row' : ''}`}>
+        <ul
+          className={`swg-event-roster${showCardHandles ? ' has-handles' : ''}${showCardHandles && visibleParticipants.length === 2 && heightPx < 64 ? ' is-single-row' : ''}${micro || oneLine ? '' : ' is-clamped'}`}
+          // Whole rows only: a roster that wraps further stops at the last row that fits.
+          style={micro || oneLine ? undefined : ({ '--swg-name-rows': nameRows } as CSSProperties)}
+        >
           {visibleParticipants.map((p, idx) => {
             const handle = showCardHandles ? renderCardParticipantHandle?.(event, p) : null;
             return (
@@ -613,6 +689,12 @@ const TimedEventCard = memo(function TimedEventCard({
               </li>
             );
           })}
+          {hiddenCount > 0 && !moreOwnLine && !micro && (
+            <li className="swg-event-more" aria-hidden="true">
+              <Users size={11} strokeWidth={2.3} aria-hidden="true" />
+              <span>+{hiddenCount}</span>
+            </li>
+          )}
         </ul>
       ) : (
         <span className="swg-event-person">
@@ -620,22 +702,23 @@ const TimedEventCard = memo(function TimedEventCard({
         </span>
       )}
 
-      {hiddenCount > 0 && !event.calendarKind && (
+      {hiddenCount > 0 && !event.calendarKind && (moreOwnLine || micro) && (
         <span className="swg-event-more">
           <Users size={11} strokeWidth={2.3} aria-hidden="true" />
           <span>{micro ? `+${hiddenCount}` : `+${hiddenCount} more (${event.participants.length})`}</span>
         </span>
       )}
 
-      {!compact && hiddenCount === 0 && event.note && (
-        <span className="swg-event-note">{event.note}</span>
-      )}
+      {showNote && <span className="swg-event-note">{event.note}</span>}
     </button>
   );
 });
 
 export function SessionWeekGrid({
   days,
+  dateLane,
+  calendarHeader,
+  followStudent,
   events,
   schoolStartMin = DEFAULT_SCHOOL_DAY.start,
   schoolEndMin = DEFAULT_SCHOOL_DAY.end,
@@ -653,6 +736,7 @@ export function SessionWeekGrid({
   onSelectDay,
   renderEventActions,
   renderAdditionalEventActions,
+  peek,
   renderParticipantActions,
   renderCardParticipantHandle,
   renderDayOverlay,
@@ -1089,6 +1173,7 @@ export function SessionWeekGrid({
   const openDetailId = activeEvent?.id ?? null;
   useEffect(() => {
     if (!openDetailId) return;
+    detailRef.current?.scrollTo(0, 0);
     if (!detailRef.current?.contains(document.activeElement) && !document.querySelector('dialog[open]')) {
       detailRef.current?.focus();
     }
@@ -1288,9 +1373,10 @@ export function SessionWeekGrid({
             const headClass = `swg-day-head${day.isToday ? ' is-today' : ''}${day.isSelected ? ' is-selected' : ''}${day.closure ? ' is-closed' : ''}`;
             const content = (
               <>
+                {calendarHeader && <span className="tempo-date-number">{Number(day.iso.slice(-2))}</span>}
                 <span className="swg-day-top">
                   <span className="swg-day-dow">{dow}</span>
-                  <span className="swg-day-date">{dateText}</span>
+                  {!calendarHeader && <span className="swg-day-date">{dateText}</span>}
                   {day.isToday && <span className="swg-today-pill">Today</span>}
                   {day.closure && (
                     <span className="swg-closed-pill" title={day.closure.note || day.closure.label}>
@@ -1325,6 +1411,7 @@ export function SessionWeekGrid({
           })}
         </div>
 
+        {dateLane}
         {layout.hasAnyUntimed && (
           <div
             className={`swg-untimed${effectiveUntimedExpanded ? ' is-expanded' : ' is-collapsed'}`}
@@ -1526,6 +1613,8 @@ export function SessionWeekGrid({
                   <TimedEventCard
                     key={placement.event.id}
                     placement={placement}
+                    followed={followStudent && !isDragging
+                      ? placement.event.participants.some(p => p.id === followStudent) : undefined}
                     isSelected={activeEvent?.id === placement.event.id}
                     isHoverExpanded={!isDragging && hoverCard?.phase !== 'closing' && hoverCard?.eventId === placement.event.id}
                     dropTone={dropTargetEventId === placement.event.id ? dropTargetTone : null}
@@ -1692,7 +1781,7 @@ export function SessionWeekGrid({
               )}
 
               {hoverEvent.note && (
-                <p className={`swg-hover-note swg-hover-part${density.compact || density.hiddenCount > 0 ? ' is-revealed' : ''}`}>
+                <p className={`swg-hover-note swg-hover-part${density.showNote ? '' : ' is-revealed'}`}>
                   {hoverEvent.note}
                 </p>
               )}
@@ -1726,6 +1815,7 @@ export function SessionWeekGrid({
       {activeEvent && (
         <div
           ref={detailRef}
+          onKeyDown={peek?.onKeyDown}
           className={`swg-detail${isDragging ? ' is-drag-passthrough' : ''}`}
           role="dialog"
           aria-modal="false"
@@ -1738,7 +1828,8 @@ export function SessionWeekGrid({
           }
           data-detail-event-id={activeEvent.id}
         >
-          <div className="swg-detail-head">
+          {peek?.navigation}
+          <div className="swg-detail-head" aria-live="polite">
             <div className="swg-detail-titles">
               <h3 id={detailTitleId} className="swg-detail-title">
                 {deriveEventTitle(activeEvent)}
@@ -1752,7 +1843,7 @@ export function SessionWeekGrid({
                   {activeEvent.calendarKind && <CalendarKindIcon kind={activeEvent.calendarKind} />}
                   {eventTypeLabel(activeEvent)}
                 </span>
-                {activeEvent.settingLabel && (
+                {activeEvent.settingLabel && activeEvent.settingLabel !== (activeEvent.participants.length > 1 ? 'Group' : 'Individual') && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span>{activeEvent.settingLabel}</span>
@@ -1776,6 +1867,13 @@ export function SessionWeekGrid({
             </div>
           </div>
 
+          {!!activeEvent.conflictReasons?.length && (
+            <div className="tempo-reasons">
+              <strong>Scheduling conflict</strong>
+              <ul>{activeEvent.conflictReasons.map(line => <li key={line}>{line}</li>)}</ul>
+            </div>
+          )}
+          {peek?.notes}
           {activeEvent.note && (
             <p className="swg-detail-note">{activeEvent.note}</p>
           )}
@@ -1802,6 +1900,7 @@ export function SessionWeekGrid({
                           <span>{p.status.label}</span>
                         </span>
                       </div>
+                      {peek?.student(p.id)}
                       {participantActions && (
                         <div className="swg-detail-student-actions">{participantActions}</div>
                       )}

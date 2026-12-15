@@ -25,6 +25,7 @@ export interface CalendarFindTimeProps {
   onPreview: (date: string, startMin: number) => void;
   /** Activate an opening: hand off to the existing move confirmation. Nothing is changed here. */
   onChoose: (source: OccurrenceMoveSource, destination: OccurrenceMoveDestination, trigger: HTMLButtonElement) => void;
+  onClearPreview?: () => void;
   onClose: () => void;
 }
 
@@ -42,7 +43,7 @@ export function resolveFindTimeSource(
   return sources.find((s) => s.source.sourcePlanId === ev.planId && s.source.sourceDate === ev.planDate);
 }
 
-export function CalendarFindTime({ data, events, monday, initialEventId, onPreview, onChoose, onClose }: CalendarFindTimeProps) {
+export function CalendarFindTime({ data, events, monday, initialEventId, onPreview, onChoose, onClearPreview, onClose }: CalendarFindTimeProps) {
   const headingId = useId();
   const pickId = useId();
   const statusId = useId();
@@ -97,7 +98,7 @@ export function CalendarFindTime({ data, events, monday, initialEventId, onPrevi
               ref={pickRef}
               className="cft-pick"
               value={selected.eventId}
-              onChange={(e) => setPickedId(e.target.value)}
+              onChange={(e) => { onClearPreview?.(); setPickedId(e.target.value); }}
             >
               {sources.map((s) => (
                 <option key={s.eventId} value={s.eventId}>

@@ -20,7 +20,7 @@ const PALETTE_LABELS: [keyof Palette, string][] = [
 
 const LIST_GROUPS: { tab: string; lists: [keyof DropdownLists, string][] }[] = [
   {
-    tab: 'Caseload tab',
+    tab: 'Caseload',
     lists: [
       ['grade', 'Grade'],
       ['meetingType', 'Meeting type'],
@@ -29,16 +29,16 @@ const LIST_GROUPS: { tab: string; lists: [keyof DropdownLists, string][] }[] = [
       ['goalAreas', 'Goal areas'],
     ],
   },
-  { tab: 'IEP meetings tab', lists: [['iepStatus', 'Status']] },
+  { tab: 'Meetings', lists: [['iepStatus', 'Status']] },
   {
-    tab: 'Caseload evals tab',
+    tab: 'Re-evals',
     lists: [
       ['caseloadEvalReason', 'Reason for eval'],
       ['areasOfConcern', 'Areas of concern'],
     ],
   },
   { tab: 'Contact logs', lists: [['contactType', 'Contact type']] },
-  { tab: 'Initial evals tab', lists: [['initialEvalReason', 'Reason for eval']] },
+  { tab: 'Initial evals', lists: [['initialEvalReason', 'Reason for eval']] },
 ];
 
 function ListEditor({ items, onChange }: { items: string[]; onChange: (v: string[]) => void }) {
@@ -225,8 +225,7 @@ export default function Customize() {
           <details className="cz-advanced">
             <summary>Advanced colors</summary>
             <p className="muted cz-note">
-              These colors are used for charts and availability categories. The first one, purple, is also the app's
-              accent color for buttons, selection and today.
+              Charts and availability use these colors. Purple also highlights buttons, selections and today.
             </p>
             <div className="cz-palette">
               {PALETTE_LABELS.map(([k, label]) => (
@@ -247,21 +246,23 @@ export default function Customize() {
         </Card>
 
         <Card title="Day counts">
+          <p className="muted">Target is your planning date. Lists switch to Legal when the target passes. Your date is a reminder you entered.</p>
           <div className="cz-days">
             <label className="field">
-              <span>District target: days from consent to initial eval due</span>
-              <NumberInput value={s.initialEvalDays} onCommit={(v) => set('initialEvalDays', v ?? 0)} />
-            </label>
-            <label className="field">
-              <span>District target: days from consent to re-eval IEP due</span>
+              <span>Re-eval report · Calendar days after consent</span>
               <NumberInput value={s.caseloadEvalDays} onCommit={(v) => set('caseloadEvalDays', v ?? 0)} />
             </label>
             <label className="field">
-              <span>District target: days from initial eval report to initial ARD (30 max; legal limit is 30 calendar days)</span>
+              <span>Initial ARD · Calendar days after the report is locked, up to 30</span>
               <NumberInput value={s.initialIepDays} onCommit={(v) => set('initialIepDays', v ?? 0)} />
             </label>
-            <p className="field-hint">Texas statutory deadlines are calculated separately from your school calendar and shown beside these district targets. Always confirm district-specific breaks and exceptions (such as summer ESY) against your district calendar.</p>
+            <label className="field">
+              <span>Revision ARD · Calendar days after the re-eval is locked</span>
+              <NumberInput value={s.reevalArdDays} onCommit={(v) => set('reevalArdDays', v ?? 0)} />
+            </label>
+            <p className="field-hint">The re-eval count is the legal deadline. The initial ARD’s legal deadline (30 calendar days, or the summer rule) is calculated separately. Check district breaks and summer ESY exceptions against your school calendar.</p>
           </div>
+          <p className="field-hint">Initial reports use the Texas 45-school-day rule. Report targets are 5 school days earlier for speech only and 7 for other evaluations.</p>
         </Card>
       </div>
 
@@ -269,7 +270,7 @@ export default function Customize() {
       <div className="cards">
         {LIST_GROUPS.flatMap((g) =>
           g.lists.map(([key, label]) => (
-            <Card key={key} title={`${g.tab}: ${label}`}>
+            <Card key={key} title={`${g.tab} · ${label}`}>
               <ListEditor
                 items={s.lists[key]}
                 onChange={(v) => setSettings((p) => ({ ...p, lists: { ...p.lists, [key]: v } }))}

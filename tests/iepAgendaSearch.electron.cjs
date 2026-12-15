@@ -10,13 +10,18 @@ if (process.type === 'renderer') {
   window.__saves = 0;
   window.desktop = {
     load: async () => data,
-    apply: async () => void window.__saves++,
+    apply: async ops => {
+      window.__saves++;
+      const row = ops.upserts.find(r => r.c === 'students' && r.id === 'emma-b');
+      if (row) window.__emma = JSON.parse(row.data);
+    },
     replaceAll: async () => void window.__saves++,
     appVersion: async () => '0.0.0',
     isDev: async () => false,
     backupStatus: none,
     lock: { status: async () => ({ enabled: false, unlocked: true }) },
-    updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
+    openLink: async url => { window.__opened = url; },
+    updates: { state: async () => ({ status: 'available', manualMac: true, supported: true, version: '2.0.0' }), check: none, install: none, onState: () => () => {} },
     telemetry: { consent: async () => ({ value: false, changed: false }), setConsent: none, track() {}, pending: async () => ({ counts: {}, sessionSteps: [] }) },
     report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '', send: none },
   };
@@ -76,8 +81,7 @@ if (process.type === 'renderer') {
     const TITLE = `document.querySelector('.page h1')?.innerText`;
     const EMMA = 'Emma Garcia (born 9/21/2018)';
     const toIep = async () => {
-      await js(`[...document.querySelectorAll('.nav-group')].find((b) => b.textContent.trim().startsWith('Paperwork') && b.getAttribute('aria-expanded') === 'false')?.click()`);
-      await click('IEP Meetings');
+      await js(`document.querySelector('.sidebar [aria-label="Paperwork"]').click()`);
       await until(`document.querySelector('.iep-agenda')`);
     };
     const step = (name) => console.log(`- ${name}`);
@@ -85,6 +89,8 @@ if (process.type === 'renderer') {
     await wc.loadFile(path.join(dir, 'dist', 'index.html'));
     wc.focus();
     await until(`document.querySelector('.main .page')`);
+    step('the sidebar opens Meetings');
+    await until(`document.querySelector('.dash')`);
     await toIep();
     await shot('agenda');
 
@@ -145,6 +151,46 @@ if (process.type === 'renderer') {
     await until(`!document.querySelector('dialog[open]') && document.querySelector('.snap-bar')`);
     await eq(`${TITLE}.includes('Emma Garcia')`, true);
 
+    await eq('window.__saves', 0, 'searching, opening and leaving wrote nothing');
+    step('new and recorded IEPs keep independent dates, services and eligibility');
+    await click('Update IEP');
+    await until(DRAWER);
+    await js(`
+      window.fields = () => [...document.querySelectorAll('.ih-editor input, .ih-editor select')];
+      window.values = () => fields().map(el => el.type === 'checkbox' ? el.checked : el.value);
+      window.fill = values => fields().forEach((el, i) => {
+        if (el.type === 'checkbox') {
+          if (el.checked !== values[i]) el.click();
+        } else {
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, values[i]);
+          el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+        }
+      });
+    `);
+    const proposed = ['2025-05-01', '2026-04-30', '45', '3', 'Monthly', 'Group', 'AU', 'SI', true];
+    const original = ['2024-05-01', '2025-04-30', '20', '1', 'Yearly', 'Individual', 'SLD', 'OHI', false];
+    await js(`fill(${JSON.stringify(proposed)})`);
+    await click('Record current IEP');
+    await eq('values()', ['', '2027-05-01', '30', '2', 'Weekly', '', 'SI', '', false]);
+    await js(`fill(${JSON.stringify(original)})`);
+    await click('Back to new IEP');
+    await eq('values()', proposed);
+    await click('Record current IEP');
+    await eq('values()', original);
+    await click('Save current IEP');
+    await until('window.__emma?.ieps?.[0]?.serviceMinutes === 20');
+    await eq('window.__emma.serviceMinutes', 30);
+    await eq('values()', proposed);
+    await click('Save IEP');
+    await until('window.__emma?.speechOnly && window.__emma.ieps.length === 2');
+    await eq('[__emma.caseManager, __emma.caseManagerStaffId]', ['Taylor Lee', '']);
+    await eq(`document.querySelector('.snap-overview-grid').innerText.includes('Taylor Lee (Speech only)')`, true);
+    await click('Undo', "document.querySelector('.undo-toast')");
+    await until('window.__emma.ieps.length === 1');
+    await eq('[__emma.speechOnly, __emma.caseManager, __emma.caseManagerStaffId, __emma.serviceMinutes]',
+      [false, 'Jordan West', 'west', 30]);
+    await js('window.__saves = 0');
+
     step('an untouched form goes straight to the re-eval or the initial eval');
     const openRow = async (name) => {
       await toIep();
@@ -194,6 +240,10 @@ if (process.type === 'renderer') {
     await js(`document.querySelector('[data-area="completed-meetings"] .iep-row').click()`);
     await until(DRAWER);
     await eq(`[...${DRAWER}.querySelectorAll('button')].find((b) => b.textContent.includes('Update Leo')).disabled`, false);
+    await click('Update IEP', DRAWER);
+    await until(`document.querySelector('.ih-editor[open]')`);
+    await click('Cancel', "document.querySelector('.ih-editor')");
+    await until(`!document.querySelector('.ih-editor') && ${DRAWER}`);
     await click('Review goals', DRAWER);
     const onGoals = `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim().startsWith('Goals')`;
     await until(onGoals);
@@ -205,7 +255,30 @@ if (process.type === 'renderer') {
     await click('Review goals');
     await until(onGoals);
 
+    step('save a dated IEP, inspect the frozen goals and undo both changes');
+    await click('Overview', "document.querySelector('[role=tablist]')");
+    await until(`document.querySelector('.ih-history')`);
+    await click('Update IEP');
+    await until(`document.querySelector('.ih-editor[open]')`);
+    for (const [w, h] of [[1440, 900], [1000, 640]]) {
+      win.setContentSize(w, h);
+      await shot(`iep-${w}x${h}`);
+      await eq(`${DRAWER}.querySelector('.ls-body').scrollWidth <= ${DRAWER}.querySelector('.ls-body').clientWidth`, true);
+    }
+    await js(`const input = ${DRAWER}.querySelector('input[aria-label="Service minutes"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '45');
+      input.dispatchEvent(new Event('input', { bubbles: true }));`);
+    await click('Save IEP', DRAWER);
+    await until(`document.querySelector('.ih-past')`);
+    await eq(`document.querySelector('.snap-overview-grid').innerText.includes('45 min')`, true);
+    await js(`document.querySelectorAll('.ih-past, .ih-past details').forEach(d => d.open = true)`);
+    await eq(`document.querySelector('.ih-past').innerText.includes('Use first and last.')`, true);
+    await click('Undo', "document.querySelector('.undo-toast')");
+    await until(`!document.querySelector('.ih-past')`);
+    await eq(`document.querySelector('.snap-overview-grid').innerText.includes('30 min')`, true);
+
     if (process.env.SLP_IEP_SHOTS) {
+      await toIep();
       await click('Agenda');
       await key('F', ['control']);
       await type('garcia');
@@ -213,6 +286,12 @@ if (process.type === 'renderer') {
       win.setSize(900, 700);
       await shot('dark-narrow');
     }
+    step('unsigned Mac settings offer a manual download and backup steps');
+    await js(`document.querySelector('.sidebar [aria-label="Settings"]').click()`);
+    await until(`document.body.innerText.includes('New version available (2.0.0)')`);
+    await eq(`document.body.innerText.includes('Open Anyway') && !document.body.innerText.includes('Restart to update')`, true);
+    await click('Open download page');
+    await eq('window.__opened', 'https://github.com/kbman99/slp-planner/releases/latest');
     assert.deepEqual(outbound, [], 'nothing tried to reach the web');
     assert.deepEqual(errors, []);
     console.log('all checks passed');

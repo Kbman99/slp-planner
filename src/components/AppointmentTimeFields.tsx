@@ -36,11 +36,11 @@ export function AppointmentTimeFields({ what, date, dateLabel, value, schoolDay,
   const error = date ? appointmentTimeError(value) : '';
   const outside =
     !error && date && schoolDay && start !== undefined && minutes !== undefined && (start < schoolDay.start || start + minutes > schoolDay.end)
-      ? `Outside school hours (${fmtClock(schoolDay.start)}–${fmtClock(schoolDay.end)}).`
+      ? `Outside school hours · ${fmtClock(schoolDay.start)}–${fmtClock(schoolDay.end)}.`
       : '';
   const hint = !date
     ? `Add the ${dateLabel.toLowerCase()} to set a time.`
-    : error || outside || (start === undefined ? 'Optional. Leave blank to show it as “Time unset” on the calendar.' : '');
+    : error || outside || (start === undefined ? 'Leave blank to show “Time unset” on the calendar.' : '');
   const tone = error ? ' tone-danger' : outside ? ' tone-warning' : '';
 
   return (
@@ -65,8 +65,8 @@ export function AppointmentTimeFields({ what, date, dateLabel, value, schoolDay,
           Length (minutes)
           <input
             type="number"
-            min={5}
-            step={5}
+            min={1}
+            step={1}
             inputMode="numeric"
             disabled={!date || start === undefined}
             value={minutes ?? ''}

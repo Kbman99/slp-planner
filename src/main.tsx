@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { AppProblem, ErrorBoundary } from './components/Problems';
 import './styles.css';
+import './tempo.css';
 
 // Pages loaded later would bring their stylesheets in after styles.css and start winning over it. Taking them all now
 // keeps styles.css last (Vite lifts these above the imports here), without a list to keep up to date.

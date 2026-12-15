@@ -114,3 +114,137 @@
   color: var(--muted);
   font-weight: 600;
 }
+
+/* Fixed name columns, equal time slots. The grid scrolls once slots reach 20px. */
+.av-scroll {
+  container-type: inline-size;
+  background: var(--surface);
+}
+.av-scroll .av-grid {
+  --av-label: clamp(176px, 17cqi, 216px);
+  --av-pick: 54px;
+  --slot: auto;
+  --av-tick: color-mix(in srgb, var(--line) 52%, transparent);
+  --av-hour: var(--line-strong);
+  font-variant-numeric: tabular-nums;
+}
+.av-toolbar .av-brush-row { gap: 5px; }
+.av-toolbar .av-brush-group { gap: 3px; }
+.av-toolbar .av-brush {
+  height: 33px;
+  padding-inline: 9px;
+  font-size: 13px;
+  font-weight: 720;
+  border-radius: 8px;
+  background: transparent;
+  border-color: transparent;
+}
+.av-toolbar .av-brush:hover { background: var(--hover); }
+.av-toolbar .av-brush.on {
+  color: var(--accent-ink);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.av-toolbar .av-brush-row > button { margin-left: auto; font-size: 13px; }
+.av-toolbar .av-filters :is(select, input) { background-color: var(--surface); border-radius: 9px; font-size: 14px; }
+.av-scroll .av-grid thead :is(td,th) { background: var(--sunken); }
+.av-scroll .av-grid .av-hours th {
+  vertical-align: middle;
+  padding-top: 5px;
+  font-size: 13px;
+  font-weight: 780;
+}
+.av-scroll .av-hours .av-hour { padding-left: 8px; }
+.av-scroll .av-grid .av-label { padding-left: 12px; }
+.av-scroll .av-grid tbody :is(.av-label,.av-pick) {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.av-scroll .av-grid .av-row:hover :is(.av-label,.av-pick,.av-cell:not(.own-free)) { background: var(--hover); }
+.av-scroll .av-grid .av-row.picked :is(.av-label,.av-pick) { background: var(--accent-soft); }
+.av-scroll .av-grid .av-row.picked .av-name { color: var(--accent-ink); }
+.av-scroll .av-label-in { max-width: calc(var(--av-label) - 50px); }
+.av-scroll .av-section th {
+  background: color-mix(in srgb, var(--sunken) 58%, var(--surface));
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 820;
+  letter-spacing: .065em;
+  text-transform: uppercase;
+  padding: 7px 12px;
+  border-bottom-color: var(--line);
+}
+.av-scroll .av-section th span { left: 12px; }
+.av-scroll .av-row .av-cell { height: 46px; }
+.av-scroll .av-grid .av-cell.busy {
+  background: var(--surface);
+  box-shadow: inset 1px 0 var(--av-tick);
+}
+.av-scroll .av-grid .av-cell.busy.hr { box-shadow: inset 1px 0 var(--av-hour); }
+.av-scroll .av-cell.busy::before {
+  content: '';
+  position: absolute;
+  inset: 7px 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--cat) var(--av-mix), var(--surface));
+}
+.av-scroll .av-cell.inherited::before {
+  background: color-mix(in srgb, var(--cat) var(--av-mix-soft), var(--surface));
+}
+.av-scroll .av-cell.own::before { box-shadow: inset 0 2px color-mix(in srgb, var(--cat) 72%, var(--text)); }
+.av-scroll .av-cell.begins::before { left: 2px; border-start-start-radius: 7px; border-end-start-radius: 7px; }
+.av-scroll .av-cell.ends::before { right: 2px; border-start-end-radius: 7px; border-end-end-radius: 7px; }
+.av-scroll .av-cell .av-run {
+  padding: 0 4px;
+  text-align: center;
+  font-weight: 800;
+  color: color-mix(in srgb, var(--cat) 24%, var(--text));
+}
+.av-scroll .av-cell.inherited .av-run { font-weight: 650; }
+.av-scroll .av-grid.is-comparing .av-cell { cursor: default; }
+.av-scroll .av-grid.is-comparing .av-cell:hover:not(:focus-visible) { outline: none; }
+.av-scroll .av-grid .av-open th { color: var(--success-ink); background: var(--success-soft); }
+.av-scroll .av-grid .av-open td.all { background: var(--success-soft); box-shadow: none; }
+.av-scroll .av-grid .av-open td:has(.av-opening) { overflow: visible; z-index: 5; }
+.av-scroll .av-grid thead :is(.av-label, .av-pick) { z-index: 6; }
+.av-opening {
+  position: absolute;
+  inset: 3px auto 3px 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--success-ink);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 820;
+  background: color-mix(in srgb, var(--success) 22%, var(--surface));
+}
+.av-toolbar .av-group-bar {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.av-toolbar .av-group-bar p span strong { color: var(--success-ink); }
+.av-toolbar .av-chips .ls-chip { background: var(--sunken); }
+.av-compare-help { margin: 0; font-size: 14px; color: var(--muted); }
+
+.app[data-page='availability'] .av-scroll { max-height: max(310px, calc(100vh - 242px)); }
+@container (max-width: 1040px) {
+  .av-toolbar .av-brush { padding-inline: 6px; gap: 5px; }
+  .av-toolbar .av-brush-row > button { padding-inline: 6px; }
+}
+
+/* 5-minute slots: only quarter hours and hours draw a line, so the grid reads in 15-minute steps. */
+.av-ticks th.sub,
+.av-cell.sub,
+.av-scroll .av-grid .av-cell.busy.sub,
+.av-open td.sub { box-shadow: none; }
+.av-scroll .av-grid .av-open td:has(.av-count) { overflow: visible; }
+.av-count {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}

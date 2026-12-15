@@ -212,7 +212,7 @@ function ReportDialog({ kind, about, onClose }: { kind: Kind; about?: Problem; o
         <p>
           {bug ? 'Thank you — this helps a lot.' : 'Every note gets read.'} Reference: <b>{sentId}</b>
         </p>
-        <p className="muted">Keep the reference if you might ask about this later, or want it deleted early.</p>
+        <p className="muted">Keep this reference for follow-up or early deletion.</p>
         <div className="gf-actions">
           <span className="spacer" />
           <button ref={primary} type="button" className="btn btn-primary" onClick={onClose}>
@@ -226,8 +226,8 @@ function ReportDialog({ kind, about, onClose }: { kind: Kind; about?: Problem; o
     <Overlay titleId={titleId} onClose={onClose} wide>
       <h2 id={titleId}>{about ? 'Report this problem' : bug ? 'Report a bug' : 'Send feedback'}</h2>
       <p>
-        Please leave out student and family details: no names, initials, ID numbers or birthdays, and nothing copied from a
-        student's record. The app stops names and contacts saved in your planner, but it can't catch everything.
+        Describe the problem in general terms, like “a student” or “a session.” Leave out student names, initials,
+        IDs, birthdays and other identifying details.
       </p>
       {about ? (
         <>
@@ -252,7 +252,7 @@ function ReportDialog({ kind, about, onClose }: { kind: Kind; about?: Problem; o
             <textarea rows={2} maxLength={5000} value={expected} onChange={(e) => setExpected(e.target.value)} />
           </label>
           <label className="field">
-            <span>Steps to make it happen again (optional)</span>
+            <span>Steps to repeat the issue (optional)</span>
             <textarea rows={3} maxLength={5000} placeholder={'1. Open Sessions\n2. Click …'} value={steps} onChange={(e) => setSteps(e.target.value)} />
           </label>
         </>
@@ -296,7 +296,7 @@ function ReportDialog({ kind, about, onClose }: { kind: Kind; about?: Problem; o
         </div>
       )}
       <label className="field">
-        <span>Email, if you'd like a reply (optional)</span>
+        <span>Email for a reply (optional)</span>
         <input type="email" value={contact} maxLength={200} onChange={(e) => setContact(e.target.value)} />
       </label>
       {contactError && (
@@ -404,12 +404,11 @@ function ConsentPrompt() {
         <h2>Help improve SLP Planner?</h2>
         {ask.changed && (
           <p className="consent-changed">
-            <b>What we collect has changed</b>: it now also includes the order of steps within one sitting and more
-            detail on where things go wrong (both listed below). You agreed to the earlier version, so we&apos;re asking
-            again. Nothing is sent until you choose.
+            <b>What we collect has changed.</b> It now includes the order of steps in one sitting and more detail on errors,
+            both listed below. Nothing is sent until you choose.
           </p>
         )}
-        <p>May the app send anonymous usage data to help make it better?</p>
+        <p>Share anonymous usage data to improve SLP Planner?</p>
         <WhatWeCollect />
         <p className="muted">You can change this any time in Settings → Privacy, and see exactly what's waiting to be sent.</p>
         {saveError && <p className="banner error" role="alert">{saveError}</p>}
@@ -420,7 +419,7 @@ function ConsentPrompt() {
             No thanks
           </button>
           <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void answer(true)}>
-            Yes, share anonymous usage
+            Share anonymous usage data
           </button>
         </div>
       </div>

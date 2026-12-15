@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { DataTable, type Column } from '../components/DataTable';
+import { COMPACT_TABLE_BELOW, DataTable, type Column } from '../components/DataTable';
 import { Page } from '../components/Page';
 import { toOpts } from '../components/cells';
 import { uid } from '../lib/defaults';
@@ -20,17 +20,19 @@ function columns(data: AppData): Column<Dismissal>[] {
       header: 'Student',
       kind: 'select',
       width: 240,
+      narrowWidth: 160,
       options: studentOptions(data),
       sortValue: name,
       searchText: name,
     },
-    { key: 'idNumber', header: 'ID number', kind: 'computed', render: (r) => stu(r)?.idNumber ?? '', sortValue: (r) => stu(r)?.idNumber },
-    { key: 'dob', header: 'DOB', kind: 'computed', render: (r) => fmtDate(stu(r)?.dob ?? ''), sortValue: (r) => stu(r)?.dob },
-    { key: 'teacher', header: 'Teacher', kind: 'computed', render: (r) => stu(r)?.teacher ?? '', sortValue: (r) => stu(r)?.teacher },
+    { key: 'idNumber', header: 'ID number', kind: 'computed', hideBelow: 880, render: (r) => stu(r)?.idNumber ?? '', sortValue: (r) => stu(r)?.idNumber },
+    // A narrow window drops DOB and Teacher first, then the ID number: the student column names who it is.
+    { key: 'dob', header: 'DOB', kind: 'computed', hideBelow: COMPACT_TABLE_BELOW, render: (r) => fmtDate(stu(r)?.dob ?? ''), sortValue: (r) => stu(r)?.dob },
+    { key: 'teacher', header: 'Teacher', kind: 'computed', hideBelow: COMPACT_TABLE_BELOW, render: (r) => stu(r)?.teacher ?? '', sortValue: (r) => stu(r)?.teacher },
     { key: 'grade', header: 'Grade', kind: 'computed', render: (r) => stu(r)?.grade ?? '', sortValue: (r) => stu(r)?.grade },
     { key: 'date', header: 'Dismissal date', kind: 'date' },
     { key: 'reason', header: 'Reason', kind: 'select', options: toOpts(DISMISSAL_REASONS) },
-    { key: 'notes', header: 'Notes', kind: 'longtext', width: 240 },
+    { key: 'notes', header: 'Notes', kind: 'longtext', width: 240, narrowWidth: 170 },
   ];
 }
 
@@ -65,6 +67,7 @@ export default function Dismissals() {
         onAdd={() => add('dismissals', newDismissal('', todayISO()))}
         onDelete={(r) => remove('dismissals', r.id, deletedLabel('dismissal', personName(data, r.studentId)))}
         defaultSort={{ key: 'date', dir: -1 }}
+        fitNarrow
         emptyText="No dismissals yet. Use Add row when a student leaves speech."
       />
     </Page>

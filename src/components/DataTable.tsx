@@ -52,6 +52,22 @@ export interface Column<T> {
   searchText?: (row: T) => string;
   /** Keep visible while scrolling horizontally. */
   sticky?: boolean;
+  /** With `fitNarrow`: the width while the table is compact (its box narrower than COMPACT_TABLE_BELOW). */
+  narrowWidth?: number;
+  /** With `fitNarrow`: left off screen while the table's box is narrower than this (px). Still searched, sorted and printed. */
+  hideBelow?: number;
+}
+
+/** A `fitNarrow` table narrower than this (px) turns compact: text wraps, cells pad less, narrowWidth applies. */
+export const COMPACT_TABLE_BELOW = 1000;
+
+/** How a `fitNarrow` table fits a box `boxWidth` px wide: compact or not, and the columns it leaves off screen. */
+export function tableFit<T>(boxWidth: number, columns: Column<T>[]): { compact: boolean; hidden: string[] } {
+  if (!(boxWidth > 0)) return { compact: false, hidden: [] };
+  return {
+    compact: boxWidth < COMPACT_TABLE_BELOW,
+    hidden: columns.filter((c) => c.hideBelow !== undefined && boxWidth < c.hideBelow).map((c) => c.key),
+  };
 }
 
 /** Search owned by the page, for pages whose own actions work on exactly the rows the table lists. */
@@ -95,6 +111,11 @@ interface Props<T extends { id: string }> {
   viewKey?: string;
   /** Told the row ids in the order shown, on every page, while a search or sort applies; null otherwise. Keep it stable. */
   onOrder?: (ids: string[] | null) => void;
+  /**
+   * Fit a narrow window instead of scrolling sideways: below COMPACT_TABLE_BELOW the table wraps text to its box,
+   * pads cells less and uses each column's narrowWidth; columns with hideBelow drop off screen under that width.
+   */
+  fitNarrow?: boolean;
 }
 
 export interface PaginationState {
@@ -178,7 +199,7 @@ export function searchRows<T>(rows: T[], columns: Column<T>[], query: string): T
 
 export function DataTable<T extends { id: string }>({
   rows,
-  columns,
+  columns: givenColumns,
   onPatch,
   onAdd,
   onDelete,
@@ -198,8 +219,40 @@ export function DataTable<T extends { id: string }>({
   resetPageKey,
   viewKey,
   onOrder,
+  fitNarrow = false,
 }: Props<T>) {
   const { confirm } = useDialogs();
+  // fitNarrow: measured against the table's own box (the sidebar and page padding change what's left), before paint.
+  // Pages rebuild their columns each render; only the keys and hideBelow widths matter to the fit.
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [fitKey, setFitKey] = useState('');
+  const hideRules = fitNarrow ? givenColumns.map((c) => `${c.key}:${c.hideBelow ?? ''}`).join('|') : '';
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!fitNarrow || !wrap) {
+      setFitKey('');
+      return;
+    }
+    const cols = hideRules.split('|').map((r) => {
+      const [key, below] = r.split(':');
+      return { key, header: '', kind: 'computed' as const, hideBelow: below ? Number(below) : undefined };
+    });
+    const measure = () => {
+      const fit = tableFit(wrap.clientWidth, cols);
+      setFitKey(fit.compact || fit.hidden.length ? `${fit.compact ? 'c' : ''}|${fit.hidden.join('|')}` : '');
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, [fitNarrow, hideRules]);
+  const compact = fitKey.startsWith('c');
+  const hiddenCols = useMemo(() => new Set(fitKey.split('|').slice(1).filter(Boolean)), [fitKey]);
+  const columns = useMemo(
+    () => (compact ? givenColumns.map((c) => (c.narrowWidth !== undefined ? { ...c, width: c.narrowWidth } : c)) : givenColumns),
+    [compact, givenColumns],
+  );
   const [sort, setSort] = useVisitState(viewKey && `${viewKey}.sort`, defaultSort ?? null);
   const [ownQuery, setOwnQuery] = useVisitState(viewKey && `${viewKey}.query`, '');
   const q = pageSearch ? pageSearch.query : ownQuery;
@@ -418,7 +471,7 @@ export function DataTable<T extends { id: string }>({
       data-col={i}
       rowSpan={rowSpan}
       style={{ minWidth: c.width, width: c.width, ...stickyStyle(i) }}
-      className={stickyClass(i) || undefined}
+      className={[stickyClass(i), hiddenCols.has(c.key) ? 'dt-hide' : ''].filter(Boolean).join(' ') || undefined}
       aria-sort={sort?.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : c.header ? 'none' : undefined}
     >
       {c.header ? (
@@ -455,7 +508,7 @@ export function DataTable<T extends { id: string }>({
   }, [columns, grouped, stickyCount]);
 
   return (
-    <div className="table-wrap" data-area="table">
+    <div ref={wrapRef} className={compact ? 'table-wrap is-compact' : 'table-wrap'} data-area="table">
       {(searchable || onAdd || toolbar) && (
         <div className="table-toolbar">
           {onAdd && (
@@ -533,7 +586,7 @@ export function DataTable<T extends { id: string }>({
                   <td
                     key={c.key}
                     style={stickyStyle(i)}
-                    className={[stickyClass(i), `k-${c.kind}`, c.cellClass?.(row) ?? ''].join(' ')}
+                    className={[stickyClass(i), `k-${c.kind}`, c.cellClass?.(row) ?? '', hiddenCols.has(c.key) ? 'dt-hide' : ''].join(' ')}
                   >
                     <Cell col={c} row={row} onPatch={onPatch} label={[headerText(c) || c.key, rowLabel?.(row)].filter(Boolean).join(' for ')} />
                   </td>
@@ -694,7 +747,7 @@ function Cell<T extends { id: string }>({
     case 'number':
       return <NumberInput value={(v as number | null) ?? null} onCommit={commit} ariaLabel={label} />;
     case 'date':
-      return <DateInput value={String(v ?? '')} onCommit={commit} ariaLabel={label} />;
+      return <><DateInput value={String(v ?? '')} onCommit={commit} ariaLabel={label} />{col.render?.(row)}</>;
     case 'check':
       return <Check value={Boolean(v)} onCommit={commit} ariaLabel={label} />;
     case 'select': {

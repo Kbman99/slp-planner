@@ -209,7 +209,7 @@ export function resolveOccurrenceMoveDialogState(
     evaluation.status === 'blocked'
       ? 'Blocked'
       : evaluation.status === 'needs-confirmation'
-        ? 'Needs confirmation'
+        ? 'Confirm conflicts'
         : 'Ready';
   const pillClass =
     evaluation.status === 'blocked'
@@ -506,13 +506,13 @@ export function SessionOccurrenceMoveDialog({
           <CalendarClock size={15} strokeWidth={2.2} aria-hidden="true" />
           <span>
             {isRepeating
-              ? `Moves ${sourceDateText} only. The repeating weekly template and other dates stay unchanged.`
-              : `Moves this single-date occurrence only. Saved session logs and drafts are never altered.`}
+              ? `Only the ${sourceDateText} session moves. The rest of the series stays the same.`
+              : `Only this session moves. Saved logs and drafts stay unchanged.`}
           </span>
         </p>
 
         <label className="field">
-          Target date
+          New date
           <input
             type="date"
             required
@@ -547,7 +547,7 @@ export function SessionOccurrenceMoveDialog({
 
         <section className="som-preview" aria-label="Day-only move preview">
           <div className="som-preview-head">
-            <h3 className="som-preview-title">Day-only preview</h3>
+            <h3 className="som-preview-title">Move preview</h3>
             <span className={`som-pill ${controlState.pillClass}`} data-occurrence-move-status={evaluation.status}>
               {controlState.pillLabel}
             </span>
@@ -562,8 +562,8 @@ export function SessionOccurrenceMoveDialog({
           </p>
           <p className="som-preview-detail">
             {isRepeating
-              ? `Creates a one-off session for ${participantCountLabel} on ${targetDateText} (${preservedMinutes} min) and vacates ${sourceDateText} only. Other dates in the repeating series stay untouched.`
-              : `Moves this one-off session for ${participantCountLabel} in place to ${targetDateText} (${preservedMinutes} min).`}
+              ? `Moves ${participantCountLabel} to ${targetDateText} for ${preservedMinutes} minutes. The ${sourceDateText} slot opens up.`
+              : `Moves ${participantCountLabel} to ${targetDateText} for ${preservedMinutes} minutes.`}
           </p>
         </section>
 
@@ -587,7 +587,7 @@ export function SessionOccurrenceMoveDialog({
           <div className="som-override" role="status" data-occurrence-move-alert="override">
             <p className="som-override-title">
               <AlertTriangle size={16} strokeWidth={2.2} aria-hidden="true" />
-              <span>Schedule conflicts — confirm override to continue</span>
+              <span>Confirm these conflicts to continue</span>
             </p>
             <ul>
               {evaluation.overrides.map((ov, idx) => (

@@ -1,3 +1,5 @@
+import { DueDate } from './DueDate';
+import { meetingMark, reevalMark, peerMark, type DueMark } from '../lib/dueMarks';
 import { useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { useStore, type Store } from '../lib/store';
@@ -79,7 +81,7 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
       actions={
         <span className="pw-head-actions no-print">
           <button type="button" className="btn btn-small" onClick={addMeeting}>
-            <Plus size={16} strokeWidth={2.2} /> IEP meeting
+            <Plus size={16} strokeWidth={2.2} /> Meeting
           </button>
           <button type="button" className="btn btn-small" onClick={addEval}>
             <Plus size={16} strokeWidth={2.2} /> Re-eval
@@ -89,12 +91,12 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
       className="pw"
     >
       <h3 className="pw-sub">
-        IEP meetings
+        Meetings
         <button type="button" className="link-btn" onClick={() => go('iep')}>
           All meetings
         </button>
       </h3>
-      {meetings.length === 0 && <p className="muted">No IEP meetings yet.</p>}
+      {meetings.length === 0 && <p className="muted">No meetings yet.</p>}
       {meetings.map((m) => {
         const p = iepChecklistProgress(data, m);
         const due = iepMeetingDue(data, m);
@@ -110,7 +112,7 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
                 <b>{m.date ? fmtDowMD(m.date) : 'No date yet'}</b>
                 <span>{m.meetingType || 'Meeting'}</span>
                 {m.status && <span className="muted">{m.status}</span>}
-                {due && <span className="muted">IEP due {fmtDate(due)}</span>}
+                {due && (() => { const mark = meetingMark(data, m); return <span className="muted">{mark.heading} due <DueDate mark={mark} closed={m.done} /></span>; })()}
                 <span className="pw-bar">
                   <ProgressBar value={p.value} max={p.max} />
                 </span>
@@ -136,8 +138,8 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
                   onReviewGoals ? onReviewGoals() : go('caseload', { studentId, tab: 'goals' }, 'link')
                 }
                 onDelete={async () =>
-                  (await confirm({ title: 'Delete this IEP meeting?', confirmLabel: 'Delete', danger: true })) &&
-                  remove('iepMeetings', m.id, deletedLabel('IEP meeting', student.firstName))
+                  (await confirm({ title: 'Delete this meeting?', confirmLabel: 'Delete', danger: true })) &&
+                  remove('iepMeetings', m.id, deletedLabel('meeting', student.firstName))
                 }
               />
             )}
@@ -164,25 +166,26 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
                 <b>{ev.reasons.join(', ') || 'Re-eval'}</b>
                 <span>{EVAL_STAGE_LABEL[stage]}</span>
                 {ev.consentDate && <span className="muted">consent {fmtDate(ev.consentDate)}</span>}
-                {iepDue && <span className="muted">IEP due {fmtDate(iepDue)}</span>}
-                {ev.peerReviewBy && <span className="muted">peer review by {fmtDate(ev.peerReviewBy)}</span>}
+                {iepDue && <span className="muted">report due <DueDate mark={reevalMark(ev, data)} closed={!!ev.checklist.report} /></span>}
+                {ev.peerReviewBy && <span className="muted">peer review <DueDate mark={peerMark(ev, data)} closed={!!ev.checklist.report} /></span>}
                 <span className="pw-bar">
                   <ProgressBar value={p.value} max={p.max} />
                 </span>
                 <span className="muted">
                   {p.value} of {p.max}
-                  {ev.ready && stage !== 'done' ? ' · Ready for the IEP meeting' : ''}
+                  {ev.ready && stage !== 'done' ? ' · Ready for the ARD' : ''}
                 </span>
                 <span className="pw-caret">{open === ev.id ? <ChevronDown size={16} strokeWidth={2.2} /> : <ChevronRight size={16} strokeWidth={2.2} />}</span>
               </button>
             </div>
             {open === ev.id && (
               <ReEvalPaperworkDetail
+                peer={peerMark(ev, data)}
                 ev={ev}
                 lists={data.settings.lists}
                 onPatch={set}
                 onDelete={async () =>
-                  (await confirm({ title: 'Delete this re-evaluation?', confirmLabel: 'Delete', danger: true })) &&
+                  (await confirm({ title: 'Delete this re-eval?', confirmLabel: 'Delete', danger: true })) &&
                   remove('caseloadEvals', ev.id, deletedLabel('re-evaluation', student.firstName))
                 }
               />
@@ -264,7 +267,7 @@ export function DismissDialog({ student, onClose }: { student: Student; onClose:
         <h2>
           Dismiss {student.firstName} {student.lastName}
         </h2>
-        <p className="muted">They'll move off the active caseload and tracker, and this is logged on the Dismissals tab.</p>
+        <p className="muted">{student.firstName || 'They'} will leave the active caseload and tracker. You’ll find the record in Dismissals.</p>
         <Field label="Dismissal date">
           <input data-initial-focus type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
@@ -368,12 +371,14 @@ export function MeetingPaperworkDetail({
 
 /** Expanded re-evaluation controls inside the Snapshot Paperwork card. */
 export function ReEvalPaperworkDetail({
+  peer,
   ev,
   lists,
   onPatch,
   onDelete,
 }: {
   ev: CaseloadEval;
+  peer?: DueMark;
   lists: Settings['lists'];
   onPatch: (patch: Partial<CaseloadEval>) => void;
   onDelete: () => void;
@@ -392,6 +397,7 @@ export function ReEvalPaperworkDetail({
         </Field>
         <Field label="Send to peer review by">
           <input type="date" value={ev.peerReviewBy} onChange={(e) => onPatch({ peerReviewBy: e.target.value })} />
+          {peer && <DueDate mark={peer} closed={!!ev.checklist.report} />}
         </Field>
         <Field label="Assessment given">
           <input type="date" value={ev.assessmentDate} onChange={(e) => onPatch({ assessmentDate: e.target.value })} />
@@ -422,7 +428,7 @@ export function ReEvalPaperworkDetail({
           </Chip>
         ))}
         <Chip on={ev.ready} ready onClick={() => onPatch({ ready: !ev.ready })}>
-          Ready for the IEP meeting
+          Ready for the ARD
         </Chip>
       </div>
       <Field label="Notes">

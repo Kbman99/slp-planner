@@ -111,3 +111,25 @@
     display: none;
   }
 }
+
+/* fitNarrow tables in a narrow window: wrap to the box instead of scrolling sideways. */
+.table-wrap.is-compact table.grid {
+  width: 100%;
+}
+
+.table-wrap.is-compact .grid th,
+.table-wrap.is-compact .grid td {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.table-wrap.is-compact .grid td {
+  overflow-wrap: break-word;
+}
+
+/* Columns a narrow table leaves off screen; print still shows them. */
+@media screen {
+  .grid .dt-hide {
+    display: none;
+  }
+}

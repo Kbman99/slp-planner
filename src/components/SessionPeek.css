@@ -1,0 +1,52 @@
+.peek-nav, .peek-goal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.swg-detail:has(.peek-nav) {
+  scroll-padding-block: 62px 92px;
+  overscroll-behavior: contain;
+}
+.swg-detail:has(.peek-nav) > .swg-detail-actions {
+  position: sticky;
+  bottom: -14px;
+  padding-bottom: 12px;
+  margin-bottom: -12px;
+  background: var(--surface);
+  z-index: 1;
+}
+.peek-nav {
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  background: var(--surface);
+  padding-top: 8px;
+  margin-top: -8px;
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 5px;
+}
+.peek-nav [aria-disabled="true"] { opacity: .4; cursor: default; }
+.peek-line, .peek-dialog .swg-detail-student {
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.peek-meta { font-size: 13px; color: var(--muted); }
+.peek-goal b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.peek-dialog.swg-detail { margin: auto; inset: 0; width: min(440px, 94%); }
+.peek-dialog::backdrop { background: rgb(18 15 24 / 22%); }
+button.peek-link {
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+button.peek-link:hover { color: var(--accent); }

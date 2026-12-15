@@ -30,6 +30,7 @@ if (process.type === 'renderer') {
   const assert = require('node:assert/strict');
   const { app, BrowserWindow, session } = require('electron');
   app.setPath('userData', path.join(dir, 'profile'));
+  if (process.env.SLP_SAFETY_SHOT) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
   const run = async () => {
     const outbound = [];
@@ -142,6 +143,12 @@ if (process.type === 'renderer') {
     };
     step('without a search, every page counts');
     await expectView(ALL, 'all unbilled');
+    await until("document.querySelector('.page-sub')?.innerText.includes('district-approved')");
+    if (process.env.SLP_SAFETY_SHOT) {
+      win.setContentSize(1440, 900);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      fs.writeFileSync(path.join(process.env.SLP_SAFETY_SHOT, 'billing.png'), (await wc.capturePage()).toPNG());
+    }
     assert.deepEqual(await copied(), { Zinnia: 3, Quillon: 60, Bodhi: 67 });
 
     step('a search narrows the counts, the copy and the billing');
@@ -153,7 +160,7 @@ if (process.type === 'renderer') {
     assert.deepEqual(await copied(), { Zinnia: 3 });
     await click('/^Mark 3 as billed$/');
     await until(`document.querySelector('dialog[open]')`);
-    assert.match(await dialogText(), /Mark 3 sessions as billed\?[\s\S]*Only sessions matching “zinnia”\./);
+    assert.match(await dialogText(), /Mark 3 sessions as billed\?[\s\S]*This includes only sessions matching “zinnia”\./);
 
     step('what was confirmed is what is billed, though the page changed behind the question');
     await search('');
@@ -182,7 +189,7 @@ if (process.type === 'renderer') {
     assert.deepEqual(await copied(), { Quillon: 60 });
     await click('/^Mark 60 as billed$/');
     await until(`document.querySelector('dialog[open]')`);
-    assert.match(await dialogText(), /Mark 60 sessions as billed\?[\s\S]*matching “quillon”, on every page\./);
+    assert.match(await dialogText(), /Mark 60 sessions as billed\?[\s\S]*matching “quillon” across all pages\./);
     await confirmed();
     await until(`document.querySelector('.grid .empty')?.innerText.includes('No matches.')`);
     assert.deepEqual(await view(), { sessions: 0, notBilled: 0, rows: 0, actions: ['Mark as billed'], pager: '' });

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, X } from 'lucide-react';
+import { LockCard } from './LockCard';
 import { Mascot } from './Mascot';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { useStore } from '../lib/store';
@@ -52,24 +53,26 @@ const STEPS: TourStep[] = [
     anchor: '[data-tour-anchor="log-session"]',
     pad: 5,
     title: 'Log sessions in seconds',
-    text: 'This is where you’ll spend most days. Tick off one student or a whole group at once, and your weekly checklist updates automatically.',
+    text: 'Use Calendar to plan sessions, meetings and evaluations. In Sessions, log one student or a group, resume drafts and check who still needs a visit.',
     next: 'Start setting up',
   },
 ];
 
 export function WelcomeTour() {
   const { page, params, go } = useNav();
-  const { data, setSettings } = useStore();
+  const { data, setSettings, loadFailed } = useStore();
+  const [afterLock, setAfterLock] = useState<(() => void) | null>(null);
   const [closedFor, setClosedFor] = useState<NavParams | null>(null);
   const { tutorialSeen, gettingStarted } = data.settings;
   const automatic =
-    page === 'dashboard' && !tutorialSeen && !gettingStarted && !data.students.length && !data.sessionLogs.length;
+    !loadFailed && page === 'dashboard' && !tutorialSeen && !gettingStarted && !data.students.length && !data.sessionLogs.length;
 
   const remember = () => {
     if (!tutorialSeen) {
       setSettings((s) => ({
         ...s,
         tutorialSeen: true,
+        lockOfferSeen: window.desktop?.lock ? true : s.lockOfferSeen,
         gettingStarted: automatic ? { calendarReviewed: false, hidden: false } : s.gettingStarted,
       }));
     }
@@ -78,22 +81,25 @@ export function WelcomeTour() {
   if (closedFor === params) return null;
 
   const showIntro = params.tour === 'intro' || (!params.tour && automatic);
+  if (afterLock) return <LockCard onContinue={afterLock} />;
   if (showIntro) {
+    const proceed = (action: () => void) => {
+      const finish = () => {
+        setAfterLock(null);
+        remember();
+        action();
+      };
+      if (automatic && window.desktop?.lock && !data.settings.lockOfferSeen) setAfterLock(() => finish);
+      else finish();
+    };
     return (
       <WelcomeIntro
-        onStartTour={() => {
-          remember();
-          go('dashboard', { tour: 'welcome' });
-        }}
-        onImport={() => {
-          remember();
-          go('settings', { setup: 'import' });
-        }}
-        onSkip={() => {
-          remember();
+        onStartTour={() => proceed(() => go('dashboard', { tour: 'welcome' }))}
+        onImport={() => proceed(() => go('settings', { setup: 'import' }))}
+        onSkip={() => proceed(() => {
           setClosedFor(params);
           if (params.tour === 'intro') go('dashboard');
-        }}
+        })}
       />
     );
   }

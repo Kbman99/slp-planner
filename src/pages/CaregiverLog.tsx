@@ -56,6 +56,7 @@ function columns(data: AppData, people: ReturnType<typeof personOptions>, index:
       header: 'Student',
       kind: 'select',
       width: 240,
+      narrowWidth: 150,
       get: (r) => index.canonicalId(r.person),
       options: people,
       sortValue: name,
@@ -66,12 +67,13 @@ function columns(data: AppData, people: ReturnType<typeof personOptions>, index:
       header: 'Caregiver name',
       kind: 'computed',
       width: 170,
+      narrowWidth: 110,
       render: caregivers,
       sortValue: caregivers,
       searchText: caregivers,
     },
     { key: 'contactType', header: 'Contact type', kind: 'select', options: toOpts(data.settings.lists.contactType) },
-    { key: 'notes', header: 'Notes', kind: 'longtext', width: 420 },
+    { key: 'notes', header: 'Notes', kind: 'longtext', width: 420, narrowWidth: 180 },
   ];
 }
 
@@ -130,7 +132,7 @@ export default function CaregiverLog() {
             label: 'Student',
             options: people,
             initial: who,
-            emptyHint: 'Add a student to your caseload or initial evaluations before logging a contact.',
+            emptyHint: 'First add a student in Caseload or Initial Evals.',
           }}
           onCancel={() => setLogging(false)}
           onSave={(draft, person) => {
@@ -150,6 +152,7 @@ export default function CaregiverLog() {
           rowLabel={(r) => resolvedName(data, personIndex, r.person) || 'Unknown student'}
           rowNoun="caregiver contact"
           defaultSort={{ key: 'date', dir: -1 }}
+          fitNarrow
           toolbar={
             <>
               <Select value={who} options={people} onCommit={setWho} className="filter" placeholder="All students" ariaLabel="Filter by student" />

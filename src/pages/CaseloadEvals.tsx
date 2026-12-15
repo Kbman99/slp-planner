@@ -1,3 +1,5 @@
+import { DueDate } from '../components/DueDate';
+import { reevalMark, cycleMark, peerMark } from '../lib/dueMarks';
 import { Check, ChevronRight, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Page, Stat } from '../components/Page';
@@ -7,7 +9,7 @@ import { datedItemPatch, syncEvalChecklistColumns } from '../components/evalChec
 import { useDialogs } from '../components/Dialog';
 import { EmptyState } from '../components/Mascot';
 import { useStore } from '../lib/store';
-import { useNav } from '../lib/nav';
+import { useNav, useVisitState } from '../lib/nav';
 import { track } from '../lib/telemetry';
 import { deletedLabel } from '../lib/undo';
 import { newCaseloadEval } from '../lib/defaults';
@@ -17,6 +19,8 @@ import {
   CASELOAD_EVAL_CHECKLIST_ITEMS,
   caseloadEvalIepDue,
   caseloadEvalStage,
+  reevalLockDate,
+  triennialFromLock,
   checklistCount,
   nextChecklistItem,
 } from '../lib/evals';
@@ -41,7 +45,21 @@ export default function CaseloadEvals() {
   const { confirm } = useDialogs();
   const nav = useNav();
   const [view, setView] = useState<View>('agenda');
-  const [editor, setEditor] = useState<{ ev: CaseloadEval; editing: boolean; source: string } | null>(null);
+  // A Calendar link (Schedule, or a REED deadline) opens its new re-eval once per visit: coming back to it (from the
+  // logger) must not open another, or saving it again would start a second re-eval.
+  const createIntent = Boolean(nav.params.startReeval || nav.params.createOn);
+  const [createUsed, setCreateUsed] = useVisitState('caseloadEvals.create', false);
+  useEffect(() => { if (createIntent) setCreateUsed(true); }, [createIntent]);
+  const [editor, setEditor] = useState<{ ev: CaseloadEval; editing: boolean; source: string } | null>(() => {
+    if (createUsed) return null;
+    if (nav.params.startReeval) {
+      const student = data.students.find(s => s.id === nav.params.studentId);
+      if (student) return { ev: reEvalDraft(student, data.settings), editing: false, source: 'needs' };
+    }
+    return nav.params.createOn
+      ? { ev: { ...newCaseloadEval(), assessmentDate: nav.params.createOn }, editing: false, source: 'header' }
+      : null;
+  });
   const [fresh, setFresh] = useState<string | null>(null);
   const [doneOpen, setDoneOpen] = useState(false);
   const iso = toISO(today());
@@ -57,12 +75,12 @@ export default function CaseloadEvals() {
   // Deep link (e.g. from a Dashboard alert): open that re-eval's drawer.
   const linked = useRef('');
   useEffect(() => {
-    const id = nav.params.evalId;
+    const id = nav.params.calendarRecordId || nav.params.evalId;
     if (!id || linked.current === id) return;
     linked.current = id;
     const ev = data.caseloadEvals.find((e) => e.id === id);
     if (ev) edit(ev, 'link');
-  }, [nav.params.evalId, data.caseloadEvals]);
+  }, [nav.params.calendarRecordId, nav.params.evalId, data.caseloadEvals]);
 
   // The just-finished row's check pops once, then settles.
   useEffect(() => {
@@ -88,11 +106,20 @@ export default function CaseloadEvals() {
     }));
   };
 
+  /** A locked re-eval (or a REED that needed no testing) resets the student's triennial: 3 years − 1 day from the lock. */
+  const resetTriennial = (ev: CaseloadEval) => {
+    const lock = reevalLockDate(ev);
+    const student = data.students.find((s) => s.id === ev.studentId);
+    const tri = student && lock ? triennialFromLock(student, lock) : null;
+    if (student && tri) patch('students', student.id, tri);
+  };
+
   const save = (ev: CaseloadEval) => {
     if (!editor) return;
     const wasDone = editor.editing && caseloadEvalStage(editor.ev) === 'done';
     if (editor.editing) patch('caseloadEvals', ev.id, ev);
     else add('caseloadEvals', ev);
+    resetTriennial(ev);
     track('feature', 'caseload_eval', editor.editing ? 'edit' : 'add', editor.source);
     if (!wasDone && caseloadEvalStage(ev) === 'done') {
       track('feature', 'caseload_eval', 'done');
@@ -105,7 +132,7 @@ export default function CaseloadEvals() {
   const deleteEval = async (ev: CaseloadEval) => {
     const who = name(ev);
     const ok = await confirm({
-      title: who ? `Delete ${who}'s re-evaluation?` : 'Delete this re-evaluation?',
+      title: who ? `Delete ${who}'s re-eval?` : 'Delete this re-eval?',
       message: 'You can undo this right after.',
       confirmLabel: 'Delete re-eval',
       danger: true,
@@ -149,7 +176,11 @@ export default function CaseloadEvals() {
           onEdit={(ev) => edit(ev, 'agenda')} onStart={create} hasEvals={data.caseloadEvals.length > 0} />
       ) : (
         <ReEvalTable data={data} iso={iso} onEdit={(ev) => edit(ev, 'table')}
-          onPatch={(id, p) => patch('caseloadEvals', id, p)}
+          onPatch={(id, p) => {
+            patch('caseloadEvals', id, p);
+            const ev = data.caseloadEvals.find((e) => e.id === id);
+            if (ev) resetTriennial({ ...ev, ...p });
+          }}
           onDelete={(r) => remove('caseloadEvals', r.id, deletedLabel('re-evaluation', name(r)))} />
       )}
       {editor && (
@@ -175,7 +206,7 @@ function ReEvalAgendaView({ data, agenda, iso, fresh, doneOpen, onDoneToggle, on
     const isDone = caseloadEvalStage(ev) === 'done';
     const { done, total } = checklistCount(ev.checklist);
     const next = nextChecklistItem(ev.checklist, CASELOAD_EVAL_CHECKLIST_ITEMS);
-    const words = isDone ? { text: due ? `IEP due ${fmtMD(due)}` : 'Done', sub: '', tone: '' as const } : dueWords(due, iso);
+    const words = isDone ? { text: due ? `Report due ${fmtMD(due)}` : 'Done', sub: '', tone: '' as const } : dueWords(due, iso);
     const peer = !isDone && ev.peerReviewBy ? dueWords(ev.peerReviewBy, iso, 7) : null;
     return (
       <li key={ev.id} className={fresh === ev.id ? 'is-fresh' : undefined}>
@@ -183,7 +214,7 @@ function ReEvalAgendaView({ data, agenda, iso, fresh, doneOpen, onDoneToggle, on
           <span className={`ce-row-date ${toneClass(words.tone)}`}>
             {isDone && <span className="ce-done-check" aria-hidden><Check size={13} strokeWidth={3} /></span>}
             <span>
-              {words.text || <span className="ce-faint">No consent date</span>}
+              {due ? <DueDate mark={reevalMark(ev, data, iso)} closed={isDone} /> : words.text || <span className="ce-faint">No consent date</span>}
               {words.sub && <span className="ie-row-sub ce-row-sub">{words.sub}</span>}
             </span>
           </span>
@@ -194,13 +225,13 @@ function ReEvalAgendaView({ data, agenda, iso, fresh, doneOpen, onDoneToggle, on
               {' · '}
               {isDone ? 'Done' : <><b className="ce-num">{done}</b> of {total}{next && ` · Next: ${next}`}</>}
               {peer && (
-                <span className={toneClass(peer.tone)}>
-                  {' · '}Peer review {peer.tone === 'overdue' ? `overdue (${fmtMD(ev.peerReviewBy)})` : `by ${fmtMD(ev.peerReviewBy)}`}
+                <span className={peer.tone ? 'tone-warning' : undefined}>
+                  {' · '}Peer review <DueDate mark={peerMark(ev, data, iso)} />
                 </span>
               )}
             </span>
           </span>
-          {ev.ready && !isDone ? <span className="ce-ready-tag">Ready for the IEP meeting</span> : <span />}
+          {ev.ready && !isDone ? <span className="ce-ready-tag">Ready for the ARD</span> : <span />}
           <ChevronRight className="iep-row-arrow" size={16} aria-hidden />
         </button>
       </li>
@@ -243,10 +274,10 @@ function ReEvalAgendaView({ data, agenda, iso, fresh, doneOpen, onDoneToggle, on
               return (
                 <li key={student.id}>
                   <button type="button" className="iep-row ce-row" onClick={() => onStart(student)}>
-                    <span className={`ce-row-date ${toneClass(words.tone)}`}>{words.text}</span>
+                    <span className={`ce-row-date ${toneClass(words.tone)}`}><DueDate mark={cycleMark(student, 'triennial', iso)} /></span>
                     <span>
                       <strong>{listName(data, student)}</strong>
-                      <span className="iep-row-detail">Triennial IEP{student.meetingType && student.meetingType !== 'Triennial' ? ` · Meeting type: ${student.meetingType}` : ''}{reedBy && <span className={reedBy < iso ? 'tone-danger' : reedBy <= addDaysISO(iso, 14) ? 'tone-warning' : undefined}> · {reedBy < iso ? 'Recommended REED target passed' : 'Recommended REED target'} {fmtMD(reedBy)}</span>}</span>
+                      <span className="iep-row-detail">Triennial IEP{student.meetingType && student.meetingType !== 'Triennial' ? ` · Meeting type: ${student.meetingType}` : ''}{reedBy && <span className={reedBy <= addDaysISO(iso, 14) ? 'tone-warning' : undefined}> · {reedBy < iso ? 'Recommended REED target passed' : 'Recommended REED target'} {fmtMD(reedBy)}</span>}</span>
                     </span>
                     <span className="iep-schedule-action">Start re-eval</span>
                     <ChevronRight className="iep-row-arrow" size={16} aria-hidden />
@@ -285,7 +316,7 @@ export function buildCaseloadEvalColumns({
   const due = (r: CaseloadEval) => caseloadEvalIepDue(r, data, iso);
   // Checklist columns follow the work; consent and report stay in step with their dates.
   const checks = syncEvalChecklistColumns<CaseloadEvalChecklist, CaseloadEval>(
-    checklistColumns<CaseloadEvalChecklist, CaseloadEval>('Checklist', CASELOAD_EVAL_CHECKLIST_ITEMS, 'Ready for the IEP meeting'),
+    checklistColumns<CaseloadEvalChecklist, CaseloadEval>('Checklist', CASELOAD_EVAL_CHECKLIST_ITEMS, 'Ready for the ARD'),
     iso,
   );
   return [
@@ -305,15 +336,15 @@ export function buildCaseloadEvalColumns({
     },
     {
       key: 'iepDue',
-      header: 'IEP due',
+      header: 'Report due',
       kind: 'computed',
       width: 170,
       render: (r) => {
         const d = due(r);
         if (!d) return <span className="ce-faint">—</span>;
-        if (isDone(r)) return fmtMD(d);
+        if (isDone(r)) return <DueDate mark={reevalMark(r, data, iso)} closed />;
         const words = dueWords(d, iso);
-        return [words.text, words.sub].filter(Boolean).join(' · ');
+        return <><DueDate mark={reevalMark(r, data, iso)} />{words.sub && ' · ' + words.sub}</>;
       },
       // Open re-evals first by due date; done ones last.
       sortValue: (r) => `${isDone(r) ? 1 : 0}|${due(r) || '9999-12-31'}`,
@@ -347,7 +378,7 @@ export function buildCaseloadEvalColumns({
       set: ((v: string, r: CaseloadEval) => datedItemPatch(r, 'consent', v)) as Column<CaseloadEval>['set'],
     },
     { key: 'assessmentDate', header: 'Testing date', kind: 'date', width: 140 },
-    { key: 'peerReviewBy', header: 'Peer review by', kind: 'date', width: 140 },
+    { key: 'peerReviewBy', header: 'Peer review by', kind: 'date', width: 150, render: r => r.peerReviewBy && <DueDate mark={peerMark(r, data, iso)} closed={isDone(r)} /> },
     ...checks,
     { key: 'reasons', header: 'Reasons', kind: 'multi', width: 170, multiOptions: lists.caseloadEvalReason },
     { key: 'areasOfConcern', header: 'Areas of concern', kind: 'multi', width: 170, multiOptions: lists.areasOfConcern },

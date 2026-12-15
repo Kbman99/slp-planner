@@ -42,7 +42,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
     if (dirty) {
       const ok = await confirm({
         title: 'Discard unsaved goal changes?',
-        message: 'Your edits to this goal haven’t been saved yet.',
+        message: 'Your changes to this goal will be lost.',
         confirmLabel: 'Discard changes',
         cancelLabel: 'Keep editing',
         danger: true,
@@ -102,8 +102,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
           Full goal
           <textarea className="goal-full-text" rows={5} value={d.fullGoal} onChange={(e) => set({ fullGoal: e.target.value })} />
           <span className="field-hint">
-            Texas goals need four parts: when (timeframe), given what (condition), doing what (behavior), and how well (criterion, like
-            “with 80% accuracy”). Scores are compared with the criterion.
+            Include the timeframe, condition, behavior and criterion. Scores are compared with the criterion, such as 80% accuracy.
           </span>
         </label>
         <label className="field">
@@ -124,7 +123,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
           </div>
           {objectives.length === 0 ? (
             <p className="field-hint">
-              Break this goal into smaller targets (e.g., “/s/ in initial position”, “/s/ in medial position”), each with its own notes.
+              Add smaller targets with separate notes, such as initial /s/ and medial /s/.
             </p>
           ) : (
             <ul className="goal-obj-list">
@@ -189,17 +188,17 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
             </ul>
           )}
           {objectives.length === 1 && (
-            <p className="field-hint tone-warning">One objective so far. Texas asks for at least two when a goal uses them.</p>
+            <p className="field-hint tone-warning">Add a second objective. Texas calls for at least two when you use objectives.</p>
           )}
           {fourParts && objectives.length > 0 && (
             <p className="field-hint">
-              For IEPs from July 1, 2027, each objective also needs its own timeframe, condition, behavior and criterion, and has to differ
-              from the others in more than the timeframe.
+              For IEPs starting July 1, 2027 or later, give each objective a timeframe, condition, behavior and criterion. Objectives must
+              differ in more than timing.
             </p>
           )}
-          {sameTimeframe && <p className="field-hint tone-warning">Two objectives share a timeframe. Each one needs its own.</p>}
+          {sameTimeframe && <p className="field-hint tone-warning">Give each objective a different timeframe.</p>}
           {objectives.length > 0 && (
-            <p className="field-hint">Meeting the objectives doesn’t count as mastering the goal; the goal’s own criterion decides that.</p>
+            <p className="field-hint">Use the goal’s own criterion to determine mastery.</p>
           )}
         </section>
         <label className="field">
@@ -212,7 +211,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
           <label className="field">End<input type="date" value={d.end} onChange={(e) => set({ end: e.target.value })} /></label>
         </div>
         {!isNew && d.createdAt && <p className="field-hint">Goal added {fmtDate(d.createdAt)}</p>}
-        {!valid && <p className="field-hint">Choose a student and goal number, and give the goal a nickname or its full text.</p>}
+        {!valid && <p className="field-hint">Choose a student and goal number. Enter a nickname or the full goal.</p>}
         {progress && (
           <section className="goal-history" aria-labelledby="goal-history-title">
             <h3 id="goal-history-title">Scores so far</h3>
@@ -238,7 +237,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
               </>
             ) : (
               <p className="muted">
-                {progress.lastWorked ? `Last worked on ${fmtDate(progress.lastWorked)}, with no scores recorded.` : 'No sessions have worked on this goal yet.'}
+                {progress.lastWorked ? `Last worked on ${fmtDate(progress.lastWorked)}, with no scores recorded.` : 'No sessions recorded for this goal yet.'}
               </p>
             )}
           </section>

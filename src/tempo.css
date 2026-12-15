@@ -1,0 +1,373 @@
+﻿/* Tempo. Keep the color along the rail and the working surface quiet. */
+@media screen {
+  .app[data-theme='light'] {
+    --bg: #fcfcfe;
+    --sunken: #f2f3f8;
+    --line: #e6e7ef;
+    --line-strong: #d5d7e2;
+    --hover: #f3f4f9;
+    --text: #262738;
+    --muted: #66697d;
+  }
+  .app[data-theme='dark'] {
+    --bg: #171820;
+    --surface: #20212c;
+    --sunken: #1c1d27;
+    --line: #30323f;
+    --line-strong: #424454;
+    --hover: #282a36;
+  }
+  .app[data-theme] {
+    --radius-s: 7px;
+    --radius: 10px;
+    --radius-l: 14px;
+    --wash-top: linear-gradient(var(--bg), var(--bg));
+    --wash-panel: var(--surface);
+    --wash: linear-gradient(166deg, color-mix(in srgb, var(--accent) 14%, var(--surface)),
+      color-mix(in srgb, var(--accent) 6%, var(--surface)) 37%,
+      color-mix(in srgb, var(--wash-partner) 9%, var(--surface)) 72%, var(--surface));
+  }
+  .app .page-head.has-art { background: var(--surface); }
+  .app .page-head h1 { letter-spacing: -.035em; font-weight: 820; }
+  .app .page-head { align-items: center; gap: 12px 20px; margin-bottom: 20px; }
+  .app .page-sub { font-size: 14px; }
+  .app .btn { border-radius: 9px; }
+  .app .seg { border-radius: 10px; }
+  .app .seg > button { border-radius: 7px; }
+  .app .grid th { font-weight: 750; }
+  .app .grid td { border-color: var(--line); }
+  .app .dash-pip { width: clamp(76px, 8vw, 98px); }
+  .app[data-page='calendar'] .page { padding: 18px clamp(14px, 2vw, 32px) 28px; }
+  .app[data-page='calendar'] .page-head { margin-bottom: 12px; }
+  .app[data-page='calendar'] .sw-shell { gap: 10px; }
+  /* The timeline owns the scroll wheel. Let the outer page scroll only for extras or high zoom. */
+  .app[data-page='calendar'] .page:has(.swg) {
+    display: flex; flex-direction: column; height: 100%; padding-bottom: 14px;
+  }
+  .app[data-page='calendar'] .page:has(.swg) > .page-head { flex: none; }
+  .app[data-page='calendar'] .page-body:has(.swg),
+  .app[data-page='calendar'] .sw-shell:has(.swg) {
+    display: flex; flex-direction: column; flex: 1; min-height: 0;
+  }
+  .app[data-page='calendar'] .sw-shell > :not(.swg) { flex-shrink: 0; }
+  .app[data-page='calendar'] .swg { flex: 1 0 270px; }
+  .app[data-page='calendar'] .swg-scroll { flex: 1; max-height: none; }
+  .app[data-page='calendar'] .tempo-lane { padding-right: 10px; }
+  .app[data-page='calendar'] .sw-shell .tf-weeknav-label { min-width: 0; }
+  .app[data-page='calendar'] .sw-toolbar .tf-weeknav { margin-bottom: 0; }
+  .app[data-page='calendar'] .sw-toolbar-right select.filter { min-width: 0; }
+  .app[data-page='calendar'] .tempo-lane { margin-bottom: 0; }
+  .app[data-page='calendar'] .page-actions select.filter { min-width: 154px; }
+  .app[data-page='calendar'] .sw-toolbar { margin-bottom: 0; }
+  .app[data-page='calendar'] .sw-toolbar-right { flex-wrap: wrap; }
+  .app[data-page='calendar'] .sw-toolbar-right .filter { width: clamp(140px, 14vw, 198px); }
+  .app[data-page='calendar'] .btn[aria-pressed='true'] {
+    background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent-line);
+  }
+}
+
+.tempo-warning { color: var(--warning-ink); white-space: normal; }
+.tempo-extras { align-self: flex-start; font-size: 13px; }
+.tempo-back { margin: 14px 24px 0; }
+.tempo-tools, .tempo-row, .tempo-next {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 12px 0;
+}
+.tempo-tools h2 { margin: 0; font-size: 19px; }
+.tempo-next { margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.tempo-next > button:first-child, .tempo-row > span:first-of-type { flex: 1; text-align: left; }
+.tempo-row { border-top: 1px solid var(--line); }
+.tempo-row strong { min-width: 120px; font-size: 14px; }
+.tempo-row > span + span { font-size: 13px; color: var(--muted); }
+.tempo-today { margin-bottom: 26px; }
+.tempo-today-filter { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+.tempo-lane {
+  display: grid;
+  grid-template-columns: 54px repeat(5,minmax(0,1fr));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin-bottom: 8px;
+}
+.tempo-lane > span, .tempo-lane > div { padding: 6px; }
+.tempo-lane > div { border-left: 1px solid var(--line); position: relative; }
+.tempo-lane > div > small { position: absolute; top: 6px; right: 8px; }
+.tempo-lane > div .tempo-record { display: block; padding: 0 2px; }
+.tempo-lane .tempo-record strong { font-size: 12px; }
+.tempo-lane .tempo-record span { display: block; font-weight: 700; }
+.tempo-lane .tempo-record:hover span, .tempo-lane .tempo-record:focus-visible span { white-space: nowrap; }
+.tempo-lane > div:focus-within .tempo-record:focus-visible span { white-space: normal; }
+@media (max-width: 960px) {
+  .tempo-lane > div > small { position: static; display: block; }
+}
+.tempo-lane > span, .tempo-lane small, .tempo-lane summary {
+  color: var(--muted); font-size: 12px; font-weight: 750;
+}
+.tempo-lane summary { cursor: pointer; color: var(--accent-ink); }
+.tempo-weekend { grid-column: 2 / -1; padding: 4px 8px; }
+.tempo-record {
+  width: 100%; display: flex; gap: 5px; background: transparent; border: 0;
+  padding: 4px 0; color: var(--text); text-align: left; font-size: 13px;
+  align-items: baseline; cursor: pointer;
+}
+.tempo-record strong { color: var(--accent-ink); flex-shrink: 0; }
+.tempo-record span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.tempo-record:hover span, .tempo-record:focus-visible span { white-space: normal; overflow-wrap: anywhere; text-decoration: underline; }
+.tempo-month-page .tempo-summary { margin: 12px 0; }
+.tempo-month-frame { overflow: hidden; background: var(--surface); }
+.tempo-day-footer {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 12px 15px;
+  background: color-mix(in srgb, var(--sunken) 40%, var(--surface));
+  border-top: 1px solid var(--line); font-size: 14px; color: var(--muted);
+}
+.tempo-day-footer .mt-pill { max-width: 28%; width: auto; cursor: pointer; border: none; padding: 4px 9px; }
+.tempo-day-footer > button:last-child { margin-left: auto; display: inline-flex; align-items: center; }
+.tempo-day-footer > button:first-child { color: var(--text); font-weight: 820; }
+
+/* Calendar week. Keep the date, navigation and scheduling actions in one row. */
+:is(.tempo-week, .tempo-month-page) .tempo-toolbar { justify-content: flex-start; gap: 10px 18px; }
+.tempo-toolbar h1 {
+  font-size: clamp(24px, 2.3vw, 32px); font-weight: 820; line-height: 1.2;
+  letter-spacing: -.045em; margin: 0 6px 0 0;
+}
+.tempo-controls, .tempo-summary, .tempo-counts, .tempo-follow {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+}
+.tempo-actions { margin-left: auto; gap: 9px; }
+.tempo-schedule { position: relative; }
+.tempo-schedule select {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+}
+.tempo-schedule:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.tempo-summary { justify-content: space-between; gap: 6px 12px; }
+.tempo-summary .filter { min-width: 0; width: clamp(126px, 12vw, 175px); font-size: 13px; }
+.tempo-summary .seg button { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+.tempo-counts { color: var(--muted); font-size: 13px; font-weight: 650; gap: 10px; }
+.tempo-counts > span { display: inline-flex; align-items: center; gap: 5px; }
+.tempo-counts > span + :is(span, .tempo-deadlines) { padding-left: 10px; border-left: 1px solid var(--line-strong); }
+.tempo-counts svg { color: var(--accent-ink); }
+.tempo-counts b { color: var(--text); }
+.tempo-follow {
+  padding: 5px 10px; border-radius: 10px; font-size: 13px; background: var(--accent-soft); gap: 5px 14px;
+}
+/* While following a student, a pill pinned to the bottom of the window is the obvious way out. */
+.follow-pill {
+  position: fixed; left: 50%; bottom: 24px; z-index: 60; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px);
+  padding: 6px 6px 6px 18px; border-radius: 999px;
+  background: var(--text); color: var(--bg); font-size: 14px; font-weight: 650;
+  box-shadow: var(--shadow-pop);
+  animation: follow-pill-in .18s var(--ease-out);
+}
+.follow-pill-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.follow-pill-stop {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  padding: 7px 14px; border: 0; border-radius: 999px; cursor: pointer;
+  background: var(--primary); color: #fff; font: inherit; font-weight: 800;
+}
+.follow-pill-stop:hover { background: color-mix(in srgb, var(--primary) 86%, #000); }
+.follow-pill-stop:focus-visible { outline: 2px solid var(--bg); outline-offset: 2px; }
+/* Make room for the Undo toast, which uses the same spot. */
+.app:has(.undo-toast) .follow-pill { bottom: 84px; }
+@keyframes follow-pill-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+@media (prefers-reduced-motion: reduce) { .follow-pill { animation: none; } }
+@media print { .follow-pill { display: none; } }
+.tempo-preview {
+  position: absolute; z-index: 6; inset-inline: 2px; pointer-events: none;
+  padding: 2px 8px; background: var(--accent-soft); border: 2px dashed var(--accent);
+  color: var(--accent-ink); font-size: 12px; font-weight: 800; border-radius: 6px;
+}
+/* The frame stays visible as the timeline scrolls underneath it. */
+.tempo-week .swg, .tempo-month-frame, .app[data-page='availability'] .av-scroll {
+  border: 1px solid var(--line-strong);
+  border-radius: 17px;
+  box-shadow: 0 2px 3px rgb(27 29 56 / .045), 0 6px 16px rgb(27 29 56 / .035);
+}
+.tempo-week .swg {
+  padding-bottom: 9px;
+  border-bottom-width: 2px;
+  background: var(--surface);
+}
+.tempo-week .swg-scroll {
+  border-bottom: 1px solid var(--line);
+  border-radius: 15px 15px 10px 10px;
+  min-height: 0;
+}
+.tempo-week .swg-scroll::after { content: ''; display: block; height: 5px; }
+.tempo-week .swg-head { background: var(--surface); border-color: var(--line); }
+.tempo-week .swg-day-btn {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 9px; align-items: center;
+  padding: 10px clamp(6px, 1vw, 16px);
+}
+.tempo-date-number {
+  display: grid; place-items: center; grid-row: span 2; min-width: 36px; min-height: 38px;
+  font-size: 27px; line-height: 1; letter-spacing: -.045em; font-weight: 840;
+}
+.tempo-week .is-today .tempo-date-number { background: var(--primary); color: var(--on-primary, white); border-radius: 11px; }
+.tempo-week .swg-day-summary { font-size: 12px; color: var(--muted); font-weight: 600; }
+.app[data-page='calendar'] .swg .tempo-lane {
+  padding: 0; border-radius: 0; border-width: 0 0 1px;
+}
+.tempo-week .swg .tempo-record { display: flex; align-items: baseline; gap: 5px; padding: 1px 3px; }
+.tempo-week .swg .tempo-record strong { color: var(--muted); }
+.tempo-week .swg .tempo-record.is-due strong { color: var(--warning-ink); }
+.tempo-week .swg .tempo-record.is-due { background: color-mix(in srgb, var(--warning) 10%, transparent); border-radius: 5px; }
+.tempo-week .swg .tempo-record:focus-visible span { white-space: normal; }
+.tempo-week .swg-event-person.has-handle {
+  position: relative; border-radius: 20px; padding-right: 6px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border-color: color-mix(in srgb, var(--swg-edge) 24%, transparent);
+}
+.tempo-week .swg-event-person.has-handle:hover { border-color: var(--swg-edge); }
+.tempo-week .swg-event-person .swg-card-handle { color: var(--swg-ink); }
+/* The handle owns the entire name pill, leaving the time grip for whole groups. */
+.tempo-week .swg-event-person .swg-card-handle::after {
+  content: ''; position: absolute; inset: 0; border-radius: 20px;
+}
+.tempo-week .swg-event-person .swg-card-handle { position: static; }
+@media (max-width: 1100px) {
+  :is(.tempo-week, .tempo-month-page) .tempo-toolbar { gap: 6px 10px; }
+  .tempo-counts { font-size: 12px; gap: 7px; }
+  .tempo-counts > span + :is(span, .tempo-deadlines) { padding-left: 7px; }
+  .tempo-week .swg-day-btn { gap: 0 5px; padding: 7px 6px; }
+  .tempo-week .swg-today-pill { font-size: 10px; padding: 1px 4px; }
+}
+
+.tempo-week .swg-day-head:not(.is-selected, .is-closed, .is-today) { background: var(--surface); }
+.tempo-week .swg-event { container-type: inline-size; }
+.tempo-week .swg-event:not(.is-micro) :is(.swg-session-drag-trigger, .swg-event-when) { flex-shrink: 0; }
+@container (width < 195px) {
+  .tempo-week .swg-event .swg-status-badge { flex: none; width: 15px; height: 15px; padding: 0; }
+  .tempo-week .swg-event .swg-status-badge > span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}
+@container (width < 118px) {
+  .tempo-week .swg-event .swg-event-type { display: none; }
+  .tempo-week .swg-event .swg-event-meta { gap: 1px; }
+}
+.tempo-week .swg-hover-card.is-open .swg-hover-person.has-handle { position: relative; }
+.tempo-week .swg-hover-card.is-open .swg-hover-person .swg-card-handle { position: static; }
+.tempo-week .swg-hover-card.is-open .swg-hover-person .swg-card-handle::after {
+  content: ''; position: absolute; inset: 0; z-index: 1;
+}
+
+/* The switcher keeps its place when changing calendar views. */
+.app[data-page='availability'] .page { padding: 18px clamp(14px, 2vw, 32px) 28px; }
+.app:is([data-page='calendar'], [data-page='availability']) .page .page-head,
+:is(.tempo-week, .tempo-month-page) .tempo-toolbar { column-gap: 14px; row-gap: 10px; align-items: flex-start; }
+.app:is([data-page='calendar'], [data-page='availability']) .page-head .page-titles {
+  padding: 0;
+  margin: 0;
+  display: flex;
+}
+.app:is([data-page='calendar'], [data-page='availability']) .page .page-head .page-titles,
+:is(.tempo-week, .tempo-month-page) .tempo-range {
+  flex: 0 0 clamp(290px, 26vw, 380px);
+  min-height: 41px;
+  align-items: center;
+}
+/* The slot stays one width in every view (the switcher must not move), so the arrows can't drop to a second line:
+   a range too long for it ("September 28–Oct 2") shortens with an ellipsis; the jump-to-date button keeps its name. */
+:is(.tempo-week, .tempo-month-page) .tempo-range { flex-wrap: nowrap; }
+:is(.tempo-week, .tempo-month-page) .tempo-range h1 { min-width: 0; }
+:is(.tempo-week, .tempo-month-page) .tempo-range .tempo-date-button { max-width: 100%; white-space: nowrap; }
+:is(.tempo-week, .tempo-month-page) .tempo-range .tempo-date-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tempo-date-button svg { flex: none; }
+.app:is([data-page='calendar'], [data-page='availability']) .page-actions {
+  flex: 1 1 260px;
+  min-width: 0;
+  align-items: flex-start;
+}
+.tempo-views { flex: none; }
+.page-actions .tempo-views { margin-right: auto; }
+.app[data-page='availability'] .page-head { margin-bottom: 10px; }
+.tempo-availability-tools {
+  justify-content: space-between; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 16px;
+}
+
+.tempo-week .swg-event[data-followed='false']:not(:focus, :hover, .is-selected) { filter: grayscale(1); opacity: .68; }
+.tempo-week .swg-event[data-followed='true']:not(:focus, .is-selected) { box-shadow: inset 0 0 0 1px var(--swg-edge); }
+
+/* Calendar actions open over the week without changing the timeline geometry. */
+.tempo-date-button { display: inline-flex; align-items: center; gap: 6px; font: inherit; letter-spacing: inherit; color: inherit; background: none; padding: 0; border: none; cursor: pointer; }
+.tempo-date-button:hover, .tempo-date-button[aria-expanded=true] { color: var(--accent-ink); }
+.tempo-tools .tempo-date-button { font-size: 18px; font-weight: 800; }
+:is(.tempo-week, .tempo-month-page) .tempo-range { gap: 3px; }
+.tempo-actions { gap: 6px; }
+.tempo-popup {
+  position: fixed; inset: auto; margin: 0; padding: 14px; width: min(316px, 95vw); max-height: calc(100vh - 18px);
+  overflow: auto; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 14px; box-shadow: 0 10px 32px rgb(23 25 55 / .15); font-size: 14px;
+}
+.tempo-popup-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.tempo-popup-head:last-child { margin: 8px 0 0; }
+.tempo-popup-head strong { font-size: 16px; font-weight: 820; }
+.tempo-popup > button { display: flex; align-items: center; width: 100%; gap: 10px; background: none; color: inherit; padding: 10px; font-weight: 750; border: none; border-radius: 8px; cursor: pointer; }
+.tempo-popup > button:hover, .tempo-picker button:hover { background: var(--hover); }
+.tempo-popup small { color: var(--muted); font-size: 12px; }
+.tempo-popup input[type=date] {
+  font: inherit; width: 100%; margin-bottom: 8px; padding: 7px 10px;
+  border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text);
+}
+.tempo-popup input[type=date]:focus-visible { outline: 2px solid var(--accent); }
+.tempo-popup input[type=date]::-webkit-calendar-picker-indicator { display: none; }
+.tempo-picker { display: grid; grid-template-columns: repeat(7,1fr); text-align: center; gap: 2px; }
+.tempo-picker button { height: 30px; border-radius: 8px; border: none; background: none; color: inherit; cursor: pointer; }
+.tempo-picker button.outside { color: var(--muted); }
+.tempo-picker button[aria-pressed=true] { color: white; background: var(--primary); }
+.tempo-deadlines > button { font-size: inherit; color: var(--warning-ink); }
+.tempo-deadline { padding: 8px 0; border-top: 1px solid var(--line); }
+.tempo-deadline .tempo-record span { white-space: normal; }
+.tempo-deadline .tempo-record strong { color: var(--warning-ink); }
+.tempo-week .swg-event[data-conflict=true]:not(.is-selected) { border-color: var(--warning); }
+.tempo-week .swg-event[data-conflict=true]:not(.is-selected) .swg-status-badge { color: var(--warning-ink); background: var(--warning-soft); }
+.tempo-reasons { padding: 10px 12px; font-size: 13px; color: var(--warning-ink); background: var(--warning-soft); border-radius: 9px; }
+.tempo-reasons ul { margin: 4px 0 0; padding-left: 16px; }
+
+.tempo-week .swg-empty-action { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+
+/* Working dates share their row's urgency color. The label identifies the basis. */
+.due-mark {
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 5px;
+  vertical-align: middle; font-weight: 800; line-height: 1.3; cursor: help;
+}
+.due-mark em {
+  font: inherit; font-style: normal; font-size: 12px; white-space: nowrap;
+  color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  padding: 1px 5px; border-radius: 6px;
+}
+.due-mark:is([data-kind=legal], [data-kind=targetPassed]) em { background: var(--hover); color: var(--text); }
+.due-mark small { flex-basis: 100%; color: var(--muted); font-size: 12px; font-weight: 750; }
+.due-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.dash-item-date:has(.due-mark) { flex-basis: 110px; white-space: normal; }
+.tempo-popup.due-popup { pointer-events: none; width: min(318px, calc(100vw - 16px)); }
+.due-details { line-height: 1.4; font-weight: 600; text-align: left; }
+.due-details b { display: block; color: var(--text); font-weight: 850; }
+.due-details > b { font-size: 15px; }
+.due-details p { font-size: 14px; margin: 9px 0 0; color: var(--muted); }
+.due-details p:first-of-type { border-top: 1px solid var(--line); padding-top: 9px; }
+.mt-pill .due-mark { flex: none; }
+
+.due-compact:has(small) { width: max-content; flex-direction: column; align-items: flex-start; gap: 0; }
+.due-compact small { font-size: 11px; line-height: 14px; }
+.mt-pill:has(.due-compact small) { padding-block: 2px; }
+.tempo-record .due-mark.due-compact { display: inline-flex; }
+.due-mark small.tone-danger, .due-details p.tone-danger { color: var(--danger-ink); }
+
+/* Let relative text follow the date, even with a status on the next line. */
+:is(.ro-date, dd, .iep-form-note) .due-mark:has(small) {
+  display: inline-grid;
+  grid-template-columns: max-content max-content;
+  justify-items: start;
+}
+:is(.ro-date, dd, .iep-form-note) .due-mark small { grid-column: 1 / -1; }
+/* After lead-in words ("Triennial review due"), sit the date's first line on the sentence baseline. */
+.iep-form-note .due-mark { vertical-align: baseline; align-items: baseline; }
+/* Inside a sentence of row details, keep the mark on the text's baseline instead of wrapping it into a block. */
+.iep-row-detail .due-mark { display: inline; vertical-align: baseline; }
+.iep-row-detail .due-mark > * + * { margin-left: 5px; }
+.iep-row-detail .due-mark small { font-size: inherit; }

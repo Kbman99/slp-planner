@@ -24,11 +24,11 @@ export function MeetingFollowUp({ data, meeting, onChange, children }: {
       {mine ? (
         <>
           <label className="field">
-            Copy to parents
+            Copy sent to parents
             <input type="date" value={meeting.iepSentDate ?? ''} onChange={(e) => onChange({ iepSentDate: e.target.value })} />
           </label>
           <label className="field">
-            How it was sent
+            Delivery method
             <select value={how} onChange={(e) => onChange({ iepSentHow: e.target.value })}>
               <option value="">Not sent yet</option>
               {how && !(IEP_SENT_OPTIONS as readonly string[]).includes(how) && <option value={how}>{how}</option>}

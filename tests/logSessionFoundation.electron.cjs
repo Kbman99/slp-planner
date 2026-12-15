@@ -147,6 +147,23 @@ if (process.type === 'renderer') {
     assert.equal(am2Log.startMinute, 540);
     assert.deepEqual(am2Log.plannedOccurrence, { planId: 'plan-am2', date: '2026-12-10', start: 540 });
 
+    // 6. Typing in the student picker filters; it adds nobody until Enter (a native select added the first match per letter).
+    await click('/^Log session$/', '.page');
+    await until(`document.querySelector('.ls-start-picker input[role="combobox"]')`, 'student picker');
+    const pressKey = (selector, key) =>
+      js(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
+    await setInput('.ls-start-picker input', 'ma');
+    await until(`document.querySelector('.sp-option')`, 'filtered student list');
+    assert.equal(await js(`return document.querySelectorAll('.ls-roster-name').length`), 0, 'typing adds no student');
+    await pressKey('.ls-start-picker input', 'Escape');
+    await until(`document.querySelector('.ls-start-picker input')?.value === ''`, 'Esc clears the picker');
+    assert.ok(await js(`return !!document.querySelector('.ls-details-bar')`), 'Esc in the picker does not leave the logger');
+    await setInput('.ls-start-picker input', 'maya');
+    await until(`document.querySelector('.sp-option')`, 'filtered student list again');
+    await pressKey('.ls-start-picker input', 'Enter');
+    await until(`[...document.querySelectorAll('.ls-roster-name')].some((n) => /Maya/.test(n.innerText))`, 'Enter adds the match');
+    assert.equal(await js(`return document.querySelectorAll('.ls-roster-name').length`), 1, 'exactly one student added');
+
     assert.deepEqual(outbound, [], 'no network requests');
     assert.deepEqual(errors, [], `console errors: ${errors.join('\n')}`);
     console.log('all checks passed');

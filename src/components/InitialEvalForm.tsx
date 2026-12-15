@@ -1,3 +1,5 @@
+import { DueDate } from './DueDate';
+import { ardMark, initialMark, peerMark } from '../lib/dueMarks';
 import { AlertTriangle, Check, MessageSquarePlus, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { AppointmentTimeFields, appointmentTimeError } from './AppointmentTimeFields';
@@ -6,9 +8,10 @@ import { useDiscardGuard } from './discardGuard';
 import { datedItemPatch, tickPatch } from './evalChecklistDates';
 import { useDialogs } from './Dialog';
 import { Select, toOpts } from './cells';
-import { addDaysISO, ageString, diffDays, fmtDowMD, parseISO, todayISO } from '../lib/dates';
-import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialArdLegal, initialArdPlan, initialArdTarget, initialEvalLimit, initialReportCopyDue, nextChecklistItem, reportFinished } from '../lib/evals';
+import { ageString, diffDays, fmtDate, parseISO, todayISO } from '../lib/dates';
+import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialArdLegal, initialArdPlan, initialArdTarget, initialEvalLimit, initialEvalRole, initialEvalTarget, initialReportCopyDue, nextChecklistItem, reportFinished } from '../lib/evals';
 import { useNav } from '../lib/nav';
+import { EVAL_ROLE_LABEL, INTERNAL_DUE_SCHOOL_DAYS, PEER_REQUEST_SCHOOL_DAYS, peerRequestBy } from '../lib/texasRules';
 import { QUALIFIES_CHOICES, awaitingCaseload } from '../lib/initialEvalAgenda';
 import { fullName } from '../lib/people';
 import { DEFAULT_SCHOOL_DAY } from '../lib/schedule';
@@ -40,7 +43,6 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
     setEv((e) => ({ ...e, [which]: { ...e[which], ...patch } }));
   const { settings } = data;
   const lists = settings.lists;
-  const days = settings.initialEvalDays;
   const name = fullName(ev);
   const first = ev.firstName || 'this student';
 
@@ -50,7 +52,10 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
   const tick = (key: keyof InitialEval['checklist'], on: boolean) => set(tickPatch(ev, key, on));
 
   const today = todayISO();
-  const computedDue = addDaysISO(ev.consentDate, days);
+  // The internal due date: 5 (speech only, report manager) or 7 (support evaluator) school days before the legal date.
+  const computedDue = initialEvalTarget(ev, settings);
+  const role = initialEvalRole(ev);
+  const peerBy = peerRequestBy(settings.tracker, computedDue);
   const overrideDueDate = parseISO(ev.evalDue);
   const computedDueDate = parseISO(computedDue);
   const due = (overrideDueDate ? ev.evalDue : '') || computedDue;
@@ -84,7 +89,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
       title={editing ? name || 'Initial eval' : 'Add referral'}
       onCancel={requestCancel}
       onSubmit={() => onSave(saveable(ev))}
-      submit={{ label: editing ? 'Save' : 'Add referral', disabled: !complete || !!timeError }}
+      submit={{ label: editing ? 'Save eval' : 'Add referral', disabled: !complete || !!timeError }}
       footerStart={editing && <button type="button" className="btn btn-danger" onClick={() => onDelete(initial)}>Delete eval</button>}
     >
       <div className="ie-form">
@@ -154,29 +159,33 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               <input type="date" value={ev.consentDate} onChange={(e) => setConsentDate(e.target.value)} />
             </label>
             <div className="field">
-              {overriding ? 'Your target date' : 'Eval target'}
+              {overriding ? 'Your date' : 'Report due'}
               {overriding ? (
-                <input type="date" aria-label="Your target date" value={ev.evalDue}
+                <input type="date" aria-label="Your date" value={ev.evalDue}
                   onChange={(e) => set({ evalDue: e.target.value })} />
               ) : (
-                <span className="ie-computed">{due ? fmtDowMD(due) : 'Starts at consent'}</span>
+                <span className="ie-computed">{due ? <DueDate mark={initialMark(ev, settings, today)} both closed={!!finished} /> : 'Starts at consent'}</span>
               )}
             </div>
           </div>
+          <label className="ie-ready ie-speech-only">
+            <input type="checkbox" checked={Boolean(ev.speechOnly)} onChange={(e) => set({ speechOnly: e.target.checked })} />
+            Speech only
+          </label>
+          <p className="field-hint">{ev.speechOnly ? 'You’re the report manager.' : 'You’re the support evaluator unless speech is the only area tested.'}</p>
           {!overriding && !finished && computedDue < today && limit.date >= today && (
-            <p className="field-hint tone-warning">The target has passed, so your lists now show the legal deadline below.</p>
+            <p className="field-hint tone-warning">Your lists now show the legal deadline.</p>
           )}
           {overriding ? (
             <p className="field-hint">
-              Set by you for planning. It doesn&rsquo;t change the legal deadline ·{' '}
+              <DueDate mark={initialMark(ev, settings, today)} both closed={!!finished} /> Your date is for planning only.{' '}
               <button type="button" className="link-btn" onClick={() => { set({ evalDue: '' }); setOverriding(false); }}>
-                Reset to consent + {days}
+                Use the calculated target
               </button>
             </p>
           ) : (
             <p className="field-hint">
-              District target: {days} calendar days after consent ·{' '}
-              <button type="button" className="link-btn" onClick={() => void leaveFor('customize')}>Change in Settings</button> ·{' '}
+              <b>Target</b> {INTERNAL_DUE_SCHOOL_DAYS[role]} school days before Legal, as {EVAL_ROLE_LABEL[role]}.{' '}
               <button type="button" className="link-btn" onClick={() => { set({ evalDue: due }); setOverriding(true); }}>
                 Set a different date
               </button>
@@ -185,8 +194,6 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
           {limit.date && (
             <div className="ie-limit">
               <p className="ie-computed-line">
-                Legal deadline for the report
-                <strong className={!finished && limit.date < today ? 'tone-danger' : undefined}>{fmtDowMD(limit.date)}{limit.estimated ? ' (estimated)' : ''}</strong>
                 <span className="field-hint">
                   {limit.rule}.{' '}
                   {limit.note && (
@@ -196,7 +203,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               </p>
               {!finished && due > limit.date && (
                 <p className="ie-warning" role="status">
-                  <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> This target is after the legal deadline, so lists and alerts use {fmtDowMD(limit.date)}.
+                  <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> Your date is after the legal deadline, so lists and alerts use {fmtDate(limit.date)}.
                 </p>
               )}
               <div className="ie-absences">
@@ -204,11 +211,11 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
                   School days absent since consent
                   <input type="number" min={0} inputMode="numeric" value={ev.absences ?? ''} disabled={ev.notEnrolled}
                     onChange={(e) => set({ absences: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value))) })} />
-                  <span className="field-hint">3 or more move the deadline back.</span>
+                  <span className="field-hint">{ev.notEnrolled ? 'Absences don’t extend the deadline for this student.' : 'Three or more absences extend the deadline.'}</span>
                 </label>
                 <label className="ie-ready ie-not-enrolled">
                   <input type="checkbox" checked={Boolean(ev.notEnrolled)} onChange={(e) => set({ notEnrolled: e.target.checked })} />
-                  Private school, homeschool, or under 5 and not enrolled
+                  Private school, homeschool, or under age 5 and not enrolled
                 </label>
               </div>
             </div>
@@ -216,7 +223,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
           {drift !== 0 && (
             <p className="ie-warning" role="status">
               <AlertTriangle size={16} strokeWidth={2.2} aria-hidden />
-              Consent + {days} is {fmtDowMD(computedDue)}; this date is {Math.abs(drift)} {Math.abs(drift) === 1 ? 'day' : 'days'} {drift > 0 ? 'later' : 'earlier'}.
+              Calculated target · {fmtDate(computedDue)} · Your date is {Math.abs(drift)} {Math.abs(drift) === 1 ? 'day' : 'days'} {drift > 0 ? 'later' : 'earlier'}.
             </p>
           )}
           <div className="drawer-field-pair">
@@ -225,8 +232,14 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               <input type="date" value={ev.assessmentDate} onChange={(e) => set({ assessmentDate: e.target.value })} />
             </label>
             <label className="field">
-              Peer review by
+              Ask for peer review by
               <input type="date" value={ev.peerReviewBy} onChange={(e) => set({ peerReviewBy: e.target.value })} />
+              <DueDate mark={peerMark(ev, data, today)} closed={!!finished} />
+              <span className="field-hint">
+                {peerBy
+                  ? `Required for every speech eval. Target: ${PEER_REQUEST_SCHOOL_DAYS} school days before your report target.`
+                  : 'Enter consent to see when to request peer review.'}
+              </span>
             </label>
           </div>
           <AppointmentTimeFields
@@ -239,7 +252,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
           />
           {testingBeforeConsent && (
             <p className="ie-warning" role="status">
-              <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> Testing is before consent ({fmtDowMD(ev.consentDate)}).
+              <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> Check the testing date. Consent was received on {fmtDate(ev.consentDate)}.
             </p>
           )}
           {age && <p className="field-hint">Age at testing: {age}</p>}
@@ -253,7 +266,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               <input type="date" value={ev.reportSentDate ?? ''} onChange={(e) => set({ reportSentDate: e.target.value })} />
               {!ev.reportSentDate && (
                 <span className={`field-hint${copyDue && copyDue < today ? ' tone-danger' : ''}`}>
-                  {copyDue ? `Due ${fmtDowMD(copyDue)}${limit.june30 ? '' : ', 5 school days before the ARD'}.` : 'Due 5 school days before the ARD.'}
+                  {copyDue ? `Due ${fmtDate(copyDue)}${limit.june30 ? '' : ', 5 school days before the ARD'}.` : 'Due 5 school days before the ARD.'}
                 </span>
               )}
             </label>
@@ -261,34 +274,37 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
           <p className="ie-computed-line">
             Initial ARD due{' '}
             {ardLegal.summerEsy ? (
-              <strong className="tone-danger">ASAP (summer ESY)</strong>
+              <strong className="tone-warning">As soon as possible</strong>
             ) : (
-              <strong>{ardDue ? `${fmtDowMD(ardDue)}${ardDue === ardLegal.date && ardLegal.estimated ? ' (estimated)' : ''}` : '—'}</strong>
+              <strong>{ardDue ? <DueDate mark={ardMark(ev, settings, today)} both /> : '—'}</strong>
             )}
             <span className="field-hint">
               {ardLegal.summerEsy ? (
-                <>19 TAC §89.1011: when the evaluation indicates summer ESY need, the ARD must meet as expeditiously as possible (no fixed summer day-count; the 15th-school-day deferral does not apply). Schedule urgently on IEP Meetings.</>
+                <>Schedule the ARD in Meetings as soon as possible. The summer extension does not apply.</>
               ) : ardTarget && ardDue === ardTarget && ardLegal.date && ardTarget < ardLegal.date ? (
-                <>District target ({settings.initialIepDays} calendar days after the report {finished ? 'was finished' : 'is due'}). Legal deadline: {fmtDowMD(ardLegal.date)}{ardLegal.estimated ? ' (estimated)' : ''} — {ardLegal.rule}.</>
+                <>The target is {settings.initialIepDays} calendar days after the report {finished ? 'was finished' : 'is due'}.{' '}
+                  {ardLegal.june30 ? 'The June 30 rule sets the legal deadline at the 15th school day of next year, even for an early report.'
+                    : ardLegal.afterSummer ? 'The legal deadline is the 15th school day of next year, because the 30th calendar day falls in summer.'
+                    : `The legal deadline is 30 calendar days after ${finished ? 'completion' : 'the written report'}.`}</>
               ) : ardLegal.date ? (
                 <>
                   {ardDue !== ardLegal.date && <>Planned from the eval target. </>}
-                  Legal deadline{ardDue !== ardLegal.date && <>: {fmtDowMD(ardLegal.date)}{ardLegal.estimated ? ' (estimated)' : ''}</>}: {ardLegal.rule}
-                  {!finished && !ardLegal.june30 ? ' (projected from the report’s legal deadline until it is finished)' : ''}.{' '}
+                  Legal deadline{ardDue !== ardLegal.date && <>: {fmtDate(ardLegal.date)}{ardLegal.estimated ? ', estimated' : ''}</>}: {ardLegal.rule}
+                  {!finished && !ardLegal.june30 ? ', projected from the report’s legal deadline' : ''}.{' '}
                   {ardLegal.note && (
                     <>{ardLegal.note} <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Update the school calendar</button>{' '}</>
                   )}
-                  It shows on IEP Meetings.
+                  It shows on Meetings.
                 </>
               ) : (
-                <>30 calendar days after the written report (15th school day of the following year if summer applies). It shows on IEP Meetings.</>
+                <>Hold the ARD within 30 calendar days of the written report. If the summer extension applies, use the 15th school day of the next school year.</>
               )}
             </span>
           </p>
           {(ardLegal.afterSummer || ardPlan.afterSummer) && (
             <label className="ie-ready">
               <input type="checkbox" checked={Boolean(ev.summerEsy)} onChange={(e) => set({ summerEsy: e.target.checked })} />
-              Eval indicates summer ESY need (hold ARD urgently; summer deferral does not apply)
+              The evaluation indicates a need for summer ESY
             </label>
           )}
         </section>
@@ -303,8 +319,8 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
                   <label>
                     <input type="checkbox" className="ie-check" checked={on} onChange={(e) => tick(key, e.target.checked)} />
                     <span>{label}</span>
-                    {key === 'consent' && ev.consentDate && <span className="ie-item-note">{fmtDowMD(ev.consentDate)}</span>}
-                    {key === 'report' && finished && <span className="ie-item-note">{fmtDowMD(finished)}</span>}
+                    {key === 'consent' && ev.consentDate && <span className="ie-item-note">{fmtDate(ev.consentDate)}</span>}
+                    {key === 'report' && finished && <span className="ie-item-note">{fmtDate(finished)}</span>}
                     {label === next && <span className="ie-next-tag">Next</span>}
                   </label>
                 </li>
@@ -318,9 +334,9 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
         </section>
 
         <section className="ie-section" aria-labelledby="ie-decision">
-          <h3 id="ie-decision">Decision</h3>
+          <h3 id="ie-decision">Does the student qualify for speech?</h3>
           <fieldset className="ie-decision" aria-label="Qualifies for speech?">
-            {[...QUALIFIES_CHOICES, { value: '', label: 'Not decided yet', next: 'Decide at the ARD.' }].map((c) => (
+            {[...QUALIFIES_CHOICES, { value: '', label: 'Pending', next: 'Decide at the ARD.' }].map((c) => (
               <label key={c.value || 'none'}>
                 <input type="radio" name="qualifies" checked={ev.qualifies === c.value} onChange={() => set({ qualifies: c.value })} />
                 <span>

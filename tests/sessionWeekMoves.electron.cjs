@@ -85,9 +85,9 @@ if (process.type === 'renderer') {
       await js(`${button(pattern, within)}.click()`);
     };
     const sidebar = async (name) => {
-      if (!(await js(`return Boolean(${button(`/^${name}$/`, '.sidebar')})`))) {
-        for (const group of ['Students', 'Paperwork'])
-          await js(`const b = ${button(`/^${group}$/`, '.sidebar')}; if (b?.getAttribute('aria-expanded') === 'false') b.click();`);
+      if (name === 'Progress Reports') {
+        await js(`document.querySelector('.sidebar [aria-label="Expand sidebar"]')?.click()`);
+        await js(`document.querySelector('.sidebar [aria-label="Expand Paperwork pages"]')?.click()`);
       }
       await click(`/^${name}$/`, '.sidebar');
     };
@@ -97,8 +97,8 @@ if (process.type === 'renderer') {
     wc.focus();
     await until(`document.querySelector('.main .page')`);
 
-    step('1. Open Sessions at 1000x640: no nested buttons and no horizontal overflow');
-    await sidebar('Sessions');
+    step('1. Open Calendar at 1000x640: no nested buttons and no horizontal overflow');
+    await sidebar('Calendar');
     await until(`document.querySelector('.swg')`, 'SessionWeekGrid mounted');
     const initialChecks = await js(`
       const swg = document.querySelector('.swg-scroll');
@@ -131,6 +131,9 @@ if (process.type === 'renderer') {
     await js(`
       const handle = document.querySelector('[data-event-id="plan:p-repeat:${meta.monday}"] [data-drag-student-id="s1"]');
       const col = document.querySelector('[data-day-col="${meta.tue}"]');
+      const name = handle.parentElement.querySelector('.swg-event-person-name').getBoundingClientRect();
+      const hit = document.elementFromPoint(name.left + name.width / 2, name.top + name.height / 2);
+      if (hit?.closest('[data-drag-student-id]') !== handle) throw new Error('Drag from student name misses handle');
       const hr = handle.getBoundingClientRect();
       const cr = col.getBoundingClientRect();
       // 8:00 start, 96px/hr -> 10:15 is 2.25hr = 216px; drop at 220px -> snaps to 10:15 (615 min).
@@ -173,22 +176,25 @@ if (process.type === 'renderer') {
     await click('/^Back to this week$/');
     await until(`document.querySelector('[data-day-col="${meta.tue}"] .swg-event')`, 'back on this week');
 
-    step('4. Verify Availability Calendar parity reflects effective occurrence (Mon Owen only, Tue Maya one-off)');
-    await click('/^Availability$/', '.app');
+    step('4. Verify move survives a visit to Availability (Mon Owen only, Tue Maya one-off)');
+    await click('/^Availability$/', '.page');
     await until(`document.querySelector('.page h1')?.innerText.includes('Availability')`);
-    await click('/^Calendar$/');
-    await until(`document.querySelector('.avcal-day')`, 'Availability calendar rendered');
+    await until(`document.querySelector('.av-grid')`, 'Availability opens directly in the editor');
+    assert.equal(await js(`return document.querySelector('.page').innerText.includes('Weekly overview')`), false);
+    await click('/^Week$/', '.tempo-views');
+    await until(`document.querySelector('.swg-day-col')`, 'back on Calendar');
     const avText = await js(`
-      const days = [...document.querySelectorAll('.avcal-day')];
+      const days = [...document.querySelectorAll('.swg-day-col')];
       return days.map((d) => d.innerText);
     `);
-    assert.equal(avText.length >= 5, true, 'Availability calendar shows 5 weekdays');
-    assert.match(avText[0], /Owen/, 'Availability Mon shows Owen');
-    assert.equal(/Maya/.test(avText[0]), false, 'Availability Mon does not show moved Maya');
-    assert.match(avText[1], /Maya/, 'Availability Tue shows moved Maya one-off');
+    assert.equal(avText.length >= 5, true, 'Calendar shows 5 weekdays');
+    assert.match(avText[0], /Owen/, 'Calendar Mon shows Owen');
+    assert.equal(/Maya/.test(avText[0]), false, 'Calendar Mon does not show moved Maya');
+    assert.match(avText[1], /Maya/, 'Calendar Tue shows moved Maya one-off');
 
     // Return to Sessions Week and verify 1-click Undo restores both source and destination!
     await sidebar('Sessions');
+    await click('/^This week$/');
     await until(`document.querySelector('[data-day-col="${meta.tue}"] .swg-event')`, 'returned to Sessions Week');
     await js(`document.querySelector('.swg').scrollIntoView({ behavior: 'instant', block: 'start' })`);
     await sleep(40);
@@ -254,6 +260,8 @@ if (process.type === 'renderer') {
 
     step('6. Dense 5-student card exposes every student handle in details roster, and details popover passes through drops');
     await js(`document.querySelector('[data-event-id="plan:p-dense:${meta.wed}"]').click()`);
+    await until(`document.querySelector('.swg-detail, .form-drawer[open]')`);
+    if (await js(`return !!document.querySelector('.form-drawer[open]')`)) await click('/^Details & moves$/', '.form-drawer');
     await until(`document.querySelector('.swg-detail')`, 'dense card details opened');
     const denseDetail = await js(`
       const d = document.querySelector('.swg-detail');
@@ -312,7 +320,8 @@ if (process.type === 'renderer') {
         wc.sendInputEvent({ type: 'mouseMove', x: grab.x, y: Math.round(grab.y + dy * step), modifiers: ['leftButtonDown'] });
         await sleep(40);
       }
-      await until(`document.querySelector('[data-slot-highlight-start]')`, 'drop slot shown');
+      // The halfway move also paints a slot. Wait for the final pointer position.
+      await until(`document.querySelector('[data-slot-highlight-start="525"]')`, 'final 8:45 drop slot shown');
       const start = Number(await js(`return document.querySelector('[data-slot-highlight-start]').dataset.slotHighlightStart`));
       const mounted = await js(`return Boolean(document.querySelector('.swg-hover-card.is-drag-passthrough'))`);
       await key('Escape');
@@ -433,7 +442,7 @@ if (process.type === 'renderer') {
     assert.equal(await js(`return document.querySelector('.swg-detail [data-move-student-id="s6"]').dataset.moveBlocked`), 'false', 'unlinked same-day log does not falsely block s6');
     await js(`document.querySelector('.swg-detail [data-move-student-id="s6"]').click()`);
     await until(`document.querySelector('dialog[open] [data-area="session_student_move"]')`);
-    await js(`[...document.querySelectorAll('.ssm-mode-btn')].find((b) => b.textContent.includes('Join existing')).click()`);
+    await js(`[...document.querySelectorAll('.ssm-mode-btn')].find((b) => b.textContent.includes('Join a session')).click()`);
     await setInput('dialog[open] input[type="date"]', meta.thu);
     await until(`document.querySelector('[data-join-plan-id="p-thu-logged"]')`, 'read-only logged target listed');
     const roTarget = await js(`

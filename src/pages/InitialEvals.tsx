@@ -1,3 +1,6 @@
+import { initialPeerMark } from '../lib/dueMarks';
+import { DueDate } from '../components/DueDate';
+import './studentLists.css';
 import { Check, ChevronRight, Plus, UserPlus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Confetti } from '../components/Confetti';
@@ -11,7 +14,7 @@ import { DateInput, toOpts } from '../components/cells';
 import { datedItemPatch, syncEvalChecklistColumns } from '../components/evalChecklistDates';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
-import { useNav } from '../lib/nav';
+import { useNav, useVisitState } from '../lib/nav';
 import { track } from '../lib/telemetry';
 import { newInitialEval, newStudent, uid } from '../lib/defaults';
 import { ageString, fmtDowMD, fmtMD, today, toISO } from '../lib/dates';
@@ -29,7 +32,7 @@ import {
   type AgendaItem,
   type InitialEvalAgenda,
 } from '../lib/initialEvalAgenda';
-import { threeYearsAfter } from '../lib/texasRules';
+import { threeYearsAfter, triennialPlanningTarget } from '../lib/texasRules';
 import type { InitialEval, Settings, Student } from '../lib/types';
 
 type Source = 'agenda' | 'table' | 'drawer' | 'link';
@@ -86,14 +89,15 @@ export function buildInitialEvalColumns({
       kind: 'computed',
       width: 230,
       render: (r) => {
-        const { due, tone, basis } = item(r);
+        const { due, tone, mark, stage } = item(r);
         if (!due) return <span className="ie-faint">Starts at consent</span>;
-        const words = dueWords(due, iso, tone);
-        return [words.label, words.sub, basis].filter(Boolean).join(' · ');
+        // DueDate already says Overdue; a second "N days late" would repeat it.
+        const words = tone === 'overdue' ? { sub: '' } : dueWords(due, iso, tone);
+        return <><DueDate mark={mark} closed={stage === 'decision' || stage === 'done'} />{words.sub && ' · ' + words.sub}</>;
       },
       cellClass: (r) => toneClass(item(r).tone) || undefined,
       sortValue: (r) => item(r).due,
-      searchText: (r) => fmtDowMD(item(r).due),
+      searchText: (r) => fmtDowMD(item(r).due) + ' ' + item(r).basis,
     },
     {
       key: 'progress',
@@ -125,7 +129,9 @@ export function buildInitialEvalColumns({
           <span className="ie-date-cell">
             <DateInput value={r.peerReviewBy} ariaLabel={`Peer review by for ${fullName(r) || 'this eval'}`}
               onCommit={(peerReviewBy) => onPatch(r.id, { peerReviewBy })} />
-            {tone && <span className={toneClass(tone)}>{tone === 'overdue' ? 'Overdue' : 'Soon'}</span>}
+            {r.peerReviewBy && <span className={tone ? 'tone-warning' : undefined}>
+              <DueDate mark={initialPeerMark(r, settings, iso)} closed={stage === 'decision' || stage === 'done'} />
+            </span>}
           </span>
         );
       },
@@ -179,7 +185,11 @@ export default function InitialEvals() {
   const { confirm } = useDialogs();
   const nav = useNav();
   const [view, setView] = useState<'agenda' | 'table'>('agenda');
-  const [editor, setEditor] = useState<{ ev: InitialEval; editing: boolean } | null>(null);
+  // The Calendar's Schedule link opens a new eval once per visit: coming back to it (from the logger) must not open another.
+  const [createUsed, setCreateUsed] = useVisitState('initialEvals.createOn', false);
+  useEffect(() => { if (nav.params.createOn) setCreateUsed(true); }, [nav.params.createOn]);
+  const [editor, setEditor] = useState<{ ev: InitialEval; editing: boolean } | null>(() =>
+    nav.params.createOn && !createUsed ? { ev: { ...newInitialEval(), assessmentDate: nav.params.createOn }, editing: false } : null);
   const [contactFor, setContactFor] = useState<InitialEval | null>(null);
   const [moment, setMoment] = useState<{ key: number; studentId: string } | null>(null);
   const [confetti, setConfetti] = useState(false);
@@ -199,7 +209,7 @@ export default function InitialEvals() {
   };
 
   // Dashboard and other pages link straight to one eval.
-  const evalId = nav.params.evalId;
+  const evalId = nav.params.calendarRecordId || nav.params.evalId;
   useEffect(() => {
     const ev = evalId && data.initialEvals.find((e) => e.id === evalId);
     if (ev) open(ev, 'link');
@@ -228,7 +238,10 @@ export default function InitialEvals() {
       caregiver1: { ...ev.caregiver1 },
       caregiver2: { ...ev.caregiver2 },
       goalAreas: [...ev.areasOfConcern],
-      triennialDue: threeYearsAfter(ev.reportDate || ev.assessmentDate),
+      // The locked evaluation starts the three years: planner target 3 years − 1 day, legal limit 3 years.
+      triennialDue: triennialPlanningTarget(ev.reportDate || ev.assessmentDate),
+      triennialStatutoryDue: threeYearsAfter(ev.reportDate || ev.assessmentDate),
+      speechOnly: Boolean(ev.speechOnly),
       notes: ev.notes,
       howAdded: 'My Initial Eval',
       dateAdded: iso,
@@ -295,7 +308,7 @@ export default function InitialEvals() {
       )}
       actions={
         <>
-          <div className="seg" role="group" aria-label="Initial evals view">
+          <div className="seg student-list-view" role="group" aria-label="Initial evals view">
             <button type="button" className={view === 'agenda' ? 'on' : ''} aria-pressed={view === 'agenda'} onClick={() => switchView('agenda')}>Agenda</button>
             <button type="button" className={view === 'table' ? 'on' : ''} aria-pressed={view === 'table'} onClick={() => switchView('table')}>Table</button>
           </div>
@@ -335,7 +348,7 @@ export default function InitialEvals() {
         empty ? (
           <div data-area="initial-evals-empty">
             <EmptyState title="When a referral comes in, add it here." pose="hello">
-              I&rsquo;ll start the {settings.initialEvalDays}-day clock when consent arrives.
+              I&rsquo;ll start the 45-school-day clock when consent arrives.
             </EmptyState>
           </div>
         ) : (
@@ -351,7 +364,7 @@ export default function InitialEvals() {
           defaultSort={{ key: 'evalDue', dir: 1 }}
           rowLabel={fullName}
           rowNoun="initial eval"
-          emptyText={`No referrals yet. Use Add referral when one comes in; the ${settings.initialEvalDays}-day clock starts at consent.`}
+          emptyText={`No referrals yet. Use Add referral when one comes in; the 45-school-day clock starts at consent.`}
         />
       )}
 
@@ -397,25 +410,36 @@ function Agenda({ agenda, iso, onOpen, onAddToCaseload }: {
   onAddToCaseload: (ev: InitialEval) => void;
 }) {
   const { urgent, consent, active, decision, decided, overdue, soon } = agenda;
-  const row = ({ ev, stage, due, tone, basis }: AgendaItem) => {
-    const words = dueWords(due, iso, tone);
+  const row = ({ ev, stage, due, tone, mark }: AgendaItem) => {
+    const words = tone === 'overdue' ? { sub: '' } : dueWords(due, iso, tone);
     const detail = stage === 'done'
       ? [qualifiesLabel(ev.qualifies), ev.addedStudentId && 'On caseload'].filter(Boolean).join(' · ')
       : stage === 'consent'
         ? [ev.reason, ev.referralDate && `Referred ${fmtMD(ev.referralDate)}`].filter(Boolean).join(' · ')
-        : [ev.reason, progressText(ev)].filter(Boolean).join(' · ');
+        : ev.reason;
+    const progress = stage !== 'done' && stage !== 'consent' ? checklistCount(ev.checklist) : null;
     const asking = stage === 'decision' && !ev.qualifies;
     const adding = awaitingCaseload(ev);
     return (
       <li key={ev.id} className="ie-item">
         <button type="button" className="ie-row" onClick={() => onOpen(ev)}>
           <span className={`ie-row-due ${toneClass(tone)}`}>
-            {due ? (stage === 'done' ? `Eval due ${fmtMD(due)}` : words.label) : <span className="ie-faint">{stage === 'consent' ? 'No consent yet' : 'No due date'}</span>}
-            {(words.sub || basis) && <span className="ie-row-sub">{[words.sub, basis].filter(Boolean).join(' · ')}</span>}
+            {due ? <DueDate mark={mark} closed={stage === 'decision' || stage === 'done'} /> : <span className="ie-faint">{stage === 'consent' ? 'No consent yet' : 'No due date'}</span>}
+            {words.sub && <span className="ie-row-sub">{words.sub}</span>}
           </span>
           <span className="ie-row-main">
             <strong>{fullName(ev) || 'No name yet'}</strong>
             {detail && <span className="iep-row-detail">{detail}</span>}
+          </span>
+          <span className="ie-row-progress">
+            {progress && (
+              <>
+                <span className="ie-meter" aria-hidden>
+                  <span style={{ width: `${100 * progress.done / progress.total}%` }} />
+                </span>
+                {progressText(ev)}
+              </>
+            )}
           </span>
           <span className="ie-row-tags">
             {ev.ready && stage !== 'done' && <span className="ie-ready-tag">Ready for the ARD</span>}

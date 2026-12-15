@@ -77,7 +77,7 @@ const run = async () => {
   await until(`document.querySelector('dialog[open] [data-area="session_student_move"]')`, 'move dialog open');
 
   const initialPreview = await js(`return document.querySelector('.ssm-scope-note')?.textContent?.trim() ?? ''`);
-  assert.match(initialPreview, /Changes Thu 12\/10 only/);
+  assert.match(initialPreview, /This change applies only to Thu 12\/10/);
 
   // Pick holiday 2026-12-09 -> blocked alert shown, submit disabled.
   await setInput('dialog[open] input[type="date"]', '2026-12-09');
@@ -108,7 +108,7 @@ const run = async () => {
   //    and Nora's target is joinable, then commit join.
   await key('Enter');
   await until(`document.querySelector('dialog[open] [data-area="session_student_move"]')`, 'move dialog reopened');
-  await js(`[...document.querySelectorAll('.ssm-mode-btn')].find((b) => b.textContent.includes('Join existing')).click()`);
+  await js(`[...document.querySelectorAll('.ssm-mode-btn')].find((b) => b.textContent.includes('Join a session')).click()`);
   await setInput('dialog[open] input[type="date"]', '2026-12-11');
   await until(`document.querySelector('[data-join-plan-id="plan-fri-join"]')`, 'joinable target rendered');
 

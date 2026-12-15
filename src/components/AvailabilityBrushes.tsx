@@ -88,7 +88,7 @@ export function AvailabilityBrushes({ brush, onBrush, resetLabel }: {
       used &&
       !(await confirm({
         title: `Delete "${catName(c)}"?`,
-        message: 'Times painted with it go back to the layer below (free on a grade).',
+        message: 'These times will use the underlying schedule. At grade level, they become free.',
         confirmLabel: 'Delete',
         danger: true,
       }))

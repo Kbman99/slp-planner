@@ -132,6 +132,8 @@ if (process.type === 'renderer') {
       await until(`document.querySelector('.main .ro-name, .main .name-link, .main table button')`);
       await js(`(document.querySelector('.main .ro-name, .main .name-link') ?? document.querySelector('.main table button')).click()`);
       await until(TITLE, 'a student page');
+      // The synthetic row click does not transfer keyboard focus from the sidebar.
+      await js(`document.querySelector('.snap-back').focus()`);
     };
 
     step('the usage question has to be answered');
@@ -261,6 +263,9 @@ if (process.type === 'renderer') {
     await toStudent();
     await key('P', ['control']);
     await js(`__t.pdfs[2].fail()`);
+    await until("document.querySelector('[role=alertdialog]')?.innerText.includes('district-approved')");
+    await eq('__t.prints', 0);
+    await clickText('Print', "document.querySelector('[role=alertdialog]')");
     await until('__t.prints === 1', 'the fallback print window');
     await js(`__t.holdPdf = false`);
     await key('P', ['control']);
@@ -282,7 +287,6 @@ if (process.type === 'renderer') {
     await eq(`document.activeElement === ${feedback}`, true);
 
     step('undo does not fire behind a modal');
-    await js(`[...document.querySelectorAll('.nav-group')].find((b) => b.textContent.trim().startsWith('Students') && b.getAttribute('aria-expanded') === 'false')?.click()`);
     await clickText('Contacts');
     await until(`document.querySelector('.page h1')?.textContent.includes('Caregiver Contact Log')`);
     await clickText('Expanded');

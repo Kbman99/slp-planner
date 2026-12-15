@@ -1,13 +1,16 @@
+import { DueDate } from '../components/DueDate';
+import { cycleMark, transferMark } from '../lib/dueMarks';
+import './studentLists.css';
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Check, ChevronDown, ChevronRight, Phone, Plus } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Phone, Plus, Search } from 'lucide-react';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
-import { Page, Stat, useFindShortcut } from '../components/Page';
+import { MOD, Page, Stat, useFindShortcut } from '../components/Page';
 import { toOpts } from '../components/cells';
 import { EmptyState } from '../components/Mascot';
 import { newStudent } from '../lib/defaults';
 import { daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, relDays, today, todayISO } from '../lib/dates';
-import { effectiveAnnualDue, effectiveTriennialDue, transferIepDue } from '../lib/evals';
+import { effectiveAnnualDue, effectiveTriennialDue, transferIepDue, transferIepEstimated } from '../lib/evals';
 import { setStudentOrder, useNav, useVisitState } from '../lib/nav';
 import {
   canHaveSessions,
@@ -15,13 +18,13 @@ import {
   fullName,
   hasServiceFrequency,
   pendingEnrollment,
-  sortStudents,
   weeklyMinutes,
 } from '../lib/people';
 import { useStore } from '../lib/store';
 import { computeTracker, type TrackerRow } from '../lib/tracker';
 import { HOW_ADDED_OPTIONS, type AppData, type Caregiver, type Student } from '../lib/types';
 import { StudentSnapshot } from './Snapshot';
+import { DEFAULT_ROSTER_SORT, sortRoster, type RosterSort, type RosterSortKey } from '../lib/rosterSort';
 import { taskOpen, track } from '../lib/telemetry';
 
 type View = 'roster' | 'sheet';
@@ -30,7 +33,7 @@ const VIEW_KEY = 'slp-caseload-view';
 const dueClass = (iso: string) => {
   const n = daysUntil(iso);
   if (n === null) return undefined;
-  return n <= 30 ? 'warn-30' : n <= 60 ? 'warn-60' : undefined;
+  return n < 0 ? 'warn-30' : n <= 60 ? 'warn-60' : undefined;
 };
 
 function caregiverCols(n: 1 | 2): Column<Student>[] {
@@ -69,8 +72,8 @@ function buildColumns(data: AppData, go: (id: string) => void): Column<Student>[
     { key: 'homeLanguage', header: 'Home language', kind: 'text', width: 100 },
     { key: 'interpreter', header: 'Interpreter', kind: 'check' },
     { key: 'meetingType', header: 'Meeting type this year', kind: 'select', options: toOpts(l.meetingType) },
-    { key: 'annualDue', header: 'Annual IEP due', kind: 'date', cellClass: (r) => dueClass(effectiveAnnualDue(r)) },
-    { key: 'triennialDue', header: 'Triennial IEP due', kind: 'date', cellClass: (r) => dueClass(effectiveTriennialDue(r)) },
+    { key: 'annualDue', header: 'Annual IEP due', kind: 'date', render: r => cycleMark(r, 'annual').target && <DueDate mark={cycleMark(r, 'annual')} both />, cellClass: (r) => dueClass(effectiveAnnualDue(r)) },
+    { key: 'triennialDue', header: 'Triennial IEP due', kind: 'date', render: r => cycleMark(r, 'triennial').target && <DueDate mark={cycleMark(r, 'triennial')} both />, cellClass: (r) => dueClass(effectiveTriennialDue(r)) },
     { key: 'serviceMinutes', header: 'Service minutes', kind: 'number', width: 80 },
     { key: 'perPeriod', header: 'Per period', kind: 'select', options: toOpts(l.perPeriod) },
     { key: 'sessionsPerPeriod', header: 'Sessions per period', kind: 'number', width: 80 },
@@ -139,7 +142,7 @@ function CaseloadTable() {
       }
       actions={
         <>
-          <div className="seg" role="group" aria-label="View">
+          <div className="seg student-list-view" role="group" aria-label="View">
             <button type="button" aria-pressed={view === 'roster'} className={view === 'roster' ? 'on' : ''} onClick={() => setView('roster')}>
               Roster
             </button>
@@ -147,8 +150,8 @@ function CaseloadTable() {
               Spreadsheet
             </button>
           </div>
-          <button type="button" className="btn btn-quiet" onClick={() => nav.go('caregiverLog')}>
-            <Phone size={16} strokeWidth={2.2} /> Caregiver contact log
+          <button type="button" className="btn btn-primary" data-tour-anchor="add-student" onClick={addStudent}>
+            <Plus size={16} strokeWidth={2.2} aria-hidden /> Add student
           </button>
         </>
       }
@@ -163,14 +166,13 @@ function CaseloadTable() {
         </p>
       )}
       {view === 'roster' ? (
-        <Roster onAdd={addStudent} />
+        <Roster />
       ) : (
         <DataTable
           rows={data.students}
           columns={columns}
           onPatch={(id, p) => patch('students', id, p)}
-          onAdd={addStudent}
-          addLabel="Add student"
+          toolbar={<CaregiverLogLink />}
           rowNoun="student"
           deleteMessage="This removes the student's sessions, goals, paperwork, contacts, availability, and drafts. Use Dismiss from the student page to keep their history."
           onDelete={(r) => setData((d) => deleteStudentData(d, r.id), `Deleted ${fullName(r) || 'student'} and their records`)}
@@ -194,9 +196,9 @@ const rosterDate = (iso: string, days: number) => (Math.abs(days) < 330 ? fmtMD(
 function DueDatesCell({ s }: { s: Student }) {
   const { data } = useStore();
   const items = [
-    { label: 'Transfer', date: transferIepDue(s, data.settings) },
-    { label: 'Annual', date: effectiveAnnualDue(s) },
-    { label: 'Triennial', date: effectiveTriennialDue(s) },
+    { label: 'Transfer', date: transferIepDue(s, data.settings), mark: transferMark(transferIepDue(s, data.settings), transferIepEstimated(s, data.settings), undefined, s.transferAbsences) },
+    { label: 'Annual', date: effectiveAnnualDue(s), mark: cycleMark(s, 'annual') },
+    { label: 'Triennial', date: effectiveTriennialDue(s), mark: cycleMark(s, 'triennial') },
   ].flatMap((d) => {
     const days = daysUntil(d.date);
     return days === null ? [] : [{ ...d, days }];
@@ -204,14 +206,14 @@ function DueDatesCell({ s }: { s: Student }) {
   if (!items.length) return <span className="muted">—</span>;
   return (
     <dl className="ro-dates">
-      {items.map(({ label, date, days }) => {
+      {items.map(({ label, date, days, mark }) => {
         const tone = days < 0 ? ' is-overdue' : days <= 30 ? ' is-soon' : '';
         const when = rosterDate(date, days);
         return (
           <div key={label}>
             <dt>{label}</dt>
-            <dd className={`ro-date${tone}`} title={`${label} IEP due ${fmtDate(date)}, ${relDays(date)}`}>
-              {days < 0 ? `Overdue · ${when}` : days <= 30 ? `${when} · ${relDays(date)}` : when}
+            <dd className={`ro-date${tone}`} title={mark ? undefined : `${label} IEP due ${fmtDate(date)}, ${relDays(date)}`}>
+              {mark ? <><DueDate mark={mark} />{days >= 0 && days <= 30 ? ' · ' + relDays(date) : ''}</> : days < 0 ? `Overdue · ${when}` : days <= 30 ? `${when} · ${relDays(date)}` : when}
             </dd>
           </div>
         );
@@ -237,14 +239,24 @@ function service(s: Student): string {
   return `${s.serviceMinutes ?? '?'} min${per ? ` ${per}` : ''}`;
 }
 
+function CaregiverLogLink() {
+  const nav = useNav();
+  return (
+    <button type="button" className="btn btn-quiet" onClick={() => nav.go('caregiverLog')}>
+      <Phone size={16} strokeWidth={2.2} aria-hidden /> Caregiver contact log
+    </button>
+  );
+}
+
 /** Compact caseload list; every row opens the student's page. */
-function Roster({ onAdd }: { onAdd: () => void }) {
+function Roster() {
   const { data } = useStore();
   const nav = useNav();
   const [q, setQ] = useVisitState('roster.query', '');
   const [gradePick, setGrade] = useVisitState('roster.grade', '');
   const [onlyOwed, setOnlyOwed] = useVisitState('roster.owed', false);
   const [showDismissed, setShowDismissed] = useVisitState('roster.dismissed', false);
+  const [sort, setSort] = useVisitState<RosterSort>('roster.sort', DEFAULT_ROSTER_SORT);
   const tracker = useMemo(() => new Map(computeTracker(data, today()).rows.map((r) => [r.studentId, r])), [data]);
 
 
@@ -267,15 +279,34 @@ function Roster({ onAdd }: { onAdd: () => void }) {
     return !needle || [fullName(s), s.teacher, s.grade, s.idNumber].some((x) => x.toLowerCase().includes(needle));
   };
   const list = data.students.filter(match);
-  const active = sortStudents(list.filter((s) => !s.dismissed && (s.firstName || s.lastName)));
-  const dismissed = sortStudents(list.filter((s) => s.dismissed && (s.firstName || s.lastName)));
+  const gradeOrder = data.settings.lists.grade;
+  const active = sortRoster(list.filter((s) => !s.dismissed && (s.firstName || s.lastName)), sort, gradeOrder);
+  const dismissed = sortRoster(list.filter((s) => s.dismissed && (s.firstName || s.lastName)), sort, gradeOrder);
+  const sorted = sort.key !== DEFAULT_ROSTER_SORT.key || sort.dir !== DEFAULT_ROSTER_SORT.dir;
   const unnamed = list.filter((s) => !s.firstName && !s.lastName);
   const open = (id: string) => nav.go('caseload', { studentId: id });
   const hasFilters = Boolean(needle || grade || onlyOwed);
   /** The rows on screen, top to bottom. */
   const listed = [...active, ...unnamed, ...(showDismissed ? dismissed : [])];
   // Previous and next on the student page step through the rows listed here.
-  useEffect(() => setStudentOrder(nav.params, hasFilters ? listed.map((s) => s.id) : null));
+  useEffect(() => setStudentOrder(nav.params, hasFilters || sorted ? listed.map((s) => s.id) : null));
+
+  /** A header that sorts by its column: once ascending, again descending. */
+  const sortHeader = (key: RosterSortKey, label: string, title?: string) => (
+    <th aria-sort={sort.key === key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'} title={title}>
+      <button
+        type="button"
+        className="th-sort"
+        onClick={() => {
+          setSort((cur) => ({ key, dir: cur.key === key ? (cur.dir === 1 ? -1 : 1) : 1 }));
+          track('feature', 'table_sort', 'roster', key);
+        }}
+      >
+        {label}
+        {sort.key === key && <span className="sort-ind" aria-hidden>{sort.dir === 1 ? ' ▲' : ' ▼'}</span>}
+      </button>
+    </th>
+  );
 
   /** From the search box: Enter opens the first match, Down moves to it. */
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -329,7 +360,7 @@ function Roster({ onAdd }: { onAdd: () => void }) {
         <td>{s.dismissed ? <span className="muted">Dismissed</span> : <DueDatesCell s={s} />}</td>
         <td>{s.dismissed || pending ? <span className="muted">—</span> : <WeekCell r={t} />}</td>
         <td className={t && t.owed > 0 ? 'ro-owed tone-warning' : undefined}>
-          {s.dismissed || pending ? '—' : t ? t.owed : '—'}
+          {s.dismissed || pending || !t ? '—' : t.owed ? <span className="ro-balance">{t.owed}</span> : 0}
         </td>
         <td className="ro-go">
           <ChevronRight size={18} strokeWidth={2.2} aria-hidden />
@@ -341,9 +372,19 @@ function Roster({ onAdd }: { onAdd: () => void }) {
   return (
     <div className="table-wrap" data-area="roster">
       <div className="table-toolbar">
-        <button type="button" className="btn btn-primary" data-tour-anchor="add-student" onClick={onAdd}>
-          <Plus size={16} strokeWidth={2.2} /> Add student
-        </button>
+        <label className="ro-find">
+          <Search size={16} aria-hidden />
+          <input
+            type="search"
+            className="search ro-search"
+            placeholder={`Name, teacher, grade or ID (${MOD}+F)`}
+            aria-label="Search caseload"
+            title="Enter opens the first match, Down arrow moves to it"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={onSearchKey}
+          />
+        </label>
         {grades.length > 1 && (
           <select
             className="filter"
@@ -368,25 +409,16 @@ function Roster({ onAdd }: { onAdd: () => void }) {
           Makeups owed
         </button>
         <div className="spacer" />
-        <input
-          type="search"
-          className="search ro-search"
-          placeholder="Search name, teacher, grade… (Ctrl+F)"
-          aria-label="Search caseload"
-          title="Enter opens the first match, Down arrow moves to it"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={onSearchKey}
-        />
+        <CaregiverLogLink />
       </div>
       <table className="grid roster">
         <thead>
           <tr>
-            <th>Student</th>
-            <th>Grade</th>
-            <th>Teacher</th>
+            {sortHeader('name', 'Student')}
+            {sortHeader('grade', 'Grade')}
+            {sortHeader('teacher', 'Teacher')}
             <th>Service</th>
-            <th>Annual / Triennial</th>
+            {sortHeader('due', 'Annual / Triennial', 'Sorts by whichever is due next')}
             <th title="Sessions logged / expected this week">This week</th>
             <th title="Makeup sessions still owed">Owed</th>
             <th />

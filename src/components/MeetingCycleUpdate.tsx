@@ -1,7 +1,11 @@
+import { DueDate } from './DueDate';
+import { cycleMark, dueText } from '../lib/dueMarks';
 import { useState } from 'react';
+import { IepAction } from './IepHistory';
 import { ArrowRight, Check } from 'lucide-react';
 import { fmtDate, todayISO, validISO } from '../lib/dates';
 import {
+  REED_ONLY_CONDITIONS,
   defaultPostMeetingSelection,
   planPostMeetingUpdate,
   type PostMeetingPlan,
@@ -134,11 +138,15 @@ export function MeetingCycleUpdate({
     }));
   };
 
+  const proposed = {
+    annualDue: plan.annual.proposedTarget, annualStatutoryDue: plan.annual.proposedStatutory,
+    triennialDue: plan.triennial.proposedTarget, triennialStatutoryDue: plan.triennial.proposedStatutory,
+  };
   const handleApply = () => {
     if (!plan.canApply) return;
     const parts = [
-      plan.patch.annualDue && `annual target ${fmtDate(plan.patch.annualDue)}`,
-      plan.patch.triennialDue && `triennial target ${fmtDate(plan.patch.triennialDue)}`,
+      plan.patch.annualDue && `annual ${dueText(cycleMark(proposed, 'annual', now))}`,
+      plan.patch.triennialDue && `triennial ${dueText(cycleMark(proposed, 'triennial', now))}`,
       plan.patch.transferIepDone && `transfer IEP done ${fmtDate(plan.patch.transferIepDone)}`,
     ].filter(Boolean);
     const ok = onApply(current.selection, plan);
@@ -157,6 +165,10 @@ export function MeetingCycleUpdate({
     <div className="iep-cycle" data-area="post-meeting-cycle">
       <div className="iep-cycle-head">
         <h4>Next IEP cycle</h4>
+        {plan.student && meeting.done && validISO(meeting.date) && meeting.date <= now &&
+          ['Annual', 'Revision'].includes(meeting.meetingType) && (
+            <IepAction key={scopeKey} student={plan.student} meeting={meeting} onReviewGoals={onReviewGoals} />
+          )}
         {plan.student && onReviewGoals ? (
           <button
             type="button"
@@ -195,20 +207,20 @@ export function MeetingCycleUpdate({
                 />
                 <span>
                   {plan.annual.requiresExplicitConfirm
-                    ? 'This meeting also included the annual IEP review'
-                    : 'Update annual IEP planner target'}
+                    ? 'We also reviewed the annual IEP'
+                    : 'Update the annual IEP target'}
                 </span>
               </label>
               <div className="iep-cycle-preview">
                 <span className="iep-cycle-dates">
-                  <span>Annual planner target (+364 days):</span>{' '}
-                  <strong>{plan.annual.currentTarget ? fmtDate(plan.annual.currentTarget) : 'Not set'}</strong>
+                  <span>Annual dates</span>{' '}
+                  <strong>{plan.annual.currentTarget ? plan.student && <DueDate mark={cycleMark(plan.student, 'annual', now)} both closed /> : 'Not set'}</strong>
                   {' → '}
-                  <strong>{plan.annual.proposedTarget ? fmtDate(plan.annual.proposedTarget) : '—'}</strong>
+                  <strong>{plan.annual.proposedTarget ? <DueDate mark={cycleMark(proposed, 'annual', now)} both closed /> : '—'}</strong>
                 </span>
                 {plan.annual.proposedStatutory ? (
                   <span className="field-hint">
-                    Statutory annual limit: {fmtDate(plan.annual.proposedStatutory)} (+365 days, 19 TAC §89.1055(b)).
+                    Legal deadline is 365 days after the annual review.
                   </span>
                 ) : null}
                 {plan.annual.status !== 'ready' && plan.annual.note ? (
@@ -249,7 +261,7 @@ export function MeetingCycleUpdate({
                     }))
                   }
                 />
-                <span>Update triennial planner target (confirm evaluation anchor)</span>
+                <span>Update the triennial target</span>
               </label>
 
               {plan.triennial.incompleteReevals.map((inc) => (
@@ -261,28 +273,28 @@ export function MeetingCycleUpdate({
               {current.selection.includeTriennial ? (
                 <div className="iep-cycle-tri-controls">
                   <label className="field">
-                    Qualifying evaluation anchor
+                    Evaluation used for the triennial
                     <select
-                      aria-label="Qualifying evaluation anchor"
+                      aria-label="Evaluation used for the triennial"
                       value={current.anchorChoice}
                       onChange={(e) => setAnchorChoice(e.target.value)}
                     >
-                      <option value="">Choose a completed report or qualifying REED…</option>
+                      <option value="">Choose a report or qualifying REED…</option>
                       {plan.triennial.candidates.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.label}
                         </option>
                       ))}
-                      <option value={MANUAL_REPORT}>Enter completed written report date…</option>
-                      <option value={MANUAL_REED}>Enter qualifying REED-only date…</option>
+                      <option value={MANUAL_REPORT}>Enter a report date…</option>
+                      <option value={MANUAL_REED}>Enter a REED date…</option>
                     </select>
                   </label>
 
                   {isManualAnchor ? (
                     <label className="field">
                       {current.anchorChoice === MANUAL_REED
-                        ? 'Qualifying REED completion date'
-                        : 'Written report completion date'}
+                        ? 'REED completed'
+                        : 'Written report completed'}
                       <input
                         type="date"
                         max={maxAnchorDate || undefined}
@@ -312,10 +324,7 @@ export function MeetingCycleUpdate({
                           }))
                         }
                       />
-                      <span>
-                        Confirm REED-only reevaluation: no additional data were needed and no assessment was
-                        requested after parent notice.
-                      </span>
+                      <span>{REED_ONLY_CONDITIONS}</span>
                     </label>
                   ) : null}
 
@@ -323,15 +332,15 @@ export function MeetingCycleUpdate({
                     {plan.triennial.proposedTarget ? (
                       <>
                         <span className="iep-cycle-dates">
-                          <span>Triennial planner target (3 years − 1 day):</span>{' '}
+                          <span>Triennial dates</span>{' '}
                           <strong>
-                            {plan.triennial.currentTarget ? fmtDate(plan.triennial.currentTarget) : 'Not set'}
+                            {plan.triennial.currentTarget ? plan.student && <DueDate mark={cycleMark(plan.student, 'triennial', now)} both closed /> : 'Not set'}
                           </strong>
                           {' → '}
-                          <strong>{fmtDate(plan.triennial.proposedTarget)}</strong>
+                          <strong><DueDate mark={cycleMark(proposed, 'triennial', now)} both closed /></strong>
                         </span>
                         <span className="field-hint">
-                          Statutory 3-year limit: {fmtDate(plan.triennial.proposedStatutory)} (34 CFR §300.303).
+                          Legal deadline is 3 years after the evaluation.
                         </span>
                       </>
                     ) : null}
@@ -381,7 +390,7 @@ export function MeetingCycleUpdate({
               {applyLabel ?? `Update ${firstName}’s dates`}
             </button>
             <span className="field-hint">
-              Changes only the selected student dates (Undo available). Goals stay untouched until you review them.
+              Only the selected dates change. You can undo this update. Goals stay the same.
             </span>
           </div>
         </div>

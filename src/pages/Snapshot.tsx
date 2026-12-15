@@ -1,6 +1,9 @@
+import { DueDate } from '../components/DueDate';
+import { cycleMark, type DueMark } from '../lib/dueMarks';
 import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Printer, RotateCcw, Search } from 'lucide-react';
 import { BirthdayCake } from '../components/BirthdayCake';
+import { IepHistory } from '../components/IepHistory';
 import { ARIA_MOD, Card, MOD, Page, Stat, useFindShortcut } from '../components/Page';
 import { useDialogs } from '../components/Dialog';
 import { CopyButton, Select, toOpts } from '../components/cells';
@@ -17,7 +20,7 @@ import { deletedLabel } from '../lib/undo';
 import { taskEnd } from '../lib/telemetry';
 import { focusOnReturn, studentOrder, studentOrigin, useNav, useVisitState } from '../lib/nav';
 import { PAGE_META } from '../lib/navModel';
-import { ageNow, daysUntil, fmtDate, fmtMD, fmtShort, isBirthday, today, todayISO } from '../lib/dates';
+import { ageNow, daysUntil, relDays, fmtDate, fmtMD, fmtShort, isBirthday, today, todayISO } from '../lib/dates';
 import { effectiveAnnualDue, effectiveTriennialDue, isTransfer, transferIepDue } from '../lib/evals';
 import { stampMastered } from '../lib/goalProgress';
 import {
@@ -30,7 +33,7 @@ import {
   studentOptions,
 } from '../lib/people';
 import { newGoal, uid } from '../lib/defaults';
-import { ATTENDANCE_OPTIONS, GOAL_NUMBERS, type AppData, type Goal, type SessionLog, type Student } from '../lib/types';
+import { ATTENDANCE_OPTIONS, GOAL_NUMBERS, levelText, type AppData, type Goal, type SessionLog, type Student } from '../lib/types';
 import {
   SNAP_PERIODS,
   computeSnapshot,
@@ -74,11 +77,11 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** An IEP due date, toned only when it needs attention (amber within 30 days, red when past). */
-function Due({ iso }: { iso: string }) {
+function Due({ iso, mark }: { iso: string; mark?: DueMark }) {
   if (!iso) return <span className="muted">—</span>;
   const n = daysUntil(iso);
   const cls = n === null ? undefined : n < 0 ? 'tone-danger' : n <= 30 ? 'tone-warning' : undefined;
-  return <span className={cls}>{dueLine(iso, today())}</span>;
+  return <span className={cls}>{mark ? <><DueDate mark={mark} full /> · {relDays(iso)}</> : dueLine(iso, today())}</span>;
 }
 
 const caregiverLine = (c: { name: string; phone: string; email: string }) => {
@@ -526,7 +529,7 @@ function SessionEntryCard({
           {log.goals.map((gs, i) => {
             const goal = goalsById.get(gs.goalId);
             const label = goal ? `${goal.goal} · ${goal.nickname || goal.goal}` : 'IEP goal';
-            const details = [scoreLabel(gs.score), gs.level, gs.support, gs.rating].filter(Boolean).join(' · ');
+            const details = [scoreLabel(gs.score), levelText(gs), gs.support, gs.rating].filter(Boolean).join(' · ');
             const objMap = new Map((goal?.objectives ?? []).map((o) => [o.id, o.text]));
             return (
               <li key={`${gs.goalId}-${i}`} className="snap-session-goal">
@@ -821,8 +824,8 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     const ok = await confirm({
       title: `Delete ${s.firstName || 'this student'} ${s.lastName}?`.trim(),
       message:
-        'This permanently removes the student and their sessions, goals, availability, planned sessions, unfinished drafts, IEP meetings, re-evals, contacts, dismissal and progress-report marks.\n\nTo keep their history, use Dismiss instead.',
-      confirmLabel: 'Delete everything',
+        `To keep ${s.firstName ? `${s.firstName}’s` : 'their'} history, choose Dismiss instead.\n\nDeletion permanently removes ${s.firstName ? `${s.firstName}’s` : 'their'} sessions, goals, availability, plans, drafts, meetings, re-evals, contacts, dismissal and progress report marks.`,
+      confirmLabel: 'Delete student',
       danger: true,
     });
     if (!ok) return;
@@ -853,7 +856,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     const ok = await confirm({
       title: `Delete "${g.nickname || g.goal}"?`,
       message: used
-        ? `${used} logged session(s) have scores for this goal. They stay, but their notes will say "IEP goal targets" instead of the goal name.`
+        ? `Scores in ${used} logged ${used === 1 ? 'session' : 'sessions'} will stay. Their notes will show “IEP goal targets” in place of the goal name.`
         : undefined,
       confirmLabel: 'Delete goal',
       danger: true,
@@ -876,6 +879,18 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
   const caseManagerDisplay = s.speechOnly
     ? `${s.caseManager || data.settings.userName || 'You'} (Speech only)`
     : s.caseManager || '—';
+
+  // A student being added isn't saved yet: no due dates, progress report status or sessions behind the form.
+  if (isNew && editing) {
+    return (
+      <Page title="New student">
+        <Card>
+          <p className="muted snap-empty">Dates, sessions and progress reports appear here after you save this student.</p>
+        </Card>
+        <StudentForm student={s} isNew focusFrequency={focusFreq} onSave={saveInfo} onCancel={cancelInfo} />
+      </Page>
+    );
+  }
 
   return (
     <Page
@@ -914,7 +929,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
               if (!s.dismissed) return setDismissOpen(true);
               const ok = await confirm({
                 title: `Reactivate ${s.firstName}?`,
-                message: 'They go back on the active caseload, and their entry on the Dismissals log is removed.',
+                message: `${s.firstName || 'They'} will return to the active caseload. The dismissal entry will be removed.`,
                 confirmLabel: 'Reactivate',
               });
               if (ok) reactivate(setData, studentId);
@@ -979,11 +994,11 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             <dl className="snap-overview-grid">
               <div>
                 <dt>Annual IEP</dt>
-                <dd><Due iso={effectiveAnnualDue(s)} /></dd>
+                <dd><Due iso={effectiveAnnualDue(s)} mark={cycleMark(s, 'annual')} /></dd>
               </div>
               <div>
                 <dt>Triennial</dt>
-                <dd><Due iso={effectiveTriennialDue(s)} /></dd>
+                <dd><Due iso={effectiveTriennialDue(s)} mark={cycleMark(s, 'triennial')} /></dd>
               </div>
               {transferDue && (
                 <div>
@@ -1014,6 +1029,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
               </div>
             </dl>
 
+            <IepHistory key={s.id} student={s} onReviewGoals={() => setTab('goals')} />
             <details className="snap-profile-details">
               <summary>
                 <ChevronDown size={16} strokeWidth={2.2} aria-hidden />
@@ -1047,8 +1063,8 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                   <Info
                     rows={[
                       ['Meeting type', s.meetingType],
-                      ['Annual IEP', <Due iso={effectiveAnnualDue(s)} />],
-                      ['Triennial', <Due iso={effectiveTriennialDue(s)} />],
+                      ['Annual IEP', <Due iso={effectiveAnnualDue(s)} mark={cycleMark(s, 'annual')} />],
+                      ['Triennial', <Due iso={effectiveTriennialDue(s)} mark={cycleMark(s, 'triennial')} />],
                       ...(isTransfer(s) ? ([['Transfer IEP', s.transferIepDone ? `Done ${fmtDate(s.transferIepDone)}` : <Due iso={transferDue} />]] as [string, ReactNode][]) : []),
                       ['Date added', s.dateAdded ? `${fmtDate(s.dateAdded)}${s.howAdded ? ` (${s.howAdded})` : ''}` : 'Start of year'],
                       ['Next progress report', <span className={progressActionTone(snap.progressAction)}>{snap.nextProgressDue}</span>],
@@ -1060,6 +1076,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                     rows={[
                       ['Minutes', s.serviceMinutes !== null || s.perPeriod ? `${s.serviceMinutes ?? ''} min  ·  ${s.perPeriod}` : ''],
                       ['Sessions', s.sessionsPerPeriod !== null ? `${s.sessionsPerPeriod} per period` : ''],
+                      ['IEP setting', s.iepSetting || '—'],
                       [
                         'Eligibility',
                         s.primaryEligibility || s.secondaryEligibility
@@ -1122,9 +1139,9 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                     isPendingEnrollment
                       ? 'Not counted until enrolled'
                       : tr
-                        ? `Expected so far: ${tr.expected}  ·  Done: ${tr.done}  ·  ${
-                            tr.pctDone === null ? '—' : `${Math.round(tr.pctDone * 100)}%`
-                          } done`
+                        ? `Expected so far: ${tr.expected}  ·  Done: ${tr.done}${
+                            tr.pctDone === null ? '' : `  ·  ${Math.round(tr.pctDone * 100)}% done`
+                          }`
                         : 'Not on Session Tracker',
                   ],
                   [

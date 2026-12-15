@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } fr
 import { FileDown, Printer, X } from 'lucide-react';
 import { logProblem, type Problem } from '../lib/problems';
 import { track } from '../lib/telemetry';
+import { useDialogs } from './Dialog';
+import { confirmExport, REPORT_NOTICE } from './ExportNotice';
 import { Modal } from './Page';
 import { ReportProblem } from './Problems';
 
@@ -27,12 +29,22 @@ export function usePrintPreview(fileName: string, what: string, enabled = true):
     setUrl('');
   };
 
+  const { confirm } = useDialogs();
+  const printWithoutPreview = async (mine: symbol) => {
+    if (await confirmExport(confirm, 'print') && job.current === mine) openPrintWindow(fileName, what);
+  };
+
   const print = () => {
     if (!enabled || job.current || held.current) return;
     const make = window.desktop?.previewPdf;
-    if (!make) return openPrintWindow(fileName, what);
     const mine = Symbol();
     job.current = mine;
+    if (!make) {
+      void printWithoutPreview(mine).finally(() => {
+        if (job.current === mine) job.current = null;
+      });
+      return;
+    }
     opener.current = document.activeElement;
     setPreparing(true);
     make()
@@ -46,7 +58,7 @@ export function usePrintPreview(fileName: string, what: string, enabled = true):
         if (job.current !== mine) return;
         // Printing still works without the preview.
         logProblem('Print preview failed', e);
-        openPrintWindow(fileName, what);
+        return printWithoutPreview(mine);
       })
       .finally(() => {
         if (job.current !== mine) return;
@@ -154,7 +166,7 @@ function PreviewDialog({
         </div>
         <footer className="pv-foot">
           <span className="pv-status" role="status">
-            {status}
+            {status || REPORT_NOTICE}
           </span>
           {problem && <ReportProblem problem={problem} />}
           <span className="spacer" />

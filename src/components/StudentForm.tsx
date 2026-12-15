@@ -1,5 +1,8 @@
+import { DueDate } from './DueDate';
+import { cycleMark } from '../lib/dueMarks';
 import { useState, type ReactNode } from 'react';
 import { fmtDate, todayISO } from '../lib/dates';
+import { speechOnlyFields } from '../lib/caseManager';
 import { uid } from '../lib/defaults';
 import { isTransfer, transferIepDue, transferIepEstimated } from '../lib/evals';
 import { calendarNote } from '../lib/schoolDays';
@@ -42,11 +45,8 @@ export function StudentForm({
 
   const handleSave = () => {
     if (!named) return;
-    let next = { ...d };
-    if (next.speechOnly) {
-      next.caseManager = selfName;
-      next.caseManagerStaffId = '';
-    } else {
+    const next = { ...d, ...speechOnlyFields(d, d.speechOnly, selfName) };
+    if (!next.speechOnly) {
       const cmName = next.caseManager.trim();
       if (cmName) {
         const match = data.staff.find((st) => st.name.trim().toLowerCase() === cmName.toLowerCase());
@@ -71,7 +71,7 @@ export function StudentForm({
     if (dirty) {
       const ok = await confirm({
         title: 'Discard unsaved changes?',
-        message: 'Your edits to this student haven’t been saved yet.',
+        message: 'Your changes to this student will be lost.',
         confirmLabel: 'Discard changes',
         cancelLabel: 'Keep editing',
         danger: true,
@@ -167,7 +167,7 @@ export function StudentForm({
             {text('First name', 'firstName', 'text', !focusFrequency)}
             {text('Last name', 'lastName')}
             {text('ID number', 'idNumber')}
-            {text('DOB', 'dob', 'date')}
+            {text('Date of birth', 'dob', 'date')}
             {select('Grade', 'grade', l.grade)}
             {text('Teacher', 'teacher')}
           </div>
@@ -180,7 +180,7 @@ export function StudentForm({
           <h3>Services</h3>
           {focusFrequency && (
             <p className="field-hint">
-              Choose the period and number of sessions from this student’s IEP. Only Weekly and 3:1 Model appear in the weekly checklist.
+              Use the frequency in the IEP. The weekly checklist shows Weekly and 3:1 Model only.
             </p>
           )}
           <div className="sf-grid">
@@ -216,7 +216,7 @@ export function StudentForm({
           </div>
           {!d.speechOnly && (
             <p className="field-hint">
-              Non-speech-only students have another staff member as case manager (new names are added to Staff automatically). They handle sending ARD notices.
+              The case manager sends ARD notices. New names are added to Staff automatically.
             </p>
           )}
           <div className="field sf-field">
@@ -224,21 +224,15 @@ export function StudentForm({
             <div className="sf-multi">
               <MultiSelect value={d.goalAreas} options={l.goalAreas} onCommit={(goalAreas) => set({ goalAreas })} ariaLabel="Goal areas" placeholder="Choose areas…" />
             </div>
-            <span className="field-hint">What this student works on. Fills in areas of concern on re-evals and shows in Reports.</span>
+            <span className="field-hint">These areas appear in Reports and fill in areas of concern on new re-evals.</span>
           </div>
           <label className="sf-check">
             <input
               type="checkbox"
               checked={d.speechOnly}
-              onChange={(e) => {
-                const speechOnly = e.target.checked;
-                set({
-                  speechOnly,
-                  caseManager: speechOnly ? selfName : d.caseManager === selfName ? '' : d.caseManager,
-                });
-              }}
+              onChange={(e) => set(speechOnlyFields(d, e.target.checked, selfName))}
             />
-            Speech only (you are the case manager)
+            Speech only · You’re the case manager
           </label>
           <div className="sf-enroll-box">
             <label className="sf-check">
@@ -247,20 +241,20 @@ export function StudentForm({
                 checked={d.enrolled !== false}
                 onChange={(e) => set({ enrolled: e.target.checked })}
               />
-              Enrolled &amp; receiving sessions
+              Enrolled and receiving sessions
             </label>
             <div className="sf-grid">
               {text('Enrollment date (optional)', 'enrolledDate', 'date')}
             </div>
             {d.enrolled === false && (
               <p className="field-hint">
-                While not enrolled, sessions won’t be expected or counted as missed. IEP meetings and evaluations are still tracked.
-                {' '}If you know the day they start, leave the box ticked and enter it: nothing counts until then.
+                Sessions won’t count as missed while the student is not enrolled. Meetings and evaluations stay on your lists.
+                {' '}Know the start date? Check the box and enter that date.
               </p>
             )}
             {d.enrolled !== false && d.enrolledDate && (
               <p className="field-hint">
-                {d.enrolledDate > todayISO() ? 'They’ll start on their own that day. ' : ''}Sessions are expected from the first Monday on or after this date.
+                {d.enrolledDate > todayISO() ? 'Session tracking starts automatically on that date. ' : ''}Sessions are expected from the first Monday on or after this date.
               </p>
             )}
           </div>
@@ -270,8 +264,10 @@ export function StudentForm({
           <h3>IEP & dates</h3>
           <div className="sf-grid">
             {select('Meeting type this year', 'meetingType', l.meetingType)}
-            {text('Annual IEP due', 'annualDue', 'date')}
-            {text('Triennial IEP due', 'triennialDue', 'date')}
+            <div>{text('Annual IEP due', 'annualDue', 'date')}
+              {cycleMark(d, 'annual').target && <DueDate mark={cycleMark(d, 'annual')} both />}</div>
+            <div>{text('Triennial IEP due', 'triennialDue', 'date')}
+              {cycleMark(d, 'triennial').target && <DueDate mark={cycleMark(d, 'triennial')} both />}</div>
             {text('Date added', 'dateAdded', 'date')}
             {select('How added', 'howAdded', HOW_ADDED_OPTIONS)}
           </div>
@@ -279,7 +275,7 @@ export function StudentForm({
             <div className="sf-enroll-box">
               <div className="sf-grid">
                 {text('Eligibility verified', 'transferVerified', 'date')}
-                <Field label="School days absent since">
+                <Field label="Absences since verified">
                   <input
                     inputMode="numeric"
                     value={d.transferAbsences ?? ''}
@@ -293,13 +289,13 @@ export function StudentForm({
               </div>
               <p className="field-hint">
                 {d.transferIepDone ? (
-                  'Done. The transfer deadline is off your lists.'
+                  'Transfer complete. The deadline is off your lists.'
                 ) : transferDue ? (
                   <>
-                    IEP due <b>{fmtDate(transferDue)}</b>{transferIepEstimated(d, data.settings) ? ' (estimated)' : ''}: 20 school days after eligibility was verified
-                    {(d.transferAbsences ?? 0) >= 3 ? `, plus ${d.transferAbsences} absences` : ''}. For a student from another state who
-                    needs a new evaluation, track it under Initial Evals instead.
-                    {transferNote && ` ${transferNote} Update it in Session Tracker.`}
+                    IEP due <b>{fmtDate(transferDue)}</b>{transferIepEstimated(d, data.settings) && !transferNote ? ', estimated' : ''}: 20 school days after eligibility was verified
+                    {(d.transferAbsences ?? 0) >= 3 ? `, plus ${d.transferAbsences} absences` : ''}. Out-of-state student who
+                    needs a new evaluation? Track it in Initial Evals.
+                    {transferNote && ` ${transferNote} Add them in Session Tracker.`}
                   </>
                 ) : (
                   'Enter the day eligibility was verified to start the 20-school-day IEP deadline.'

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, CircleAlert } from 'lucide-react';
+import { confirmExport } from '../components/ExportNotice';
 import { useDialogs } from '../components/Dialog';
 import { Card, Page } from '../components/Page';
-import { BackupFileError, countsText, isSealedBackup, readBackup, recordCounts, replaceFailureMessage } from '../lib/backupFile';
+import { BackupFileError, backupText, countsText, isSealedBackup, readBackup, recordCounts, replaceFailureMessage } from '../lib/backupFile';
 import { emptyData } from '../lib/defaults';
 import { todayISO } from '../lib/dates';
 import { downloadTextFile } from '../lib/download';
@@ -14,7 +15,7 @@ import { logProblem, type Problem } from '../lib/problems';
 import { taskEnd, taskOpen, track } from '../lib/telemetry';
 import { ReportProblem } from '../components/Problems';
 import { useReports, WhatWeCollect } from '../components/Feedback';
-import { SaveGate } from '../components/SaveGate';
+import { LockCard } from '../components/LockCard';
 import { useNav } from '../lib/nav';
 
 /** Browser fallback for window.desktop.openFile. */
@@ -82,9 +83,11 @@ export default function Settings() {
   const openFile = (ext: string) =>
     window.desktop ? window.desktop.openFile([ext]) : pickFile(fileRef.current, `.${ext}`);
 
+  const { enabled: encrypted } = useAppLock();
   const exportBackup = async () => {
+    if (!encrypted && !(await confirmExport(confirm, 'backup'))) return;
     const name = `slp-planner-backup-${todayISO()}.json`;
-    const text = JSON.stringify(data, null, 2);
+    const text = backupText(data, 2);
     setProblem(null);
     if (!window.desktop) {
       downloadTextFile(name, text, 'application/json');
@@ -127,7 +130,7 @@ export default function Settings() {
         // Saved while the app lock was on: needs the password it was made with.
         const pw = await password({
           title: 'This backup is password-protected',
-          message: 'Enter the app-lock password that was in use when the backup was made.',
+          message: 'Enter the app lock password you used when you made this backup.',
           confirmLabel: 'Open backup',
         });
         if (!pw) return;
@@ -145,7 +148,7 @@ export default function Settings() {
     }
     const ok = await confirm({
       title: `Restore from ${f.name}?`,
-      message: `This backup has: ${countsText(restored, 'no student records (an empty planner)')}.\n\nIt replaces everything in the planner now: ${currentText}. A copy of that is saved on this computer first.`,
+      message: `This backup contains ${countsText(restored, 'no student records (an empty planner)')}. Restoring replaces the entire planner, which currently contains ${currentText}.\n\nThe planner saves a copy on this computer first.`,
       confirmLabel: 'Restore',
       danger: true,
     });
@@ -193,7 +196,7 @@ export default function Settings() {
       hasExisting &&
       !(await confirm({
         title: `Replace current data with ${pendingImport.name}?`,
-        message: `The spreadsheet replaces everything in the planner now: ${currentText}. A copy of that is saved on this computer first.`,
+        message: `Importing replaces the entire planner, which currently contains ${currentText}.\n\nThe planner saves a copy on this computer first.`,
         confirmLabel: 'Replace and import',
         danger: true,
       }))
@@ -251,10 +254,10 @@ export default function Settings() {
               onChange={(e) => setSettings((st) => ({ ...st, userName: e.target.value }))}
             />
           </label>
-          <p className="muted">Pip uses it to say hello on the Dashboard. It stays on this computer.</p>
+          <p className="muted">Pip uses your first name on the Dashboard. It stays on this computer.</p>
         </Card>
         <Card title="Getting started">
-          <p className="muted">Replay the first-run tour or follow the Dashboard checklist at your own pace.</p>
+          <p className="muted">Replay the tour or open the Dashboard checklist.</p>
           <div className="settings-actions">
             {[true, false].map((tour) => (
               <button key={String(tour)} type="button" className="btn" onClick={() => {
@@ -282,30 +285,33 @@ export default function Settings() {
             )}
           </div>
           {window.desktop && (
-            <p className="muted">
-              The planner also keeps its own copies in the <b>backups</b> folder inside the data folder: one before the
-              first change of each day, and one each time you restore, import or erase. It keeps the newest 30 of each.
-              To go back to a “slp-before-…” file, choose it with Restore from backup.
-            </p>
+            <>
+              <p className="muted">
+                The <b>backups</b> folder keeps the latest 30 daily copies and 30 copies from before a restore, import or erase.
+              </p>
+              <p className="muted">
+                Daily copies are made before your first change. To go back, choose a “slp-before-…” file in Restore from backup.
+              </p>
+            </>
           )}
           {localBackupFailed && (
             <p className="backup-warn" role="status">
-              Today&apos;s copy couldn&apos;t be made. Your changes are still being saved, and the planner will try the copy
-              again with your next change. Check that this computer has free space.
+              Today’s backup copy failed. Your work is still saved, and the planner tries again with your next change. Check
+              free disk space.
             </p>
           )}
           {msg && <p role="status">{msg}</p>}
           {problemFrom('restore', 'export')}
           {s.backupFolder === '' && window.desktop && (
-            <p className="muted">Tip: turn on automatic backups below so there's always a recent copy.</p>
+            <p className="muted">Turn on automatic backups to keep recent copies.</p>
           )}
         </Card>
 
         <Card title="Import from the Google Sheet planner">
           <p className="muted">
-            Brings in everything from a spreadsheet laid out like the original SLP planner sheet: caseload, IEP meetings,
-            evals, dismissals, progress reports, contacts, staff, goals, sessions, availability, dropdown lists and
-            colors. It replaces the current data.
+            <b>Import replaces your current planner.</b> Use the original SLP spreadsheet layout. It includes students,
+            meetings, evaluations, dismissals, progress reports, contacts, staff, goals, sessions, availability, lists and
+            colors.
           </p>
           {window.desktop && (
             <div className="import-link">
@@ -321,9 +327,10 @@ export default function Settings() {
               <button type="button" className="btn btn-primary" disabled={!sheetUrl.trim() || busy} onClick={importLink}>
                 {busy ? 'Downloading…' : 'Import from link'}
               </button>
+              <p className="muted">Use a link only if the sheet already allows anyone with the link to view it.</p>
               <p className="muted">
-                The link works when the sheet is shared as “Anyone with the link can view”. For a private sheet, use
-                File → Download → Microsoft Excel (.xlsx) in Google Sheets and import the file:
+                For a private sheet, choose File → Download → Microsoft Excel (.xlsx) in Google Sheets. Import the downloaded
+                file below.
               </p>
             </div>
           )}
@@ -346,7 +353,7 @@ export default function Settings() {
                 {!pendingImport.validation.ok ? (
                   <>
                     <CircleAlert size={18} strokeWidth={2.3} className="tone-danger" aria-hidden />
-                    <strong>Couldn’t import {pendingImport.name}</strong>
+                    <strong>Unable to import {pendingImport.name}</strong>
                   </>
                 ) : pendingImport.imported ? (
                   <>
@@ -391,7 +398,7 @@ export default function Settings() {
 
               {pendingImport.validation.warnings.length > 0 && (
                 <div className="import-val-group">
-                  <p className="import-val-label tone-warning">Warnings to review</p>
+                  <p className="import-val-label tone-warning">Review before importing</p>
                   <ul className="import-val-list">
                     {pendingImport.validation.warnings.map((w, i) => (
                       <li key={i}>{w}</li>
@@ -445,7 +452,7 @@ export default function Settings() {
           )}
         </Card>
 
-        {window.desktop && <LockCard />}
+        {window.desktop?.lock && <LockCard />}
         {window.desktop && <PrivacyCard />}
         {window.desktop && <AboutCard />}
 
@@ -453,8 +460,8 @@ export default function Settings() {
 
         <Card title="Start over">
           <p className="muted">
-            Empties the planner: every student, log and setting. <b>It doesn&apos;t delete backups.</b>
-            {window.desktop && ' The planner saves one more copy of what is here now, then erases.'} Student records stay in:
+            This erases all students, logs and settings. <b>Existing backups remain.</b>
+            {window.desktop && ' The planner saves a final copy before erasing.'} Student records remain in these places:
           </p>
           <ul className="muted">
             {window.desktop && <li>the planner&apos;s own copies in the backups folder (Backup → Open data folder)</li>}
@@ -512,7 +519,7 @@ function FolderBackupCard() {
   };
   const backupNow = async () => {
     try {
-      const r = await desktop.writeBackup(folder, JSON.stringify(data));
+      const r = await desktop.writeBackup(folder, backupText(data));
       setMsg(`Saved ${r.name}`);
       setProblem(null);
     } catch (e) {
@@ -526,10 +533,11 @@ function FolderBackupCard() {
   return (
     <Card title="Automatic backups">
       <p className="muted">
-        Once a day the app saves a full backup file into this folder and keeps the newest 30. Deleting a student or erasing
-        the planner doesn't change the files already there. Choose a folder inside{' '}
-        <b>Google Drive</b> (with the Google Drive for desktop app), OneDrive or iCloud Drive and the backups are copied off
-        this computer automatically. Check your district's rules on where student information may be stored.
+        Choose a district-approved folder. The app saves one full backup daily and keeps the latest 30. Deleting a student
+        or erasing the planner leaves those files intact.
+      </p>
+      <p className="muted">
+        To keep a copy off this computer, use a synced folder in Google Drive for desktop, OneDrive or iCloud Drive.
       </p>
       {folder ? (
         <>
@@ -540,7 +548,7 @@ function FolderBackupCard() {
             {status === null
               ? 'Checking…'
               : !status.ok
-                ? "Can't find this folder. Is Google Drive (or your sync app) running?"
+                ? 'Folder unavailable. Check that your sync app is running.'
                 : status.latest
                   ? `Last backup: ${new Date(status.latest.time).toLocaleString()}`
                   : 'No backups here yet.'}
@@ -573,201 +581,6 @@ function FolderBackupCard() {
   );
 }
 
-const MIN_PASSWORD = 6;
-
-const LOCAL_COPIES_NOTE =
-  "The planner's own copies on this computer are replaced with one new copy. Files you exported, and those in your automatic backup folder, stay as they are";
-
-/** App lock: password on start + data encrypted on disk. */
-function LockCard() {
-  const { data, setSettings, flushNow } = useStore();
-  const { confirm, password, alert } = useDialogs();
-  const { enabled, cleanupPending, lockNow, refresh } = useAppLock();
-  const desktop = window.desktop!;
-  const [pw1, setPw1] = useState('');
-  const [pw2, setPw2] = useState('');
-  const [changing, setChanging] = useState(false);
-  const [cur, setCur] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [problem, setProblem] = useState<Problem | null>(null);
-
-  const mismatch = pw2 !== '' && pw1 !== pw2;
-  const valid = pw1.length >= MIN_PASSWORD && pw1 === pw2;
-  const reset = () => {
-    setPw1('');
-    setPw2('');
-    setCur('');
-    setChanging(false);
-  };
-
-  /** The lock isn't changed while the last edits can't be saved. */
-  const savedFirst = async () => {
-    const ok = await flushNow();
-    if (!ok) setMsg("The lock wasn't changed, because your last changes couldn't be saved. Use Try again at the top of the page first.");
-    return ok;
-  };
-
-  const turnOn = async () => {
-    const ok = await confirm({
-      title: 'Turn on the app lock?',
-      message:
-        "The app will ask for this password every time it opens, and all data is encrypted on this computer.\n\nIf the password is forgotten, the data CANNOT be recovered — not even by you or me. Write it down somewhere safe and keep backups.\n\nBackup files made from now on are protected with the same password.\n\n" +
-        `${LOCAL_COPIES_NOTE}, so any made before now are still unprotected.`,
-      confirmLabel: 'Turn on lock',
-    });
-    if (!ok) return;
-    setBusy(true);
-    try {
-      if (!(await savedFirst())) return;
-      await desktop.lock.enable(pw1);
-      await refresh();
-      reset();
-      setMsg('The lock is on. Your data is encrypted.');
-      setProblem(null);
-    } catch (e) {
-      logProblem('Lock not turned on', e);
-      setMsg("The lock couldn't be turned on. Please try again.");
-      setProblem({ title: 'The app lock could not be turned on', error: e });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const change = async () => {
-    setBusy(true);
-    try {
-      if (!(await savedFirst())) return;
-      if (await desktop.lock.change(cur, pw1)) {
-        await refresh();
-        reset();
-        setMsg('Password changed.');
-        setProblem(null);
-      } else setMsg('The current password is not right.');
-    } catch (e) {
-      logProblem('App lock password not changed', e);
-      setMsg("The password couldn't be changed. Please try again.");
-      setProblem({ title: 'The app lock password could not be changed', error: e });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const turnOff = async () => {
-    const pw = await password({
-      title: 'Turn off the app lock?',
-      message: `Enter the password. The data will be stored without encryption again.\n\n${LOCAL_COPIES_NOTE}.`,
-      confirmLabel: 'Turn off lock',
-    });
-    if (!pw) return;
-    setBusy(true);
-    try {
-      if (!(await savedFirst())) return;
-      if (await desktop.lock.disable(pw)) {
-        await refresh();
-        setMsg('The lock is off.');
-        setProblem(null);
-      } else await alert({ title: 'Wrong password', message: 'The lock is still on.' });
-    } catch (e) {
-      logProblem('App lock not turned off', e);
-      setMsg("The lock couldn't be turned off. Please try again.");
-      setProblem({ title: 'The app lock could not be turned off', error: e });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const pwFields = (
-    <>
-      <label className="field">
-        <span>{changing ? 'New password' : 'Password'}</span>
-        <input type="password" autoComplete="new-password" value={pw1} onChange={(e) => setPw1(e.target.value)} />
-      </label>
-      <label className="field">
-        <span>Type it again</span>
-        <input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
-      </label>
-      {pw1 !== '' && pw1.length < MIN_PASSWORD && <p className="muted">At least {MIN_PASSWORD} characters.</p>}
-      {mismatch && <p className="backup-warn">The passwords don't match.</p>}
-    </>
-  );
-
-  return (
-    <Card title="App lock">
-      {cleanupPending && (
-        <p className="backup-warn" role="status">
-          Older local database copies may still be on this computer. The app will retry cleanup when it next opens.
-        </p>
-      )}
-      {!enabled ? (
-        <>
-          <p className="muted">
-            Ask for a password when the app opens and keep the data encrypted on this computer — recommended for
-            student records, especially on a shared or school laptop.
-          </p>
-          <div className="lock-form">{pwFields}</div>
-          <div className="settings-actions">
-            <SaveGate form="lock" missing={pw1.length < MIN_PASSWORD ? "password_length" : pw1 !== pw2 ? "password_match" : null}>
-              <button type="button" className="btn btn-primary" disabled={!valid || busy} onClick={turnOn}>
-                Turn on lock
-              </button>
-            </SaveGate>
-          </div>
-        </>
-      ) : (
-        <>
-          <p>On. Data is encrypted and the app asks for the password when it opens.</p>
-          <label className="field">
-            <span>Lock automatically after</span>
-            <select
-              value={data.settings.autoLockMinutes}
-              onChange={(e) => setSettings((s) => ({ ...s, autoLockMinutes: Number(e.target.value) }))}
-            >
-              <option value={5}>5 minutes idle</option>
-              <option value={15}>15 minutes idle</option>
-              <option value={30}>30 minutes idle</option>
-              <option value={60}>1 hour idle</option>
-              <option value={0}>Never (only when the app opens)</option>
-            </select>
-          </label>
-          {changing ? (
-            <div className="lock-form">
-              <label className="field">
-                <span>Current password</span>
-                <input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} />
-              </label>
-              {pwFields}
-              <p className="muted">{LOCAL_COPIES_NOTE}, and still open with the password they were made with.</p>
-              <div className="settings-actions">
-                <button type="button" className="btn" onClick={reset}>
-                  Cancel
-                </button>
-                <button type="button" className="btn btn-primary" disabled={!valid || !cur || busy} onClick={change}>
-                  Change password
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="settings-actions">
-              <button type="button" className="btn btn-primary" onClick={() => void lockNow()}>
-                Lock now
-              </button>
-              <button type="button" className="btn" onClick={() => setChanging(true)}>
-                Change password
-              </button>
-              <button type="button" className="btn btn-quiet" disabled={busy} onClick={turnOff}>
-                Turn off
-              </button>
-            </div>
-          )}
-        </>
-      )}
-      {msg && <p role="status">{msg}</p>}
-      {problem && <ReportProblem problem={problem} />}
-    </Card>
-  );
-}
-
 /** App version and automatic updates. */
 function AboutCard() {
   const reports = useReports();
@@ -781,7 +594,8 @@ function AboutCard() {
   }, [desktop]);
 
   const line =
-    !st || st.supported === false
+    !st ? '' : st.status === 'available' ? `New version available (${st.version}).`
+    : st.supported === false
       ? 'Automatic updates work in the installed app (not in development or the portable .exe).'
       : st.status === 'checking'
         ? 'Checking for updates…'
@@ -802,7 +616,12 @@ function AboutCard() {
       </p>
       <p className="muted">{line}</p>
       <div className="settings-actions">
-        {st?.supported !== false && st?.status !== 'ready' && (
+        {st?.manualMac && (
+          <button type="button" className="btn btn-primary" onClick={() => void desktop.openLink(`${REPO_URL}/releases/latest`)}>
+            Open download page
+          </button>
+        )}
+        {st && st.supported !== false && st.status !== 'ready' && (
           <button type="button" className="btn" disabled={st?.status === 'checking' || st?.status === 'downloading'} onClick={() => void desktop.updates.check()}>
             Check for updates
           </button>
@@ -813,6 +632,14 @@ function AboutCard() {
           </button>
         )}
       </div>
+      {st?.manualMac && (
+        <ol>
+          <li>Choose Export backup (.json) in Settings and save a copy.</li>
+          <li>Download the Mac .dmg, then quit SLP Planner.</li>
+          <li>Open the .dmg and replace SLP Planner in Applications.</li>
+          <li>If macOS blocks the first launch, go to System Settings → Privacy &amp; Security → Open Anyway.</li>
+        </ol>
+      )}
       <div className="about-credits">
         <p>
           Made by <b>kbman99</b>, based on the SLP Planner Google Sheet. Free and open source.
@@ -875,13 +702,15 @@ function PrivacyCard() {
     <Card title="Privacy & usage data">
       <label className="check">
         <input type="checkbox" checked={consent === true} disabled={saving} onChange={(e) => void toggle(e.target.checked)} />
-        Share anonymous usage data to help improve the app
+        Share anonymous usage data
       </label>
       {saveError && <p className="banner error" role="alert">{saveError}</p>}
       <p className="muted">
-        Sent every few minutes while the app is open. This one switch covers all of it: turning it off stops sending
-        and deletes anything not yet sent. Bug reports and feedback are only sent when you send one. Recent errors are kept
-        on this computer for two weeks, with names and contacts removed, so a bug report can include them.
+        Usage data is sent every few minutes while the app is open. Turning this off stops sharing and deletes unsent data.
+      </p>
+      <p className="muted">
+        You choose when to send feedback or bug reports. The app keeps recent errors locally for two weeks, with names and
+        contacts removed.
       </p>
       <details className="privacy-details">
         <summary>Exactly what's included</summary>

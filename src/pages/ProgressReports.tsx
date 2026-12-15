@@ -302,7 +302,7 @@ export default function ProgressReports() {
           const pct = s.expected ? Math.min(100, (s.written / s.expected) * 100) : 0;
           const dLeft = daysUntil(due[q]);
           const overdue = !done && s.expected > 0 && dLeft !== null && dLeft < 0;
-          const dueTone = overdue ? 'tone-danger' : !done && dLeft !== null && dLeft <= 7 ? 'tone-warning' : 'muted';
+          const dueTone = overdue ? 'tone-danger' : !done && s.expected > 0 && dLeft !== null && dLeft <= 7 ? 'tone-warning' : 'muted';
           return (
             <div
               key={q}
@@ -325,7 +325,7 @@ export default function ProgressReports() {
                   )}
                 </div>
                 <div className="pr-qtile-meta muted">
-                  <b>{s.written}</b> of <b>{s.expected}</b> written · <b>{s.sent}</b> sent
+                  {s.expected ? <><b>{s.written}</b> of <b>{s.expected}</b> written · <b>{s.sent}</b> sent</> : 'No reports expected'}
                 </div>
                 <div className={`dash-bar pr-qtile-bar${done ? ' done' : ''}`} role="presentation">
                   <span style={{ width: `${pct}%` }} />

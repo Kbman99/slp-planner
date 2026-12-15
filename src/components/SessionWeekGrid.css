@@ -876,6 +876,52 @@
   min-height: 16px;
 }
 
+/* Short cards end on a whole line (cardNameRows in SessionWeekGrid.tsx sizes these rows): a roster that would
+   wrap past the card stops at the last row that fits, and the hover bubble shows the rest. */
+.swg-event-roster.is-clamped {
+  --swg-name-h: 14.4px;
+  --swg-name-gap: 1px;
+  max-height: calc(var(--swg-name-rows, 8) * (var(--swg-name-h) + var(--swg-name-gap)) - var(--swg-name-gap) + 0.5px);
+  overflow: hidden;
+  flex: none;
+}
+
+.swg-event.is-compact .swg-event-roster.is-clamped {
+  --swg-name-h: 12.1px;
+}
+
+.swg-event-roster.is-clamped.has-handles {
+  --swg-name-h: 20px;
+  --swg-name-gap: 2px;
+}
+
+/* One row under the time: names share it, ending in ellipses, with a short "+N" when students are left over. */
+.swg-event.is-one-line .swg-event-roster {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  flex: none;
+}
+
+.swg-event.is-one-line .swg-event-roster > .swg-event-more {
+  flex: none;
+}
+
+/* In a thin lane the first name keeps its room; a "+N" that no longer fits is what gets cut. */
+.swg-event.is-one-line .swg-event-roster > .swg-event-person:first-child {
+  flex-shrink: 0;
+}
+
+.swg-event > .swg-event-more {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.swg-event > .swg-event-more > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ---------- hover-expanded interactive roster for cramped cards ---------- */
 
 /* The bubble is laid over its calendar card and grows from there. Its box is the one place that
@@ -1583,6 +1629,24 @@
   color: var(--swg-ink);
 }
 
+/* In overlap lanes keep room for the name instead of spending the whole row on the type. */
+.swg-event[data-stack-kind] .swg-event-kind {
+  display: block;
+}
+.swg-event[data-stack-kind] .swg-event-person-name {
+  display: block;
+}
+.swg-event[data-stack-kind] .swg-event-kind-label::after {
+  content: none;
+}
+.swg-event.is-narrow:not([data-stack-kind]) .swg-event-kind-label {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
 .swg-event-kind svg {
   flex: none;
 }
@@ -1658,6 +1722,7 @@
 
 .swg-event.swg-tempo[data-cramped='true']:focus-visible .swg-event-roster {
   flex-wrap: wrap;
+  max-height: none;
 }
 
 .swg-event.swg-tempo[data-cramped='true']:focus-visible .swg-event-meta {

@@ -1,3 +1,5 @@
+import { DueDate } from './DueDate';
+import { meetingMark } from '../lib/dueMarks';
 import { useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { useDialogs } from './Dialog';
@@ -7,7 +9,7 @@ import { useDiscardGuard } from './discardGuard';
 import { Select, toOpts } from './cells';
 import { MeetingCycleUpdate } from './MeetingCycleUpdate';
 import { MeetingFollowUp } from './MeetingFollowUp';
-import { fmtDate, fmtDowMD, toISO, today } from '../lib/dates';
+import { fmtDate, toISO, today } from '../lib/dates';
 import { withCurrent } from '../lib/evalColumns';
 import { IEP_CHECKLIST_ITEMS, evalDone, iepMeetingDue, initialArdLegal, initialReportCopyDue, noticeBy, slpSendsIepNotice } from '../lib/evals';
 import type { PostMeetingPlan, PostMeetingSelection } from '../lib/meetingCycle';
@@ -16,7 +18,7 @@ import { findPerson, personName, personOptions } from '../lib/people';
 import { DEFAULT_SCHOOL_DAY } from '../lib/schedule';
 import { calendarNote } from '../lib/schoolDays';
 import { finalizeAppointmentTime } from '../lib/timedCommitments';
-import { openReedBy, reevalDueNote } from '../lib/iepAgenda';
+import { openReedBy, reevalDueMarks } from '../lib/iepAgenda';
 import type { AppData, IepMeeting } from '../lib/types';
 
 /** Where the form can go for the person picked: their page, or the evaluation behind this meeting. */
@@ -61,7 +63,8 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
   const choices = withCurrent(people, meeting.person, (id) => personName(data, id));
   const todayStr = toISO(today());
   const due = iepMeetingDue(data, meeting, todayStr);
-  const reeval = reevalDueNote(data, meeting.person);
+  const dueMark = due ? meetingMark(data, meeting, todayStr) : null;
+  const reeval = reevalDueMarks(data, meeting.person);
   const lists = data.settings.lists;
   const sendsNotice = slpSendsIepNotice(data, meeting.person);
   const student = data.students.find((s) => s.id === meeting.person);
@@ -85,11 +88,11 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
   const timeError = meeting.date ? appointmentTimeError(meeting) : '';
   const saveable = (m: IepMeeting) => finalizeAppointmentTime(m, m.date);
   const leaveFor = async (page: PageId, params: NavParams) => {
-    if (dirty && !(await confirm({ title: 'Leave without saving this meeting?', confirmLabel: 'Leave', cancelLabel: 'Keep editing', danger: true }))) return;
+    if (dirty && !(await confirm({ title: 'Leave and discard meeting changes?', confirmLabel: 'Leave', cancelLabel: 'Keep editing', danger: true }))) return;
     go(page, params, 'link');
   };
   return (
-    <FormDrawer title={editing ? 'Edit IEP meeting' : 'Add IEP meeting'} className="iep-meeting-drawer" onCancel={requestCancel}
+    <FormDrawer title={editing ? 'Edit meeting' : 'Add meeting'} className="iep-meeting-drawer" onCancel={requestCancel}
       onSubmit={() => onSave(saveable(meeting))} submit={{ label: 'Save meeting', disabled: !meeting.person || !!timeError }}>
       <div className="drawer-fields">
         <label className="field">
@@ -130,19 +133,25 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
           Status
           <Select className="" value={meeting.status} options={toOpts(lists.iepStatus)} onCommit={(status) => set({ status })} />
         </label>
-        <p className={`iep-form-note ${ardLegal?.summerEsy ? 'tone-danger' : 'muted'}`}>
+        <p className={`iep-form-note ${ardLegal?.summerEsy ? 'tone-warning' : 'muted'}`}>
           {ardLegal?.summerEsy
-            ? 'Summer ESY exception: meet as expeditiously as possible (15th-school-day summer deferral does not apply).'
+            ? 'Hold the ARD as soon as possible. The summer extension does not apply.'
             : due
-            ? `IEP due ${fmtDate(due)}${ardLegal?.estimated && due === ardLegal.date ? ' (estimated)' : ''}.`
-            : 'No IEP due date on file.'}{' '}
-          {!meeting.date && 'Leave the meeting date blank to save it as unscheduled.'}
+            ? <>{dueMark!.heading} due <DueDate mark={dueMark!} both closed={meeting.done} /></>
+            : 'No due date on file.'}
         </p>
-        {reeval && <p className="iep-form-note muted">{reeval}</p>}
-        {reed && <p className="iep-form-note muted">TEA recommendation: aim to finish the REED by {fmtDate(reed)}, 45 school days before the triennial (guidance, not a statutory deadline).</p>}
+        {!meeting.date && <p className="iep-form-note muted">Leave the date blank for an unscheduled meeting.</p>}
+        {reeval && (
+          <p className="iep-form-note muted">
+            Re-eval report due <DueDate mark={reeval.report} closed={meeting.done} />
+            {/* The due line above already shows the triennial for a triennial meeting. */}
+            {reeval.triennial && dueMark?.heading !== reeval.triennial.heading && <> · Triennial <DueDate mark={reeval.triennial} closed={meeting.done} /></>}
+          </p>
+        )}
+        {reed && <p className="iep-form-note muted">TEA recommends finishing the REED by {fmtDate(reed)}, 45 school days before the triennial. Not a legal deadline.</p>}
         {copyBy && (
           <p className={`iep-form-note ${copyBy < todayStr ? 'tone-danger' : 'tone-warning'}`}>
-            {copyBy < todayStr ? 'Overdue: parents needed' : 'Give parents'} the eval report by {fmtDowMD(copyBy)}.
+            {copyBy < todayStr ? 'Overdue: parents needed' : 'Give parents'} the eval report by {fmtDate(copyBy)}.
             {!notice.date && meeting.date && ` ${calendarNote(data.settings.tracker, copyBy, meeting.date)}`}
           </p>
         )}
@@ -150,15 +159,15 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
           <legend>Meeting prep</legend>
           {!sendsNotice && (
             <p className="iep-form-note muted">
-              ARD notice is handled by the case manager{student?.caseManager ? ` (${student.caseManager})` : ''}.
+              {student?.caseManager ? `${student.caseManager}, the case manager, sends the ARD notice.` : 'The case manager sends the ARD notice.'}
             </p>
           )}
           {notice.date && (
             <p className={`iep-form-note ${notice.date < todayStr ? 'tone-danger' : 'tone-warning'}`}>
               {notice.date < todayStr
-                ? `The ARD notice was due ${fmtDowMD(notice.date)}, ${notice.rule}. Parents can agree to a shorter notice.`
-                : `Send the ARD notice by ${fmtDowMD(notice.date)}, ${notice.rule}.`}
-              {noticeNote && ` ${noticeNote} Update it in Session Tracker.`}
+                ? `ARD notice was due ${fmtDate(notice.date)}, ${notice.rule}. Parents can agree to a shorter notice.`
+                : `Send the ARD notice by ${fmtDate(notice.date)}, ${notice.rule}.`}
+              {noticeNote && ` ${noticeNote} Add them in Session Tracker.`}
             </p>
           )}
           {checklistItems.map(([key, label]) => (

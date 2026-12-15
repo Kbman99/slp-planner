@@ -1,0 +1,58 @@
+.sp {
+  position: relative;
+  width: 100%;
+}
+.sp-input {
+  width: 100%;
+  font: inherit;
+  font-size: inherit;
+  font-weight: 500;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  padding: 7px 11px;
+  background: var(--surface);
+  transition: border-color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out);
+}
+.sp-input::placeholder {
+  color: var(--muted);
+}
+.sp-input:hover {
+  border-color: var(--accent-line);
+}
+.sp-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.sp-list {
+  position: absolute;
+  z-index: 30;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  max-height: min(280px, 50vh);
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+}
+.sp-option {
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sp-option[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.sp-empty {
+  padding: 6px 10px;
+  color: var(--muted);
+}

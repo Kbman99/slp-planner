@@ -25,6 +25,7 @@ import { bucket, pageTimeBucket, setTelemetryPage, startUsageSignals, track, tra
  * immediately. The sidebar layout lives in lib/navModel.ts.
  */
 const DEFERRED: Record<Exclude<PageId, 'dashboard' | 'logSession'>, DeferredPage> = {
+  calendar: deferredPage(() => import('./pages/SessionLogs')),
   sessionLogs: deferredPage(() => import('./pages/SessionLogs')),
   caseload: deferredPage(() => import('./pages/Caseload')),
   availability: deferredPage(() => import('./pages/Availability')),
@@ -100,6 +101,8 @@ function Shell() {
   const [state, setState] = useState<Place>(() => ({ page: 'dashboard', params: enterVisit(null, 'dashboard', {}) }));
   // The page on screen, for callers holding on to an earlier `go`.
   const current = useRef(state);
+  const calendarReturns = useRef(new WeakMap<Nav['params'], Nav['params']>());
+  const calendarOrigin = calendarReturns.current.get(state.params);
   // Recorded when navigating (not in an effect) so the page view comes before anything the new page records.
   if (!firstViewTracked) {
     firstViewTracked = true;
@@ -107,10 +110,13 @@ function Shell() {
   }
   // Counts navigations, so one still waiting on its page gives way to a newer one.
   const latestGo = useRef(0);
+  const [visitKey, setVisitKey] = useState(0);
+  const [activeView, reportView] = useState<string>();
   const nav = useMemo<Nav>(
     () => ({
       page: state.page,
       params: state.params,
+      activeView, reportView,
       go: (page, params = {}, via = 'link') => {
         const turn = ++latestGo.current;
         const show = (nextParams = params) => {
@@ -118,7 +124,14 @@ function Shell() {
           enterPage(page, via);
           const main = document.querySelector('.main');
           leaveVisit(current.current.params, main?.scrollTop ?? 0, document.activeElement);
-          current.current = { page, params: enterVisit(current.current, page, nextParams) };
+          const previous = current.current;
+          current.current = { page, params: enterVisit(previous, page, nextParams) };
+          if (previous.page === 'calendar' && via === 'link' &&
+              ['iep', 'caseloadEvals', 'initialEvals', 'progressReports'].includes(page)) {
+            calendarReturns.current.set(current.current.params, previous.params);
+          }
+          reportView(undefined);
+          setVisitKey(turn);
           setState(current.current);
           main?.scrollTo(0, 0);
         };
@@ -133,7 +146,7 @@ function Shell() {
         } else show();
       },
     }),
-    [state],
+    [state, activeView],
   );
   useLayoutEffect(() => returnToVisit(state), [state]);
   const dark = useDarkTheme(data.settings.theme);
@@ -175,7 +188,7 @@ function Shell() {
   return (
     <NavCtx.Provider value={nav}>
       <PipDressProvider firstMonday={data.settings.tracker.firstMonday} lastDay={data.settings.tracker.lastDay} dark={dark}>
-      <div className="app" style={vars} data-theme={dark ? 'dark' : 'light'}>
+      <div className="app" data-page={state.page} style={vars} data-theme={dark ? 'dark' : 'light'}>
         <AutoBackup />
         <AutoLock />
         <UndoToast />
@@ -187,9 +200,11 @@ function Shell() {
         <Sidebar brand={<Brand />} />
         <main className="main">
           <UpdateBanner />
-          <PageTabs />
+          {state.page !== 'calendar' && state.page !== 'availability' && <PageTabs />}
           <SaveErrorBanner />
-          <ErrorBoundary key={state.page + JSON.stringify(state.params)} fallback={(error, retry) => <PageProblem error={error} retry={retry} />}>
+          {calendarOrigin && <button type="button" className="link-btn tempo-back"
+            onClick={() => nav.go('calendar', calendarOrigin)}>Back to calendar</button>}
+          <ErrorBoundary key={visitKey} fallback={(error, retry) => <PageProblem error={error} retry={retry} />}>
             <Current />
           </ErrorBoundary>
         </main>

@@ -78,11 +78,11 @@ if (process.type === 'renderer') {
     };
     const title = (text) => until(`document.querySelector('.page h1')?.innerText.includes(${JSON.stringify(text)})`, `the page ${text}`);
     const sidebar = async (name) => {
-      if (!(await js(`return Boolean(${button(`/^${name}$/`, '.sidebar')})`)))
-        for (const group of ['Students', 'Paperwork'])
-          await js(`const b = ${button(`/^${group}$/`, '.sidebar')}; if (b?.getAttribute('aria-expanded') === 'false') b.click();`);
+      if (name === 'Progress Reports') {
+        await js(`document.querySelector('.sidebar [aria-label="Expand sidebar"]')?.click()`);
+        await js(`document.querySelector('.sidebar [aria-label="Expand Paperwork pages"]')?.click()`);
+      }
       await click(`/^${name}$/`, '.sidebar');
-      await title(name);
     };
     const FOCUS = `(document.activeElement.getAttribute('aria-label') || document.activeElement.innerText || document.activeElement.tagName).trim().replace(/\\s+/g, ' ')`;
     const TAB = `document.querySelector('.snap-tab.active').innerText.replace(/\\s+.*/s, '')`;

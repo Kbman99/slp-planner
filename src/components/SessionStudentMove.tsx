@@ -476,8 +476,8 @@ export function SessionStudentMoveDialog({
           <CalendarClock size={15} strokeWidth={2.2} aria-hidden="true" />
           <span>
             {isRepeatingSource
-              ? `Changes ${sourceDateText} only. The repeating weekly template stays unchanged.`
-              : `Moves this single-date occurrence only. Saved session logs and drafts are never altered.`}
+              ? `This change applies only to ${sourceDateText}. The weekly schedule stays the same.`
+              : `Only this session moves. Saved logs and drafts stay unchanged.`}
           </span>
         </p>
 
@@ -498,13 +498,13 @@ export function SessionStudentMoveDialog({
             onClick={() => setMode('existing-occurrence')}
           >
             <Users size={14} strokeWidth={2.2} aria-hidden="true" />
-            <span>Join existing</span>
+            <span>Join a session</span>
             <span className="ssm-mode-count">{joinableCount}</span>
           </button>
         </div>
 
         <label className="field">
-          Target date
+          New date
           <input
             type="date"
             required
@@ -592,7 +592,7 @@ export function SessionStudentMoveDialog({
 
         <section className="ssm-preview" aria-label="Day-only move preview">
           <div className="ssm-preview-head">
-            <h3 className="ssm-preview-title">Day-only preview</h3>
+            <h3 className="ssm-preview-title">Move preview</h3>
             <span
               className={`ssm-pill ${
                 evaluation.status === 'blocked'
@@ -605,7 +605,7 @@ export function SessionStudentMoveDialog({
               {evaluation.status === 'blocked'
                 ? 'Blocked'
                 : evaluation.status === 'needs-confirmation'
-                  ? 'Needs confirmation'
+                  ? 'Confirm conflicts'
                   : 'Ready'}
             </span>
           </div>
@@ -620,12 +620,12 @@ export function SessionStudentMoveDialog({
           <p className="ssm-preview-detail">
             {mode === 'existing-occurrence' && selectedJoinTarget
               ? `Adds ${studentShort} to ${selectedJoinTarget.participantNames.join(', ')} on ${fmtDowMD(targetDate) || targetDate} only.`
-              : `Creates a one-off session for ${studentShort} on ${fmtDowMD(targetDate) || targetDate}.`}
+              : `Creates a single session for ${studentShort} on ${fmtDowMD(targetDate) || targetDate}.`}
             {' '}
             {isRepeatingSource
-              ? `Other dates in the repeating series are untouched.`
+              ? `Other dates stay the same.`
               : sourceParticipantCount <= 1
-                ? `The original one-off slot will be replaced.`
+                ? `This replaces the original session.`
                 : `Other students remain in the original slot.`}
           </p>
         </section>
@@ -648,7 +648,7 @@ export function SessionStudentMoveDialog({
           <div className="ssm-override" role="status" data-move-alert="override">
             <p className="ssm-override-title">
               <AlertTriangle size={16} strokeWidth={2.2} aria-hidden="true" />
-              <span>Schedule conflicts — confirm override to continue</span>
+              <span>Confirm these conflicts to continue</span>
             </p>
             <ul>
               {evaluation.overrides.map((ov, idx) => (

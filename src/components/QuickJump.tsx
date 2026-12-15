@@ -236,8 +236,10 @@ export function QuickJumpDialog({ onClose }: { onClose: () => void }) {
 
   const people = useMemo(() => jumpPeople(data, todayISO()), [data]);
   const sections = useMemo(
-    () => jumpSections(data, people, { page: nav.page, params: nav.params }, query),
-    [data, people, nav.page, nav.params, query],
+    () => jumpSections(data, people, {
+      page: nav.page, params: nav.activeView ? { ...nav.params, view: nav.activeView } : nav.params,
+    }, query),
+    [data, people, nav.page, nav.params, nav.activeView, query],
   );
   const items = sections.flatMap((s) => s.items);
   const active = Math.min(index, items.length - 1);

@@ -26,6 +26,8 @@ import { currentPeriod, periodLabel, periodRange, SNAP_PERIODS, type SnapPeriod 
 import { useStore } from '../lib/store';
 import { logProblem, type Problem } from '../lib/problems';
 import { track } from '../lib/telemetry';
+import { useDialogs } from '../components/Dialog';
+import { confirmExport } from '../components/ExportNotice';
 import { usePrintPreview } from '../components/PrintPreview';
 import { ReportProblem } from '../components/Problems';
 import type { Settings } from '../lib/types';
@@ -85,7 +87,9 @@ export default function Reports() {
   useEffect(() => setStatus(''), [id, options]);
 
   const { print, preparing, preview } = usePrintPreview(fileName, id, ready && !def.sheetOnly);
+  const { confirm } = useDialogs();
   const save = async (kind: 'pdf' | 'csv') => {
+    if (!(await confirmExport(confirm, kind))) return;
     setStatus('');
     setProblem(null);
     const name = `${fileName}.${kind}`;

@@ -133,7 +133,7 @@ export default function Goals() {
     const ok = await confirm({
       title: `Delete "${g.nickname || g.goal || 'this goal'}"?`,
       message: used
-        ? `${used} logged session(s) have scores for this goal. They stay, but their notes will say "IEP goal targets" instead of the goal name.`
+        ? `Scores in ${used} logged ${used === 1 ? 'session' : 'sessions'} will stay. Their notes will show “IEP goal targets” in place of the goal name.`
         : undefined,
       confirmLabel: 'Delete goal',
       danger: true,
