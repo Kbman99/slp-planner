@@ -97,7 +97,11 @@ async function run() {
   const shot = async (name) => {
     if (!process.env.SLP_SAFETY_SHOT) return;
     await new Promise((r) => setTimeout(r, 400));
-    fs.writeFileSync(path.join(process.env.SLP_SAFETY_SHOT, `${name}.png`), (await wc.capturePage()).toPNG());
+    const frame = await wc.capturePage().catch(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return wc.capturePage();
+    });
+    fs.writeFileSync(path.join(process.env.SLP_SAFETY_SHOT, `${name}.png`), frame.toPNG());
   };
   const NAME = '.settings-name input';
   const name = () => js(`return document.querySelector(${JSON.stringify(NAME)}).value`);
@@ -117,8 +121,150 @@ async function run() {
     await click('Restore from backup');
   };
 
-  await until(`document.querySelector('.sidebar')`);
+  const reload = async () => {
+    const loaded = new Promise((resolve) => wc.once('did-finish-load', resolve));
+    wc.reload();
+    await loaded;
+    await until(`document.querySelector('.sidebar')`);
+  };
+  const waitSaved = async (check) => {
+    for (let i = 0; i < 200; i++) {
+      if (check(db.load().settings)) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error('Setup choice was not saved');
+  };
+  const upgrade = JSON.parse(fs.readFileSync(path.join(dir, 'upgrade.json'), 'utf8'));
+  const recommendation = button('Set up App lock');
+  const noTour = async () => assert.equal(await js("return !!document.querySelector('.welcome-curtain,.welcome-tour,#setup-lock-title')"), false);
+  if (process.env.SLP_SAFETY_SHOT) win.setContentSize(1440, 900);
+
+  step('first launch offers App lock and explains skipping');
+  await click('Take a quick tour');
+  await says('Protect student records');
+  await shot('setup');
+  if (process.env.SLP_SAFETY_SHOT) {
+    await js("document.documentElement.classList.add('dark'); document.querySelector('.app').dataset.theme = 'dark'");
+    await shot('setup-dark');
+    await js("document.documentElement.classList.remove('dark'); document.querySelector('.app').dataset.theme = 'light'");
+  }
+  await click('Skip for now', 'dialog');
+  await says('stay unencrypted');
+  await shot('skip');
+  await click('Continue without lock');
+  await until("document.querySelector('.welcome-tour')");
+  await waitSaved((s) => s.tutorialSeen && s.lockOfferSeen);
+  await reload();
+  await noTour();
+  assert.equal(await js(`return !!${recommendation}`), false);
+
+  step('first launch can enable encryption without leaving setup');
+  const fresh = db.load();
+  delete fresh.settings.tutorialSeen;
+  delete fresh.settings.gettingStarted;
+  delete fresh.settings.lockOfferSeen;
+  db.replaceAll(fresh);
+  await reload();
+  await click('Skip for now', '.welcome-curtain');
+  await says('Protect student records');
+  const first = 'dialog .field:first-child input';
+  const second = 'dialog .field:nth-child(2) input';
+  await type(first, 'short');
+  await says('At least 6 characters');
+  await type(first, PASSWORD);
+  await type(second, 'mismatch');
+  await says('Passwords don’t match');
+  assert.equal(await js(`return ${button('Turn on lock')}.disabled`), true);
+  await type(second, PASSWORD);
+  await click('Turn on lock');
+  await click('Turn on lock', '[role=alertdialog]');
+  await says('App lock is on');
+  await click('Continue');
+  await waitSaved((s) => s.tutorialSeen && s.lockOfferSeen);
+  assert.equal(db.lockState().record != null, true);
+
+  step('first launch with an existing lock never asks for another password');
+  db.replaceAll(fresh);
+  await reload();
+  await click('Skip for now', '.welcome-curtain');
+  await says('App lock is on');
+  assert.equal(await js("return document.querySelectorAll('input[type=password]').length"), 0);
+  await shot('already-on');
+  await click('Continue');
+  await waitSaved((s) => s.tutorialSeen);
+
+  step('an upgrade with App lock on shows no recommendation or tour');
+  db.replaceAll(upgrade);
+  await reload();
+  await until(button('Lock now', '.sidebar'));
+  await noTour();
+  assert.equal(await js(`return !!${recommendation}`), false);
   await settings();
+  await click('Turn off');
+  await says('existing encrypted backups');
+  await shot('turn-off');
+  assert.equal(await js(`return ${button('Turn off lock')}.disabled`), true);
+  await type('dialog .dlg-input', PASSWORD);
+  await click('Turn off lock');
+  await says('The lock is off.');
+  await waitSaved((s) => s.lockOfferSeen);
+
+  step('an upgrade without App lock offers setup once without starting a tour');
+  db.replaceAll(upgrade);
+  await reload();
+  await until(recommendation);
+  await noTour();
+  await shot('upgrade');
+  assert.equal(db.load().settings.lockOfferSeen, undefined);
+  await click('Dismiss', '.lock-recommendation');
+  await waitSaved((s) => s.lockOfferSeen);
+  await reload();
+  await noTour();
+  assert.equal(await js(`return !!${recommendation}`), false);
+
+  step('feedback and full-name calendar exports explain student privacy');
+  await js(`document.querySelector('.sidebar [aria-label="Report a bug"]').click()`);
+  await says('Leave out student names');
+  await shot('feedback');
+  await click('Cancel', 'dialog');
+  await click('Export to calendar');
+  await until("document.querySelector('dialog input[type=checkbox]')?.checked");
+  assert.equal(await js("return !!document.querySelector('dialog [role=note]')"), false);
+  await js("document.querySelector('dialog input[type=checkbox]').click()");
+  await says('district-approved calendar');
+  await shot('calendar');
+  await click('Cancel', 'dialog');
+
+  step('direct report exports can be canceled and print preview includes a notice');
+  await click('Reports and tools', '.sidebar');
+  await click('Sessions owed', '.rp-list');
+  for (const [label, image] of [['Save spreadsheet', 'csv'], ['Save PDF', 'pdf']]) {
+    await click(label);
+    await says('Don’t show again');
+    await shot(image);
+    await click('Cancel', 'dialog');
+  }
+  await click('Print');
+  await until("document.querySelector('.pv-cover.is-done')");
+  await says('Keep copies in district-approved places');
+  if (process.env.SLP_SAFETY_SHOT) await new Promise((resolve) => setTimeout(resolve, 1800));
+  await shot('print');
+  await js("document.querySelector('.pv-head button').click()");
+  if (process.env.SLP_SAFETY_SHOT) {
+    const original = wc.printToPDF;
+    wc.printToPDF = async () => { throw new Error('Synthetic preview failure'); };
+    await click('Print');
+    await says('Print this report?');
+    await shot('fallback');
+    await click('Cancel', 'dialog');
+    wc.printToPDF = original;
+  }
+  await settings();
+  await click('Export backup (.json)');
+  await says('This backup will be unencrypted');
+  await shot('backup');
+  await click('Cancel', 'dialog');
+  assert.equal(fs.existsSync(path.join(dir, 'exported.json')), false);
 
   step('files that are not backups are refused without asking to replace anything');
   for (const content of ['{}', '[]', '{"students":[],"foo":1}', '{"version":1,']) {
@@ -134,8 +280,8 @@ async function run() {
   step('a real one shows what it holds, and the planner is copied before it is replaced');
   await type(NAME, 'Typed just before');
   await restore('good.json', fs.readFileSync(path.join(dir, 'backup.json'), 'utf8'));
-  await says('This backup has: 1 student.');
-  await says('It replaces everything in the planner now: 3 students.');
+  await says('This backup contains 1 student.');
+  await says('Restoring replaces the entire planner, which currently contains 3 students.');
   await shot('confirm-restore');
   await click('Restore', 'dialog');
   await says('Restored from good.json. What was here before is kept on this computer as slp-before-restore-');

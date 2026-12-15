@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useStore } from '../lib/store';
 import { todayISO } from '../lib/dates';
 import { createBackupRunner, type BackupState } from '../lib/autoBackup';
+import { backupText } from '../lib/backupFile';
 
 /**
  * Writes one JSON backup per day into settings.backupFolder (desktop only).
@@ -16,7 +17,7 @@ export function AutoBackup() {
     desktop: window.desktop,
     folder,
     loadFailed,
-    getJson: () => JSON.stringify(data),
+    getJson: () => backupText(data),
     day: todayISO(),
   };
   const runner = useRef<ReturnType<typeof createBackupRunner> | undefined>(undefined);

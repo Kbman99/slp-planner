@@ -73,3 +73,50 @@ test('an unavailable folder keeps the existing backup status and write behavior'
   assert.deepEqual(plannerA.status(missing), { ok: false, hasToday: false, latest: null });
   assert.throws(() => plannerA.write(missing, 'data'), /Backup folder not found/);
 });
+
+test('turning on the app lock or changing its password re-encrypts the folder’s backups', async (t) => {
+  const { createRequire } = await import('node:module');
+  const lockCrypto = createRequire(import.meta.url)('../electron/crypto.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-folder-reseal-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const folder = path.join(root, 'synced');
+  const data = path.join(root, 'planner');
+  fs.mkdirSync(folder);
+  fs.mkdirSync(data);
+
+  let lock = null; // { record, codec } while the lock is on
+  const seal = (text) => (lock ? lockCrypto.sealBackup(lock.record, lock.codec, text) : text);
+  const planner = createFolderBackups(data, seal);
+  const names = ['2026-01-01', '2026-01-02', '2026-01-03'].map((day) => planner.write(folder, `{"day":"${day}"}`, day).name);
+  const other = path.join(folder, 'slp-planner-backup-2025-12-31.json');
+  fs.writeFileSync(other, 'someone else’s file');
+  const old = new Date('2026-01-05T12:00:00Z');
+  for (const name of names) fs.utimesSync(path.join(folder, name), old, old);
+  const read = (name) => fs.readFileSync(path.join(folder, name), 'utf8');
+
+  // Lock on: plain backups are encrypted with the new password and keep their dates.
+  lock = lockCrypto.createLock('first password');
+  assert.deepEqual(planner.reseal(folder), { resealed: 3, skipped: 0 });
+  for (const [i, name] of names.entries()) {
+    assert.doesNotMatch(read(name), /"day"/);
+    assert.equal(lockCrypto.openBackup(read(name), 'first password'), `{"day":"2026-01-0${i + 1}"}`);
+    assert.equal(fs.statSync(path.join(folder, name)).mtimeMs, old.getTime());
+  }
+  assert.equal(fs.readFileSync(other, 'utf8'), 'someone else’s file', 'files of other planners are left alone');
+
+  // Password change: backups move to the new password; one that can't be opened is left as it is.
+  const stranger = lockCrypto.createLock('unknown');
+  fs.writeFileSync(path.join(folder, names[2]), lockCrypto.sealBackup(stranger.record, stranger.codec, '{"day":"x"}'));
+  lock = lockCrypto.createLock('second password');
+  assert.deepEqual(planner.reseal(folder, (text) => lockCrypto.openBackup(text, 'first password')), { resealed: 2, skipped: 1 });
+  assert.equal(lockCrypto.openBackup(read(names[0]), 'second password'), '{"day":"2026-01-01"}');
+  assert.equal(lockCrypto.openBackup(read(names[0]), 'first password'), null);
+  assert.equal(lockCrypto.openBackup(read(names[2]), 'unknown'), '{"day":"x"}');
+
+  // A plain backup left behind (folder offline when the lock went on) is encrypted at the next backup.
+  fs.writeFileSync(path.join(folder, names[1]), '{"day":"plain"}');
+  planner.write(folder, '{"day":"2026-01-04"}', '2026-01-04');
+  assert.equal(lockCrypto.openBackup(read(names[1]), 'second password'), '{"day":"plain"}');
+
+  assert.deepEqual(planner.reseal(path.join(root, 'missing')), { resealed: 0, skipped: 0 });
+});

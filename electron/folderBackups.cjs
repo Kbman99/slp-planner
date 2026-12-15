@@ -9,6 +9,16 @@ const backupPrefix = (id) => `slp-planner-backup-${id}-`;
 const backupName = (id, day) => `${backupPrefix(id)}${day}.json`;
 const DATED_FILENAME = /^\d{4}-\d{2}-\d{2}\.json$/;
 
+/** True for a backup written with the app lock on (see crypto.cjs sealBackup). */
+function isSealed(text) {
+  try {
+    const raw = JSON.parse(text);
+    return !!raw && typeof raw === 'object' && raw.slpPlanner === 'encrypted-backup';
+  } catch {
+    return false;
+  }
+}
+
 function loadPlannerId(dataDir) {
   const file = path.join(dataDir, 'folder-backup-id');
   try {
@@ -54,14 +64,45 @@ function createFolderBackups(dataDir, seal) {
       if (!folder || !fs.existsSync(folder)) throw new Error(`Backup folder not found: ${folder}`);
       const id = plannerId();
       const name = backupName(id, day);
-      writeFileAtomic(path.join(folder, name), seal(text));
+      const sealed = seal(text);
+      writeFileAtomic(path.join(folder, name), sealed);
+      // With the lock on, older plain backups (e.g. the folder was offline when the lock was turned on) are encrypted too.
+      if (isSealed(sealed)) this.reseal(folder);
       const files = list(folder, id);
       for (const old of files.slice(0, Math.max(0, files.length - FOLDER_BACKUP_KEEP))) {
         fs.rmSync(path.join(folder, old), { force: true });
       }
       return { name, time: Date.now() };
     },
+
+    /**
+     * Rewrite this planner's backups in `folder` with the current seal, after the app lock was turned on or its
+     * password changed. `open(text)` returns an encrypted backup's plain text, or null when it can't (another
+     * password): those files are left as they are and counted as skipped. Each file keeps its date.
+     */
+    reseal(folder, open = () => null) {
+      const result = { resealed: 0, skipped: 0 };
+      if (!folder || !fs.existsSync(folder)) return result;
+      for (const name of list(folder, plannerId())) {
+        const file = path.join(folder, name);
+        try {
+          const text = fs.readFileSync(file, 'utf8');
+          const plain = isSealed(text) ? open(text) : text;
+          if (plain === null) {
+            result.skipped++;
+            continue;
+          }
+          const { atime, mtime } = fs.statSync(file);
+          writeFileAtomic(file, seal(plain));
+          fs.utimesSync(file, atime, mtime);
+          result.resealed++;
+        } catch {
+          result.skipped++;
+        }
+      }
+      return result;
+    },
   };
 }
 
-module.exports = { createFolderBackups };
+module.exports = { createFolderBackups, isSealed };

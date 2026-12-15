@@ -74,20 +74,34 @@ ipcMain.handle('lock:lock', () => {
   db.setCodec(null);
 });
 
-ipcMain.handle('lock:enable', (_e, password) => {
+/**
+ * Encrypt the backups in the user's backup folder with the lock as it is now. `oldPassword` opens backups made
+ * with the previous password. Never fails the lock change: the backups are counted instead.
+ */
+function resealFolderBackups(folder, oldPassword) {
+  try {
+    return folderBackups.reseal(folder, (text) => (oldPassword ? lockCrypto.openBackup(text, oldPassword) : null));
+  } catch {
+    console.warn('Backup folder not re-encrypted.');
+    return { resealed: 0, skipped: 0, failed: true };
+  }
+}
+
+ipcMain.handle('lock:enable', (_e, password, folder) => {
   if (lock.enabled()) throw new Error('The lock is already on.');
   const all = db.load() ?? {};
   const { record, codec } = lockCrypto.createLock(password);
   changeLock(all, record, codec);
+  return { backups: resealFolderBackups(folder) };
 });
 
-ipcMain.handle('lock:change', (_e, oldPassword, newPassword) => {
+ipcMain.handle('lock:change', (_e, oldPassword, newPassword, folder) => {
   if (!lock.enabled()) throw new Error('The lock is off.');
   const current = lockCrypto.openLock(lock.record(), oldPassword);
   if (!current) return false;
   const { record, codec } = lockCrypto.createLock(newPassword);
   changeLock(loadWithCodec(current), record, codec);
-  return true;
+  return { backups: resealFolderBackups(folder, oldPassword) };
 });
 
 ipcMain.handle('lock:disable', (_e, password) => {

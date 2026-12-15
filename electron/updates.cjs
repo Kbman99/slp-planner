@@ -1,6 +1,7 @@
 // Automatic updates from GitHub Releases (electron-updater; feed configured by "build.publish" in package.json).
 // Downloads in the background, then tells the window an update is ready; installing happens on
-// "Restart to update" or the next time the app quits.
+// "Restart to update" or the next time the app quits. If a Mac can't download or install a release
+// it found (for example an unsigned build that macOS won't swap in), the window offers the download page.
 
 const { app, BrowserWindow, ipcMain } = require('electron');
 
@@ -18,25 +19,39 @@ function supported() {
 
 /** prepareToClose(win) resolves false when edits couldn't be saved and the user chose to keep the planner open. */
 function start(prepareToClose) {
-  ipcMain.handle('update:state', () => ({ ...state, supported: supported() }));
+  state = { ...state, supported: supported(), manualMac: false };
+  ipcMain.handle('update:state', () => state);
   if (!supported()) return;
 
   const { autoUpdater } = require('electron-updater');
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+  let found = ''; // the release found by the last check, while it downloads or waits to install
 
   const set = (s) => {
     state = { ...state, error: '', ...s };
     send();
   };
   autoUpdater.on('checking-for-update', () => set({ status: 'checking' }));
-  autoUpdater.on('update-not-available', () => set({ status: 'current' }));
-  autoUpdater.on('update-available', (info) => set({ status: 'downloading', version: info.version }));
+  autoUpdater.on('update-not-available', () => {
+    found = '';
+    set({ status: 'current' });
+  });
+  autoUpdater.on('update-available', (info) => {
+    found = info.version;
+    set({ status: 'downloading', version: info.version });
+  });
   autoUpdater.on('update-downloaded', (info) => set({ status: 'ready', version: info.version }));
-  autoUpdater.on('error', (err) => set({ status: 'error', error: friendlyError(err) }));
+  autoUpdater.on('error', (err) => {
+    const error = friendlyError(err);
+    // A Mac that found a release but couldn't download or install it: point to the download page instead.
+    if (process.platform === 'darwin' && found && error !== 'no internet connection')
+      set({ status: 'available', version: found, manualMac: true });
+    else set({ status: 'error', error });
+  });
 
   const check = () => autoUpdater.checkForUpdates().catch(() => undefined);
-  ipcMain.handle('update:check', () => check());
+  ipcMain.handle('update:check', async () => { await check(); });
   // Silent, then reopen: without these Windows shows the whole setup wizard again. (Mac ignores both.)
   // The installer closes the app itself, so the last edits have to be saved before it starts.
   ipcMain.handle('update:install', async (e) => {
