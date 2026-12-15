@@ -37,7 +37,7 @@ if (process.type === 'renderer') {
     const errors = [];
     session.defaultSession.webRequest.onBeforeRequest((d, done) => done({ cancel: /^(https?|wss?):/i.test(d.url) }));
 
-    const win = new BrowserWindow({
+    const win = new BrowserWindow({ enableLargerThanScreen: true,
       show: false,
       width: 1280,
       height: 800,
@@ -53,6 +53,8 @@ if (process.type === 'renderer') {
       },
     });
     win.setIgnoreMouseEvents(true);
+    // Windows and macOS clamp a new window to the screen (CI runners have 1024x768, under the 1100px pin minimum); resizing afterwards isn't clamped.
+    win.setContentSize(1280, 800);
     // The offscreen surface accepts synthetic input without taking focus.
     const wc = win.webContents;
     wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
@@ -86,6 +88,7 @@ if (process.type === 'renderer') {
     await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     wc.focus();
     await until(`document.querySelector('.sidebar.sb-dock') && document.querySelector('.main .page')`);
+    await until(`window.innerWidth >= 1200`, 'window is 1280px wide');
     // Park mouse away from the sidebar first
     await moveMouse(600, 300);
 

@@ -18,7 +18,7 @@ const run = async () => {
     done({ cancel: web });
   });
 
-  const win = new BrowserWindow({
+  const win = new BrowserWindow({ enableLargerThanScreen: true,
     show: false,
     width: 1080,
     height: 760,
@@ -31,6 +31,8 @@ const run = async () => {
       backgroundThrottling: false,
     },
   });
+  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
+  win.setContentSize(1080, 760);
 
   win.setIgnoreMouseEvents(true);
   win.showInactive();

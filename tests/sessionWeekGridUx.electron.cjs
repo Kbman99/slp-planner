@@ -20,7 +20,7 @@ const run = async () => {
     done({ cancel: web });
   });
 
-  const win = new BrowserWindow({
+  const win = new BrowserWindow({ enableLargerThanScreen: true,
     show: false,
     width: 1000,
     height: 640,
@@ -33,6 +33,8 @@ const run = async () => {
       backgroundThrottling: false,
     },
   });
+  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
+  win.setContentSize(1000, 640);
 
   win.setIgnoreMouseEvents(true);
   win.showInactive();
@@ -43,6 +45,7 @@ const run = async () => {
     if (e.level === 'error') errors.push(e.message);
   });
 
+  const lastPointer = { x: 0, y: 0 };
   const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (expr) => {
@@ -50,7 +53,11 @@ const run = async () => {
       if (await js(`return Boolean(${expr})`)) return;
       await sleep(25);
     }
-    throw new Error(`Timed out waiting for ${expr}\n${errors.join('\n')}`);
+    // Say what the pointer is over, what has focus and what is open, so a CI-only failure can be read from the log.
+    const state = await js(`const el = document.elementFromPoint(${lastPointer.x}, ${lastPointer.y});
+      const name = (e) => e ? e.tagName.toLowerCase() + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\\s+/).join('.') : '') + (e.dataset?.eventId ? '[' + e.dataset.eventId + ']' : '') : 'none';
+      return JSON.stringify({ size: innerWidth + 'x' + innerHeight, pointer: ${JSON.stringify(lastPointer)}, under: name(el), underCard: name(el?.closest('.swg-event')), focus: name(document.activeElement), bubbles: document.querySelectorAll('.swg-hover-card').length, dialogs: document.querySelectorAll('dialog[open], .swg-detail').length, gridData: Object.fromEntries(Object.entries(document.querySelector('.swg')?.dataset || {})) });`).catch((e) => String(e));
+    throw new Error(`Timed out waiting for ${expr}\n${state}\n${errors.join('\n')}`);
   };
   const key = async (keyCode, modifiers = []) => {
     wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
@@ -68,6 +75,8 @@ const run = async () => {
 
   const BUBBLE = '.swg-hover-card';
   const mouse = async (x, y, type = 'mouseMove', extra = {}) => {
+    lastPointer.x = Math.round(x);
+    lastPointer.y = Math.round(y);
     wc.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), ...extra });
     await sleep(16);
   };

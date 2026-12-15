@@ -13,7 +13,7 @@ const main = fileURLToPath(new URL('../electron/main.cjs', import.meta.url));
 const database = fileURLToPath(new URL('../electron/db.cjs', import.meta.url));
 
 test('Only one Electron instance opens a planner database, while another data directory can start', {
-  timeout: 30_000,
+  timeout: 90_000,
   skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-single-instance-'));
@@ -53,6 +53,15 @@ test('Only one Electron instance opens a planner database, while another data di
           app.quit();
           return;
         }
+        // macOS minimizes with an animation: report once the window has actually gone down (or after 5s).
+        let reported = false;
+        const report = () => {
+          if (reported) return;
+          reported = true;
+          console.log('owner minimized:', win.isMinimized());
+        };
+        win.once('minimize', report);
+        setTimeout(report, 5000);
         win.minimize();
         const focus = win.focus.bind(win);
         win.focus = () => {
@@ -61,6 +70,8 @@ test('Only one Electron instance opens a planner database, while another data di
         };
         app.once('second-instance', async () => {
           await app.whenReady();
+          // Restoring animates on macOS too: give it until the restore event or 5s.
+          if (win.isMinimized()) await Promise.race([new Promise((r) => win.once('restore', r)), new Promise((r) => setTimeout(r, 5000))]);
           console.log('owner restored:', !win.isMinimized());
         });
         const watcher = watch(owner, (_event, file) => {
@@ -69,7 +80,6 @@ test('Only one Electron instance opens a planner database, while another data di
           win.destroy();
           app.quit();
         });
-        console.log('owner minimized:', win.isMinimized());
       });
     });
   `);
@@ -90,9 +100,15 @@ test('Only one Electron instance opens a planner database, while another data di
     return run;
   }
 
+  // A stuck step fails with every process's output instead of a bare timeout.
+  const within = (promise, label) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} took over 25s\n${processes.map((p, i) => `--- process ${i}\n${p.output}`).join('\n')}`)), 25_000).unref()),
+  ]);
+
   async function waitForOutput(run, message) {
     if (run.output.includes(message)) return;
-    await Promise.race([
+    await within(Promise.race([
       new Promise((resolve) => {
         const check = () => {
           if (!run.output.includes(message)) return;
@@ -102,25 +118,25 @@ test('Only one Electron instance opens a planner database, while another data di
         run.child.stdout.on('data', check);
       }),
       run.closed.then(() => assert.fail(`Expected ${message}\n${run.output}`)),
-    ]);
+    ]), `waiting for "${message}"`);
   }
 
   const owner = launch(ownerDir, true);
   await waitForOutput(owner, 'owner minimized: true');
 
   const isolated = launch(path.join(dir, 'isolated'));
-  assert.equal((await isolated.closed)[0], 0, isolated.output);
+  assert.equal((await within(isolated.closed, 'isolated exit'))[0], 0, isolated.output);
   assert.match(isolated.output, /opening planner database/);
 
   const duplicate = launch(alias);
-  assert.equal((await duplicate.closed)[0], 0, duplicate.output);
+  assert.equal((await within(duplicate.closed, 'duplicate exit'))[0], 0, duplicate.output);
   assert.doesNotMatch(duplicate.output, /opening planner database/, `${owner.output}\n${duplicate.output}`);
   await waitForOutput(owner, 'owner restored: true');
   assert.match(owner.output, /owner focused/);
   await writeFile(path.join(ownerDir, 'quit-test'), '');
-  assert.equal((await owner.closed)[0], 0, owner.output);
+  assert.equal((await within(owner.closed, 'owner exit'))[0], 0, owner.output);
 
   const reopened = launch(ownerDir);
-  assert.equal((await reopened.closed)[0], 0, reopened.output);
+  assert.equal((await within(reopened.closed, 'reopened exit'))[0], 0, reopened.output);
   assert.match(reopened.output, /opening planner database/);
 });

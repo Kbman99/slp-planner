@@ -9,7 +9,7 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 const run = async () => {
   session.defaultSession.webRequest.onBeforeRequest((d, done) => done({ cancel: /^(https?|wss?):/i.test(d.url) }));
-  const win = new BrowserWindow({
+  const win = new BrowserWindow({ enableLargerThanScreen: true,
     show: false,
     width: 1000,
     height: 700,
@@ -17,6 +17,8 @@ const run = async () => {
     opacity: 0,
     webPreferences: { backgroundThrottling: false },
   });
+  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
+  win.setSize(1000, 700);
   win.showInactive();
   const wc = win.webContents;
   const errors = [];

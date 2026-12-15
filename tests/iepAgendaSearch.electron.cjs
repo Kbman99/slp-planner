@@ -37,10 +37,12 @@ if (process.type === 'renderer') {
       if (web) outbound.push(d.url);
       done({ cancel: web });
     });
-    const win = new BrowserWindow({
+    const win = new BrowserWindow({ enableLargerThanScreen: true,
       show: false, width: 1280, height: 860, skipTaskbar: true, opacity: 0,
       webPreferences: { preload: __filename, contextIsolation: false, sandbox: false, backgroundThrottling: false },
     });
+    // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
+    win.setSize(1280, 860);
     // Shown but see-through, and without taking focus: a hidden window draws no frames.
     win.setIgnoreMouseEvents(true);
     win.showInactive();

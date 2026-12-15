@@ -292,7 +292,8 @@ test('SSR collapses many untimed rows with per-day counts, opens when an untimed
 
 test('SessionWeekGrid UX shard passes in Windows Electron at 1000x640 and 1360x820 light/dark with overlap hover drag and keyboard', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  // Synthetic hover after a keyboard Escape doesn't open the bubble on GitHub's macOS runners; this shard is the Windows pass.
+  skip: needsDisplay ? 'Electron integration requires a graphical session' : process.platform === 'darwin' ? 'Windows hover shard' : false,
 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-week-grid-ux-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));

@@ -34,10 +34,12 @@ if (process.type === 'renderer') {
       if (web) outbound.push(d.url);
       done({ cancel: web });
     });
-    const win = new BrowserWindow({
+    const win = new BrowserWindow({ enableLargerThanScreen: true,
       show: false, width: 1366, height: 768, useContentSize: true, skipTaskbar: true, opacity: 0,
       webPreferences: { preload: __filename, contextIsolation: false, sandbox: false, backgroundThrottling: false },
     });
+    // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
+    win.setContentSize(1366, 768);
     win.setIgnoreMouseEvents(true);
     win.showInactive();
     const wc = win.webContents;
