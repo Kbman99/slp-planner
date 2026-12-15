@@ -1,6 +1,6 @@
 ---
 name: SLP Planner
-description: A calm desktop planner for school speech-language pathologists; the day first, one violet accent, checklists that tick themselves off.
+description: A calm desktop planner for school speech-language pathologists; one shared schedule, quiet work surfaces and a playful navigation rail.
 colors:
   violet-accent: "#7c5cfa"
   done-green: "#2fa36b"
@@ -13,17 +13,17 @@ colors:
   danger-red-soft: "#fce9ed"
   danger-red-ink: "#b02a42"
   white-ground: "#ffffff"
-  warm-ground: "#fffcfa"
-  lavender-sunken: "#f8f3f9"
-  hover-wash: "#faf5fa"
-  ink: "#2b2838"
-  muted-ink: "#6e6a7c"
+  warm-ground: "#fcfcfe"
+  lavender-sunken: "#f2f3f8"
+  hover-wash: "#f3f4f9"
+  ink: "#262738"
+  muted-ink: "#66697d"
   faint-ink: "#a7a3b6"
-  hairline: "#efe9f3"
-  hairline-strong: "#e0d8e8"
-  night-ground: "#19151f"
-  night-sunken: "#201b28"
-  night-surface: "#221d2b"
+  hairline: "#e6e7ef"
+  hairline-strong: "#d5d7e2"
+  night-ground: "#171820"
+  night-sunken: "#1c1d27"
+  night-surface: "#20212c"
   night-ink: "#ecebf3"
   night-muted: "#a7a2b9"
   night-hairline: "#2f2a3b"
@@ -156,11 +156,17 @@ components:
 
 # Design System: SLP Planner
 
+## Tempo
+
+Use the five-day week as the visual reference. Keep the clock aligned across days, including when Lens expands an interval. Give planned therapy a small pulse for each participant and make completed work visibly distinct. Name meetings and assessments in text. Reserve the separate date lane for deadlines and records without a time. Color alone never communicates status.
+
+Keep the soft accent-to-rose wash on navigation. The compact rail reveals labels and section links over the page, with a pin for a persistent panel. Keep Pip small and preserve the existing artwork. Use quiet neutral surfaces, tabular times, short headings and hairline dividers for daily work. See [the rollout brief](../docs/tempo-rollout.md) and the screen tokens in `src/tempo.css`.
+
 ## Overview
 
-**Creative North Star: "The Quiet Checklist"**
+**Creative North Star: "Tempo"**
 
-The app reads like a personal to-do list rather than an administrative database. The first view of the working surface is the school day and the week: a strip of five day tiles and a single checklist of who still needs a session, ticked off by logging. Everything else (tables, reports, filters) sits one switch away. The ground is white, the sidebar and selected states sink into a soft lavender-gray, and hairlines separate things instead of boxes stacked on boxes.
+Calendar opens on the school week. Sessions keeps daily documentation and the weekly workbench together. Tables and reports remain available for review.
 
 Density is moderate and desk-oriented (desktop, 1280–1920 wide, a 40px page gutter). Type is one rounded humanist sans (Nunito, self-hosted, variable 200–1000) carried at heavy weights for names, numbers and titles, with tabular figures everywhere so counts never jitter. Color is disciplined: one violet accent for the primary action, today, selection and focus; green only for done; amber only for makeups owed; red only for danger and overdue. Small celebration is allowed exactly where work completes: a check pops, four dots burst, the day tile fills.
 
@@ -182,7 +188,7 @@ A near-monochrome lavender-gray world with a single saturated violet and three s
 - **Primary Fill** (`primary-fill`, `--primary`): the one filled button per view. Always `color-mix(in srgb, var(--accent) 88%, var(--scrim-ink))`, the live accent a touch deeper so white text clears 4.5:1 whatever accent the user picked; hover goes another 12% toward scrim-ink. `#6f53df` is its value for the default violet.
 - **Accent presets** (`ACCENT_PRESETS` in `src/lib/defaults.ts`): Violet (default), Ocean `accent-ocean`, Berry `accent-berry`, Coral `accent-coral`, Plum `accent-plum`, Slate `accent-slate`; Settings also takes a custom color. A preset is never a green, amber or red, so the accent can never be mistaken for a status.
 
-### Categorical (Availability only)
+### Categorical (Availability and Calendar)
 - **Category hues** (`category-*`, `CATEGORY_HUES` in `src/components/AvailabilityBrushes.tsx`): Slate, Cyan, Blue, Pink, Taupe, Plum, Navy, Mauve. The one secondary palette, used only to tell availability categories apart (brush swatches, painted grid cells, their legend). They carry no status: no greens, ambers or reds, and they keep clear of the default violet. They are never drawn at full strength: cells mix the hue into the surface (`color-mix(in srgb, var(--cat) var(--av-mix), var(--surface))`, 40% / soft 20% in light, 62% / soft 32% in dark) with a 1px inset edge of the hue mixed 55% toward ink, and labels on them use the hue 25% into ink. The old planner-sheet pastels in saved files are shown as the nearest curated hue. A new category takes the next unused hue.
 
 ### Secondary
@@ -234,7 +240,7 @@ A near-monochrome lavender-gray world with a single saturated violet and three s
 
 ## Layout
 
-A fixed 236px sunken sidebar and a scrolling main column. Pages open with page tabs (54px tall band, 40px side padding, 28px between tabs, hairline baseline), then a page header (28px top, 40px sides) that wraps titles and summary on the left and actions pushed right. Content runs full width inside the 40px gutter; there is no centered max-width container.
+A 68px navigation rail with a temporary expanded panel and a scrolling main column. Pinning the panel reserves space when the viewport allows it. Pages open with page tabs (54px tall band, 40px side padding, 28px between tabs, hairline baseline), then a page header (28px top, 40px sides) that wraps titles and summary on the left and actions pushed right. Content runs full width inside the 40px gutter; there is no centered max-width container.
 
 The Sessions working surface is a five-column day strip (12px gaps, 32px below) over a two-column body: a fluid main checklist and a 340px side column (40px gap) for makeups and recent logs, separated by a hairline. Week arrows (previous / this week / next) step the whole surface by week. Below 1180px the side column drops under the main column and loses its divider. Card grids use auto-fit columns of at least 280px with 20px gaps; the dashboard collapses to one column below 960px.
 
@@ -289,7 +295,7 @@ Tactile and plain: white with a strong hairline, a 1px press on active.
 - **Native checks and radios** take the accent via `accent-color`.
 
 ### Navigation
-- **Sidebar:** sunken lavender column, brand at 800 16px, nav items 12px-rounded at 650 with muted 18px line icons. Hover lightens toward the surface; active returns to the white surface with accent-ink text at 800, accent icon and the lift shadow (accent-soft and no shadow in dark).
+- **Sidebar:** a restrained gradient from the accent through rose into the neutral surface, brand at 800 16px, nav items 12px-rounded at 650 with muted 18px line icons. Hover lightens toward the surface; active returns to the white surface with accent-ink text at 800, accent icon and the lift shadow (accent-soft and no shadow in dark).
 - **Page tabs:** text tabs at 750 in muted ink over a hairline; active is ink with a 3px accent underline.
 - **Segmented switch:** sunken track, muted segments; the "on" segment is a white chip with the lift shadow.
 
@@ -335,7 +341,7 @@ Everything else (saves, adds, edits) gets a toast or the row settling, no confet
 - **Don't** add a second accent hue or a second typeface.
 - **Don't** put shadows on cards or tiles at rest; Pop is for floating layers only.
 - **Don't** use emoji as icons; use lucide-react line icons.
-- **Don't** open a working surface on a grid of colored stat cards or a log table; the day and the checklist come first.
-- **Don't** use a category hue outside Availability, or at full strength.
+- **Don't** open a working surface on a grid of colored stat cards or a log table; lead with the schedule or the work due today.
+- **Don't** use a category hue outside Availability and timed Calendar events, or at full strength.
 - **Don't** use bounce or elastic easing; ease out.
 - **Don't** celebrate a routine action with confetti.

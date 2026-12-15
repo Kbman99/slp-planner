@@ -12,7 +12,7 @@ web
 
 School-based speech-language pathologists (SLPs), starting in Texas: educators who carry a caseload of students with IEPs. They use the app on school-issued Windows laptops or Macs, between and right after therapy sessions, in short bursts throughout the day: logging a session (often a group), checking who still needs to be seen this week, and keeping ahead of IEP meetings, evaluations, progress reports and parent/staff contacts.
 
-The Sessions section (this week's sessions, who's still to see, logging a session) is where SLPs spend most of their time; it is the surface that most has to be right.
+Calendar is the planning workspace. The five-day week brings therapy, IEP meetings, assessments and deadlines together. Sessions is the documentation workspace for today's roster, unfinished notes, history, tracking and billing. Both use the same logger and underlying records. Dashboard points to the next appointment and unfinished work.
 
 ## Product Purpose
 
@@ -33,7 +33,7 @@ Replace the SLP's planning spreadsheet with one place that keeps caseload paperw
 
 ## Capabilities and Constraints
 
-- Pages: Dashboard, Caseload (with per-student pages), Sessions (week view, log panel, tracker, billing), Goals, Availability, Dismissals, IEP Meetings, Evals (caseload and initial), Progress Reports, Contacts (caregiver log, staff log, staff info), Age Calculator, Settings and Customize.
+- Pages: Dashboard, Calendar (week, month and availability), Caseload (with per-student pages), Sessions (today, week, history, log panel, tracker, billing), Goals, Availability, Dismissals, IEP Meetings, Evals (caseload and initial), Progress Reports, Contacts (caregiver log, staff log, staff info), Age Calculator, Settings and Customize.
 - Users can choose their own accent colors in Customize; the visual system must work with any colors they pick.
 - Light and dark mode (and "match computer") are required.
 - Desktop window, minimum 1000×640; mostly used at laptop sizes.

@@ -55,5 +55,12 @@ npm run release            # 1.0.0 → 1.0.1 (or: npm run release -- minor)
 This runs desktop typecheck and tests, then bumps the version, tags it and pushes. GitHub Actions (`.github/workflows/build.yml`) then runs server and desktop checks, builds the Windows and Mac installers, and publishes them as a GitHub Release. Installed apps check that release feed every few hours, download the update in the background, and offer **Restart to update** (otherwise it installs on the next quit).
 
 - Windows auto-update works with the installer version.
-- **macOS only auto-updates signed apps.** Add these repository secrets to sign and notarize: `MAC_CERT_P12_BASE64` (Developer ID Application certificate, base64 .p12), `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. Until then, Mac users download new versions from Releases.
+- **macOS:** the Mac app updates itself the same way. If a Mac finds a release but can't download or install it, the app shows a banner and Settings → About & updates with the download page and the steps below. To sign and notarize the Mac build, add these repository secrets: `MAC_CERT_P12_BASE64` (Developer ID Application certificate, base64 .p12), `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
 - Running the workflow manually ("Run workflow") runs the same server and desktop checks and builds installers as artifacts without publishing.
+
+### Mac update instructions for release notes
+
+1. In SLP Planner, choose **Settings → Export backup (.json)** and save a copy.
+2. Download the [latest Mac .dmg](https://github.com/kbman99/slp-planner/releases/latest), then quit SLP Planner.
+3. Open the .dmg, drag SLP Planner into Applications and choose **Replace**.
+4. Open SLP Planner from Applications. If macOS blocks it, go to **System Settings → Privacy & Security → Open Anyway**.

@@ -1,6 +1,6 @@
 ---
 name: SLP Planner
-description: A calm desktop planner for school speech-language pathologists; the day first, one violet accent, checklists that tick themselves off.
+description: A calm desktop planner for school speech-language pathologists; one shared schedule, quiet work surfaces and a playful navigation rail.
 colors:
   violet-accent: "#7c5cfa"
   done-green: "#2fa36b"
@@ -13,17 +13,17 @@ colors:
   danger-red-soft: "#fce9ed"
   danger-red-ink: "#b02a42"
   white-ground: "#ffffff"
-  warm-ground: "#fffcfa"
-  lavender-sunken: "#f8f3f9"
-  hover-wash: "#faf5fa"
-  ink: "#2b2838"
-  muted-ink: "#6e6a7c"
+  warm-ground: "#fcfcfe"
+  lavender-sunken: "#f2f3f8"
+  hover-wash: "#f3f4f9"
+  ink: "#262738"
+  muted-ink: "#66697d"
   faint-ink: "#a7a3b6"
-  hairline: "#efe9f3"
-  hairline-strong: "#e0d8e8"
-  night-ground: "#19151f"
-  night-sunken: "#201b28"
-  night-surface: "#221d2b"
+  hairline: "#e6e7ef"
+  hairline-strong: "#d5d7e2"
+  night-ground: "#171820"
+  night-sunken: "#1c1d27"
+  night-surface: "#20212c"
   night-ink: "#ecebf3"
   night-muted: "#a7a2b9"
   night-hairline: "#2f2a3b"
@@ -156,13 +156,19 @@ components:
 
 # Design System: SLP Planner
 
+## Tempo
+
+Use the five-day week as the visual reference. Keep the clock aligned across days, including when Lens expands an interval. Give planned therapy a small pulse for each participant and make completed work visibly distinct. Name meetings and assessments in text. Reserve the separate date lane for deadlines and records without a time. Color alone never communicates status.
+
+Keep the soft accent-to-rose wash on navigation. The compact rail reveals labels and section links over the page, with a pin for a persistent panel. Keep Pip small and preserve the existing artwork. Use quiet neutral surfaces, tabular times, short headings and hairline dividers for daily work. See [the rollout brief](docs/tempo-rollout.md) and the screen tokens in `src/tempo.css`.
+
 <!-- impeccable:design-map -->
 Name: SLP Planner
-Colors: primary: violet-accent #7c5cfa; secondary: done-green #2fa36b; tertiary: makeup-amber #e59a1a; neutral: lavender-sunken #f8f3f9; tertiary: danger-red #d9435b; neutral: ink #2b2838 (+6 more in the sidecar)
+Colors: primary: violet-accent #7c5cfa; secondary: done-green #2fa36b; tertiary: makeup-amber #e59a1a; neutral: lavender-sunken #f2f3f8; tertiary: danger-red #d9435b; neutral: ink #262738 (+6 more in the sidecar)
 Fonts: Nunito (headline, title, title-small, name, body, input, label)
 Spacing: xs 4px, s 8px, m 12px, l 16px, xl 20px, xxl 24px, section 36px, gutter 40px
 Radius: s 8px, m 12px, l 16px, pill 999px, round 50%
-North Star: "The Quiet Checklist"
+North Star: "Tempo"
 Rules:
 - The One Voice Rule. Violet is the only accent.
 - The Status Means Status Rule. Green means done, amber means owed, red means danger.
@@ -182,8 +188,8 @@ Don't:
 - Don't add a second accent hue or a second typeface.
 - Don't put shadows on cards or tiles at rest; Pop is for floating layers only.
 - Don't use emoji as icons; use lucide-react line icons.
-- Don't open a working surface on a grid of colored stat cards or a log table; the day and the checklist come first.
-- Don't use a category hue outside Availability, or at full strength.
+- Don't open a working surface on a grid of colored stat cards or a log table; lead with the schedule or the work due today.
+- Don't use a category hue outside Availability and timed Calendar events, or at full strength.
 - Don't use bounce or elastic easing; ease out.
 - Don't celebrate a routine action with confetti.
 Map: src/lib/defaults.ts
