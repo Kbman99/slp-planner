@@ -231,3 +231,18 @@ test('DataTable hides pagination bar for small and empty datasets', () => {
   });
   assert.doesNotMatch(emptyHtml, /class="table-pager/);
 });
+
+test('tableFit: a fitNarrow table turns compact below 1000px and drops hideBelow columns under their width', () => {
+  const { tableFit, COMPACT_TABLE_BELOW } = dataTableMod;
+  const cols = [
+    { key: 'name', header: 'Name', kind: 'computed' },
+    { key: 'grade', header: 'Grade', kind: 'computed', hideBelow: COMPACT_TABLE_BELOW },
+    { key: 'id', header: 'ID', kind: 'computed', hideBelow: 880 },
+  ];
+  assert.deepEqual(tableFit(1200, cols), { compact: false, hidden: [] });
+  assert.deepEqual(tableFit(COMPACT_TABLE_BELOW, cols), { compact: false, hidden: [] });
+  assert.deepEqual(tableFit(950, cols), { compact: true, hidden: ['grade'] });
+  assert.deepEqual(tableFit(850, cols), { compact: true, hidden: ['grade', 'id'] });
+  // Not measured yet (hidden or not laid out): leave the table as it is.
+  assert.deepEqual(tableFit(0, cols), { compact: false, hidden: [] });
+});

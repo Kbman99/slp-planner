@@ -59,12 +59,12 @@ test('blank time on a dated record reads as optional; a set time shows its value
   assert.doesNotMatch(set, /field-hint/, 'nothing to say about a valid in-hours time');
 
   const late = field({ date: '2026-12-09', value: { startMinute: 870, durationMinutes: 60 }, schoolDay: { start: 480, end: 900 } });
-  assert.match(late, /class="field-hint tone-warning">Outside school hours \(8:00–3:00\)\./);
+  assert.match(late, /class="field-hint tone-warning">Outside school hours · 8:00–3:00\./);
 
   const half = field({ date: '2026-12-09', value: { startMinute: 600 } });
-  assert.match(half, /class="field-hint tone-danger">Add a length in minutes, or clear the start time\./);
+  assert.match(half, /class="field-hint tone-danger">Enter the length or clear the start time\./);
   assert.match(inputs(half)[1], /aria-invalid="true"/);
-  assert.equal(fields.appointmentTimeError({ startMinute: 600 }), 'Add a length in minutes, or clear the start time.');
+  assert.equal(fields.appointmentTimeError({ startMinute: 600 }), 'Enter the length or clear the start time.');
   assert.equal(fields.appointmentTimeError({}), '');
 });
 
@@ -88,4 +88,21 @@ test('the three paperwork drawers show the time fields beside their own date, an
   }));
   assert.match(ie, /Testing start \(optional\)/);
   assert.match(ie, /value="09:00"/);
+});
+
+test('re-eval form: the deadline reads "Report due", and a future "Report finished" date is flagged, not treated as written', () => {
+  const data = defaults.emptyData();
+  data.students = [{ ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez' }];
+  const base = { ...defaults.newCaseloadEval(), id: 'c1', studentId: 's1', assessmentDate: '' };
+  const ce = render(h(ceForm.CaseloadEvalForm, { data, initial: base, editing: true, onSave() {}, onCancel() {} }));
+  assert.match(ce, />\s*Report due\s*</);
+  assert.doesNotMatch(ce, />\s*IEP due\s*</);
+  assert.match(ce, /Enter the date the team finalized the report\. The triennial restarts then\. The revision ARD is due within 30 days\./);
+  assert.match(ce, /REED result/);
+
+  const future = render(h(ceForm.CaseloadEvalForm, {
+    data, initial: { ...base, reportDate: '2999-02-19', checklist: { ...base.checklist, report: true } }, editing: true, onSave() {}, onCancel() {},
+  }));
+  assert.match(future, /2\/19\/2999 hasn’t happened yet, but the report counts as written/);
+  assert.match(future, />Clear date</);
 });

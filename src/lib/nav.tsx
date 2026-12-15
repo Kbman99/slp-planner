@@ -32,6 +32,9 @@ export type NavVia = 'start' | 'sidebar' | 'quick_link' | 'tab' | 'link';
 export interface Nav {
   page: PageId;
   params: NavParams;
+  /** A local view switch updates the navigation highlight without replacing the visit. */
+  activeView?: string;
+  reportView?: (view: string) => void;
   go(page: PageId, params?: NavParams, via?: NavVia): void;
 }
 

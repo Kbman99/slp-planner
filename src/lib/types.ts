@@ -11,6 +11,9 @@ export interface Caregiver {
 
 /** One row of the CASELOAD tab. */
 export interface Student {
+  /** Most recent first. Older planners have no saved IEPs. */
+  ieps?: IepSnapshot[];
+  iepSetting?: string;
   id: string;
   firstName: string;
   lastName: string;
@@ -70,6 +73,16 @@ export interface Student {
   transferIepDone?: ISODate;
   /** Link to the student's progress-report data folder/doc (PROGRESS REPORTS "LINK TO DATA"). */
   dataLink: string;
+}
+
+export type IepServices = Pick<Student, 'serviceMinutes' | 'sessionsPerPeriod' | 'perPeriod'
+  | 'primaryEligibility' | 'secondaryEligibility' | 'speechOnly'> & { iepSetting: string };
+
+export interface IepSnapshot extends IepServices {
+  start: ISODate;
+  end: ISODate;
+  goalAreas: string[];
+  goals: { id: string; goal: string; nickname: string; fullGoal: string; targets: string[] }[];
 }
 
 export const HOW_ADDED_OPTIONS = [
@@ -142,7 +155,12 @@ export interface CaseloadEval {
   assessmentDate: ISODate;
   /** Day the review of existing data (REED) was finished. */
   reedDate?: ISODate;
-  /** Day the written report was finished. */
+  /** What the REED decided (REED_OUTCOMES); '' or missing = not decided yet (treated like speech testing). */
+  reedOutcome?: ReedOutcome;
+  /**
+   * Day the evaluation was locked (finalized). It resets the triennial (3 years − 1 day) and starts the
+   * revision ARD deadline. With "other disciplines testing" it's the team's lock date, entered when known.
+   */
   reportDate?: ISODate;
   /**
    * Optional local start of testing on `assessmentDate`, minutes after midnight (0–1439). Stored only together with
@@ -155,6 +173,15 @@ export interface CaseloadEval {
   ready: boolean;
   notes: string;
 }
+
+/** What a re-evaluation's REED decided. */
+export type ReedOutcome = '' | 'noTesting' | 'speechTesting' | 'speechOnlyTesting' | 'otherTesting';
+export const REED_OUTCOMES: { value: Exclude<ReedOutcome, ''>; label: string; hint: string }[] = [
+  { value: 'noTesting', label: 'No testing needed', hint: 'The REED serves as the re-eval.' },
+  { value: 'speechTesting', label: 'Speech and other testing', hint: 'You’re the support evaluator. The team’s locked report resets the triennial.' },
+  { value: 'speechOnlyTesting', label: 'Speech testing only', hint: 'You’re the report manager. Locking the report resets the triennial.' },
+  { value: 'otherTesting', label: 'Other testing only', hint: 'The team handles testing. You don’t need to complete a speech evaluation.' },
+];
 
 export interface InitialEvalChecklist extends CaseloadEvalChecklist {
   caseHistory: boolean;
@@ -194,6 +221,8 @@ export interface InitialEval {
   absences?: number | null;
   /** Private school, homeschool, or under 5 and not enrolled: absences don't extend the deadline. */
   notEnrolled?: boolean;
+  /** Speech-only evaluation: the SLP is the report manager (5 school days before the legal date), else support evaluator (7). */
+  speechOnly?: boolean;
   /** Eval indicates possible summer ESY need: overrides the 15th-school-day summer ARD deferral (19 TAC §89.1011). */
   summerEsy?: boolean;
   checklist: InitialEvalChecklist;
@@ -317,6 +346,12 @@ export const LEVEL_OPTIONS = [
   'Structured Conversation',
   'Conversation',
 ] as const;
+/** Sound position in the word, for articulation targets. */
+export const POSITION_OPTIONS = ['Initial', 'Medial', 'Final'] as const;
+/** Levels where a sound position applies. */
+export const POSITION_LEVELS: readonly string[] = ['Syllable', 'Word', 'Phrase', 'Sentence'];
+/** A goal row's level as read in lists and exports: "Word · Initial". */
+export const levelText = (g: { level: string; position?: string }) => [g.level, g.position].filter(Boolean).join(' · ');
 export const RATING_OPTIONS = ['Emerging', 'Progressing', 'Nearly Mastered'] as const;
 export const SUPPORT_OPTIONS = ['Independent', 'Minimal', 'Moderate', 'Maximal'] as const;
 
@@ -334,6 +369,8 @@ export interface GoalScore {
   /** Free text as typed: "80%", "8/10", "0.8", "42". Parse with parseScore(). */
   score: string;
   level: string;
+  /** Where the target sound was (POSITION_OPTIONS); optional, only offered at POSITION_LEVELS. */
+  position?: string;
   rating: string;
   support: string;
   /** Optional session note specific to this goal. */
@@ -376,6 +413,8 @@ export interface SessionLog {
   groupId: string;
   /** Explicit planned occurrence this session fulfills, when started from a scheduled plan. */
   plannedOccurrence?: PlannedOccurrenceRef | null;
+  /** The SLP's own billing note for a missed session (the Billing Log suggests one until this is written). */
+  billingNote?: string;
 }
 
 export interface AgeCalcRow {
@@ -501,8 +540,10 @@ export interface Settings {
   initialEvalDays: number;
   /** Days from consent to caseload-eval IEP due date (sheet: 60). */
   caseloadEvalDays: number;
-  /** Days added to initial eval due date to get the IEP due date for Initial meetings (sheet: 30). */
+  /** District target: days from a locked initial eval to the initial ARD (AISD: 20; the legal limit is 30). */
   initialIepDays: number;
+  /** District rule: days from a locked re-evaluation to the revision ARD (AISD: 30). */
+  reevalArdDays: number;
   /** Color theme; 'system' follows the OS setting. */
   theme: 'light' | 'dark' | 'system';
   /**
@@ -520,6 +561,7 @@ export interface Settings {
   gettingStarted?: { calendarReviewed: boolean; hidden: boolean };
   /** First-run popup tutorial has been entered or dismissed on this planner. */
   tutorialSeen?: boolean;
+  lockOfferSeen?: boolean;
 }
 
 /** One student's part of a session being logged. */

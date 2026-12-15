@@ -20,7 +20,7 @@ export function birthdayLine(names: string[]): string {
   return `${countWord(names.length)} birthdays today.`;
 }
 
-/** The day Needs attention last had something in it, so emptying it can be noticed later that same day. */
+/** The day Due soon last had an urgent item in it, so emptying it can be noticed later that same day. */
 const ATTENTION_KEY = 'slp-attention-day';
 export function noteAttention(day: string) {
   try {
@@ -29,11 +29,11 @@ export function noteAttention(day: string) {
     // Storage can be blocked; Pip just doesn't mention it.
   }
 }
-/** Pip's line for the rest of the day Needs attention was emptied; '' otherwise. */
+/** Pip's line for the rest of the day Due soon's urgent items were cleared; '' otherwise. */
 export function clearedLine(d: DashboardSummary, day: string): string {
   if (d.attention.length > 0 || d.caseloadSize === 0) return '';
   try {
-    return localStorage.getItem(ATTENTION_KEY) === day ? 'Needs attention is all clear.' : '';
+    return localStorage.getItem(ATTENTION_KEY) === day ? 'Everything urgent is cleared.' : '';
   } catch {
     return '';
   }
@@ -51,6 +51,16 @@ export function pipGreeting(d: DashboardSummary, sessionDays: number, now: Date)
   if (d.weekType === 'No School') return { pose: 'sleep', line: 'No school this week. Enjoy the break.' };
   if (d.weekType === '') return { pose: 'calm', line: "Today is outside the school year, so there's nobody to see." };
   if (d.weekExpected === 0) return { pose: 'hello', line: 'No sessions expected this week. A good week to catch up on paperwork.' };
+  const makeups = d.makeupsLeft ?? 0;
+  // "Makeups" only while the Makeups owed list has someone on it. Otherwise these are sessions a student
+  // needs by Friday to stay on pace (e.g. this week's log went to an earlier backlog), not makeups owed today.
+  const owedNow = (d.behind ?? 0) > 0;
+  const extra = (n: number, startsSentence = false) =>
+    `${countWord(n, !startsSentence)} ${owedNow ? (n === 1 ? 'makeup' : 'makeups') : n === 1 ? 'catch-up session' : 'catch-up sessions'}`;
+  const makeupNote = makeups > 0 ? `, including ${extra(makeups)}` : '';
+  if (d.toSeeList.length === 0 && makeups > 0) {
+    return { pose: 'hello', line: `Everyone's seen this week. ${extra(makeups, true)} still ${owedNow ? 'owed' : 'needed'}.` };
+  }
   if (d.toSeeList.length === 0) {
     const streak = streakLine(d.streak);
     return { pose: 'celebrate', line: streak ? `Everyone's seen. That's ${streak}` : "Everyone's seen. Great week." };
@@ -61,16 +71,18 @@ export function pipGreeting(d: DashboardSummary, sessionDays: number, now: Date)
   const dueByNow = Math.floor((d.weekExpected * Math.min(dow, days)) / days);
   const left = d.toSeeList.length;
   if (d.weekLogged < dueByNow) {
+    const total = d.toSee + makeups;
     const daysLeft = days - dow;
     return {
       pose: 'worried',
       line:
         daysLeft > 0
-          ? `A little behind: ${countWord(d.toSee, true)} sessions left with ${countWord(daysLeft, true)} ${daysLeft === 1 ? 'day' : 'days'} to go. One at a time.`
-          : `${countWord(d.toSee)} ${d.toSee === 1 ? 'session' : 'sessions'} still to log this week. One at a time.`,
+          ? `A little behind: ${countWord(total, true)} ${total === 1 ? 'session' : 'sessions'} left${makeupNote}, with ${countWord(daysLeft, true)} ${daysLeft === 1 ? 'day' : 'days'} to go. One at a time.`
+          : `${countWord(total)} ${total === 1 ? 'session' : 'sessions'} still to log this week${makeupNote}. One at a time.`,
     };
   }
-  if (left === 1) return { pose: 'hello', line: `Just ${d.toSeeList[0].name} left to see this week.` };
-  if (d.weekLogged === 0) return { pose: 'hello', line: `A fresh week. ${countWord(left)} students to see.` };
-  return { pose: 'hello', line: `${countWord(left)} students left to see this week.` };
+  const plus = makeups > 0 ? `, plus ${extra(makeups)}` : '';
+  if (left === 1) return { pose: 'hello', line: `Just ${d.toSeeList[0].name} left to see this week${plus}.` };
+  if (d.weekLogged === 0) return { pose: 'hello', line: `A fresh week. ${countWord(left)} students to see${plus}.` };
+  return { pose: 'hello', line: `${countWord(left)} students left to see this week${plus}.` };
 }

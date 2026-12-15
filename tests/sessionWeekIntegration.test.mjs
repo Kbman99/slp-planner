@@ -72,6 +72,12 @@ async function fixture() {
       status: 'Active',
     }));
 
+    data.iepMeetings = [
+      { ...defaults.newIepMeeting(), id: 'timed', person: 's2', date: monday, status: 'Confirmed', startMinute: 540, durationMinutes: 45 },
+      { ...defaults.newIepMeeting(), id: 'unset', person: 's3', date: wed, status: 'Tentative' },
+    ];
+    data.students[0].annualDue = fri;
+
     // Plans:
     // 1. Partial group on Monday (s1 logged Present, s2 unlogged) -> tests partial group + Log remaining
     // 2. Past unlinked plan on previous Monday (s3) -> tests Not logged status
@@ -129,6 +135,9 @@ async function fixture() {
       {
         ...defaults.newSessionLog(),
         id: 'l-part-1',
+        groupNotes: 'Group review',
+        notes: 'Individual review',
+        goals: [{ goalId: 'g1', score: '8/10', level: 'Word', position: 'Initial', rating: '', support: '' }],
         date: monday,
         startMinute: 9 * 60,
         studentId: 's1',
@@ -151,6 +160,7 @@ async function fixture() {
       {
         ...defaults.newSessionLog(),
         id: 'l-edited-orig',
+        notes: 'Old saved version',
         date: wed,
         startMinute: 13 * 60,
         studentId: 's4',
@@ -197,7 +207,7 @@ async function fixture() {
           groupNotes: '',
           originalIds: ['l-edited-orig'],
           entries: [
-            { logId: 'l-edited-orig', billed: false, studentId: 's4', attendance: 'Present', goals: [], notes: '' },
+            { logId: 'l-edited-orig', billed: false, studentId: 's4', attendance: 'Present', goals: [], notes: 'Current draft version' },
           ],
         },
       },

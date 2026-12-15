@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AppData, CollectionKey, Settings } from './types';
 import { emptyData, needsMigration, normalizeData } from './defaults';
+import { toStoredData, toStoredRow } from './availabilityStorage';
 import { applyUndo } from './undo';
 import { logProblem } from './problems';
 import { createSaver } from './saver';
@@ -8,6 +9,11 @@ import { track, trackError } from './telemetry';
 import { Splash } from '../components/Splash';
 
 /** Changes sent to the SQLite layer (electron/db.cjs). `data` fields are JSON text. */
+/** Backups in the backup folder re-encrypted after an app lock change; `skipped` ones couldn't be opened. */
+export interface LockBackupResult {
+  backups?: { resealed: number; skipped: number; failed?: boolean };
+}
+
 export interface SaveOps {
   upserts: { c: CollectionKey; id: string; pos: number; data: string }[];
   deletes: { c: CollectionKey; id: string }[];
@@ -47,8 +53,10 @@ export interface DesktopBridge {
     status(): Promise<{ enabled: boolean; unlocked: boolean; cleanupPending?: boolean }>;
     unlock(password: string): Promise<boolean>;
     lock(): Promise<void>;
-    enable(password: string): Promise<void>;
-    change(oldPassword: string, newPassword: string): Promise<boolean>;
+    /** `folder`: the backup folder, whose backups are encrypted with the new password too. */
+    enable(password: string, folder?: string): Promise<LockBackupResult | void>;
+    /** False for a wrong current password. */
+    change(oldPassword: string, newPassword: string, folder?: string): Promise<LockBackupResult | false>;
     disable(password: string): Promise<boolean>;
     /** Plain JSON of an encrypted backup file, or null for a wrong password. */
     openBackup(sealedText: string, password: string): Promise<string | null>;
@@ -100,11 +108,12 @@ export interface ReportPayload {
 }
 
 export interface UpdateState {
-  status: 'idle' | 'checking' | 'current' | 'downloading' | 'ready' | 'error';
+  status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error';
   version: string;
   error: string;
   /** false in dev builds and the Windows portable exe */
   supported?: boolean;
+  manualMac?: boolean;
 }
 
 export interface BackupStatus {
@@ -151,7 +160,8 @@ function diff(prev: AppData, next: AppData): SaveOps {
     const before = new Map(a.map((r, i) => [r.id, { r, i }]));
     b.forEach((r, i) => {
       const old = before.get(r.id);
-      if (!old || old.r !== r || old.i !== i) ops.upserts.push({ c, id: r.id, pos: i, data: JSON.stringify(r) });
+      // Availability is saved with a 15-minute grid older releases can read (availabilityStorage.ts).
+      if (!old || old.r !== r || old.i !== i) ops.upserts.push({ c, id: r.id, pos: i, data: JSON.stringify(c === 'availability' ? toStoredRow(r as AppData['availability'][number]) : r) });
       before.delete(r.id);
     });
     for (const id of before.keys()) ops.deletes.push({ c, id });
@@ -237,7 +247,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [saver] = useState(() =>
     createSaver<AppData>({
       write: async (prev, next) => {
-        if (!window.desktop) return localStorage.setItem(LS_KEY, JSON.stringify(next));
+        if (!window.desktop) return localStorage.setItem(LS_KEY, JSON.stringify(toStoredData(next)));
         const error = (await window.desktop.apply(diff(prev, next)))?.backupError ?? null;
         if (error && !backupFailed.current) logProblem('Daily copy not made', error);
         backupFailed.current = Boolean(error);
@@ -263,12 +273,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (raw) {
           const d = normalizeData(raw);
           // Older record shapes are converted on load; write them back once so the database holds the new shape.
-          if (needsMigration(raw)) await window.desktop.replaceAll(d, 'upgrade');
+          if (needsMigration(raw)) await window.desktop.replaceAll(toStoredData(d), 'upgrade');
           return d;
         }
         // First run: write the defaults so the database is never empty.
         const fresh = emptyData();
-        await window.desktop.replaceAll(fresh, 'upgrade');
+        await window.desktop.replaceAll(toStoredData(fresh), 'upgrade');
         return fresh;
       }
       const text = localStorage.getItem(LS_KEY);
@@ -354,8 +364,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(timer.current);
       try {
         const recovery = await saver.replace(all, async () => {
-          if (window.desktop) return (await window.desktop.replaceAll(all, reason))?.recovery ?? null;
-          localStorage.setItem(LS_KEY, JSON.stringify(all));
+          if (window.desktop) return (await window.desktop.replaceAll(toStoredData(all), reason))?.recovery ?? null;
+          localStorage.setItem(LS_KEY, JSON.stringify(toStoredData(all)));
           return null;
         });
         setDataState(saver.latest());

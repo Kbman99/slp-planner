@@ -102,8 +102,9 @@ test('ICS export preserves initials privacy, all-day DATE values, tentative stat
   assert.doesNotMatch(priv, /UID:iep-m2@slp-planner/); // completed meeting omitted
   assert.doesNotMatch(priv, /UID:celassess-ce1@slp-planner/); // in-app assessment stays out of ICS
 
-  const full = ics.buildCalendar(d, day(2026, 12, 10), { initialsOnly: false });
+  const full = ics.buildCalendar(d, day(2026, 12, 10), { initialsOnly: false }).replace(/\r\n /g, '');
   assert.match(full, /SUMMARY:ARD \(Annual\) – Maya Lopez/);
+  assert.match(full, /Annual IEP due: 2026-12-12/);
   assert.match(full, /Room 104 for Maya Lopez/);
 });
 

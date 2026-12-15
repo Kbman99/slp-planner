@@ -137,9 +137,9 @@ test('annual update anchors to held meeting date (not click date) and preserves 
     rows: 10,
   };
   const reportOnLimit = reports.buildReport(applied.next, 'dates', reportOpts, new Date(2027, 11, 10));
-  assert.equal(reportOnLimit.sheets[0].blocks[0].table.rows[0][2], '12/9/2027');
+  assert.equal(reportOnLimit.sheets[0].blocks[0].table.rows[0][2], 'Legal 12/10/2027 · Target 12/9/2027 · Target passed');
   const reportAfterLimit = reports.buildReport(applied.next, 'dates', reportOpts, new Date(2027, 11, 11));
-  assert.equal(reportAfterLimit.sheets[0].blocks[0].table.rows[0][2], '12/9/2027 (overdue)');
+  assert.equal(reportAfterLimit.sheets[0].blocks[0].table.rows[0][2], 'Legal 12/10/2027 · Target 12/9/2027 · Target passed (overdue)');
 
   // IEP Agenda: scheduling the next Annual ON 2027-12-10 (365th day) is NOT flagged late; 2027-12-11 IS late.
   const onTimeMeeting = {
@@ -378,7 +378,7 @@ test('amendments/revisions and transfers alone cannot reset annual/triennial; le
     '2026-12-10',
   );
   assert.equal(futurePlan.canApply, false);
-  assert.ok(futurePlan.blockers.some((b) => /future/i.test(b)));
+  assert.ok(futurePlan.blockers.some((b) => /after the meeting takes place/i.test(b)));
 
   // Backdated / completed legacy meeting cannot silently overwrite a newer annual cycle.
   const newerStudent = makeStudent({ id: 'stu-new', annualDue: '2028-05-01', triennialDue: '2030-05-01' });
@@ -456,9 +456,11 @@ test('both UI entry points (IepMeetingForm and PaperworkCard) render explicit pr
     ),
   );
   assert.match(formHtml, /Next IEP cycle/);
-  assert.match(formHtml, /Annual planner target \(\+364 days\)/);
+  assert.match(formHtml, /Annual dates/);
   assert.match(formHtml, /12\/9\/2027/);
-  assert.match(formHtml, /Statutory annual limit: 12\/10\/2027/);
+  assert.match(formHtml, /Legal deadline is 365 days after the annual review\./);
+  assert.match(formHtml, /Legal 12\/10\/2027/);
+  assert.doesNotMatch(formHtml, /19 TAC|Statutory|planner target/);
   assert.match(formHtml, /Review goals/);
   assert.match(formHtml, /Update Maya’s dates/);
 
@@ -476,9 +478,9 @@ test('both UI entry points (IepMeetingForm and PaperworkCard) render explicit pr
     }),
   );
   assert.match(paperworkHtml, /Next IEP cycle/);
-  assert.match(paperworkHtml, /Annual planner target \(\+364 days\)/);
+  assert.match(paperworkHtml, /Annual dates/);
   assert.match(paperworkHtml, /12\/9\/2027/);
-  assert.match(paperworkHtml, /Statutory annual limit: 12\/10\/2027/);
+  assert.match(paperworkHtml, /Legal deadline is 365 days after the annual review\./);
   assert.match(paperworkHtml, /Review goals/);
   assert.match(paperworkHtml, /Update Maya’s dates/);
 
@@ -492,8 +494,9 @@ test('both UI entry points (IepMeetingForm and PaperworkCard) render explicit pr
       onReviewGoals: noop,
     }),
   );
-  assert.match(triHtml, /This meeting also included the annual IEP review/);
-  assert.match(triHtml, /Update triennial planner target \(confirm evaluation anchor\)/);
+  assert.match(triHtml, /We also reviewed the annual IEP/);
+  assert.match(triHtml, /Update the triennial target/);
+  assert.doesNotMatch(triHtml, /anchor/);
   assert.match(triHtml, /Review goals/);
 
   // 3. Atomic saveMeeting + student cycle update leaves clinical goals untouched and reverses completely via applyUndo.

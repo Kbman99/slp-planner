@@ -118,7 +118,7 @@ export function classifyMeetingType(meetingType: string): MeetingTypeQualificati
       annualAllowed: false,
       annualRequiresConfirm: false,
       triennialAllowed: false,
-      reason: 'Choose a meeting type (Annual, Triennial, Initial, or REED) before updating cycle dates.',
+      reason: 'Choose Annual, Triennial, Initial or REED to update dates.',
     };
   }
   // Amendments, revisions, brief meetings, and transfer adoptions alone cannot reset annual or triennial cycles.
@@ -133,7 +133,7 @@ export function classifyMeetingType(meetingType: string): MeetingTypeQualificati
       annualAllowed: false,
       annualRequiresConfirm: false,
       triennialAllowed: false,
-      reason: `${raw} meetings do not reset annual or triennial IEP cycles on their own.`,
+      reason: `${raw} meetings alone do not change annual or triennial dates.`,
     };
   }
   if (t === 'annual') {
@@ -155,18 +155,21 @@ export function classifyMeetingType(meetingType: string): MeetingTypeQualificati
       annualAllowed: false,
       annualRequiresConfirm: false,
       triennialAllowed: true,
-      reason: 'REED meetings do not reset the annual IEP cycle.',
+      reason: 'A REED does not change the annual date.',
     };
   }
   return {
     annualAllowed: false,
     annualRequiresConfirm: false,
     triennialAllowed: false,
-    reason: `${raw} meetings do not reset annual or triennial IEP cycles automatically.`,
+    reason: `${raw} meetings alone do not change annual or triennial dates.`,
   };
 }
 
 /** Default user selection for a meeting: never pre-selects triennial, never pre-selects annual on Triennial meetings. */
+/** The two REED-only conditions the SLP confirms before a REED can restart the triennial. */
+export const REED_ONLY_CONDITIONS = 'No additional data were needed. After parent notice, no assessment was requested.';
+
 export function defaultPostMeetingSelection(meetingType: string): PostMeetingSelection {
   const q = classifyMeetingType(meetingType);
   return {
@@ -226,7 +229,7 @@ export function getTriennialAnchorCandidates(
       incompleteReevals.push({
         evalId: ev.id,
         reedDate: reed,
-        reason: `Re-evaluation from REED ${fmtDate(reed)} has assessment in progress — complete and date the written report before updating the triennial date.`,
+        reason: `Testing is still in progress for the ${fmtDate(reed)} REED. Finish and date the report first.`,
       });
     } else if (withinBounds(reed)) {
       candidates.push({
@@ -276,10 +279,10 @@ export function planPostMeetingUpdate(
 
   const blockers: string[] = [];
   if (!meeting.done) blockers.push('Mark the meeting complete before updating next cycle dates.');
-  if (!student) blockers.push('Add this student to the caseload before updating IEP cycle dates.');
-  if (!held) blockers.push('Enter a valid held meeting date before updating cycle dates.');
+  if (!student) blockers.push('Add the student to your caseload first.');
+  if (!held) blockers.push('Enter the date the meeting took place.');
   else if (now && held > now) {
-    blockers.push('Meeting date is in the future. Wait until the meeting is held before updating cycle dates.');
+    blockers.push('Update the dates after the meeting takes place.');
   }
 
   // --- Annual review plan ---
@@ -294,18 +297,18 @@ export function planPostMeetingUpdate(
     if (!selection.includeAnnual) {
       annualStatus = 'unselected';
       annualNote = qualification.annualRequiresConfirm
-        ? 'Check above if this meeting also included the annual IEP review.'
+        ? 'Select this only if the annual review took place at this meeting.'
         : 'Annual date will stay as is.';
     } else if (held && proposedAnnualTarget) {
       if (currentAnnualTarget && proposedAnnualTarget < currentAnnualTarget) {
         annualStatus = 'blocked_newer';
-        annualNote = `Current annual target (${fmtDate(currentAnnualTarget)}) is already newer than ${fmtDate(proposedAnnualTarget)} — will not overwrite.`;
+        annualNote = `Your annual target stays at ${fmtDate(currentAnnualTarget)}. This meeting would move it back to ${fmtDate(proposedAnnualTarget)}.`;
       } else if (currentAnnualTarget && proposedAnnualTarget === currentAnnualTarget) {
         annualStatus = 'already_current';
         annualNote = `Annual target is already ${fmtDate(currentAnnualTarget)}.`;
       } else {
         annualStatus = 'ready';
-        annualNote = `Planner target (+364 days from held meeting ${fmtDate(held)}). Statutory limit: ${fmtDate(proposedAnnualStatutory)} (+365 days, 19 TAC §89.1055(b)).`;
+        annualNote = `Target is 364 days after the ${fmtDate(held)} meeting. Legal deadline is 365 days after the annual review, ${fmtDate(proposedAnnualStatutory)}.`;
       }
     }
   }
@@ -340,16 +343,16 @@ export function planPostMeetingUpdate(
       triNote = 'Triennial date will not change unless you confirm a completed evaluation anchor.';
     } else if (!anchorKind || !selection.triennialAnchorDate) {
       triStatus = 'needs_anchor';
-      triNote = 'Choose a completed written report date or a qualifying REED-only date.';
+      triNote = 'Use a completed written report or a REED that required no further assessment.';
     } else if (!anchorDate) {
       triStatus = 'invalid_anchor';
       triNote = 'Enter a valid calendar date for the evaluation anchor.';
     } else if (now && anchorDate > now) {
       triStatus = 'invalid_anchor';
-      triNote = 'Evaluation anchor date cannot be in the future.';
+      triNote = 'Enter a date on or before today.';
     } else if (held && anchorDate > held) {
       triStatus = 'invalid_anchor';
-      triNote = 'Evaluation anchor date cannot be after the held meeting date.';
+      triNote = 'Use an evaluation completed on or before the meeting.';
     } else if (selection.triennialEvalId) {
       // Re-verify the chosen evaluation record is still valid and not an incomplete re-evaluation.
       const match = candidates.find(
@@ -364,19 +367,19 @@ export function planPostMeetingUpdate(
     if (triStatus === 'not_applicable') {
       if (anchorKind === 'reed' && !selection.reedOnlyConfirmed) {
         triStatus = 'needs_reed_confirm';
-        triNote = 'Confirm that no additional data were needed and no assessment was requested after parent notice.';
+        triNote = 'Confirm both conditions above to use this REED.';
       } else {
         proposedTriTarget = triennialPlanningTarget(anchorDate);
         proposedTriStatutory = threeYearsAfter(anchorDate);
         if (currentTriTarget && proposedTriTarget < currentTriTarget) {
           triStatus = 'blocked_newer';
-          triNote = `Current triennial target (${fmtDate(currentTriTarget)}) is already newer than ${fmtDate(proposedTriTarget)} — will not overwrite.`;
+          triNote = `Your triennial target stays at ${fmtDate(currentTriTarget)}. This meeting would move it back to ${fmtDate(proposedTriTarget)}.`;
         } else if (currentTriTarget && proposedTriTarget === currentTriTarget) {
           triStatus = 'already_current';
           triNote = `Triennial target is already ${fmtDate(currentTriTarget)}.`;
         } else {
           triStatus = 'ready';
-          triNote = `Planner target (3 years minus 1 day from ${anchorKind === 'reed' ? 'qualifying REED' : 'completed report'} ${fmtDate(anchorDate)}). Statutory limit: ${fmtDate(proposedTriStatutory)} (34 CFR §300.303).`;
+          triNote = `Target is 3 years minus 1 day after the ${anchorKind === 'reed' ? 'REED' : 'report'} on ${fmtDate(anchorDate)}. Legal deadline is 3 years after the evaluation, ${fmtDate(proposedTriStatutory)}.`;
         }
       }
     }
@@ -406,7 +409,7 @@ export function planPostMeetingUpdate(
     proposedDoneDate: transferAllowed ? held : '',
     status: !transferAllowed ? 'not_applicable' : selection.includeTransferDone ? 'ready' : 'unselected',
     note: transferAllowed
-      ? `Stops the 20-school-day transfer IEP clock using ${fmtDate(held)} (does not reset annual or triennial dates).`
+      ? `Closes the transfer deadline on ${fmtDate(held)}. Annual and triennial dates stay the same.`
       : '',
   };
 

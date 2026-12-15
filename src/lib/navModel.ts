@@ -35,7 +35,7 @@ export const PAGE_META: Record<PageId, { label: string; icon: LucideIcon }> = {
   goals: { label: 'Goals', icon: Target },
   availability: { label: 'Availability', icon: Clock },
   dismissals: { label: 'Dismissals', icon: DoorOpen },
-  iep: { label: 'IEP Meetings', icon: CalendarDays },
+  iep: { label: 'Meetings', icon: CalendarDays },
   caseloadEvals: { label: 'Caseload Evals', icon: ClipboardList },
   initialEvals: { label: 'Initial Evals', icon: ClipboardPlus },
   progressReports: { label: 'Progress Reports', icon: TrendingUp },
@@ -152,7 +152,7 @@ export const NAV_SECTIONS: NavSection[] = [
         id: 'sessions-today',
         label: 'Today',
         target: { page: 'sessionLogs', params: { view: 'today' } },
-        matches: (page, params) => (page === 'sessionLogs' && params.view !== 'table') || page === 'logSession',
+        matches: (page, params) => (page === 'sessionLogs' && (!params.view || params.view === 'today')) || page === 'logSession',
       },
       {
         id: 'sessions-history',
@@ -192,7 +192,7 @@ export const NAV_SECTIONS: NavSection[] = [
     children: [
       {
         id: 'paperwork-iep',
-        label: 'IEP Meetings',
+        label: 'Meetings',
         target: { page: 'iep' },
         matches: (page) => page === 'iep',
       },

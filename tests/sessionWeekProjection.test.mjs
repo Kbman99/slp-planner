@@ -5,9 +5,11 @@ import { createTestLoader } from './viteLoader.mjs';
 let loader;
 let defaults;
 let projection;
+let peek;
 
 before(async () => {
   loader = await createTestLoader();
+  peek = await loader.load('/src/lib/sessionPeek.ts');
   [defaults, projection] = await Promise.all([
     loader.load('/src/lib/defaults.ts'),
     loader.load('/src/lib/sessionWeekProjection.ts'),
@@ -192,6 +194,11 @@ test('projectSessionWeek: exact plannedOccurrence preserves actual logged date/s
   assert.equal(futureEv.statusLabel, 'Planned');
   assert.equal(futureEv.statusTone, 'neutral');
   assert.equal(futureEv.kind, 'planned');
+  assert.equal(peek.opensPlan(futureEv, todayIso), true);
+  assert.equal(peek.opensPlan(futureEv, futureEv.date), false);
+  assert.equal(peek.opensPlan(pastEv, todayIso), false);
+  assert.equal(peek.opensPlan(sameEv, '2026-12-01'), false);
+  assert.equal(peek.sessionDetails(data, sameEv).entries.get('s1').notes, data.sessionLogs[0].notes);
 });
 
 test('projectSessionWeek: legacy untimed logs use untimed tray and never claim a plan by date alone', () => {

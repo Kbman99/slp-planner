@@ -224,7 +224,7 @@ test('resolveOccurrenceMoveDialogState enforces blocked and explicit conflict co
   assert.equal(unconfirmed.status, 'needs-confirmation');
   assert.equal(unconfirmed.submitDisabled, true);
   assert.equal(unconfirmed.submitLabel, 'Move session anyway');
-  assert.equal(unconfirmed.pillLabel, 'Needs confirmation');
+  assert.equal(unconfirmed.pillLabel, 'Confirm conflicts');
 
   const confirmed = ui.resolveOccurrenceMoveDialogState(conflictEval, true);
   assert.equal(confirmed.submitDisabled, false);

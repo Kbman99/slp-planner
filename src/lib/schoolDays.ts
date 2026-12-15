@@ -145,9 +145,14 @@ export function calendarNote(t: TrackerSettings, a: string, b: string): string {
     'no-calendar': 'No school calendar is entered yet, so only weekends are skipped.',
     'past-year': 'Part of this count is in an earlier school year, which is estimated.',
     'first-day': `The first day of school isn't entered, so counting starts on First Monday (${fmtDate(t.firstMonday)}). The real date may be earlier.`,
-    'no-days-off': "This year's holidays and breaks aren't entered.",
+    'no-days-off': 'Estimated until this year’s holidays are entered.',
     'next-start': "Next year's first day isn't entered, so it is estimated.",
     'next-days-off': "Next year's holidays and breaks aren't entered.",
   };
-  return calendarGaps(t, a, b).map((g) => text[g]).join(' ');
+  const gaps = calendarGaps(t, a, b);
+  if (gaps.includes('no-days-off') && gaps.includes('next-start')) {
+    text['no-days-off'] = 'Estimated until this year’s holidays and next year’s first day are entered.';
+    text['next-start'] = '';
+  }
+  return gaps.map((g) => text[g]).filter(Boolean).join(' ');
 }

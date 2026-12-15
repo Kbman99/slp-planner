@@ -1,6 +1,6 @@
 import { addDaysISO } from './dates';
 import { parseScore } from './people';
-import type { Goal, SessionLog } from './types';
+import { levelText, type Goal, type SessionLog } from './types';
 
 /** The goal's target accuracy, read from its text ("… with 80% accuracy"); null when it names none. */
 export function goalCriterion(fullGoal: string): number | null {
@@ -55,7 +55,7 @@ export function goalProgress(goal: Goal, logs: SessionLog[], todayISO: string): 
       if (s.goalId !== goal.id) continue;
       if (l.date > lastWorked) lastWorked = l.date;
       const value = parseScore(s.score);
-      if (value !== null) points.push({ date: l.date, value, level: s.level, support: s.support, score: s.score });
+      if (value !== null) points.push({ date: l.date, value, level: levelText(s), support: s.support, score: s.score });
     }
   }
   points.sort((a, b) => a.date.localeCompare(b.date));

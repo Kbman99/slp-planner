@@ -193,9 +193,10 @@ test('evals explicit override and dueTone ignore malformed rollover dates while 
 
   // Before target passes, falls back to district target instead of returning '2026-02-30'
   assert.equal(evals.initialEvalDue(withInvalidOverride, data.settings, '2026-10-15'), computedTarget);
-  // After target passes (and before legal limit), falls back to legal limit and pastInitialTarget is true
-  assert.equal(evals.initialEvalDue(withInvalidOverride, data.settings, '2026-11-20'), computedLimit);
-  assert.equal(evals.pastInitialTarget(withInvalidOverride, data.settings, '2026-11-20'), true);
+  // After the internal date passes (and before legal limit), falls back to legal limit and pastInitialTarget is true
+  assert.ok(computedTarget < '2026-12-01' && computedLimit >= '2026-12-01');
+  assert.equal(evals.initialEvalDue(withInvalidOverride, data.settings, '2026-12-01'), computedLimit);
+  assert.equal(evals.pastInitialTarget(withInvalidOverride, data.settings, '2026-12-01'), true);
   // Raw legacy record is preserved untouched
   assert.equal(withInvalidOverride.evalDue, '2026-02-30');
 
@@ -275,9 +276,9 @@ test('InitialEvalForm renders malformed override without crashing, preserves raw
   };
   const badHtml = renderForm(malformedEval);
   assert.match(badHtml, /value="2026-02-30"/);
-  assert.match(badHtml, /Reset to consent \+ 45/);
-  assert.doesNotMatch(badHtml, /Consent \+ 45 is/);
-  assert.doesNotMatch(badHtml, /Testing is before consent/);
+  assert.match(badHtml, /Use the calculated target/);
+  assert.doesNotMatch(badHtml, /Calculated target ·/);
+  assert.doesNotMatch(badHtml, /Check the testing date/);
 
   // Valid override with drift still displays the drift warning
   const validDriftEval = {
@@ -289,7 +290,7 @@ test('InitialEvalForm renders malformed override without crashing, preserves raw
     evalDue: '2026-11-20',
   };
   const goodHtml = renderForm(validDriftEval);
-  assert.match(goodHtml, /Consent \+ 45 is Sun 11\/15; this date is 5 days later\./);
+  assert.match(goodHtml, /Calculated target · 11\/24\/2026 · Your date is 4 days earlier\./);
 });
 
 test('snapshot.computeSnapshot ignores malformed contact dates without crashing and preserves valid contact summary', () => {

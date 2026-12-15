@@ -1,3 +1,4 @@
+import { dueLabel } from './dueMarks';
 import type { AppData } from './types';
 import { addDays, parseISO, toISO } from './dates';
 import { collectCalendarEvents } from './calendarEvents';
@@ -58,6 +59,7 @@ export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions 
     'X-WR-CALNAME:SLP Planner',
   ];
   for (const e of events) {
+    const summary = e.mark && dueLabel(e.mark) ? `${dueLabel(e.mark)} · ${e.summary}` : e.summary;
     const timed = e.timed && e.startMinute !== undefined && e.durationMinutes !== undefined;
     lines.push(
       'BEGIN:VEVENT',
@@ -66,7 +68,7 @@ export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions 
       ...(timed
         ? [`DTSTART:${localDateTime(e.date, e.startMinute!)}`, `DTEND:${localDateTime(e.date, e.startMinute! + e.durationMinutes!)}`]
         : [`DTSTART;VALUE=DATE:${e.date.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${toISO(addDays(parseISO(e.date)!, 1)).replace(/-/g, '')}`]),
-      `SUMMARY:${escapeText(e.summary)}`,
+      `SUMMARY:${escapeText(summary)}`,
     );
     if (e.description) lines.push(`DESCRIPTION:${escapeText(e.description)}`);
     lines.push(
@@ -75,7 +77,7 @@ export function buildCalendar(data: AppData, today: Date, opts: CalendarOptions 
       `TRANSP:${timed ? 'OPAQUE' : 'TRANSPARENT'}`,
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
-      `DESCRIPTION:${escapeText(e.summary)}`,
+      `DESCRIPTION:${escapeText(summary)}`,
       'TRIGGER:-P1D',
       'END:VALARM',
       'END:VEVENT',

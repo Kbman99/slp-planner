@@ -18,14 +18,15 @@ const { renderToStaticMarkup } = require('react-dom/server');
 const root = fileURLToPath(new URL('..', import.meta.url));
 const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
-let loader, defaults, dates, page, form;
+let loader, defaults, dates, page, form, storage;
 before(async () => {
   loader = await createTestLoader({ react: true });
-  [defaults, dates, page, form] = await Promise.all([
+  [defaults, dates, page, form, storage] = await Promise.all([
     loader.loadLib('defaults'),
     loader.loadLib('dates'),
     loader.load('/src/pages/IepMeetings.tsx'),
     loader.load('/src/components/IepMeetingForm.tsx'),
+    loader.loadLib('availabilityStorage'),
   ]);
 });
 after(() => loader?.close());
@@ -37,8 +38,23 @@ function fixture(today) {
   data.settings.gettingStarted = { calendarReviewed: true, hidden: true };
   const student = (id, firstName, lastName, more) => data.students.push({ ...defaults.newStudent(), id, firstName, lastName, grade: '2nd', speechOnly: true, ...more });
   student('emma-a', 'Emma', 'Garcia', { dob: '2018-03-04' });
-  student('emma-b', 'Emma', 'Garcia', { dob: '2018-09-21' });
-  student('leo', 'Leo', 'Park');
+  data.settings.userName = 'Taylor Lee';
+  data.staff.push({ id: 'west', name: 'Jordan West', position: 'Case manager', room: '', ext: '', email: '' });
+  student('emma-b', 'Emma', 'Garcia', { dob: '2018-09-21', speechOnly: false,
+    caseManager: 'Jordan West', caseManagerStaffId: 'west', serviceMinutes: 30, sessionsPerPeriod: 2,
+    perPeriod: 'Weekly', primaryEligibility: 'SI', annualDue: '2027-05-01' });
+  student('leo', 'Leo', 'Park', {
+    serviceMinutes: 30, sessionsPerPeriod: 2, perPeriod: 'Weekly', iepSetting: 'Group',
+    primaryEligibility: 'Speech Impairment', goalAreas: ['Language'],
+  });
+  data.goals.push({ ...defaults.newGoal(), studentId: 'leo', goal: 'Goal 1', nickname: 'Story retell',
+    fullGoal: 'Retell a story in sequence.', start: dates.addDaysISO(today, -300) });
+  const leo = data.students.find(s => s.id === 'leo');
+  leo.ieps = [{ start: dates.addDaysISO(today, -350), end: dates.addDaysISO(today, 14),
+    serviceMinutes: 20, sessionsPerPeriod: 2, perPeriod: 'Weekly', iepSetting: 'Group',
+    primaryEligibility: 'Speech Impairment', secondaryEligibility: '', speechOnly: true,
+    goalAreas: ['Language'], goals: [{ id: 'old', goal: 'Goal 1', nickname: 'Sequencing',
+      fullGoal: 'Order three events.', targets: ['Use first and last.'] }] }];
   student('nadia', 'Nadia', 'Quill');
   data.initialEvals.push({ ...defaults.newInitialEval(), id: 'emma-eval', firstName: 'Emma', lastName: 'Garcia', grade: '2nd' });
   data.caseloadEvals.push({ ...defaults.newCaseloadEval(), id: 'leo-reeval', studentId: 'leo' });
@@ -123,7 +139,7 @@ test('IEP agenda search, date updates, Undo, and goal navigation work in the app
 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-iep-search-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  await writeFile(path.join(dir, 'data.json'), JSON.stringify(fixture(dates.todayISO())));
+  await writeFile(path.join(dir, 'data.json'), JSON.stringify(storage.toStoredData(fixture(dates.todayISO()))));
   await build({
     root,
     configFile: false,

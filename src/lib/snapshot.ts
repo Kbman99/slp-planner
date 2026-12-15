@@ -1,6 +1,6 @@
 // STUDENT SNAPSHOT tab calculations (pure functions of AppData + today).
 import type { AppData, CaregiverContact, Goal, Quarter, SessionLog, Settings, Student } from './types';
-import { ATTENDANCE_OPTIONS, LEVEL_OPTIONS, QUARTERS, RATING_OPTIONS, SUPPORT_OPTIONS } from './types';
+import { ATTENDANCE_OPTIONS, LEVEL_OPTIONS, levelText, QUARTERS, RATING_OPTIONS, SUPPORT_OPTIONS } from './types';
 import { computeTracker, type TrackerRow } from './tracker';
 import { addDaysISO, diffDays, fmtDate, fmtShort, parseISO, schoolYearStart, toISO, validISO } from './dates';
 import { caregiverNames, createPersonIndex, fullName, hasDirectServiceFrequency, isConsultOnly, parseScore, pendingEnrollment } from './people';
@@ -47,6 +47,7 @@ export interface GoalEntry {
   /** parseScore(score); null when blank or not numeric */
   value: number | null;
   level: string;
+  position?: string;
   rating: string;
   support: string;
 }
@@ -95,7 +96,7 @@ function summarizeGoal(goal: Goal, logs: SessionLog[], range: { from: string; to
     for (const g of l.goals) {
       if (g.goalId !== goal.id) continue;
       hit = true;
-      entries.push({ date: l.date, score: g.score, value: parseScore(g.score), level: g.level, rating: g.rating, support: g.support });
+      entries.push({ date: l.date, score: g.score, value: parseScore(g.score), level: g.level, ...(g.position ? { position: g.position } : {}), rating: g.rating, support: g.support });
     }
     if (hit) sessions++;
   }
@@ -516,7 +517,7 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
     lines.push(`Latest rating: ${s.latestRating || '—'} | Latest support: ${s.latestSupport || '—'}`);
     const entryText = s.entries.length
       ? s.entries
-          .map((e, i) => `#${i + 1} ${[e.score || 'no score', e.level, e.rating, e.support].filter(Boolean).join(', ')}`)
+          .map((e, i) => `#${i + 1} ${[e.score || 'no score', levelText(e), e.rating, e.support].filter(Boolean).join(', ')}`)
           .join('; ')
       : 'none logged';
     lines.push(`Session data in order (score, level, rating, support): ${entryText}`);

@@ -87,9 +87,9 @@ export function normalizeTimedRecord<T extends object>(rec: T): T {
 export function appointmentTimeProblem(start: number | null, duration: number | null): string {
   if (start === null && duration === null) return '';
   if (start === null) return 'Add a start time, or clear the length.';
-  if (duration === null || !Number.isFinite(duration) || duration <= 0) return 'Add a length in minutes, or clear the start time.';
+  if (duration === null || !Number.isFinite(duration) || duration <= 0) return 'Enter the length or clear the start time.';
   if (!Number.isInteger(duration)) return 'Use whole minutes for the length.';
-  if (start + duration > MINUTES_PER_DAY) return 'The time has to end by midnight.';
+  if (start + duration > MINUTES_PER_DAY) return 'Choose a time that ends by midnight.';
   return '';
 }
 

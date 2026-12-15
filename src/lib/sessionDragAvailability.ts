@@ -12,6 +12,7 @@ import { schoolClosureLabel, schoolClosureReason } from './calendarEvents';
 import { parseISO, todayISO } from './dates';
 import {
   DEFAULT_SCHOOL_DAY,
+  GRID_MIN,
   SCHEDULE_SLOTS,
   SCHEDULE_START,
   SLOT_MIN,
@@ -33,7 +34,7 @@ import { DEFAULT_EVENT_DURATION_MIN } from './sessionWeekGridGeometry';
 import type { AppData, ISODate, PlannedSession, Student, Weekday } from './types';
 
 export const PAINTED_GRID_START_MIN = SCHEDULE_START;
-export const PAINTED_GRID_END_MIN = SCHEDULE_START + SCHEDULE_SLOTS * SLOT_MIN;
+export const PAINTED_GRID_END_MIN = SCHEDULE_START + SCHEDULE_SLOTS * GRID_MIN;
 
 export type DragMoveMode = 'student' | 'occurrence';
 

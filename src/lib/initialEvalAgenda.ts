@@ -1,6 +1,7 @@
+import { initialMark, dueText, type DueMark } from './dueMarks';
 // The Initial Evals agenda: every open referral in the section that says what it needs next.
-import { diffDays, fmtDowMD, fmtMD, parseISO, schoolYearStart, toISO, validISO } from './dates';
-import { dueTone, initialEvalDue, initialEvalLimit, initialEvalStage, pastInitialTarget, reportFinished, type DueTone, type EvalStage } from './evals';
+import { diffDays, fmtDowMD, fmtMD, parseISO, schoolYearStart, toISO } from './dates';
+import { dueTone, initialEvalStage, pastInitialTarget, reportFinished, type DueTone, type EvalStage } from './evals';
 import type { AppData, InitialEval, Settings } from './types';
 
 export const MY_CASELOAD = 'Yes - my caseload';
@@ -8,8 +9,8 @@ export const MY_CASELOAD = 'Yes - my caseload';
 /** Stored qualifies values (kept from the sheet) with the short labels the page shows. */
 export const QUALIFIES_CHOICES: { value: string; label: string; next: string }[] = [
   { value: MY_CASELOAD, label: 'Yes, my caseload', next: 'Add them to your caseload. The initial ARD stays on your meeting list.' },
-  { value: 'Yes - not mine', label: 'Yes, another SLP', next: 'Another SLP holds the ARD; this leaves your meeting list.' },
-  { value: 'No', label: 'No', next: "Doesn't qualify for speech. The eval moves to Decided." },
+  { value: 'Yes - not mine', label: 'Yes, another SLP', next: 'The other SLP holds the ARD. It leaves your meeting list.' },
+  { value: 'No', label: 'No', next: 'The eval moves to Decided.' },
 ];
 
 export const qualifiesLabel = (value: string) => QUALIFIES_CHOICES.find((c) => c.value === value)?.label ?? value;
@@ -32,6 +33,7 @@ export function dueWords(date: string, todayISO: string, tone: DueTone): { label
 
 export interface AgendaItem {
   ev: InitialEval;
+  mark: DueMark;
   stage: EvalStage;
   /** Eval due date ('' until consent or an override). */
   due: string;
@@ -39,17 +41,8 @@ export interface AgendaItem {
   tone: DueTone;
   /** The district target has passed and `due` is now the legal limit. */
   pastTarget: boolean;
-  /** What `due` is, in words: "legal limit", "your target, legal limit 11/4"; '' for the district target. */
+  /** Active date and its basis for search and text views. */
   basis: string;
-}
-
-/** Says which date `due` is when that isn't obvious: the legal limit, or a target typed on the eval. */
-function dueBasis(ev: InitialEval, settings: Settings, due: string): string {
-  const typed = validISO(ev.evalDue);
-  const limit = initialEvalLimit(ev, settings);
-  if (!due) return '';
-  if (due !== limit.date) return typed ? (limit.date ? `your target, legal limit ${fmtMD(limit.date)}${limit.estimated ? ' (estimated)' : ''}` : 'your target') : '';
-  return [`legal limit${limit.estimated ? ' (estimated)' : ''}`, typed > due && `your target is ${fmtMD(typed)}`].filter(Boolean).join(', ');
 }
 
 /** Earliest due first; undated last (by referral date). */
@@ -59,15 +52,16 @@ const byDue = (a: AgendaItem, b: AgendaItem) =>
 
 export function agendaItem(ev: InitialEval, settings: Settings, todayISO: string): AgendaItem {
   const stage = initialEvalStage(ev);
-  const due = initialEvalDue(ev, settings, todayISO);
+  const mark = initialMark(ev, settings, todayISO);
+  const due = mark.shown;
   const working = (stage === 'consent' || stage === 'active') && !reportFinished(ev);
   return {
-    ev,
+    ev, mark,
     stage,
     due,
-    tone: working ? dueTone(due, todayISO) : '',
+    tone: working && (!mark.passed || mark.overdue) ? dueTone(due, todayISO) : '',
     pastTarget: working && pastInitialTarget(ev, settings, todayISO),
-    basis: working ? dueBasis(ev, settings, due) : '',
+    basis: working ? dueText(mark, fmtMD) : '',
   };
 }
 

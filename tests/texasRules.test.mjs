@@ -22,6 +22,8 @@ const cal = (over = {}) => ({
 const dataWith = (tracker = cal()) => {
   const d = defaults.emptyData();
   d.settings.tracker = tracker;
+  // These tests check the 30-day state rule; the AISD 20-day district target is set where a test needs it.
+  d.settings.initialIepDays = 30;
   return d;
 };
 
@@ -103,12 +105,14 @@ test('report copy, REED, transfer, IEP copy and the next annual', () => {
   assert.equal(rules.nextAnnualDue('2026-12-10'), '2027-12-10');
 });
 
-test('a missed district target falls back to the legal limit instead of reading overdue', () => {
+test('a missed internal date falls back to the legal limit instead of reading overdue', () => {
   const { settings } = dataWith();
   const ev = { ...defaults.newInitialEval(), consentDate: '2026-09-08' };
-  assert.equal(evals.initialEvalDue(ev, settings, '2026-10-01'), '2026-10-18');
-  assert.equal(evals.initialEvalDue(ev, settings, '2026-10-25'), '2026-11-10');
-  assert.equal(evals.pastInitialTarget(ev, settings, '2026-10-25'), true);
+  // Legal limit Tue 11/10. Support evaluator: 7 school days before (10/30); speech only, report manager: 5 (11/3).
+  assert.equal(evals.initialEvalDue(ev, settings, '2026-10-01'), '2026-10-30');
+  assert.equal(evals.initialEvalDue({ ...ev, speechOnly: true }, settings, '2026-10-01'), '2026-11-03');
+  assert.equal(evals.initialEvalDue(ev, settings, '2026-11-02'), '2026-11-10');
+  assert.equal(evals.pastInitialTarget(ev, settings, '2026-11-02'), true);
   assert.equal(evals.initialEvalDue(ev, settings, '2026-12-01'), '2026-11-10');
   assert.equal(evals.pastInitialTarget(ev, settings, '2026-12-01'), false);
   assert.equal(evals.initialEvalDue({ ...ev, evalDue: '2026-10-20' }, settings, '2026-12-01'), '2026-10-20');
@@ -119,12 +123,18 @@ test('a re-eval is held to the triennial when that comes first', () => {
   const s = { ...defaults.newStudent(), firstName: 'A', lastName: 'B', triennialDue: '2027-01-20' };
   d.students = [s];
   const ev = { ...defaults.newCaseloadEval(), studentId: s.id, reasons: ['Triennial'], consentDate: '2026-12-01' };
-  assert.equal(evals.caseloadEvalIepDue(ev, d, '2026-12-10'), '2027-01-20');
-  // Target first, triennial later: the target, then the triennial.
+  // Federal date is the triennial (1/20); internal is 7 school days earlier, skipping MLK day: 1/8.
+  assert.equal(evals.reevalFederalDue(ev, d, '2026-12-10'), '2027-01-20');
+  assert.equal(evals.caseloadEvalIepDue(ev, d, '2026-12-10'), '2027-01-08');
+  assert.equal(evals.caseloadEvalIepDue(ev, d, '2027-01-12'), '2027-01-20');
+  // Speech only on the REED: report manager, 5 school days before (1/12).
+  assert.equal(evals.caseloadEvalIepDue({ ...ev, reedOutcome: 'speechOnlyTesting' }, d, '2026-12-10'), '2027-01-12');
+  // 60 days after consent (Sat 1/30) comes first: the federal date; internal 7 school days before it (1/21).
   s.triennialDue = '2027-03-30';
-  assert.equal(evals.caseloadEvalIepDue(ev, d, '2026-12-10'), '2027-01-30');
-  assert.equal(evals.caseloadEvalIepDue(ev, d, '2027-02-05'), '2027-03-30');
-  // Already moved to the next cycle: only the target applies.
+  assert.equal(evals.reevalFederalDue(ev, d, '2026-12-10'), '2027-01-30');
+  assert.equal(evals.caseloadEvalIepDue(ev, d, '2026-12-10'), '2027-01-21');
+  assert.equal(evals.caseloadEvalIepDue(ev, d, '2027-02-05'), '2027-01-30');
+  // Already moved to the next cycle: only the 60-day federal date applies.
   s.triennialDue = '2030-01-20';
   assert.equal(evals.caseloadEvalIepDue(ev, d, '2027-02-05'), '2027-01-30');
   d.caseloadEvals = [];
@@ -287,7 +297,7 @@ test('a later typed target cannot hide a missed legal deadline', async () => {
   assert.equal(evals.initialEvalLimit(ev, d.settings).date, '2026-11-04');
   assert.equal(evals.initialEvalDue(ev, d.settings, '2026-11-20'), '2026-11-04');
   const item = initialAgenda.agendaItem(ev, d.settings, '2026-11-20');
-  assert.deepEqual([item.tone, item.due, item.basis], ['overdue', '2026-11-04', 'legal limit, your target is 12/18']);
+  assert.deepEqual([item.tone, item.due, item.basis], ['overdue', '2026-11-04', 'Legal 11/4 · Your date 12/18']);
   assert.equal(initialAgenda.buildInitialEvalAgenda([ev], d.settings, '2026-11-20').overdue, 1);
   const dash = dashboard.computeDashboard(d, new Date(2026, 10, 20));
   assert.ok(dash.attention.some((i) => i.date === '2026-11-04' && /Initial eval due/.test(i.text) && i.tone === 'past'));
@@ -305,13 +315,13 @@ test('a later typed target cannot hide a missed legal deadline', async () => {
 test('planning targets set the planned ARD but never the legal one', async () => {
   const initialAgenda = await loader.loadLib('initialEvalAgenda');
   const { settings } = dataWith();
-  // Target 10/18, legal limit 11/10: plan 11/17, legal 12/10.
+  // Internal date 10/30, legal limit 11/10: plan 11/29, legal 12/10.
   const ev = { ...defaults.newInitialEval(), consentDate: '2026-09-08' };
-  assert.equal(evals.initialArdDue(ev, settings, '2026-10-01'), '2026-11-17');
+  assert.equal(evals.initialArdDue(ev, settings, '2026-10-01'), '2026-11-29');
   assert.equal(evals.initialArdLegal(ev, settings, '2026-10-01').date, '2026-12-10');
   // An earlier typed target still wins and is named as one.
   const early = { ...ev, evalDue: '2026-10-20' };
-  assert.equal(initialAgenda.agendaItem(early, settings, '2026-10-15').basis, 'your target, legal limit 11/10');
+  assert.equal(initialAgenda.agendaItem(early, settings, '2026-10-15').basis, 'Your date 10/20 · Legal 11/10');
   assert.equal(evals.initialArdLegal(early, settings, '2026-10-15').date, '2026-12-10');
   // An ARD projected from an estimated report date is estimated, until the report is finished.
   const summer = { ...defaults.newInitialEval(), consentDate: '2026-08-03' };

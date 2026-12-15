@@ -74,6 +74,7 @@ function referenceComputeTracker(data, today) {
     else logsByStudent.set(l.studentId, [l]);
   }
 
+  const offMissed = tracker.daysOffMissed(data, todayStr);
   const rows = [];
   const toSee = [];
   for (const s of people.activeStudents(data)) {
@@ -94,19 +95,23 @@ function referenceComputeTracker(data, today) {
     }
     const dw = dwBase + (inc && ct === 'Direct' ? fr : 0);
     const tw = twBase + (inc && ct !== '' && ct !== 'No School' ? fr : 0);
-    const raw =
+    const rawFor = (d, t) =>
       per === '3:1 Model'
-        ? n * dw
+        ? n * d
         : per === 'Weekly'
-          ? n * tw
+          ? n * t
           : per === 'Monthly'
-            ? (n * tw) / 4
+            ? (n * t) / 4
             : per === 'Yearly'
               ? all
-                ? (n * tw) / all
+                ? (n * t) / all
                 : 0
               : 0;
-    const expected = Math.floor(raw + 1e-9);
+    const expected = Math.floor(rawFor(dw, tw) + 1e-9);
+    // The whole current week counted as expected: everything still needed before it ends, makeups included.
+    const expectedByWeekEnd = Math.floor(
+      rawFor(dwBase + (inc && ct === 'Direct' ? 1 : 0), twBase + (inc && ct !== '' && ct !== 'No School' ? 1 : 0)) + 1e-9,
+    );
 
     let done = 0;
     let excused = 0;
@@ -123,6 +128,14 @@ function referenceComputeTracker(data, today) {
         if (l.date >= cm && SLP_MISS[a]) slpMissThisWeek++;
       }
       if (a && l.date >= cm && l.date <= weekEnd) loggedThisWeek++;
+    }
+    // Planned sessions cancelled by a past single day off are excused (checked on its own below).
+    for (const iso of offMissed.get(s.id) ?? []) {
+      if (s.enrolledDate && iso < s.enrolledDate) continue;
+      const type = weeks.find((w) => w.monday === dates.toISO(dates.mondayOf(dates.parseISO(iso))))?.type ?? '';
+      if (!referenceWeekSessions(per === '3:1 Model' ? per : 'Weekly', 1, type)) continue;
+      excused++;
+      if (iso >= cm && iso <= weekEnd) loggedThisWeek++;
     }
     const base = expected - done - excused;
     const sMiss = dow + 1 < sessionDays ? slpMissThisWeek : 0;
@@ -141,6 +154,8 @@ function referenceComputeTracker(data, today) {
       owed,
       weekExpected: exWeek,
       weekLogged: loggedThisWeek,
+      makeupsLeft:
+        ct === 'No School' ? 0 : Math.max(0, Math.max(0, expectedByWeekEnd - done - excused) - Math.max(0, exWeek - loggedThisWeek)),
     });
     const left = exWeek - loggedThisWeek;
     if (left > 0 && ct !== 'No School') toSee.push({ studentId: s.id, name, left });
@@ -334,4 +349,36 @@ test('weekStreak counts consecutive Direct weeks across breaks and reflects in-p
   d.settings.tracker.indirectWeeks.push('2026-08-24');
   assert.equal(tracker.weekStreak(d, day(2026, 9, 23)), 3);
   assert.equal(tracker.weekStreak(d, day(2026, 9, 23)), referenceWeekStreak(d, day(2026, 9, 23)));
+});
+
+test('a planned session cancelled by a single day off is excused, not owed; break weeks stay unexpected', () => {
+  const d = defaults.emptyData();
+  d.settings.tracker = {
+    ...d.settings.tracker,
+    firstMonday: '2026-08-17',
+    lastDay: '2026-10-02',
+    sessionDays: 5,
+    indirectWeeks: [],
+    noSchoolWeeks: ['2026-08-31'],
+    noSchoolDays: ['2026-08-24'],
+  };
+  d.students = [{ ...defaults.newStudent(), id: 'w1', firstName: 'Ana', lastName: 'Ruiz', perPeriod: 'Weekly', sessionsPerPeriod: 1, dateAdded: '2026-08-01' }];
+  // Every Monday: 8/17 seen, 8/24 is a holiday, 8/31 is a break week.
+  d.plannedSessions = [{ id: 'p1', studentIds: ['w1'], start: 540, minutes: 30, date: '2026-08-17', everyWeeks: 1, weekdays: ['mon'], until: '', setting: 'Individual', notes: '' }];
+  d.sessionLogs = [log('l1', 'w1', '2026-08-17')];
+
+  assert.deepEqual([...tracker.daysOffMissed(d, '2026-09-04')], [['w1', ['2026-08-24']]]);
+  const row = tracker.computeTracker(d, day(2026, 9, 4)).rows[0];
+  assert.equal(row.expected, 2, 'two school weeks; the break week is not expected');
+  assert.equal(row.done, 1);
+  assert.equal(row.excused, 1, 'the holiday Monday is excused');
+  assert.equal(row.owed, 0, 'nothing owed for the holiday');
+
+  // A session she logged by hand that day is left to its log, not counted twice.
+  d.sessionLogs.push(log('l2', 'w1', '2026-08-24', 'No School'));
+  assert.equal(tracker.computeTracker(d, day(2026, 9, 4)).rows[0].excused, 1);
+
+  // A holiday still ahead isn't excused yet.
+  d.sessionLogs.pop();
+  assert.equal(tracker.daysOffMissed(d, '2026-08-21').size, 0);
 });

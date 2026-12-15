@@ -63,8 +63,9 @@ test('an empty search lists every page once and no student', () => {
   const sections = list(fixture(), '  ');
   assert.deepEqual(sections.map((s) => s.id), ['pages']);
   const pages = sections[0].items.map((i) => i.key);
-  assert.equal(new Set(pages).size, 20);
-  assert.equal(pages.length, 20);
+  assert.equal(new Set(pages).size, 21);
+  assert.equal(pages.length, 21);
+  assert.equal(pages[1], 'page-calendar');
   assert.equal(sections[0].items.find((i) => i.key === 'page-dashboard').to, null, 'the page already open only closes the dialog');
   assert.ok(list(fixture(), '', { page: 'caseload', params: { studentId: 'leo' } })[0].items.find((i) => i.key === 'page-caseload').to, 'a student page is not the Caseload');
   assert.ok(!list(fixture(), '', { page: 'logSession', params: {} })[0].items.some((i) => i.key === 'page-logSession'));

@@ -123,7 +123,7 @@ function classifyAttendance(attendance: string, setting: string): ClassifiedAtte
   return { label: 'No attendance', tone: 'owed', detail: 'Incomplete', category: 'incomplete' };
 }
 
-function canonicalPersonId(data: AppData, rawId: string): string {
+export function canonicalPersonId(data: AppData, rawId: string): string {
   if (!rawId) return '';
   return findPerson(data, rawId)?.rec.id ?? rawId;
 }
@@ -762,13 +762,14 @@ export function projectSessionWeek(options: ProjectSessionWeekOptions): SessionW
     }
   }
 
-  // Sort weekend & undated items deterministically (by date, then startMin with untimed last).
-  const sortExtras = (a: ProjectedWeekEvent, b: ProjectedWeekEvent) =>
+  // Sort each review sequence deterministically (by date, then startMin with untimed last).
+  const byTime = (a: ProjectedWeekEvent, b: ProjectedWeekEvent) =>
     a.date.localeCompare(b.date) ||
     (a.startMin ?? 9999) - (b.startMin ?? 9999) ||
     a.id.localeCompare(b.id);
-  weekendEvents.sort(sortExtras);
-  undatedEvents.sort(sortExtras);
+  weekdayEvents.sort(byTime);
+  weekendEvents.sort(byTime);
+  undatedEvents.sort(byTime);
 
   // 6. Build five Monday–Friday day headers with closure and concise daily summary.
   const days: SessionWeekDay[] = weekDays.map((iso) => {

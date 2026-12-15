@@ -1,20 +1,19 @@
+import { ardMark, cycleMark, dueText, initialMark, meetingMark, peerMark, reedMark, reevalMark, revisionMark, transferMark, type DueMark } from './dueMarks';
 // Shared dated-event sources for ICS calendar export and the in-app Schedule/Calendar view.
 // Compliance deadlines are always untimed (all-day) dates. IEP meetings and eval assessments are untimed unless their
 // record has an explicit local start + length pair (never inferred); PlannedSessions carry their own clock times.
 
 import { addDays, mondayOf, parseISO, toISO, validISO } from './dates';
 import {
-  caseloadEvalIepDue,
   evalDone,
+  reevalArdOwed,
   iepCopyOwed,
-  iepMeetingDue,
-  initialArdDue,
-  initialEvalDue,
   initialEvalLimit,
   initialReportCopyDue,
   noticeBy,
   reportFinished,
   transferIepDue,
+  transferIepEstimated,
 } from './evals';
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
 import type { NavParams, PageId } from './nav';
@@ -46,6 +45,7 @@ export const CALENDAR_RECORD_PARAM = 'calendarRecordId';
  */
 export interface CalendarEvent {
   uid: string;
+  mark?: DueMark;
   date: string;
   summary: string;
   description?: string;
@@ -85,6 +85,7 @@ export interface CollectCalendarOptions {
  */
 export function collectCalendarEvents(data: AppData, today: Date, opts: CollectCalendarOptions = {}): CalendarEvent[] {
   const initialsOnly = opts.initialsOnly ?? true;
+  const todayIso = toISO(today);
   const cutoff = opts.cutoff === undefined ? toISO(addDays(today, -30)) : (opts.cutoff ?? '');
   const includeAssessments = opts.includeAssessments ?? false;
   const includeInitialReportCopy = opts.includeInitialReportCopy ?? false;
@@ -94,6 +95,9 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
   const push = (e: CalendarEvent) => {
     if (!parseISO(e.date)) return;
     if (cutoff && e.date < cutoff) return;
+    if (e.mark && e.mark.kind !== 'plain') {
+      e.description = [dueText(e.mark, d => d), e.description].filter(Boolean).join('\n');
+    }
     events.push(e);
   };
 
@@ -113,8 +117,10 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     const p = m.person ? resolvePerson(m.person) : null;
     if (p?.kind === 'student' && p.rec.dismissed) continue;
     const tentative = m.status === 'Tentative';
-    const due = iepMeetingDue(data, m);
-    const desc = [m.status && `Status: ${m.status}`, due && `IEP due: ${due}`, !initialsOnly && m.notes].filter(Boolean).join('\n');
+    const mark = meetingMark(data, m, todayIso);
+    const due = dueText(mark, d => d);
+    // Same words as the Meetings page: "Annual IEP due Legal … · Target …".
+    const desc = [m.status && `Status: ${m.status}`, due && `${mark.heading} due: ${due}`, !initialsOnly && m.notes].filter(Boolean).join('\n');
     push({
       uid: `iep-${m.id}`,
       date: m.date,
@@ -159,16 +165,22 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
   for (const s of data.students) {
     if (s.dismissed) continue;
     const params: NavParams = { studentId: s.id };
-    push({ uid: `annual-${s.id}`, date: s.annualDue, summary: `Annual IEP due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
-    push({ uid: `triennial-${s.id}`, date: s.triennialDue, summary: `Triennial due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
-    push({ uid: `transfer-${s.id}`, date: transferIepDue(s, data.settings), summary: `Transfer IEP due – ${name(s)}`, description: calendarNote(data.settings.tracker, s.transferVerified ?? '', transferIepDue(s, data.settings)) || undefined, kind: 'milestone', timed: false, page: 'caseload', params });
+    const annual = cycleMark(s, 'annual', todayIso);
+    const triennial = cycleMark(s, 'triennial', todayIso);
+    push({ uid: `annual-${s.id}`, date: annual.shown, mark: annual, summary: `Annual IEP due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
+    push({ uid: `triennial-${s.id}`, date: triennial.shown, mark: triennial, summary: `Triennial due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseload', params });
+    const revision = reevalArdOwed(data, s.id, todayIso);
+    if (revision) push({ uid: `reviard-${s.id}`, date: revision.due, mark: revisionMark(revision.due, data.settings, todayIso), summary: `Revision ARD due – ${name(s)}`, kind: 'milestone', timed: false, page: 'iep', params });
+    const transfer = transferIepDue(s, data.settings);
+    push({ uid: `transfer-${s.id}`, date: transfer, mark: transfer ? transferMark(transfer, transferIepEstimated(s, data.settings), todayIso, s.transferAbsences) : undefined, summary: `Transfer IEP due – ${name(s)}`, description: calendarNote(data.settings.tracker, s.transferVerified ?? '', transferIepDue(s, data.settings)) || undefined, kind: 'milestone', timed: false, page: 'caseload', params });
   }
 
-  for (const { student, reedBy } of buildCaseloadEvalAgenda(data, toISO(today)).needs) {
+  for (const { student, reedBy } of buildCaseloadEvalAgenda(data, todayIso).needs) {
     push({
       uid: `reed-${student.id}`,
-      date: reedBy,
+      date: reedBy, mark: reedMark(reedBy, todayIso),
       summary: `Finish REED – ${name(student)}`,
+      params: { studentId: student.id, startReeval: '1' },
       kind: 'milestone',
       timed: false,
       page: 'caseloadEvals',
@@ -183,9 +195,11 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     if (includeAssessments && ev.assessmentDate) {
       push({ uid: `celassess-${ev.id}`, date: ev.assessmentDate, summary: `Eval assessment – ${name(s)}`, kind: 'appointment', ...eventTime(ev.assessmentDate, ev), page: 'caseloadEvals', params });
     }
-    push({ uid: `celpeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send eval to peer review – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseloadEvals', params });
+    const peer = peerMark(ev, data, todayIso);
+    if (!reportFinished(ev)) push({ uid: `celpeer-${ev.id}`, date: peer.shown, mark: peer, summary: `Ask for peer review – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseloadEvals', params });
     if (ev.consentDate) {
-      push({ uid: `celiep-${ev.id}`, date: caseloadEvalIepDue(ev, data), summary: `Eval IEP due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseloadEvals', params });
+      const report = reevalMark(ev, data, todayIso);
+      push({ uid: `celiep-${ev.id}`, date: report.shown, mark: report, summary: `Eval report due – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseloadEvals', params });
     }
   }
 
@@ -195,13 +209,15 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     if (includeAssessments && ev.assessmentDate) {
       push({ uid: `iniassess-${ev.id}`, date: ev.assessmentDate, summary: `Initial eval assessment – ${name(ev)}`, kind: 'appointment', ...eventTime(ev.assessmentDate, ev), page: 'initialEvals', params });
     }
-    push({ uid: `inipeer-${ev.id}`, date: ev.peerReviewBy, summary: `Send initial eval to peer review – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
+    const peer = peerMark(ev, data, todayIso);
+    if (!reportFinished(ev) && ev.consentDate) push({ uid: `inipeer-${ev.id}`, date: peer.shown, mark: peer, summary: `Ask for peer review (initial eval) – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
     if (reportFinished(ev)) {
-      push({ uid: `iniard-${ev.id}`, date: initialArdDue(ev, data.settings), summary: `Initial ARD due – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
+      const ard = ardMark(ev, data.settings, todayIso);
+      push({ uid: `iniard-${ev.id}`, date: ard.shown, mark: ard, summary: `Initial ARD due – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
     } else {
-      const due = initialEvalDue(ev, data.settings);
+      const report = initialMark(ev, data.settings, todayIso);
       const limit = initialEvalLimit(ev, data.settings);
-      push({ uid: `inidue-${ev.id}`, date: due, summary: `Initial eval due – ${name(ev)}`, description: (due === limit.date && limit.note) || undefined, kind: 'milestone', timed: false, page: 'initialEvals', params });
+      push({ uid: `inidue-${ev.id}`, date: report.shown, mark: report, summary: `Initial eval due – ${name(ev)}`, description: (report.shown === limit.date && limit.note) || undefined, kind: 'milestone', timed: false, page: 'initialEvals', params });
     }
     if (includeInitialReportCopy && !ev.reportSentDate) {
       const copy = initialReportCopyDue(data, ev);
@@ -452,7 +468,7 @@ export function buildWeekSchedule(
     sessionCount += sessions.length;
     meetingCount += meetings.length;
     milestoneCount += milestones.length;
-    if (iso < todayIso) overdueCount += meetings.length + milestones.length;
+    if (iso < todayIso) overdueCount += meetings.length + milestones.filter(e => !e.mark || e.mark.overdue).length;
 
     days.push({
       iso,

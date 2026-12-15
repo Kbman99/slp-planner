@@ -11,6 +11,8 @@ import {
   normalizeData,
 } from './defaults';
 import { UNSAVED_EDITS } from './saver';
+import { toStoredData } from './availabilityStorage';
+import { validISO } from './dates';
 import { WEEKDAYS, type AppData, type CollectionKey } from './types';
 
 /**
@@ -40,7 +42,7 @@ const contact = { date: '', contactType: '', notes: '' };
 
 const RECORDS: Record<CollectionKey, RecordCheck> = {
   students: { label: 'student', sinceFirstVersion: true, shape: newStudent(), required: ['firstName', 'lastName'] },
-  iepMeetings: { label: 'IEP meeting', sinceFirstVersion: true, shape: newIepMeeting(), required: ['date', 'person', 'checklist'] },
+  iepMeetings: { label: 'meeting', sinceFirstVersion: true, shape: newIepMeeting(), required: ['date', 'person', 'checklist'] },
   caseloadEvals: { label: 'caseload evaluation', sinceFirstVersion: true, shape: newCaseloadEval(), required: ['studentId', 'checklist'] },
   initialEvals: { label: 'initial evaluation', sinceFirstVersion: true, shape: newInitialEval(), required: ['firstName', 'lastName', 'checklist'] },
   dismissals: { label: 'dismissal', sinceFirstVersion: true, shape: { studentId: '', date: '', reason: '', notes: '' }, required: ['studentId', 'date'] },
@@ -79,6 +81,24 @@ function wrongField(shape: object, value: Json): string {
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isStringList = (v: unknown) => Array.isArray(v) && v.every(isString);
+
+function validIeps(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value)) return false;
+  let newerStart = '';
+  for (const iep of value) {
+    if (!isObject(iep) || !isString(iep.start) || !isString(iep.end) ||
+        !validISO(iep.start) || !validISO(iep.end) || iep.start >= iep.end ||
+        (newerStart && iep.end > newerStart) ||
+        ![iep.serviceMinutes, iep.sessionsPerPeriod].every(n => n === null || (typeof n === 'number' && Number.isFinite(n) && n >= 0)) ||
+        ![iep.perPeriod, iep.iepSetting, iep.primaryEligibility, iep.secondaryEligibility].every(isString) ||
+        typeof iep.speechOnly !== 'boolean' || !isStringList(iep.goalAreas) ||
+        !Array.isArray(iep.goals) || !iep.goals.every(g => isObject(g) &&
+          [g.id, g.goal, g.nickname, g.fullGoal].every(isString) && isStringList(g.targets))) return false;
+    newerStart = iep.start;
+  }
+  return true;
+}
 const isIndex = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
 function wrongAvailabilityDaysField(days: unknown): string {
@@ -162,6 +182,8 @@ function checkRecords(key: CollectionKey, list: unknown[]) {
     if (missing) throw damaged(i, `is missing its “${missing}”`);
     let wrong = key === 'sessionDrafts' ? wrongSessionDraftField(rec) : wrongField(shape, rec);
     if (!wrong && key === 'availability') wrong = wrongAvailabilityDaysField(rec.days);
+    if (!wrong && key === 'students' && !validIeps(rec.ieps)) wrong = 'ieps';
+    if (!wrong && key === 'students' && rec.iepSetting !== undefined && !isString(rec.iepSetting)) wrong = 'iepSetting';
     if (wrong) throw damaged(i, `has a “${wrong}” value that can't be read`);
   });
 }
@@ -199,6 +221,12 @@ export function readBackup(text: string): AppData {
   }
 }
 
+/**
+ * The planner as backup file text. Availability rows carry the 15-minute grid older releases read alongside the
+ * 5-minute one (availabilityStorage.ts), and `version` stays 1, so an older release can still restore the file.
+ */
+export const backupText = (d: AppData, space?: number): string => JSON.stringify(toStoredData(d), null, space);
+
 /** True for a backup made with the app lock on, which needs its password before readBackup(). */
 export function isSealedBackup(text: string): boolean {
   try {
@@ -218,7 +246,7 @@ export function recordCounts(d: AppData): { label: string; count: number }[] {
     n(d.sessionLogs.length, 'session log'),
     n(d.plannedSessions.length, 'planned session'),
     n(d.sessionDrafts.length, 'unfinished session'),
-    n(d.iepMeetings.length, 'IEP meeting'),
+    n(d.iepMeetings.length, 'meeting'),
     n(d.caseloadEvals.length + d.initialEvals.length, 'evaluation'),
     n(d.dismissals.length, 'dismissal'),
     n(Object.values(d.progressReports).reduce((sum, marks) => sum + Object.keys(marks).length, 0), 'progress report mark'),

@@ -280,6 +280,7 @@ export const hasData = (g: GoalScore) =>
   Boolean(
     g.score.trim() ||
       g.level ||
+      g.position ||
       g.rating ||
       g.support ||
       g.notes?.trim() ||

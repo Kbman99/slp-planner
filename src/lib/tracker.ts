@@ -2,6 +2,7 @@
 import type { AppData, Student } from './types';
 import { addDays, mondayOf, parseISO, toISO, weekdayMon0 } from './dates';
 import { activeStudents, canHaveSessions, listName } from './people';
+import { plansOn } from './schedule';
 
 export type WeekType = 'Direct' | 'Indirect' | 'No School';
 
@@ -25,6 +26,8 @@ export interface TrackerRow {
   weekExpected: number;
   /** Sessions with attendance logged this week (Mon–Sun). */
   weekLogged: number;
+  /** Makeups still owed on top of this week's remaining sessions (counting the whole current week as expected). */
+  makeupsLeft: number;
 }
 
 export interface ToSee {
@@ -202,6 +205,36 @@ export function weekStreak(data: AppData, today: Date): number {
   return streak;
 }
 
+/**
+ * Planned sessions that a past single day off (a holiday or staff day) cancelled, per student, with their dates.
+ * They count as excused ("No school") so the student doesn't owe a makeup; break weeks are already left out of
+ * the expected count. Plans set up on the day off itself (one-offs) aren't cancelled, and a date already logged
+ * for that student is left to its log.
+ */
+export function daysOffMissed(data: AppData, todayStr: string): Map<string, string[]> {
+  const t = data.settings.tracker;
+  const out = new Map<string, string[]>();
+  const days = t.noSchoolDays.filter((iso) => iso && iso <= todayStr && iso >= t.firstMonday && (!t.lastDay || iso <= t.lastDay));
+  if (!days.length) return out;
+  const logged = new Set<string>();
+  for (const l of data.sessionLogs) if (l.studentId && l.attendance && l.date) logged.add(`${l.studentId}|${l.date}`);
+  for (const iso of days) {
+    const open = { ...data, settings: { ...data.settings, tracker: { ...t, noSchoolDays: t.noSchoolDays.filter((d) => d !== iso) } } };
+    const held = new Set(plansOn(data, iso, todayStr).map((p) => p.id));
+    for (const p of plansOn(open, iso, todayStr)) {
+      if (held.has(p.id)) continue;
+      for (const sid of p.studentIds) {
+        if (logged.has(`${sid}|${iso}`)) continue;
+        const list = out.get(sid);
+        if (list) {
+          if (!list.includes(iso)) list.push(iso);
+        } else out.set(sid, [iso]);
+      }
+    }
+  }
+  return out;
+}
+
 /** The Monday a student's expectations start: the Monday on/after they enrolled (or were added), never before the first Monday. */
 function startMonday(dateAdded: string, firstMonday: string): string {
   const addMon = nextOrSameMondayIso(dateAdded);
@@ -293,6 +326,20 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
     }
   }
 
+  // Planned sessions a single day off cancelled count as excused, in weeks whose type the student is expected in.
+  const typeByMonday = new Map(weeks.map((w) => [w.monday, w.type]));
+  for (const [sid, dates] of daysOffMissed(data, todayStr)) {
+    const idx = idxById.get(sid);
+    if (idx === undefined) continue;
+    const s = eligible[idx];
+    for (const iso of dates) {
+      if (enrolledDates[idx] && iso < enrolledDates[idx]) continue;
+      if (!weekSessions(s.perPeriod === '3:1 Model' ? '3:1 Model' : 'Weekly', 1, typeByMonday.get(mondayIsoOf(iso)) ?? '')) continue;
+      excusedArr[idx]++;
+      if (iso >= cm && iso <= weekEnd) loggedWeekArr[idx]++;
+    }
+  }
+
   const firstIdx = lowerBoundWeek(weeks, firstMonday);
   const countSlpMiss = dow + 1 < sessionDays;
   const rows: TrackerRow[] = new Array(nEligible);
@@ -311,19 +358,23 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
     const twBase = stIdx < cmIdx ? prefixNonNoSchool[cmIdx] - prefixNonNoSchool[stIdx] : 0;
     const dw = dwBase + (inc && ct === 'Direct' ? fr : 0);
     const tw = twBase + (inc && ct !== '' && ct !== 'No School' ? fr : 0);
-    const raw =
+    const rawFor = (d: number, t: number) =>
       per === '3:1 Model'
-        ? n * dw
+        ? n * d
         : per === 'Weekly'
-          ? n * tw
+          ? n * t
           : per === 'Monthly'
-            ? (n * tw) / 4
+            ? (n * t) / 4
             : per === 'Yearly'
               ? all
-                ? (n * tw) / all
+                ? (n * t) / all
                 : 0
               : 0;
-    const expected = Math.floor(raw + 1e-9);
+    const expected = Math.floor(rawFor(dw, tw) + 1e-9);
+    // Through the end of this week: what's still needed before the week is over, makeups included.
+    const dwFull = dwBase + (inc && ct === 'Direct' ? 1 : 0);
+    const twFull = twBase + (inc && ct !== '' && ct !== 'No School' ? 1 : 0);
+    const neededByWeekEnd = Math.max(0, Math.floor(rawFor(dwFull, twFull) + 1e-9) - doneArr[i] - excusedArr[i]);
 
     const done = doneArr[i];
     const excused = excusedArr[i];
@@ -347,6 +398,7 @@ export function computeTracker(data: AppData, today: Date): TrackerResult {
       owed,
       weekExpected: exWeek,
       weekLogged: loggedThisWeek,
+      makeupsLeft: ct === 'No School' ? 0 : Math.max(0, neededByWeekEnd - Math.max(0, exWeek - loggedThisWeek)),
     };
     const left = exWeek - loggedThisWeek;
     if (left > 0 && ct !== 'No School') toSee.push({ studentId: s.id, name, left });

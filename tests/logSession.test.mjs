@@ -278,7 +278,7 @@ test('LogSessionPage renders active learner Last time strip, draft undo state, a
   assert.match(draftHtml, /Removed <strong>Zoe Patel<\/strong> from this session\./);
   assert.match(draftHtml, /Great focus/);
   assert.match(draftHtml, /Board game articulation/);
-  assert.match(draftHtml, /Generated note preview/);
+  assert.match(draftHtml, /Session note preview/);
 
   // The percent and Undo hold their space before anything is scored; otherwise + and - move out from under rapid taps.
   const count = (cls) => draftHtml.split(`class="${cls}"`).length - 1;

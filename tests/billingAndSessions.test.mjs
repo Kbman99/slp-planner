@@ -216,12 +216,13 @@ test('F7: Billing covers Aug–Jul with August rollover and preserves Aug–Jun 
   assert.equal(augOpts[11].value, '2027-07');
   assert.deepEqual(billing.monthRange(billing.WHOLE_YEAR, aug1), ['2026-08-01', '2027-07-31']);
 
-  // July sessions appear in Billing whole-year, Billing July month, and Dashboard notBilled
+  // July sessions appear in Billing whole-year, Billing July month, and Dashboard notBilled (absences included: they're billed too)
   const data = buildFixture('2026-07-15');
   const wholeRows = billing.billingRows(data, billing.WHOLE_YEAR, true, july);
   const julyRows = billing.billingRows(data, '2026-07', true, july);
-  assert.equal(wholeRows.length, 5);
-  assert.equal(julyRows.length, 5);
+  assert.equal(wholeRows.length, 6);
+  assert.equal(julyRows.length, 6);
+  assert.deepEqual(wholeRows.filter((r) => r.missed).map((r) => r.id), ['log-absent']);
   assert.equal(dashboard.computeDashboard(data, july).notBilled, wholeRows.length);
 
   // After August 1 rollover, prior-year July logs fall outside the new billing year

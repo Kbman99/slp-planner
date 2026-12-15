@@ -1,7 +1,7 @@
 // The Caseload Evals agenda: open re-evals grouped by how urgent their IEP due date is, students whose
 // triennial is coming up without a re-eval, and finished ones. Pure functions of AppData + today.
 import { addDaysISO, diffDays, fmtDowMD, fmtMD, parseISO } from './dates';
-import { caseloadEvalIepDue, caseloadEvalStage, dueTone, effectiveTriennialDue } from './evals';
+import { caseloadEvalIepDue, caseloadEvalStage, dueTone, effectiveTriennialDue, triennialStatutoryLimit } from './evals';
 import { reedBy } from './texasRules';
 import { activeStudents, personName } from './people';
 import { newCaseloadEval } from './defaults';
@@ -71,7 +71,7 @@ export function buildCaseloadEvalAgenda(data: AppData, todayISO: string): ReEval
     const covered = data.caseloadEvals.some(
       (ev) => ev.studentId === student.id && (caseloadEvalStage(ev) !== 'done' || !ev.consentDate || ev.consentDate >= cycleStart),
     );
-    if (!covered) out.needs.push({ student, due, reedBy: reedBy(data.settings.tracker, due) });
+    if (!covered) out.needs.push({ student, due, reedBy: reedBy(data.settings.tracker, triennialStatutoryLimit(student)) });
   }
   out.needs.sort((a, b) => a.due.localeCompare(b.due));
   return out;

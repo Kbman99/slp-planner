@@ -3,7 +3,7 @@
 // and never mutate existing SessionLogs or SessionDrafts.
 
 import { schoolClosureLabel, schoolClosureReason } from './calendarEvents';
-import { parseISO, todayISO } from './dates';
+import { fmtDate, parseISO, todayISO } from './dates';
 import { uid } from './defaults';
 import { canHaveSessions, listName } from './people';
 import {
@@ -397,9 +397,7 @@ function evaluateInternal(
       const reason = schoolClosureLabel(schoolClosureReason(tracker, targetDate));
       blockers.push({
         code: 'target-not-school-day',
-        message: reason
-          ? `Cannot create a moved session on ${targetDate} (${reason}).`
-          : `Cannot create a moved session on ${targetDate} (not a school day).`,
+        message: notSchoolDayMessage(targetDate, reason),
       });
     }
     if (
@@ -417,7 +415,7 @@ function evaluateInternal(
   } else {
     targetPlan = data.plannedSessions.find((p) => p.id === destination.targetPlanId);
     if (!targetPlan) {
-      blockers.push({ code: 'unknown-target-plan', message: 'Target planned session no longer exists.' });
+      blockers.push({ code: 'unknown-target-plan', message: 'That session is no longer available.' });
     } else {
       targetStart = targetPlan.start;
       targetMinutes = targetPlan.minutes;
@@ -625,4 +623,11 @@ export function applyStudentMove(
     targetPlanId,
     removedSourcePlan,
   };
+}
+
+/** Blocker text for a destination that isn't a school day. */
+export function notSchoolDayMessage(date: string, reason: string): string {
+  const day = fmtDate(date) || date;
+  if (!reason || /^weekend$/i.test(reason)) return `${day} is ${reason ? 'a weekend' : 'not a school day'}. Choose a school day.`;
+  return `${day} is not a school day: ${reason}. Choose a school day.`;
 }

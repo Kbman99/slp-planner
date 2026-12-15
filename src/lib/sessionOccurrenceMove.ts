@@ -4,6 +4,7 @@
 
 import { schoolClosureLabel, schoolClosureReason } from './calendarEvents';
 import { fmtDowMD, parseISO, todayISO } from './dates';
+import { notSchoolDayMessage } from './sessionMove';
 import { uid } from './defaults';
 import { canHaveSessions, listName, listShortName } from './people';
 import {
@@ -356,9 +357,7 @@ function evaluateInternal(
     const reason = schoolClosureLabel(schoolClosureReason(tracker, targetDate));
     blockers.push({
       code: 'target-not-school-day',
-      message: reason
-        ? `Cannot move session to ${targetDate} (${reason}).`
-        : `Cannot move session to ${targetDate} (not a school day).`,
+      message: notSchoolDayMessage(targetDate, reason),
     });
   }
 

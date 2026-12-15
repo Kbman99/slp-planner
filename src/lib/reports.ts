@@ -1,13 +1,14 @@
+import { cycleMark, dueText, reedMark, reevalMark, type DueMark } from './dueMarks';
 // Printable reports and spreadsheet exports. Pure functions: AppData + options in, paper-shaped content out.
 import { WEEKDAY_NAMES, ageNow, fmtDate, fmtDowMD, toISO } from './dates';
-import { progressNote } from './billing';
+import { isServedLog, progressNote } from './billing';
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
-import { annualStatutoryLimit, caseloadEvalIepDue, evalDone, transferIepDue, triennialStatutoryLimit } from './evals';
+import { evalDone, transferIepDue } from './evals';
 import { canHaveSessions, caregiverNames, findPerson, fullName, initials, listName, parseScore, personName, sortStudents } from './people';
 import { fmtClock, planDays } from './schedule';
 import { goalSummaries, type GoalSummary } from './snapshot';
 import { computeTracker } from './tracker';
-import { WEEKDAYS, type AppData, type Goal, type InitialEval, type ObjectiveScore, type SessionLog, type Student } from './types';
+import { WEEKDAYS, levelText, type AppData, type Goal, type InitialEval, type ObjectiveScore, type SessionLog, type Student } from './types';
 
 export type ReportId =
   | 'progress' | 'sessions' | 'glance'
@@ -225,7 +226,7 @@ class Ctx {
       ['Date of birth', fmtDate(s.dob), 'who'],
       ['ID number', s.idNumber, 'who'],
       ['Services', this.service(s)],
-      ['Annual IEP due', fmtDate(s.annualDue)],
+      ['Annual IEP due', dueText(cycleMark(s, 'annual', this.t))],
     ]);
 
   /** Name for a table row, where two students with the same name must be told apart. */
@@ -285,7 +286,7 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
           .filter((g) => g.goalId || g.score || g.notes)
           .map((g) =>
             join([
-              join([c.goalName.get(g.goalId) || 'Goal not picked', join([scoreText(g.score), g.level, g.support, g.rating])], ' · '),
+              join([c.goalName.get(g.goalId) || 'Goal not picked', join([scoreText(g.score), levelText(g), g.support, g.rating])], ' · '),
               ...c.objectives(g.goalId, g.objectives),
               g.notes?.trim(),
             ], '\n'))
@@ -315,8 +316,8 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
         ['Services', c.service(s)],
         ['Other services', s.services],
         ['Case manager', c.manager(s)],
-        ['Annual IEP due', fmtDate(s.annualDue)],
-        ['Triennial due', fmtDate(s.triennialDue)],
+        ['Annual IEP due', dueText(cycleMark(s, 'annual', c.t))],
+        ['Triennial due', dueText(cycleMark(s, 'triennial', c.t))],
         ['Transfer IEP due', fmtDate(transferIepDue(s, c.data.settings))],
         ['Home language', s.homeLanguage && `${s.homeLanguage}${s.interpreter ? ', interpreter needed' : ''}`],
         ['Areas of need', s.goalAreas.join(', ')],
@@ -417,33 +418,46 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
 
   dates(c) {
     const reed = new Map(buildCaseloadEvalAgenda(c.data, c.t).needs.map((n) => [n.student.id, n.reedBy]));
-    const due = (d: string, limit = d) => (d ? `${fmtDate(d)}${(limit || d) < c.t ? ' (overdue)' : ''}` : '');
+    const dated = (m: DueMark) => dueText(m) + (m.overdue ? ' (overdue)' : '');
     const list = c.students.map((s) => {
       const ev = c.data.caseloadEvals.find((e) => e.studentId === s.id && !evalDone(e));
       const ard = c.data.iepMeetings.filter((m) => !m.done && m.date >= c.t && findPerson(c.data, m.person)?.rec.id === s.id).map((m) => m.date).sort()[0] ?? '';
       const transfer = transferIepDue(s, c.data.settings);
-      const open = ([
-        ['Transfer IEP due', transfer],
-        ['Re-eval due', ev ? caseloadEvalIepDue(ev, c.data, c.t) : ''],
-        ['REED by', reed.get(s.id) ?? ''],
-      ] as const).filter(([, d]) => d).map(([label, d]) => `${label} ${due(d)}`);
-      return { s, ard, open, next: [s.annualDue, s.triennialDue, transfer].filter(Boolean).sort()[0] ?? '9999' };
+      const open: string[] = [];
+      if (transfer) open.push(`Transfer IEP due ${fmtDate(transfer)}${transfer < c.t ? ' (overdue)' : ''}`);
+      const recommendation = reed.get(s.id);
+      if (recommendation) open.push('REED · ' + dueText(reedMark(recommendation, c.t)));
+      const annual = cycleMark(s, 'annual', c.t);
+      const triennial = cycleMark(s, 'triennial', c.t);
+      const report = ev && reevalMark(ev, c.data, c.t);
+      if (report?.shown) open.push('Re-eval due ' + dated(report));
+      return { s, ard, open, annual, triennial, report, next: [annual.shown, triennial.shown, transfer].filter(Boolean).sort()[0] ?? '9999' };
     });
     list.sort((a, b) => a.next.localeCompare(b.next));
     const table: ReportTable = {
       columns: cols('Student', 'Grade', 'Annual IEP', 'Triennial', 'ARD date', 'Also open', 'Case manager'),
-      rows: list.map(({ s, ard, open }) =>
+      rows: list.map(({ s, ard, open, annual, triennial }) =>
         [
           c.rowName(s),
           s.grade,
-          due(s.annualDue, annualStatutoryLimit(s)),
-          due(s.triennialDue, triennialStatutoryLimit(s)),
+          dated(annual),
+          dated(triennial),
           fmtDate(ard),
           open.join('\n'),
           c.manager(s),
         ].map((v) => v || '—')),
     };
-    return { title: 'IEP and eval dates', sheets: single(table, [['As of', fmtDate(c.today)], ['Students', String(list.length)]]), csv: table, none: 'No active students on your caseload yet.' };
+    // Retain the readable columns and append sortable ISO dates for spreadsheets.
+    const fields = (m?: DueMark) => m?.shown
+      ? [m.shown, m.kind === 'targetPassed' ? 'legal' : m.kind, m.legal, m.target]
+      : ['', '', '', ''];
+    const csv: ReportTable = {
+      columns: [...table.columns, ...['Annual', 'Triennial', 'Re-eval'].flatMap(label =>
+        cols(label + ' date', label + ' basis', label + ' legal date', label + ' target date'))],
+      rows: list.map(({ annual, triennial, report }, i) =>
+        [...table.rows[i], ...fields(annual), ...fields(triennial), ...fields(report)]),
+    };
+    return { title: 'IEP and eval dates', sheets: single(table, [['As of', fmtDate(c.today)], ['Students', String(list.length)]]), csv, none: 'No active students on your caseload yet.' };
   },
 
   dataSheet(c) {
@@ -492,7 +506,7 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
     const students = new Map(c.everyone.map((s) => [s.id, s]));
     const goals = new Map(data.goals.map((g) => [g.id, g]));
     // Missed sessions keep their row, but with no minutes or note that could be billed. Same rule as the billing page.
-    const served = (l: SessionLog) => attended(l) || l.setting === 'Evaluation';
+    const served = isServedLog;
     const groupSize = new Map<string, number>();
     for (const l of data.sessionLogs) if (l.groupId && served(l)) groupSize.set(l.groupId, (groupSize.get(l.groupId) ?? 0) + 1);
     const columns = [...tight('Date', 'Student'), ...cols(
@@ -521,7 +535,7 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
         if (!worked.length) return [[...head, ...Array<string>(8).fill(''), ...tail]];
         return worked.map((g) => {
           const v = parseScore(g.score);
-          return [...head, c.goalName.get(g.goalId) ?? '', goals.get(g.goalId)?.fullGoal ?? '', g.score, v === null ? '' : String(Math.round(v)), g.level, g.support, g.rating, g.notes ?? '', ...tail];
+          return [...head, c.goalName.get(g.goalId) ?? '', goals.get(g.goalId)?.fullGoal ?? '', g.score, v === null ? '' : String(Math.round(v)), levelText(g), g.support, g.rating, g.notes ?? '', ...tail];
         });
       });
     // The whole table is far wider than a page, so the screen shows a sample of it.

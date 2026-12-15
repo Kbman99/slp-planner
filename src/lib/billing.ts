@@ -44,9 +44,36 @@ export function monthRange(month: string, today: Date): [string, string] {
 
 // ---------- Predicates & person resolution ----------
 
-/** True when a session log counts as billable (has a student/person and Present, Makeup, or Evaluation setting). */
+/**
+ * True when the session took place: Present or Makeup, or an Evaluation log with no attendance recorded
+ * (older Evaluation logs were saved without one). An Evaluation marked with any missed reason did not happen.
+ */
+export function isServedLog(log: Pick<SessionLog, 'attendance' | 'setting'>): boolean {
+  return log.attendance === 'Present' || log.attendance === 'Makeup' || (log.setting === 'Evaluation' && !log.attendance);
+}
+
+/** True when a session log counts as billable: it has a student/person and the session took place ({@link isServedLog}). */
 export function isBillableLog(log: Pick<SessionLog, 'studentId' | 'attendance' | 'setting'>): boolean {
-  return !!log.studentId && (log.attendance === 'Present' || log.attendance === 'Makeup' || log.setting === 'Evaluation');
+  return !!log.studentId && isServedLog(log);
+}
+
+/** True when a session was logged as missed (any attendance other than one that was served). */
+export function isMissedLog(log: Pick<SessionLog, 'attendance' | 'setting'>): boolean {
+  return !!log.attendance && !isServedLog(log);
+}
+
+/**
+ * True when a log belongs in the Billing Log: sessions served, and missed sessions too, since absences are
+ * still recorded in the district's billing system. Minutes and "students seen" still count served sessions only.
+ */
+export function inBillingLog(log: Pick<SessionLog, 'studentId' | 'attendance' | 'setting'>): boolean {
+  return !!log.studentId && (isServedLog(log) || isMissedLog(log));
+}
+
+/** Suggested note for a missed session, used until the SLP writes her own in the Billing Log. */
+export function absenceNote(log: Pick<SessionLog, 'attendance'>, studentName: string): string {
+  const fnm = /^(\S+)/.exec(`${studentName} `)?.[1] ?? '';
+  return `${fnm} did not receive a speech-language session: ${log.attendance}.`;
 }
 
 export interface BillingNavTarget {
@@ -72,6 +99,8 @@ export interface BillingRow {
   idNumber: string;
   grade: string;
   note: string;
+  /** A missed session: no minutes, and its note is the SLP's own (or a suggested one until she writes it). */
+  missed: boolean;
   /** Mirror of log.billed (the Billed ✓ column). */
   billed: boolean;
   /** Navigation target for the Student link (null when the person id cannot be resolved). */
@@ -88,7 +117,7 @@ export function billingRows(
   const rows: BillingRow[] = [];
   for (const log of data.sessionLogs) {
     if (!log.date || log.date < st || log.date > en) continue;
-    if (!isBillableLog(log)) continue;
+    if (!inBillingLog(log)) continue;
     if (notBilledOnly && log.billed) continue;
     const p = findPerson(data, log.studentId);
     const student = p ? fullName(p.rec) : '';
@@ -99,7 +128,8 @@ export function billingRows(
       student,
       idNumber: stu?.idNumber ?? '',
       grade: p?.rec.grade ?? '',
-      note: progressNote(data, log, student),
+      note: isMissedLog(log) ? log.billingNote?.trim() || absenceNote(log, student) : progressNote(data, log, student),
+      missed: isMissedLog(log),
       billed: log.billed,
       nav: p
         ? p.kind === 'student'

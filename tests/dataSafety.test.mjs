@@ -28,7 +28,8 @@ async function fixture(dir) {
       return data;
     };
     const db = open(path.join(dir, 'data', 'slp-planner.db'));
-    db.replaceAll(planner(3));
+    db.replaceAll(defaults.emptyData());
+    await writeFile(path.join(dir, 'upgrade.json'), JSON.stringify(planner(3)));
     db.close();
     await writeFile(path.join(dir, 'data', 'telemetry.json'), JSON.stringify({ consent: false, consentVersion: 99 }));
     await writeFile(path.join(dir, 'backup.json'), JSON.stringify(planner(1)));

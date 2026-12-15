@@ -1,5 +1,5 @@
 // Focused tests for effective planned-session setting behavior across:
-// sessionSetting, sessionDraft, sessionWeekProjection, sessionMove, calendarEvents/AvailabilityCalendar,
+// sessionSetting, sessionDraft, sessionWeekProjection, sessionMove, calendarEvents,
 // mixed partial logging, move cycles, repeating exceptions, legacy/backup records, and Undo/no-op safety.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -312,7 +312,7 @@ test('repeating plan single-date exceptions never mutate template setting and pr
   assert.equal(week2.events.find((e) => e.id === 'plan:rep-group:2026-12-14')?.settingLabel, 'Group');
   assert.equal(week2.events.find((e) => e.id === 'plan:rep-solo:2026-12-14')?.settingLabel, 'Individual');
 
-  // AvailabilityCalendar week schedule parity
+  // Calendar week schedule parity
   const calWeek1 = calendarEvents.buildWeekSchedule(moved.data, '2026-12-07', new Date(2026, 11, 7));
   const mon1 = calWeek1.schoolDays.find((d) => d.iso === '2026-12-07');
   assert.equal(sessionSetting.effectivePlanSetting(mon1.sessions.find((s) => s.plan.id === 'rep-group').plan), 'Individual');

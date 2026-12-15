@@ -976,7 +976,7 @@ export function importFromXlsx(
   const counts: ImportCount[] = [
     { label: 'Caseload students', count: data.students.length },
     { label: 'Initial evals', count: data.initialEvals.length },
-    { label: 'IEP meetings', count: data.iepMeetings.length },
+    { label: 'Meetings', count: data.iepMeetings.length },
     { label: 'Caseload evals', count: data.caseloadEvals.length },
     { label: 'Dismissals', count: data.dismissals.length },
     { label: 'Progress report rows', count: Object.keys(data.progressReports).length },

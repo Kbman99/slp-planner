@@ -7,10 +7,15 @@ import { hasSchoolYear, isSchoolDay } from './schoolDays';
 import { overlappingCommitments, timedCommitmentLabel, type TimedCommitment } from './timedCommitments';
 import { WEEKDAYS, type AppData, type AvailabilityRow, type PlannedSession, type Student, type Weekday } from './types';
 
-/** The stored grid: 15-minute slots from 7:00 to 4:00. The school day shown is a window of it (settings.schoolDay). */
+/** The stored availability grid: 5-minute slots from 7:00 to 4:00. The school day shown is a window of it (settings.schoolDay). */
 export const SCHEDULE_START = 7 * 60;
+export const GRID_MIN = 5;
+export const SCHEDULE_SLOTS = 108;
+/** The calendar's step: where sessions snap when dragged, and how far apart suggested start times are. */
 export const SLOT_MIN = 15;
-export const SCHEDULE_SLOTS = 36;
+/** Grids saved before 5-minute slots: 36 slots of 15 minutes. */
+const LEGACY_GRID_MIN = 15;
+const LEGACY_SLOTS = 36;
 /** The furthest a repeating plan's preview checks bookings and availability. */
 export const PLAN_CHECK_DAYS = 56;
 /** A slot marked free on purpose, over a busy layer below. */
@@ -29,8 +34,8 @@ export type Layer = 'student' | 'studentDay' | 'grade' | 'gradeDay' | '';
 export const blankSlots = () => Array<string>(SCHEDULE_SLOTS).fill('');
 
 /** Slot index holding minute `min` (may be outside 0..SCHEDULE_SLOTS-1). */
-export const slotOf = (min: number) => Math.floor((min - SCHEDULE_START) / SLOT_MIN);
-export const minOf = (slot: number) => SCHEDULE_START + slot * SLOT_MIN;
+export const slotOf = (min: number) => Math.floor((min - SCHEDULE_START) / GRID_MIN);
+export const minOf = (slot: number) => SCHEDULE_START + slot * GRID_MIN;
 
 /** "10:15", "1:30": the school-day clock, no am/pm (as on the sheet). */
 export function fmtClock(min: number): string {
@@ -55,7 +60,7 @@ export const fmtRange = (start: number, minutes: number) => `${fmtClock(start)}�
 export function daySlots(data: AppData): { from: number; to: number } {
   const { start, end } = data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY;
   const from = Math.max(0, slotOf(start));
-  const to = Math.min(SCHEDULE_SLOTS, Math.max(from + 1, Math.ceil((end - SCHEDULE_START) / SLOT_MIN)));
+  const to = Math.min(SCHEDULE_SLOTS, Math.max(from + 1, Math.ceil((end - SCHEDULE_START) / GRID_MIN)));
   return { from, to };
 }
 
@@ -492,11 +497,11 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
 
   const schoolDay = data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY;
   const earliestStart = Math.max(schoolDay.start, SCHEDULE_START);
-  const latestEnd = Math.min(schoolDay.end, SCHEDULE_START + SCHEDULE_SLOTS * SLOT_MIN);
+  const latestEnd = Math.min(schoolDay.end, SCHEDULE_START + SCHEDULE_SLOTS * GRID_MIN);
   if (draft.minutes > latestEnd - earliestStart) {
     return empty(
       `School day is ${fmtClock(earliestStart)}–${fmtClock(latestEnd)}.`,
-      `A ${draft.minutes}-minute session does not fit inside school hours (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}).`,
+      `Shorten the session to fit the school day, ${fmtClock(earliestStart)}–${fmtClock(latestEnd)}.`,
     );
   }
 
@@ -549,8 +554,8 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
   if (missingAvailability.length > 0) {
     const who = missingAvailability.map((m) => m.name).join(', ');
     return empty(
-      'Availability info is required for every selected student before suggesting times.',
-      `No availability schedule is painted yet for ${who}. Paint their grade or student schedule in Availability first.`,
+      'Add availability for each student to see suggested times.',
+      `In Availability, add a schedule for ${who} or their grade.`,
       { missingAvailability },
     );
   }
@@ -573,7 +578,7 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
 
   const repeatLabel = draft.everyWeeks === 1 ? 'weekly' : `every-${draft.everyWeeks}-week`;
   const scope = repeating
-    ? `Checked starts ${fmtMD(searchStart)}–${fmtMD(searchEnd)} (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}), verifying up to ${repeatOccurrences} ${repeatLabel} occurrences against student availability, enrollment, your booked sessions, and timed meetings.`
+    ? `Start times checked for ${fmtMD(searchStart)}–${fmtMD(searchEnd)}, ${fmtClock(earliestStart)}–${fmtClock(latestEnd)}. We checked availability, enrollment, sessions and meetings for up to ${repeatOccurrences} ${draft.everyWeeks === 1 ? 'weeks' : `${repeatLabel} dates`}.`
     : `Checked open school days ${fmtMD(searchStart)}–${fmtMD(searchEnd)} (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}) against student availability, enrollment, your booked sessions, and timed meetings.`;
 
   const activeOn = (iso: string): Student[] =>
@@ -724,12 +729,34 @@ export interface LegacyAvailabilityRow {
 export const isLegacyAvailability = (rows: unknown[]): boolean =>
   rows.some((r) => !!r && typeof r === 'object' && !('days' in (r as object)));
 
-/** Sheet-shaped slots (from 8:00) placed on the stored 7:00 grid. */
+/** Sheet-shaped slots (15 minutes each, from 8:00) placed on the stored 7:00 grid. */
 export function fromSheetSlots(slots: string[]): string[] {
   const out = blankSlots();
   const at = slotOf(SHEET_START);
-  slots.slice(0, SHEET_SLOT_COUNT).forEach((v, i) => (out[at + i] = v ?? ''));
+  const per = LEGACY_GRID_MIN / GRID_MIN;
+  slots.slice(0, SHEET_SLOT_COUNT).forEach((v, i) => {
+    for (let k = 0; k < per; k++) out[at + i * per + k] = v ?? '';
+  });
   return out;
+}
+
+/** A layer saved with 15-minute slots, split into 5-minute ones; anything else is returned as it is. */
+export function toFineSlots(slots: string[]): string[] {
+  if (!Array.isArray(slots) || slots.length !== LEGACY_SLOTS) return slots;
+  const per = LEGACY_GRID_MIN / GRID_MIN;
+  return slots.flatMap((v) => Array<string>(per).fill(v ?? ''));
+}
+
+/** An availability row moved onto the 5-minute grid (unchanged, same object, when it already is). */
+export function toFineRow(row: AvailabilityRow): AvailabilityRow {
+  const days = row.days ?? {};
+  const legacy = row.slots?.length === LEGACY_SLOTS || Object.values(days).some((d) => d?.length === LEGACY_SLOTS);
+  if (!legacy) return row;
+  return {
+    ...row,
+    slots: toFineSlots(row.slots),
+    days: Object.fromEntries(Object.entries(days).map(([k, d]) => [k, d ? toFineSlots(d) : d])),
+  };
 }
 
 /**

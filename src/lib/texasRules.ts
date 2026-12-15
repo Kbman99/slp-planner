@@ -9,14 +9,14 @@ export const RULES_2027 = '2027-07-01';
 
 /** Absences extend a deadline only from this many school days. */
 const ABSENCES_COUNT_FROM = 3;
-const extraDays = (absences: number | undefined) => ((absences ?? 0) >= ABSENCES_COUNT_FROM ? absences! : 0);
+export const absenceExtensionDays = (absences: number | undefined) => ((absences ?? 0) >= ABSENCES_COUNT_FROM ? absences! : 0);
 
 /** Last day to send the ARD notice: 5 school days before, or 10 calendar days from July 1, 2027. */
 export function noticeDue(t: TrackerSettings, meeting: string): { date: string; rule: string } {
   if (!parseISO(meeting)) return { date: '', rule: '' };
   return meeting >= RULES_2027
-    ? { date: addDaysISO(meeting, -10), rule: '10 calendar days before' }
-    : { date: addSchoolDays(t, meeting, -5), rule: '5 school days before' };
+    ? { date: addDaysISO(meeting, -10), rule: '10 calendar days before the meeting' }
+    : { date: addSchoolDays(t, meeting, -5), rule: '5 school days before the meeting' };
 }
 
 export interface EvalReportRule {
@@ -40,7 +40,7 @@ export function evalReportDue(
   notEnrolled?: boolean,
 ): EvalReportRule {
   if (!parseISO(consent)) return { date: '', rule: '', june30: false, estimated: false, note: '' };
-  const extra = notEnrolled ? 0 : extraDays(absences);
+  const extra = notEnrolled ? 0 : absenceExtensionDays(absences);
   const last = lastDayFor(t, consent);
   const left = last ? schoolDaysBetween(t, consent, last) : Infinity;
   if (left >= 35 && left < 45 && !extra) {
@@ -48,7 +48,7 @@ export function evalReportDue(
     const projected = last !== t.lastDay;
     return {
       date: `${last.slice(0, 4)}-06-30`,
-      rule: `Consent came ${left} school days before the last day, so it is due June 30`,
+      rule: `The June 30 rule applies because consent came ${left} school days before school ended`,
       june30: true,
       estimated: projected || isEstimatedCount(t, consent, last),
       note: [projected && "That school year's last day isn't entered, so it is estimated.", calendarNote(t, consent, last)].filter(Boolean).join(' '),
@@ -99,7 +99,7 @@ export function initialArdRule(
       const date = addSchoolDays(t, addDaysISO(start, -1), 15);
       return {
         date,
-        rule: '15th school day of the following school year (June 30 end-of-year rule, even if the report is written early)',
+        rule: '15th school day of next year. The June 30 rule applies even if the report is ready early',
         afterSummer: true,
         june30: true,
         summerEsy: false,
@@ -117,7 +117,7 @@ export function initialArdRule(
     const date = addSchoolDays(t, addDaysISO(start, -1), 15);
     return {
       date,
-      rule: '15th school day of the following school year (30th calendar day falls in summer)',
+      rule: '15th school day of next year, because the 30th calendar day falls in summer',
       afterSummer: true,
       june30: false,
       summerEsy: false,
@@ -145,9 +145,38 @@ export function reportCopyDue(t: TrackerSettings, meeting: string, rule: EvalRep
 /** TEA's advice: finish the review of existing data 45 school days before the three-year date. */
 export const reedBy = (t: TrackerSettings, triennial: string) => (parseISO(triennial) ? addSchoolDays(t, triennial, -45) : '');
 
+/** The SLP's part on an evaluation team (AISD): report manager on a speech-only evaluation, else support evaluator. */
+export type EvalRole = 'reportManager' | 'supportEvaluator';
+export const EVAL_ROLE_LABEL: Record<EvalRole, string> = { reportManager: 'report manager', supportEvaluator: 'support evaluator' };
+/** AISD internal deadlines: school days before the federal (legal) report due date that each role's part is due. */
+export const INTERNAL_DUE_SCHOOL_DAYS: Record<EvalRole, number> = { reportManager: 5, supportEvaluator: 7 };
+/** Every speech-language evaluation is peer reviewed; the request goes out this many school days before the internal due date. */
+export const PEER_REQUEST_SCHOOL_DAYS = 2;
+
+/** `n` school days before `iso`; weekdays only when the school calendar can't answer (not set up yet). */
+function schoolDaysBefore(t: TrackerSettings, iso: string, n: number): string {
+  const d = parseISO(iso);
+  if (!d) return '';
+  const counted = addSchoolDays(t, iso, -n);
+  if (counted) return counted;
+  let left = n;
+  while (left > 0) {
+    d.setDate(d.getDate() - 1);
+    if (d.getDay() !== 0 && d.getDay() !== 6) left--;
+  }
+  return toISO(d);
+}
+
+/** Internal due date for the SLP's part of an evaluation: 5 (report manager) or 7 (support evaluator) school days before the federal due date. */
+export const internalReportDue = (t: TrackerSettings, federal: string, role: EvalRole) =>
+  schoolDaysBefore(t, federal, INTERNAL_DUE_SCHOOL_DAYS[role]);
+
+/** Last day to ask a colleague for the peer review: 2 school days before the internal due date. */
+export const peerRequestBy = (t: TrackerSettings, internal: string) => schoolDaysBefore(t, internal, PEER_REQUEST_SCHOOL_DAYS);
+
 /** A transfer student's IEP: 20 school days from the day eligibility was verified. */
 export function transferIepLimit(t: TrackerSettings, verified: string, absences?: number): string {
-  return parseISO(verified) ? addSchoolDays(t, verified, 20 + extraDays(absences)) : '';
+  return parseISO(verified) ? addSchoolDays(t, verified, 20 + absenceExtensionDays(absences)) : '';
 }
 
 /** The finished IEP to parents: 10 school days from July 1, 2027; before that only "as soon as possible" (''). */

@@ -93,6 +93,10 @@ export const pageTimeBucket = (ms: number) =>
 const taskTimeBucket = (ms: number) =>
   pick(ms, [[10 * S, 'lt10s'], [30 * S, '10-30s'], [M, '30s-1m'], [2 * M, '1-2m'], [5 * M, '2-5m']], '5m_plus');
 
+export function trackSessionPeek(action: 'open' | 'next' | 'prev') {
+  track('feature', 'session_peek', action);
+}
+
 // ----- Tasks: open → done / cancel (or a task-specific outcome) -----
 const openTasks = new Map<Task, number>();
 
@@ -208,8 +212,21 @@ export function trackStartup() {
 export function useTask(task: Task | null, source?: string, stage?: { current: CancelStage }) {
   useEffect(() => {
     if (!task) return;
-    taskOpen(task, source);
-    return () => taskEnd(task, 'cancel', stage?.current);
+    // Strict Mode can mount, clean up and mount again in a single turn.
+    // Only count a logger that survived that turn, without merging separate visits.
+    let disposed = false;
+    let started = false;
+    const start = () => {
+      if (disposed) return;
+      taskOpen(task, source);
+      started = true;
+    };
+    if (task === 'log_session') queueMicrotask(start);
+    else start();
+    return () => {
+      disposed = true;
+      if (started) taskEnd(task, 'cancel', stage?.current);
+    };
     // Opened once per mount; the source is read at open time.
   }, [task]);
 }

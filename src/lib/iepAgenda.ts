@@ -1,7 +1,9 @@
-import { addDaysISO, fmtDate, mondayOf, parseISO, toISO, validISO } from './dates';
+import { cycleMark, reevalMark, ardMark, meetingMark, transferMark, type DueMark } from './dueMarks';
+import { addDaysISO, mondayOf, parseISO, toISO, validISO } from './dates';
 import {
+  EVAL_ARD_WINDOW_DAYS,
   annualStatutoryLimit,
-  caseloadEvalIepDue,
+  ardMeetingFor,
   effectiveAnnualDue,
   effectiveTriennialDue,
   evalDone,
@@ -11,25 +13,26 @@ import {
   initialArdDue,
   initialArdLegal,
   reevalTriennial,
+  reportFinished,
   transferIepDue,
+  transferIepEstimated,
   triennialStatutoryLimit,
 } from './evals';
 import { reedBy } from './texasRules';
 import type { AppData, IepMeeting } from './types';
 
 /**
- * A student with an open re-eval has two IEP dates: the re-eval's (consent + N calendar days) and the
- * triennial on their record. Returns a note naming both so the difference is explained, or ''.
+ * A student with an open re-eval has two IEP dates: the re-eval report's (consent + N calendar days) and the
+ * triennial on their record. Returns both marks so the form can show each with its rules in a tooltip, or null.
  */
-export function reevalDueNote(data: AppData, person: string): string {
+export function reevalDueMarks(data: AppData, person: string): { report: DueMark; triennial: DueMark | null } | null {
   const ev = data.caseloadEvals.find((e) => e.studentId === person && e.consentDate && !evalDone(e));
-  if (!ev) return '';
-  const triennial = data.students.find((s) => s.id === person)?.triennialDue;
-  const due = caseloadEvalIepDue(ev, data);
-  if (due === triennial) return `Re-eval due ${fmtDate(due)}, the triennial date`;
-  return `Re-eval due ${fmtDate(due)} (${data.settings.caseloadEvalDays} calendar days after consent)${
-    triennial ? ` · triennial due ${fmtDate(triennial)}` : ''
-  }`;
+  if (!ev) return null;
+  const report = reevalMark(ev, data);
+  if (!report.shown) return null;
+  const student = data.students.find(s => s.id === person);
+  const tri = student ? cycleMark(student, 'triennial') : null;
+  return { report, triennial: tri?.shown ? tri : null };
 }
 
 /** The REED date for a student with an open re-eval whose review of existing data isn't done, or ''. */
@@ -38,7 +41,7 @@ export function openReedBy(data: AppData, person: string): string {
   return ev && !ev.reedDate && !ev.consentDate ? reedBy(data.settings.tracker, reevalTriennial(data, ev)) : '';
 }
 
-export type SchedulingNeed = { person: string; meetingType: string; due: string; draft?: IepMeeting; note?: string; urgent?: boolean };
+export type SchedulingNeed = { person: string; meetingType: string; due: string; mark?: DueMark; draft?: IepMeeting; note?: string; urgent?: boolean };
 type MeetingFlag = { meeting: IepMeeting; due: string; past: boolean; late: boolean };
 /** A finished IEP whose copy hasn't gone to the parent; `due` is '' when no day count applies yet. */
 export type CopyOwed = { meeting: IepMeeting; due: string };
@@ -103,14 +106,14 @@ export function buildIepAgenda(data: AppData, today: string) {
     }
   }
 
-  const addNeed = (person: string, meetingType: string, due: string, cycleStart: string) => {
+  const addNeed = (person: string, meetingType: string, due: string, cycleStart: string, mark: DueMark) => {
     if (!parseISO(due) || due > soon) return;
     const key = keyOf(person, meetingType);
     const latest = latestDated.get(key);
     if (latest && latest > cycleStart) return;
     const draft = undated.get(key);
     if (draft) countedDrafts.add(draft.id);
-    scheduling.push({ person, meetingType, due, draft });
+    scheduling.push({ person, meetingType, due, draft, mark });
   };
   const dismissed = new Set<string>();
   for (const s of data.students) {
@@ -123,20 +126,29 @@ export function buildIepAgenda(data: AppData, today: string) {
     const annualLimit = annualStatutoryLimit(s);
     const triennialDue = effectiveTriennialDue(s, today);
     const triennialLimit = triennialStatutoryLimit(s);
-    addNeed(s.id, 'Annual', annualDue, addDaysISO(annualLimit || annualDue, -365));
-    addNeed(s.id, 'Triennial', triennialDue, addDaysISO(triennialLimit || triennialDue, -365));
+    addNeed(s.id, 'Annual', annualDue, addDaysISO(annualLimit || annualDue, -365), cycleMark(s, 'annual', today));
+    addNeed(s.id, 'Triennial', triennialDue, addDaysISO(triennialLimit || triennialDue, -365), cycleMark(s, 'triennial', today));
   }
   for (const [studentId, { due }] of openTransfers) {
     // The 20 days are short, so a transfer shows here from the day eligibility is verified.
     if (transferMatched.has(studentId)) continue;
     const draft = undated.get(keyOf(studentId, ''));
     if (draft) countedDrafts.add(draft.id);
-    scheduling.push({ person: studentId, meetingType: '', due, draft, note: 'Transfer IEP · 20 school days from verified eligibility' });
+    const student = data.students.find((s) => s.id === studentId)!;
+    const mark = transferMark(due, transferIepEstimated(student, data.settings), today, student.transferAbsences);
+    scheduling.push({ person: studentId, meetingType: '', due, draft, mark, note: `Transfer IEP · ${mark.legalRule}` });
   }
   for (const e of data.initialEvals) {
     // Not on this caseload: someone else holds that ARD.
     if (dismissed.has(e.addedStudentId) || e.qualifies === 'Yes - not mine') continue;
     const person = e.addedStudentId || e.id;
+    // Once the report is locked, the first meeting after it is the ARD, whatever its type (as on the meeting row).
+    // A lock from long ago belongs to an older cycle whose ARD was never entered: nothing to schedule now.
+    const lock = reportFinished(e);
+    if (lock && lock <= today) {
+      if (today > addDaysISO(lock, EVAL_ARD_WINDOW_DAYS)) continue;
+      if (parseISO(ardMeetingFor(data, [e.id, e.addedStudentId].filter(Boolean), lock, today)?.date ?? '')) continue;
+    }
     const legal = initialArdLegal(e, data.settings, today);
     if (legal.summerEsy) {
       const key = keyOf(person, 'Initial');
@@ -156,11 +168,11 @@ export function buildIepAgenda(data: AppData, today: string) {
       continue;
     }
     const due = initialArdDue(e, data.settings, today);
-    addNeed(person, 'Initial', due, e.consentDate);
+    addNeed(person, 'Initial', due, e.consentDate, ardMark(e, data.settings, today));
   }
   for (const m of ordered) {
     if (!m.done && !parseISO(m.date) && !countedDrafts.has(m.id)) {
-      scheduling.push({ person: m.person, meetingType: m.meetingType, due: iepMeetingDue(data, m, today), draft: m });
+      scheduling.push({ person: m.person, meetingType: m.meetingType, due: iepMeetingDue(data, m, today), mark: meetingMark(data, m, today), draft: m });
     }
   }
   scheduling.sort((a, b) =>

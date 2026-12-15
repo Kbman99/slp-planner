@@ -78,7 +78,24 @@ test('availability restores weekday slots and migrates rows without days', () =>
   assert.deepEqual(read({ ...base, availability: [current] }).availability[0].days, days);
   const [migrated] = read(base).availability;
   assert.deepEqual(migrated.days, {});
-  assert.deepEqual(migrated.slots.filter(Boolean), legacy.slots.filter(Boolean));
+  // Sheet slots are 15 minutes; the stored grid is 5, so each painted slot becomes three.
+  assert.deepEqual(migrated.slots.filter(Boolean), legacy.slots.filter(Boolean).flatMap((v) => [v, v, v]));
+});
+
+test('availability saved with 15-minute slots moves onto the 5-minute grid on load', () => {
+  const base = firstVersionBackup();
+  const old = Array(36).fill('');
+  old[4] = 'lunch'; // 8:00–8:15
+  const dayOld = Array(36).fill('');
+  dayOld[0] = 'recess'; // 7:00–7:15
+  const row = { ...base.availability[0], slots: old, days: { mon: dayOld } };
+  const [fine] = read({ ...base, availability: [row] }).availability;
+  assert.equal(fine.slots.length, 108);
+  assert.deepEqual(fine.slots.slice(12, 15), ['lunch', 'lunch', 'lunch']);
+  assert.equal(fine.slots[15], '');
+  assert.deepEqual(fine.days.mon.slice(0, 4), ['recess', 'recess', 'recess', '']);
+  // Already fine: left alone.
+  assert.deepEqual(read({ ...base, availability: [fine] }).availability[0].slots, fine.slots);
 });
 
 test('availability rejects malformed weekday slots and unsupported weekday keys', () => {

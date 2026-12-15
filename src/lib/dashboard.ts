@@ -1,21 +1,18 @@
+import type { ProjectedWeekEvent } from './sessionWeekProjection';
+import { targetLabel, legalLabel, ardMark, cycleMark, initialMark, peerMark, reevalMark, revisionMark, reedMark, transferMark, type DueMark } from './dueMarks';
 // DASHBOARD tab calculations (pure functions of AppData + today).
 import type { AppData, Quarter, Student } from './types';
 import { QUARTERS } from './types';
 import type { NavParams, PageId } from './nav';
 import { computeTracker, weekStreak, type WeekType } from './tracker';
 import {
-  caseloadEvalIepDue,
   caseloadEvalStage,
+  reevalArdOwed,
   checklistProgress,
-  effectiveAnnualDue,
-  effectiveTriennialDue,
   evalDone,
   iepChecklistProgress,
   iepMeetingStats,
-  initialArdDue,
   initialArdLegal,
-  initialEvalDue,
-  initialEvalLimit,
   initialReportCopyDue,
   iepCopyOwed,
   noticeBy,
@@ -28,7 +25,7 @@ import {
   type EvalStage,
 } from './evals';
 import { buildCaseloadEvalAgenda } from './caseloadEvalAgenda';
-import { isBillableLog, monthRange, WHOLE_YEAR } from './billing';
+import { inBillingLog, monthRange, WHOLE_YEAR } from './billing';
 import { addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, parseISO, schoolYearStart, toISO } from './dates';
 import { activeStudents, canHaveSessions, createPersonIndex, hasServiceFrequency, listName, personName, weeklyMinutes } from './people';
 
@@ -57,6 +54,7 @@ export interface ComingItem {
   date: string;
   /** "m/d" (past), "Today", or "ddd m/d" */
   dateLabel: string;
+  mark?: DueMark;
   text: string;
   tone: ComingTone;
   page: PageId;
@@ -70,6 +68,7 @@ export interface DashEntry {
   /** ISO date the entry is about ('' when none). */
   date: string;
   dateLabel: string;
+  mark?: DueMark;
   note: string;
   tone: ComingTone;
   page: PageId;
@@ -83,6 +82,8 @@ export interface DashboardSummary {
   /** Sessions still to see this week, and who (caseload order). */
   toSee: number;
   toSeeList: { studentId: string; name: string; left: number }[];
+  /** Makeups still owed beyond this week's sessions, to fit in before the week ends. */
+  makeupsLeft: number;
   /** Makeups owed in total, and who owes the most first. */
   behind: number;
   owedList: { studentId: string; name: string; owed: number }[];
@@ -185,17 +186,17 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     if (evalDone(ev)) continue;
     const name = personName(data, ev.studentId);
     const params = { evalId: ev.id };
-    if (inRange(ev.peerReviewBy))
-      raw.push({ date: ev.peerReviewBy, text: `Send eval to peer review – ${name}`, page: 'caseloadEvals', params });
-    const due = caseloadEvalIepDue(ev, data, t);
-    if (inRange(due)) raw.push({ date: due, text: `Eval IEP due – ${name}`, page: 'caseloadEvals', params });
+    const peer = peerMark(ev, data, t);
+    if (!reportFinished(ev) && inRange(peer.shown)) raw.push({ date: peer.shown, mark: peer, text: `Ask for peer review – ${name}`, page: 'caseloadEvals', params });
+    const mark = reevalMark(ev, data, t);
+    if (inRange(mark.shown)) raw.push({ date: mark.shown, mark, text: `Eval report due – ${name}`, page: 'caseloadEvals', params });
   }
   for (const ev of data.initialEvals) {
     if (evalDone(ev)) continue;
     const name = listName(data, ev);
     const params = { evalId: ev.id };
-    if (inRange(ev.peerReviewBy))
-      raw.push({ date: ev.peerReviewBy, text: `Send initial eval to peer review – ${name}`, page: 'initialEvals', params });
+    const peer = peerMark(ev, data, t);
+    if (ev.consentDate && !reportFinished(ev) && inRange(peer.shown)) raw.push({ date: peer.shown, mark: peer, text: `Ask for peer review (initial eval) – ${name}`, page: 'initialEvals', params });
     const ard = !!reportFinished(ev);
     const ardLegal = ard ? initialArdLegal(ev, settings, t) : null;
     if (ardLegal?.summerEsy) {
@@ -203,32 +204,34 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
         (m) => m.meetingType === 'Initial' && m.date && (m.person === ev.id || (!!ev.addedStudentId && m.person === ev.addedStudentId)),
       );
       if (!scheduled) {
-        urgentManual.push({ date: '', dateLabel: 'ASAP', text: `Initial ARD (summer ESY) – ${name}`, tone: 'past', page: 'iep' });
+        urgentManual.push({ date: '', dateLabel: 'ASAP', text: `Initial ARD (summer ESY) – ${name}`, tone: 'soon', page: 'iep' });
       }
     } else {
-      const due = ard ? initialArdDue(ev, settings, t) : initialEvalDue(ev, settings, t);
+      const mark = ard ? ardMark(ev, settings, t) : initialMark(ev, settings, t);
       // Only legal dates carry the label; targets are calendar days and never estimated.
-      const legal = ardLegal ?? initialEvalLimit(ev, settings);
-      const est = due === legal.date && legal.estimated ? ' (estimated)' : '';
-      if (inRange(due)) raw.push({ date: due, text: `${ard ? 'Initial ARD' : 'Initial eval'} due${est} – ${name}`, page: 'initialEvals', params });
+      const est = mark.shown === mark.legal && mark.estimated ? ' (estimated)' : '';
+      if (inRange(mark.shown)) raw.push({ date: mark.shown, mark, text: `${ard ? 'Initial ARD' : 'Initial eval'} due${est} – ${name}`, page: 'initialEvals', params });
     }
     const copy = ev.reportSentDate ? '' : initialReportCopyDue(data, ev);
     if (inRange(copy)) raw.push({ date: copy, text: `Give parents the eval report – ${name}`, page: 'initialEvals', params });
   }
   for (const s of notDismissed) {
     const name = listName(data, s);
-    const annual = effectiveAnnualDue(s, t);
-    if (inRange(annual))
-      raw.push({ date: annual, text: `Annual IEP due – ${name}`, page: 'caseload', params: { studentId: s.id } });
-    const triennial = effectiveTriennialDue(s, t);
-    if (inRange(triennial))
-      raw.push({ date: triennial, text: `Triennial due – ${name}`, page: 'caseload', params: { studentId: s.id } });
+    const annual = cycleMark(s, 'annual', t);
+    if (inRange(annual.shown))
+      raw.push({ date: annual.shown, mark: annual, text: `Annual IEP due – ${name}`, page: 'caseload', params: { studentId: s.id } });
+    const triennial = cycleMark(s, 'triennial', t);
+    if (inRange(triennial.shown))
+      raw.push({ date: triennial.shown, mark: triennial, text: `Triennial due – ${name}`, page: 'caseload', params: { studentId: s.id } });
+    const revision = reevalArdOwed(data, s.id, t);
+    if (revision && inRange(revision.due)) raw.push({ date: revision.due, mark: revisionMark(revision.due, settings, t), text: `Revision ARD due – ${name}`, page: 'iep', params: { studentId: s.id } });
     const transfer = transferIepDue(s, settings);
-    if (inRange(transfer)) raw.push({ date: transfer, text: `Transfer IEP due${transferIepEstimated(s, settings) ? ' (estimated)' : ''} – ${name}`, page: 'caseload', params: { studentId: s.id } });
+    // The mark says "Est. legal" when the school calendar can't settle the count yet.
+    if (inRange(transfer)) raw.push({ date: transfer, mark: transferMark(transfer, transferIepEstimated(s, settings), t, s.transferAbsences), text: `Transfer IEP due – ${name}`, page: 'caseload', params: { studentId: s.id } });
   }
   for (const need of buildCaseloadEvalAgenda(data, t).needs) {
     if (inRange(need.reedBy))
-      raw.push({ date: need.reedBy, text: `Recommended REED target – ${listName(data, need.student)}`, page: 'caseloadEvals' });
+      raw.push({ date: need.reedBy, mark: reedMark(need.reedBy, t), text: `Recommended REED target – ${listName(data, need.student)}`, page: 'caseloadEvals' });
   }
   QUARTERS.forEach((q, i) => {
     const d = settings.progressDue[q];
@@ -238,7 +241,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   const attention: ComingItem[] = [...urgentManual];
   const comingUp: ComingItem[] = [];
   for (const r of raw) {
-    const tone = toneOf(r.date, t, soon);
+    const tone = r.mark?.passed && !r.mark.overdue && r.date < t ? 'soon' : toneOf(r.date, t, soon);
     (tone ? attention : comingUp).push({ ...r, tone, dateLabel: labelOf(r.date, tone) });
   }
 
@@ -263,12 +266,13 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
 
   // EVALS DUE IN 60 DAYS
   const evalsDue: DashEntry[] = [];
-  const evalEntry = (key: string, name: string, due: string, stage: EvalStage, prep: { value: number; max: number }, page: PageId, kind: string) => {
-    const tone = toneOf(due, t, soon);
+  const evalEntry = (key: string, name: string, mark: DueMark, stage: EvalStage, prep: { value: number; max: number }, page: PageId, kind: string) => {
+    const due = mark.shown;
+    const tone = mark.passed && !mark.overdue && due < t ? 'soon' : toneOf(due, t, soon);
     evalsDue.push({
       key,
       name,
-      date: due,
+      date: due, mark,
       dateLabel: labelOf(due, tone),
       note: `${kind} · ${stage === 'consent' ? 'waiting on consent' : stage === 'decision' ? 'decision needed' : `${prep.value} of ${prep.max} done`}`,
       tone,
@@ -277,15 +281,15 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     });
   };
   for (const ev of data.caseloadEvals) {
-    const due = caseloadEvalIepDue(ev, data, t);
-    if (evalDone(ev) || !due || due > in60) continue;
-    evalEntry(ev.id, personName(data, ev.studentId), due, caseloadEvalStage(ev), checklistProgress(ev.checklist), 'caseloadEvals', 'Re-eval');
+    const mark = reevalMark(ev, data, t);
+    if (evalDone(ev) || !mark.shown || mark.shown > in60) continue;
+    evalEntry(ev.id, personName(data, ev.studentId), mark, caseloadEvalStage(ev), checklistProgress(ev.checklist), 'caseloadEvals', 'Re-eval');
   }
   for (const ev of data.initialEvals) {
     const ard = !!reportFinished(ev);
-    const due = ard ? initialArdDue(ev, settings, t) : initialEvalDue(ev, settings, t);
-    if (evalDone(ev) || !due || due > in60) continue;
-    evalEntry(ev.id, listName(data, ev), due, initialEvalStage(ev), checklistProgress(ev.checklist), 'initialEvals', ard ? 'Initial ARD' : 'Initial');
+    const mark = ard ? ardMark(ev, settings, t) : initialMark(ev, settings, t);
+    if (evalDone(ev) || !mark.shown || mark.shown > in60) continue;
+    evalEntry(ev.id, listName(data, ev), mark, initialEvalStage(ev), checklistProgress(ev.checklist), 'initialEvals', ard ? 'Initial ARD' : 'Initial');
   }
   evalsDue.sort(byDate);
 
@@ -317,7 +321,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
   // NOT BILLED (the Billing Log's default view: whole school year, not billed yet)
   const [bs, be] = monthRange(WHOLE_YEAR, today);
   const notBilled = data.sessionLogs.filter(
-    (l) => !l.billed && !!l.date && l.date >= bs && l.date <= be && isBillableLog(l),
+    (l) => !l.billed && !!l.date && l.date >= bs && l.date <= be && inBillingLog(l),
   ).length;
 
   // BIRTHDAYS in the next seven days
@@ -370,6 +374,7 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     weekExpected: tracker.rows.reduce((a, r) => a + r.weekExpected, 0),
     toSee: tracker.toSee.reduce((a, s) => a + s.left, 0),
     toSeeList: tracker.toSee,
+    makeupsLeft: tracker.rows.reduce((a, r) => a + r.makeupsLeft, 0),
     behind: tracker.rows.reduce((a, r) => a + r.owed, 0),
     weekType: tracker.weekType,
     streak: weekStreak(data, today),
@@ -400,4 +405,31 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
     quarterStart: cq?.start ?? '',
     birthdays,
   };
+}
+
+
+/** Only outstanding planned occurrences can be next. Saved groups and drafts have their own actions. */
+export function nextSession(events: ProjectedWeekEvent[], now: Date, closure?: string) {
+  const date = toISO(now);
+  if (now.getDay() === 0 || now.getDay() === 6) return { message: 'Weekend', event: null };
+  if (closure) return { message: closure, event: null };
+  const minute = now.getHours() * 60 + now.getMinutes();
+  const plans = events.filter(e => e.date === date && e.startMin != null &&
+    Object.values(e.actionTargets).some(t => t.kind === 'log-plan'));
+  const event = plans.filter(e => e.startMin! + (e.durationMin || 1) > minute)
+    .sort((a, b) => a.startMin! - b.startMin!)[0];
+  if (!event) {
+    const hasSessions = events.some(e => e.date === date);
+    return { message: hasSessions ? 'No more sessions scheduled today' : 'No sessions today', event: null };
+  }
+  const until = event.startMin! - minute;
+  const message = until <= 0 ? 'In progress' : until < 60 ? `Next · In ${until} minute${until === 1 ? '' : 's'}` : 'Next session';
+  return { message, event };
+}
+
+export function deadlinePair(mark: DueMark) {
+  return [
+    mark.target && mark.target !== mark.legal ? { label: targetLabel(mark), date: mark.target } : null,
+    mark.legal ? { label: legalLabel(mark), date: mark.legal } : null,
+  ];
 }

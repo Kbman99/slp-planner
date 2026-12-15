@@ -18,6 +18,7 @@ import type {
 } from './types';
 import { addDays, schoolYearStart, toISO, today, validISO } from './dates';
 import { DEFAULT_SCHOOL_DAY, defaultGradeRows, isLegacyAvailability, migrateAvailability, type LegacyAvailabilityRow } from './schedule';
+import { fromStoredRow, storedRowNeedsRewrite } from './availabilityStorage';
 import { normalizeTimedRecord } from './timedCommitments';
 
 export function uid(): string {
@@ -137,7 +138,8 @@ export function defaultSettings(): Settings {
     },
     initialEvalDays: 40,
     caseloadEvalDays: 60,
-    initialIepDays: 30,
+    initialIepDays: 20,
+    reevalArdDays: 30,
     userName: '',
     theme: 'light',
     backupFolder: '',
@@ -345,7 +347,11 @@ const isLegacyLog = (l: SessionLog) => l.groupId === undefined || l.goals.some((
 
 /** True when `raw` holds data in an older shape that normalizeData() rewrites (so it should be saved back). */
 export function needsMigration(raw: Partial<AppData>): boolean {
-  return (raw.sessionLogs ?? []).some(isLegacyLog) || isLegacyAvailability(raw.availability ?? []);
+  return (
+    (raw.sessionLogs ?? []).some(isLegacyLog) ||
+    isLegacyAvailability(raw.availability ?? []) ||
+    (raw.availability ?? []).some(storedRowNeedsRewrite)
+  );
 }
 
 export function newPlannedSession(): PlannedSession {
@@ -449,12 +455,15 @@ export function normalizeData(raw: Partial<AppData>): AppData {
       tracker: { ...base.settings.tracker, ...s.tracker },
       schoolDay: { ...base.settings.schoolDay, ...s.schoolDay },
       userName: typeof s.userName === 'string' ? s.userName : '',
+      // Files from before the AISD ARD rules (no reevalArdDays yet) kept the old 30-day initial ARD default: AISD's is 20.
+      ...(s.reevalArdDays === undefined && (s.initialIepDays === undefined || s.initialIepDays === 30) ? { initialIepDays: 20 } : {}),
     },
     availability: !raw.availability
       ? base.availability
       : isLegacyAvailability(raw.availability)
         ? migrateAvailability(raw.availability as unknown as LegacyAvailabilityRow[], raw.students ?? [])
-        : raw.availability,
+        : // Saved rows carry a 15-minute grid for older releases and the 5-minute one in `fine` (availabilityStorage.ts).
+          raw.availability.map(fromStoredRow),
     plannedSessions: raw.plannedSessions ?? [],
     sessionDrafts: (raw.sessionDrafts ?? []).map(normalizeSessionDraft),
     sessionLogs: (raw.sessionLogs ?? []).map((l) => {

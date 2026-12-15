@@ -63,6 +63,8 @@ export interface SessionWeekEvent {
   timeLabel?: string;
   /** Optional setting label (e.g. "Pull-out", "Push-in", "Consult"). */
   settingLabel?: string;
+  /** Scheduling conflicts to explain in the detail panel only. */
+  conflictReasons?: readonly string[];
   /** Optional concise secondary note (e.g. "Makeup", "Draft in progress"). */
   note?: string;
   /** True when this event represents an active/in-progress draft. */

@@ -198,7 +198,7 @@ test('InitialEvals table columns sync consent and report dates, preserve legacy 
     onPatch: () => {},
   });
   assert.match(html, /Avery Brooks/);
-  assert.match(html, /Consent to eval/);
+  assert.match(html, /Consent received/);
   assert.match(html, /Write report/);
 });
 
@@ -314,10 +314,10 @@ test('Snapshot Paperwork card re-eval controls sync consent and report dates, pr
   const fresh = { ...defaults.newCaseloadEval(), id: 'pw-1', studentId: 's-1' };
   {
     const { patches, consentInput, chipByText } = inspectDetail(fresh);
-    assert.equal(chipByText('Consent to eval').props.on, false);
+    assert.equal(chipByText('Consent received').props.on, false);
     assert.equal(chipByText('Write report').props.on, false);
 
-    chipByText('Consent to eval').props.onClick();
+    chipByText('Consent received').props.onClick();
     assert.deepEqual(patches.at(-1), {
       consentDate: today,
       checklist: { ...fresh.checklist, consent: true },
@@ -346,7 +346,7 @@ test('Snapshot Paperwork card re-eval controls sync consent and report dates, pr
   };
   {
     const { patches, chipByText } = inspectDetail(legacy);
-    assert.equal(chipByText('Consent to eval').props.on, false);
+    assert.equal(chipByText('Consent received').props.on, false);
     assert.equal(chipByText('Write report').props.on, false);
 
     chipByText('Complete testing').props.onClick();
@@ -354,7 +354,7 @@ test('Snapshot Paperwork card re-eval controls sync consent and report dates, pr
       checklist: { ...legacy.checklist, testing: true },
     });
 
-    chipByText('Consent to eval').props.onClick();
+    chipByText('Consent received').props.onClick();
     assert.deepEqual(patches.at(-1), {
       consentDate: '2026-10-02',
       checklist: { ...legacy.checklist, consent: true },
@@ -374,7 +374,7 @@ test('Snapshot Paperwork card re-eval controls sync consent and report dates, pr
   };
   {
     const { patches, consentInput, chipByText } = inspectDetail(ticked);
-    chipByText('Consent to eval').props.onClick();
+    chipByText('Consent received').props.onClick();
     assert.deepEqual(patches.at(-1), {
       consentDate: '',
       checklist: { ...ticked.checklist, consent: false },
