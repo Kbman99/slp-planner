@@ -16,7 +16,7 @@ A school SLP between therapy sessions, in short bursts: see who is left this wee
 ## Constraints
 
 - Calm, not chaotic: one accent, few callouts, one primary action.
-- No schedule exists in the data yet: "today" is built from logs and the weekly tracker (who is still owed sessions this week), never from invented times.
+- Planned recurring sessions (`plannedSessions`) are stored alongside logs and the weekly tracker; "today" reflects real planned sessions, logged sessions, and who is still owed sessions this week.
 - Keyboard-complete logging flow; light and dark themes; the existing Log session panel stays the logging surface.
 
 ## Direction contract
@@ -36,8 +36,3 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 ## Memorable moment
 
 Ticking the last student of the week: every day in the strip is full and the checklist turns into a short, quiet "Everyone's seen this week" with a single celebratory check.
-
-## Unresolved / next
-
-- Sessions scheduled ahead of time (recurring weekly slots per student or group) so Today lists real planned sessions with times.
-- Marking a scheduled session as missed and rescheduling it.

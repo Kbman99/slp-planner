@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { PAGE_RE, validateReport } from '../server/src/validate.ts';
+import { validateReport } from '../server/src/validate.ts';
 import { createTestLoader } from './viteLoader.mjs';
 
 function readNavPageIds() {
@@ -20,21 +20,8 @@ const toWire = (payload) => JSON.parse(JSON.stringify({ v: 1, ...payload, app: A
 let loader;
 let telemetry;
 let feedback;
-let trackedKeys;
-let prevWindow;
 
 before(async () => {
-  trackedKeys = [];
-  prevWindow = globalThis.window;
-  globalThis.window = {
-    desktop: {
-      telemetry: {
-        track(key) {
-          trackedKeys.push(key);
-        },
-      },
-    },
-  };
   loader = await createTestLoader();
   [telemetry, feedback] = await Promise.all([
     loader.loadLib('telemetry'),
@@ -43,23 +30,7 @@ before(async () => {
 });
 
 after(async () => {
-  if (prevWindow === undefined) delete globalThis.window;
-  else globalThis.window = prevWindow;
   await loader?.close();
-});
-
-test('telemetryPageId matches page_view keys and PAGE_RE for every PageId', () => {
-  const pageIds = readNavPageIds();
-  const camelCase = pageIds.filter((id) => /[A-Z]/.test(id));
-  assert.equal(camelCase.length, 9);
-
-  for (const page of pageIds) {
-    trackedKeys.length = 0;
-    telemetry.track('page_view', page, 'sidebar');
-    const canonical = telemetry.telemetryPageId(page);
-    assert.equal(trackedKeys[0], `page_view:${canonical}:sidebar`, page);
-    assert.match(canonical, PAGE_RE, `${page} -> ${canonical}`);
-  }
 });
 
 test('bug and feedback payloads for every PageId pass actual server validateReport', () => {
@@ -90,20 +61,5 @@ test('bug and feedback payloads for every PageId pass actual server validateRepo
     const fbResult = validateReport(toWire(fbPayload));
     assert.ok(fbResult.ok, `server rejected feedback payload for ${page}: ${fbResult.ok ? '' : fbResult.error}`);
     assert.equal(fbResult.value.page, expectedPage);
-  }
-});
-
-test('server validator canonicalizes every legacy PageId and rejects unknown camelCase junk', () => {
-  const pageIds = readNavPageIds();
-  for (const page of pageIds) {
-    const expectedPage = telemetry.telemetryPageId(page);
-    const res = validateReport({ v: 1, kind: 'bug', app: APP, message: 'Synthetic legacy report', page });
-    assert.ok(res.ok, `server rejected legacy PageId ${page}`);
-    assert.equal(res.value.page, expectedPage);
-  }
-
-  for (const junk of ['unknownPage', 'caseloadEval', 'Caseload', 'log_Session', 'bad-page', '']) {
-    const res = validateReport({ v: 1, kind: 'bug', app: APP, message: 'Synthetic junk report', page: junk });
-    assert.ok(!res.ok, `server should reject junk page ${JSON.stringify(junk)}`);
   }
 });

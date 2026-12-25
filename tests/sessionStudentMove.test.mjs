@@ -1,100 +1,15 @@
 // Standalone Electron harness test for SessionStudentMove keyboard flow,
 // exact-readiness guard, and composable pointer drag controller (mouse + touch).
-import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
+import { moveMathBase } from './fixtures.mjs';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 async function buildSyntheticData() {
   const loader = await createTestLoader();
   try {
     const { defaults, schedule } = await loader.loadLibs(['defaults', 'schedule']);
-    const data = defaults.emptyData();
-    data.settings.schoolDay = { start: 8 * 60, end: 15 * 60 };
-    data.settings.tracker = {
-      ...data.settings.tracker,
-      firstMonday: '2026-08-17',
-      lastDay: '2027-05-28',
-      indirectWeeks: [],
-      noSchoolWeeks: [],
-      noSchoolDays: ['2026-12-09'],
-    };
-    data.availabilityCategories = [{ id: 'cat-math', name: 'Math', color: '#4c8fd6' }];
-    const friSlots = schedule.blankSlots();
-    // 13:00–13:30 = slots at 13:00 (24) and 13:15 (25)
-    friSlots[schedule.slotOf(13 * 60)] = 'cat-math';
-    friSlots[schedule.slotOf(13 * 60 + 15)] = 'cat-math';
-    data.availability = [
-      {
-        id: 'av-s1',
-        kind: 'student',
-        grade: '',
-        studentId: 's1',
-        slots: schedule.blankSlots(),
-        days: { fri: friSlots },
-      },
-    ];
-    data.students = [
-      {
-        ...defaults.newStudent(),
-        id: 's1',
-        firstName: 'Maya',
-        lastName: 'Sample',
-        grade: '3',
-        enrolled: true,
-        dateAdded: '2026-08-17',
-        perPeriod: 'Weekly',
-        sessionsPerPeriod: 2,
-        serviceMinutes: 30,
-      },
-      {
-        ...defaults.newStudent(),
-        id: 's2',
-        firstName: 'Owen',
-        lastName: 'Tate',
-        grade: '3',
-        enrolled: true,
-        dateAdded: '2026-08-17',
-        perPeriod: 'Weekly',
-        sessionsPerPeriod: 2,
-        serviceMinutes: 30,
-      },
-      {
-        ...defaults.newStudent(),
-        id: 's3',
-        firstName: 'Nora',
-        lastName: 'Vance',
-        grade: '4',
-        enrolled: true,
-        dateAdded: '2026-08-17',
-        perPeriod: 'Weekly',
-        sessionsPerPeriod: 1,
-        serviceMinutes: 30,
-      },
-      {
-        ...defaults.newStudent(),
-        id: 's4',
-        firstName: 'Leo',
-        lastName: 'Park',
-        grade: '4',
-        enrolled: true,
-        dateAdded: '2026-08-17',
-        perPeriod: 'Weekly',
-        sessionsPerPeriod: 1,
-        serviceMinutes: 30,
-      },
-    ];
+    const data = moveMathBase(defaults, schedule, { count: 4 });
     data.plannedSessions = [
       {
         ...defaults.newPlannedSession(),
@@ -153,15 +68,10 @@ test(
   'SessionStudentMove keyboard flow, exact-readiness guard, and pointer drag controller work end-to-end in Electron',
   {
     timeout: 120_000,
-    skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+    skip: electronSkip,
   },
   async (t) => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-student-move-'));
-    t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-
     const initialData = await buildSyntheticData();
-    const harnessEntry = path.join(root, '__session-student-move-harness__.tsx');
-    const harnessHtmlPath = path.join(root, 'move-harness.html');
 
     const harnessCode = `
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -408,62 +318,11 @@ function Harness() {
 createRoot(document.getElementById('root')!).render(<Harness />);
 `;
 
-    const harnessHtml = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SessionStudentMove Harness</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/__session-student-move-harness__.tsx"></script>
-  </body>
-</html>`;
-
-    await build({
-      root,
-      configFile: false,
-      plugins: [
-        {
-          name: 'virtual-student-move-harness',
-          enforce: 'pre',
-          resolveId(source) {
-            if (source === harnessHtmlPath || source === '/move-harness.html') return harnessHtmlPath;
-            if (source === '/__session-student-move-harness__.tsx' || source === harnessEntry) return harnessEntry;
-            return null;
-          },
-          load(id) {
-            if (id === harnessHtmlPath) return harnessHtml;
-            if (id === harnessEntry) return harnessCode;
-            return null;
-          },
-        },
-        react(),
-      ],
-      base: './',
-      logLevel: 'error',
-      build: {
-        outDir: path.join(dir, 'dist'),
-        emptyOutDir: true,
-        rollupOptions: {
-          input: harnessHtmlPath,
-        },
-        chunkSizeWarningLimit: 2000,
-        reportCompressedSize: false,
-      },
+    await runElectron(t, 'sessionStudentMove', {
+      envVar: 'SLP_STUDENT_MOVE_TEST_DIR',
+      prefix: 'slp-student-move-',
+      harness: { html: 'move-harness.html', title: 'SessionStudentMove Harness', code: harnessCode },
+      match: /all sessionStudentMove Electron checks passed/,
     });
-
-    const env = { ...process.env, SLP_STUDENT_MOVE_TEST_DIR: dir };
-    delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(require('electron'), [path.join(root, 'tests', 'sessionStudentMove.electron.cjs')], { env });
-    t.signal.addEventListener('abort', () => child.kill(), { once: true });
-
-    let out = '';
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', (d) => (out += d));
-    const code = await new Promise((resolve, reject) => child.on('error', reject).on('close', resolve));
-    assert.equal(code, 0, out);
-    assert.match(out, /all sessionStudentMove Electron checks passed/, out);
   },
 );

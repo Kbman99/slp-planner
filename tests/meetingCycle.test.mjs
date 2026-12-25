@@ -1,13 +1,11 @@
 // Focused tests for explicit post-meeting IEP cycle updates, planner targets vs statutory limits,
 // REED-only vs incomplete re-evaluations, legacy/backdated/future guards, both UI entry points, and Undo.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
+import { schoolYear } from './fixtures.mjs';
 
 let loader, defaults, rules, evals, meetingCycle, iepAgenda, caseloadAgenda, reports, dashboard, undoMod;
 let dialogMod, navMod, formMod, cycleUiMod, paperworkMod;
@@ -51,14 +49,7 @@ after(() => loader.close());
 
 function baseData() {
   const d = defaults.emptyData();
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-27',
-    sessionDays: 5,
-    indirectWeeks: [],
-    noSchoolWeeks: [],
-    noSchoolDays: [],
-  };
+  d.settings.tracker = schoolYear();
   return d;
 }
 
@@ -468,7 +459,6 @@ test('both UI entry points (IepMeetingForm and PaperworkCard) render explicit pr
   const paperworkHtml = renderToStaticMarkup(
     React.createElement(paperworkMod.MeetingPaperworkDetail, {
       data,
-      student,
       meeting,
       today: '2026-12-10',
       onPatch: noop,
@@ -517,4 +507,73 @@ test('both UI entry points (IepMeetingForm and PaperworkCard) render explicit pr
   assert.equal(undone.students[0].annualDue, '2026-12-10');
   assert.equal(undone.students[0].annualStatutoryDue, undefined);
   assert.equal(undone.iepMeetings[0].notes, '');
+});
+
+test('R17-03: getTriennialAnchorCandidates uses reedOutcome before heuristic (testing outcomes stay incomplete; noTesting qualifies)', () => {
+  const data = baseData();
+  const student = makeStudent();
+  data.students = [student];
+  data.caseloadEvals = [
+    // Testing ordered at REED, no consent yet: must NOT be offered as qualifying REED-only.
+    {
+      ...defaults.newCaseloadEval(),
+      id: 'ev-speech-ordered',
+      studentId: student.id,
+      reedDate: '2026-11-01',
+      reedOutcome: 'speechTesting',
+      consentDate: '',
+    },
+    {
+      ...defaults.newCaseloadEval(),
+      id: 'ev-speech-only-ordered',
+      studentId: student.id,
+      reedDate: '2026-11-02',
+      reedOutcome: 'speechOnlyTesting',
+      consentDate: '',
+    },
+    {
+      ...defaults.newCaseloadEval(),
+      id: 'ev-other-pending',
+      studentId: student.id,
+      reedDate: '2026-11-03',
+      reedOutcome: 'otherTesting',
+      reportDate: '',
+    },
+    // Other testing finished (team reportDate entered): offered as completed report candidate.
+    {
+      ...defaults.newCaseloadEval(),
+      id: 'ev-other-done',
+      studentId: student.id,
+      reedDate: '2026-10-01',
+      reedOutcome: 'otherTesting',
+      reportDate: '2026-12-05',
+    },
+    // No testing needed, even if consentDate was entered: qualifies as REED-only candidate.
+    {
+      ...defaults.newCaseloadEval(),
+      id: 'ev-no-testing',
+      studentId: student.id,
+      reedDate: '2026-12-01',
+      reedOutcome: 'noTesting',
+      consentDate: '2026-12-02',
+    },
+  ];
+
+  const { candidates, incompleteReevals } = meetingCycle.getTriennialAnchorCandidates(
+    data,
+    student.id,
+    '2026-12-10',
+    '2026-12-10',
+  );
+  assert.deepEqual(
+    candidates.map((c) => [c.evalId, c.kind, c.date]),
+    [
+      ['ev-other-done', 'report', '2026-12-05'],
+      ['ev-no-testing', 'reed', '2026-12-01'],
+    ],
+  );
+  assert.deepEqual(
+    incompleteReevals.map((n) => n.evalId).sort(),
+    ['ev-other-pending', 'ev-speech-only-ordered', 'ev-speech-ordered'],
+  );
 });

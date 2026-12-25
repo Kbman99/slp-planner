@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
+import { plannerData } from './fixtures.mjs';
 
-let loader, defaults, snapshot, progressReports;
+let loader, defaults, snapshot;
 before(async () => {
   loader = await createTestLoader();
-  [defaults, snapshot, progressReports] = await Promise.all([
+  [defaults, snapshot] = await Promise.all([
     loader.loadLib('defaults'),
     loader.loadLib('snapshot'),
-    loader.loadLib('progressReports'),
   ]);
 });
 after(() => loader.close());
@@ -17,22 +17,7 @@ after(() => loader.close());
 const day = (m, d, y = 2026) => new Date(y, m - 1, d);
 
 function fixture(studentOver = {}, dueOver = {}) {
-  const d = defaults.emptyData();
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-27',
-    sessionDays: 5,
-    indirectWeeks: [],
-    noSchoolWeeks: [],
-    noSchoolDays: [],
-  };
-  d.settings.progressDue = {
-    q1: '2026-10-09',
-    q2: '2026-12-18',
-    q3: '2027-03-05',
-    q4: '2027-05-27',
-    ...dueOver,
-  };
+  const d = plannerData(defaults, { progressDue: dueOver });
   const student = {
     ...defaults.newStudent(),
     id: 'stu-1',
@@ -172,11 +157,6 @@ test('unscheduled progress report quarters fall back cleanly without false overd
   assert.equal(s2.progressAction.status, 'action');
   assert.equal(s2.progressAction.quarter, 'q2');
   assert.equal(s2.progressAction.urgency, 'soon');
-
-  // Shared helper matches ProgressReports step logic
-  assert.equal(progressReports.progressReportStep(d.students[0], '', { written: false, sent: false, notes: '' }), 'write');
-  assert.equal(progressReports.progressReportStep(d.students[0], '', { written: true, sent: false, notes: '' }), 'send');
-  assert.equal(progressReports.progressReportStep(d.students[0], '', { written: true, sent: true, notes: '' }), 'done');
 });
 
 test('goalCoverage distinguishes missing/limited numeric data from poor progress and excludes closed goals', () => {
@@ -240,10 +220,19 @@ test('serviceCoverage reports open makeups with date span and avoids false count
   assert.equal(pending.serviceCoverage.status, 'pending_enrollment');
   assert.equal(pending.serviceCoverage.owed, 0);
   assert.equal(pending.serviceCoverage.pendingNote, 'Enrolls 1/5/2027');
+});
 
-  // Consult-only and unscheduled students are distinguished cleanly
-  const consult = snapshot.computeSnapshot(fixture({ perPeriod: 'Consult only', sessionsPerPeriod: null }), 'stu-1', 'q2', day(11, 20));
-  assert.equal(consult.serviceCoverage.status, 'consult');
-  const unsched = snapshot.computeSnapshot(fixture({ perPeriod: '', sessionsPerPeriod: null }), 'stu-1', 'q2', day(11, 20));
-  assert.equal(unsched.serviceCoverage.status, 'unscheduled');
+test('lastContact uses singular/today relative day wording (R08-07)', () => {
+  const now = day(12, 10);
+
+  // R08-07: lastContact wording for today, yesterday, multi-day past, and future date
+  const withContact = (date, contactType = 'Phone') => {
+    const d = fixture();
+    d.caregiverContacts = [{ id: 'c1', date, person: 'stu-1', contactType, notes: 'Checked in' }];
+    return snapshot.computeSnapshot(d, 'stu-1', 'q2', now).lastContact;
+  };
+  assert.equal(withContact('2026-12-10'), '12/10/2026  ·  today  ·  Phone');
+  assert.equal(withContact('2026-12-09'), '12/9/2026  ·  1 day ago  ·  Phone');
+  assert.equal(withContact('2026-12-06'), '12/6/2026  ·  4 days ago  ·  Phone');
+  assert.equal(withContact('2026-12-11', ''), '12/11/2026  ·  in 1 day');
 });

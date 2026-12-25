@@ -9,7 +9,7 @@ import { liveDrafts, matchingDraft, type OpenRequest } from '../lib/sessionDraft
 import { useStore } from '../lib/store';
 import type { AppData, InitialEval, Student } from '../lib/types';
 import { useLogSession } from './LogSession';
-import { Modal } from './Page';
+import { ARIA_MOD, IS_MAC, MOD, Modal } from './Page';
 import './QuickJump.css';
 
 /**
@@ -17,11 +17,8 @@ import './QuickJump.css';
  * What is typed lives only in the open dialog: it is never saved, remembered or counted.
  */
 
-const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
-const MOD = IS_MAC ? 'Cmd' : 'Ctrl';
-
 /** Anything that has to be finished or closed first: modals, the welcome screen, and the tour, which isn't modal. */
-const BLOCKING = 'dialog[open], [aria-modal="true"], .welcome-tour';
+export const BLOCKING = 'dialog[open], [aria-modal="true"], .welcome-tour';
 
 interface JumpItem {
   key: string;
@@ -71,9 +68,6 @@ export function jumpPeople(data: AppData, iso: string): JumpPerson[] {
   });
 }
 
-/** Every page in sidebar order, with the sidebar section it belongs to. */
-const PAGES = QUICK_JUMP_PAGES;
-
 /** How well a name fits what was typed, best first: whole words, its start, word starts, then anywhere. null = not at all. */
 function fit(name: string, query: string): number | null {
   const q = slugName(query);
@@ -114,7 +108,7 @@ export function jumpSections(data: AppData, people: JumpPerson[], at: Place, typ
   };
   const pages = matching(
     // Like Ctrl+L, starting another blank session is not offered from inside the logger.
-    PAGES.filter((p) => p.id !== 'logSession' || at.page !== 'logSession'),
+    QUICK_JUMP_PAGES.filter((p) => p.id !== 'logSession' || at.page !== 'logSession'),
     (p) => (query ? best(fit(PAGE_META[p.id].label, query), p.within && fit(p.within, query) !== null ? 3 : null) : 0),
   );
   const pageSection: JumpSection = {
@@ -216,7 +210,7 @@ export function QuickJumpButton() {
       aria-label={label}
       title={label}
       aria-haspopup="dialog"
-      aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
+      aria-keyshortcuts={`${ARIA_MOD}+K`}
       onClick={show}
     >
       <Search size={17} strokeWidth={2.2} aria-hidden />

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bucketLabel, inlineList } from "../src/html.ts";
-import { aggregate, BUCKETS, mean, ordered } from "../src/metrics.ts";
+import { aggregate, average, BUCKETS, ordered } from "../src/metrics.ts";
 
 const rows: [string, number][] = [
   ["_install_day", 4],
@@ -74,7 +74,7 @@ test("aggregate maps the key catalog onto UX metrics", () => {
   assert.equal(m.bugReports, 1);
   assert.equal(m.feedback, 0);
   assert.equal(m.categories.get("idea"), 2);
-  assert.equal(mean(m.ratings), 4.75);
+  assert.equal(average(m.ratings).value, 4.75);
 });
 
 test("ordered keeps canonical buckets (with zeros) before unknown ones by count", () => {
@@ -84,9 +84,9 @@ test("ordered keeps canonical buckets (with zeros) before unknown ones by count"
   ]);
 });
 
-test("mean ignores non-numeric buckets and is null without data", () => {
-  assert.equal(mean(new Map()), null);
-  assert.equal(mean(new Map([["2", 1], ["x", 5], ["4", 1]])), 3);
+test("average ignores non-numeric buckets and is null without data", () => {
+  assert.deepEqual(average(new Map()), { value: null, n: 0 });
+  assert.deepEqual(average(new Map([["2", 1], ["x", 5], ["4", 1]])), { value: 3, n: 2 });
 });
 
 test("display helpers escape labels", () => {

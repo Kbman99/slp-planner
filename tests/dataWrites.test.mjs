@@ -10,7 +10,7 @@ import { createLock, openBackup } from '../electron/crypto.cjs';
 import { applyEdits, replaceEverything } from '../electron/dataWrites.cjs';
 import { localDate } from '../electron/dates.cjs';
 import { COLLECTIONS, open } from '../electron/db.cjs';
-import { isCompleteDatabase } from '../electron/localBackups.cjs';
+import { backupDaily, isCompleteDatabase } from '../electron/localBackups.cjs';
 import { createLockSession } from '../electron/lockSession.cjs';
 import { finishLockMaintenance } from '../electron/lockState.cjs';
 
@@ -102,7 +102,7 @@ test('a failed daily copy does not stop a save, and the next save makes it', (t)
 test('an empty or cut-off file from today does not count as the daily copy', (t) => {
   const { db, backups, daily } = scratch(t);
   db.replaceAll(planner('A'));
-  db.backupDaily(backups);
+  backupDaily(db, backups);
   const whole = fs.readFileSync(daily);
   for (const partial of [Buffer.alloc(0), whole.subarray(0, whole.length / 2)]) {
     fs.writeFileSync(daily, partial);
@@ -123,7 +123,7 @@ test('daily and before-replace copies are each kept to 30, without pushing each 
   }
   // In a year past every file above, so it is the newest.
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2060, 0, 1) });
-  db.backupDaily(backups);
+  backupDaily(db, backups);
   assert.equal(files().filter((f) => /^slp-\d/.test(f)).length, 30);
   assert.equal(files().filter((f) => /before/.test(f)).length, 35, 'untouched by the daily copy');
   const { recovery } = replaceEverything(db, backups, planner(), 'import', plain);
@@ -136,7 +136,7 @@ test('daily and before-replace copies are each kept to 30, without pushing each 
 test('a lock change replaces every local copy, and leaves backups the user keeps in the same folder', (t) => {
   const { dir, db, backups, files } = scratch(t);
   db.replaceAll(planner('Synthetic Name'));
-  db.backupDaily(backups);
+  backupDaily(db, backups);
   replaceEverything(db, backups, planner('Synthetic Name'), 'restore', plain);
   fs.writeFileSync(path.join(backups, 'slp-before-erase-2026-01-01-120000000.json.tmp'), 'left by a crash');
   const own = 'slp-planner-backup-2026-01-01.json';

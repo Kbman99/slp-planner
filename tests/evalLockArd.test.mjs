@@ -106,7 +106,7 @@ test('Pip counts makeups owed with this week\'s sessions', () => {
   const summary = { caseloadSize: 1, weekExpected: 5, scheduledCount: 0, weekType: 'Direct', toSee: 1, toSeeList: r.toSee, makeupsLeft: 2, behind: row.owed, weekLogged: 0, streak: 0, attention: [] };
   assert.equal(row.owed, 2);
   const line = pip.pipGreeting(summary, 5, new Date(2026, 11, 16)).line;
-  assert.match(line, /Three sessions still to log this week|three sessions left, including two makeups/);
+  assert.match(line, /three sessions left, including two makeups/);
 
   // Nobody is on the Makeups owed list: the extra sessions needed by Friday are catch-up sessions, not makeups.
   const caughtUp = pip.pipGreeting({ ...summary, behind: 0, weekLogged: 3 }, 5, new Date(2026, 11, 15)).line;

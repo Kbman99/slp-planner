@@ -3,25 +3,30 @@
 // and never mutate existing SessionLogs or SessionDrafts.
 
 import { schoolClosureLabel, schoolClosureReason } from './calendarEvents';
-import { fmtDowMD, parseISO, todayISO } from './dates';
+import { fmtDowMD, todayISO } from './dates';
 import { notSchoolDayMessage } from './sessionMove';
 import { uid } from './defaults';
-import { canHaveSessions, listName, listShortName } from './people';
+import { listShortName } from './people';
 import {
-  commitmentConflicts,
   conflictLines,
-  dismissalCutoff,
   effectivePlanStudentIds,
   fmtClock,
-  occursOn,
   planConflicts,
-  plansOn,
   weekdayOf,
   type Conflict,
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
 import { liveDrafts, normalizePlannedOccurrence, samePlannedOccurrence } from './sessionDraft';
-import { isValidClockRange, moveOverrideKind, normalizeException, setDateException, type MoveOverrideKind } from './sessionMoveShared';
+import {
+  commitMoveWithStore,
+  isValidClockRange,
+  moveOverrideKind,
+  normalizeException,
+  setDateException,
+  targetEligibilityBlocker,
+  validateMoveSourceAndDates,
+  type MoveOverrideKind,
+} from './sessionMoveShared';
 import { effectivePlannedSetting } from './sessionSetting';
 import type { AppData, ISODate, PlannedSession } from './types';
 
@@ -36,10 +41,6 @@ export interface OccurrenceMoveDestination {
   start: number;
   /** Optional explicit duration in minutes; defaults to the source plan's duration. */
   minutes?: number;
-  /** Optional explicit setting override; defaults to preserving the source setting. */
-  setting?: string;
-  /** Optional explicit notes override; defaults to preserving the source notes. */
-  notes?: string;
 }
 
 export interface OccurrenceMoveRequest extends OccurrenceMoveSource {
@@ -60,24 +61,6 @@ export interface SourceOccurrenceReadiness {
   blockers: OccurrenceMoveReadinessBlocker[];
 }
 
-export interface OccurrenceMoveReadinessContext {
-  data: AppData;
-  request: OccurrenceMoveRequest;
-  sourcePlan: PlannedSession;
-  participantIds: string[];
-  targetDate: ISODate;
-  targetStart: number;
-  targetMinutes: number;
-}
-
-/**
- * Optional caller-supplied readiness guard run after built-in exact-occurrence log/draft checks
- * and before applying a whole-occurrence move.
- */
-export type OccurrenceMoveReadinessGuard = (
-  context: OccurrenceMoveReadinessContext,
-) => readonly OccurrenceMoveReadinessBlocker[] | OccurrenceMoveReadinessBlocker | null | undefined;
-
 export interface OccurrenceMoveOptions {
   /** Reference date ('YYYY-MM-DD') for undated dismissal cutoffs; defaults to todayISO(). */
   asOf?: ISODate;
@@ -88,8 +71,6 @@ export interface OccurrenceMoveOptions {
    * When false (default), `applyOccurrenceMove` returns `data` unchanged if any overrides are present.
    */
   allowOverrides?: boolean;
-  /** Optional extra readiness guard composed after built-in exact-occurrence log/draft checks. */
-  readinessGuard?: OccurrenceMoveReadinessGuard;
 }
 
 export type OccurrenceMoveBlockCode =
@@ -104,20 +85,15 @@ export type OccurrenceMoveBlockCode =
   | 'student-dismissed-on-target'
   | 'student-unenrolled-on-target'
   | 'target-not-school-day'
-  | 'no-op'
-  | 'readiness-blocked';
+  | 'no-op';
 
 export interface OccurrenceMoveBlocker {
   code: OccurrenceMoveBlockCode | (string & {});
   message: string;
-  /** Affected student ID when a specific member fails target eligibility/dismissal checks. */
-  studentId?: string;
   /** Blocking record kind when blocked by an exact-occurrence saved log or active draft. */
   recordKind?: 'log' | 'draft';
   /** Blocking record ID when blocked by an exact-occurrence saved log or active draft. */
   recordId?: string;
-  /** True when produced by a caller-supplied readinessGuard rather than built-in validation. */
-  fromReadinessGuard?: boolean;
 }
 
 /** 'timed-commitment': a timed IEP meeting or eval assessment (tentative or confirmed) overlaps the target time. */
@@ -137,10 +113,6 @@ export interface OccurrenceMoveTargetSummary {
   participantIds: string[];
   setting: string;
   notes: string;
-  /** True when moving a repeating occurrence creates a new dated one-off plan. */
-  isNewOneOff: boolean;
-  /** True when moving an existing dated one-off updates that plan record in place. */
-  movedInPlace: boolean;
 }
 
 export interface OccurrenceMovePlanResult {
@@ -156,36 +128,6 @@ export interface OccurrenceMoveApplyResult extends OccurrenceMovePlanResult {
   applied: boolean;
   /** Updated AppData when `applied` is true; otherwise the exact original `data` reference unchanged. */
   data: AppData;
-  /** New one-off plan ID when splitting a repeating occurrence; undefined when moved in place. */
-  createdPlanId?: string;
-  /** Resulting target plan ID (either the updated in-place one-off ID or the newly created one-off ID). */
-  targetPlanId?: string;
-  /** True when an existing single dated one-off moved in place keeping its plan ID. */
-  movedInPlace?: boolean;
-}
-
-export interface OccurrenceMoveCommitResult extends OccurrenceMoveApplyResult {
-  undoLabel?: string;
-}
-
-/** Combine multiple optional occurrence readiness guards into a single composable guard. */
-export function composeOccurrenceReadinessGuards(
-  ...guards: readonly (OccurrenceMoveReadinessGuard | null | undefined)[]
-): OccurrenceMoveReadinessGuard {
-  const active = guards.filter((g): g is OccurrenceMoveReadinessGuard => typeof g === 'function');
-  return (ctx) => {
-    const out: OccurrenceMoveReadinessBlocker[] = [];
-    for (const guard of active) {
-      const res = guard(ctx);
-      if (!res) continue;
-      if (Array.isArray(res)) {
-        for (const item of res) if (item) out.push(item);
-      } else {
-        out.push(res as OccurrenceMoveReadinessBlocker);
-      }
-    }
-    return out;
-  };
 }
 
 /**
@@ -238,7 +180,7 @@ export function checkSourceOccurrenceReadiness(
  */
 function vacateRepeatingOccurrence(plan: PlannedSession, iso: ISODate): PlannedSession {
   const removeIds = Array.from(new Set(plan.studentIds.filter(Boolean)));
-  const nextEx = normalizeException({ remove: removeIds });
+  const nextEx = normalizeException({ remove: removeIds, vacated: true });
   return setDateException(plan, iso, nextEx);
 }
 
@@ -248,43 +190,7 @@ function collectOccurrenceOverrides(
   targetDate: ISODate,
   asOf: ISODate,
 ): OccurrenceMoveOverride[] {
-  const wd = weekdayOf(targetDate);
-  let conflicts: Conflict[];
-  if (wd) {
-    conflicts = planConflicts(nextData, targetPlan, wd, targetDate, asOf);
-  } else {
-    conflicts = [];
-    const targetParticipants = effectivePlanStudentIds(nextData, targetPlan, targetDate, asOf);
-    const targetSet = new Set(targetParticipants);
-    const others = plansOn(nextData, targetDate, asOf).filter(
-      (o) =>
-        o.id !== targetPlan.id &&
-        o.start < targetPlan.start + targetPlan.minutes &&
-        targetPlan.start < o.start + o.minutes,
-    );
-    for (const o of others) {
-      const overlapStart = Math.max(o.start, targetPlan.start);
-      const overlapEnd = Math.min(o.start + o.minutes, targetPlan.start + targetPlan.minutes);
-      let shared = false;
-      for (const sid of targetParticipants) {
-        if (o.studentIds.includes(sid)) {
-          shared = true;
-          conflicts.push({ studentId: sid, planId: o.id, start: overlapStart, end: overlapEnd });
-        }
-      }
-      if (!shared && !o.studentIds.some((sid) => targetSet.has(sid))) {
-        conflicts.push({
-          studentId: '',
-          clinician: true,
-          clinicianStudentIds: o.studentIds,
-          planId: o.id,
-          start: overlapStart,
-          end: overlapEnd,
-        });
-      }
-    }
-    conflicts.push(...commitmentConflicts(nextData, targetDate, targetPlan.start, targetPlan.minutes));
-  }
+  const conflicts = planConflicts(nextData, targetPlan, weekdayOf(targetDate)!, targetDate, asOf);
 
   return conflicts.map((conflict) => {
     const kind: OccurrenceMoveOverrideKind = moveOverrideKind(conflict);
@@ -296,9 +202,6 @@ function collectOccurrenceOverrides(
 interface InternalOccurrenceMoveEvaluation {
   result: OccurrenceMovePlanResult;
   nextData?: AppData;
-  createdPlanId?: string;
-  targetPlanId?: string;
-  movedInPlace?: boolean;
 }
 
 function evaluateInternal(
@@ -308,39 +211,21 @@ function evaluateInternal(
 ): InternalOccurrenceMoveEvaluation {
   const asOf = opts.asOf ?? todayISO();
   const tracker = data.settings.tracker;
-  const blockers: OccurrenceMoveBlocker[] = [];
   const { sourcePlanId, sourceDate, destination } = request;
   const targetDate = destination.date;
 
-  const sourceDateValid = !!parseISO(sourceDate);
-  if (!sourceDateValid) {
-    blockers.push({ code: 'invalid-source-date', message: 'Source date is not a valid calendar date.' });
-  }
-  const targetDateValid = !!parseISO(targetDate);
-  if (!targetDateValid) {
-    blockers.push({ code: 'invalid-target-date', message: 'Target date is not a valid calendar date.' });
-  }
-
-  const sourcePlan = data.plannedSessions.find((p) => p.id === sourcePlanId);
-  if (!sourcePlan) {
-    blockers.push({ code: 'unknown-source-plan', message: 'Source planned session no longer exists.' });
-  }
+  const base = validateMoveSourceAndDates(data, sourcePlanId, sourceDate, targetDate);
+  const blockers: OccurrenceMoveBlocker[] = [...base.blockers];
+  const { sourcePlan, sourceDateValid, targetDateValid, sourceOccurs } = base;
 
   let sourceEffectiveIds: string[] = [];
-  if (sourcePlan && sourceDateValid) {
-    const sourceOccurs =
-      (isSchoolDay(tracker, sourceDate) || sourcePlan.everyWeeks === 0) &&
-      occursOn(sourcePlan, sourceDate, tracker.noSchoolWeeks, tracker.lastDay, tracker.noSchoolDays);
-    if (!sourceOccurs) {
-      blockers.push({ code: 'source-occurrence-missing', message: `Source session does not occur on ${sourceDate}.` });
-    } else {
-      sourceEffectiveIds = effectivePlanStudentIds(data, sourcePlan, sourceDate, asOf);
-      if (sourceEffectiveIds.length === 0) {
-        blockers.push({
-          code: 'source-has-no-eligible-participants',
-          message: `Source session on ${sourceDate} has no eligible students.`,
-        });
-      }
+  if (sourcePlan && sourceOccurs) {
+    sourceEffectiveIds = effectivePlanStudentIds(data, sourcePlan, sourceDate, asOf);
+    if (sourceEffectiveIds.length === 0) {
+      blockers.push({
+        code: 'source-has-no-eligible-participants',
+        message: `Source session on ${sourceDate} has no eligible students.`,
+      });
     }
   }
 
@@ -366,27 +251,10 @@ function evaluateInternal(
     for (const sid of sourceEffectiveIds) {
       const student = studentsById.get(sid);
       if (!student) continue;
-      const cutoff = dismissalCutoff(data, student, asOf);
-      if (cutoff && targetDate >= cutoff) {
-        blockers.push({
-          code: 'student-dismissed-on-target',
-          studentId: student.id,
-          message: `${listName(data, student)} is dismissed as of ${cutoff} and cannot be scheduled on ${targetDate}.`,
-        });
-      } else if (!canHaveSessions(student, targetDate)) {
-        blockers.push({
-          code: 'student-unenrolled-on-target',
-          studentId: student.id,
-          message: `${listName(data, student)} is not enrolled for sessions on ${targetDate}.`,
-        });
-      }
+      const eligibility = targetEligibilityBlocker(data, student, targetDate, asOf);
+      if (eligibility) blockers.push(eligibility);
     }
   }
-
-  const resolvedSetting = sourcePlan
-    ? effectivePlannedSetting(destination.setting ?? sourcePlan.setting, sourceEffectiveIds.length)
-    : (destination.setting ?? '');
-  const resolvedNotes = destination.notes ?? sourcePlan?.notes ?? '';
 
   if (
     sourcePlan &&
@@ -394,9 +262,7 @@ function evaluateInternal(
     targetDateValid &&
     targetDate === sourceDate &&
     targetStart === sourcePlan.start &&
-    targetMinutes === sourcePlan.minutes &&
-    (destination.setting === undefined || destination.setting === sourcePlan.setting) &&
-    (destination.notes === undefined || destination.notes === sourcePlan.notes)
+    targetMinutes === sourcePlan.minutes
   ) {
     blockers.push({ code: 'no-op', message: 'Session is already scheduled in that exact slot.' });
   }
@@ -413,6 +279,8 @@ function evaluateInternal(
     };
   }
 
+  const resolvedSetting = effectivePlannedSetting(sourcePlan.setting, sourceEffectiveIds.length);
+  const resolvedNotes = sourcePlan.notes ?? '';
   const isOneOff = sourcePlan.everyWeeks === 0;
   const target: OccurrenceMoveTargetSummary = {
     date: targetDate,
@@ -422,8 +290,6 @@ function evaluateInternal(
     participantIds: [...sourceEffectiveIds],
     setting: resolvedSetting,
     notes: resolvedNotes,
-    isNewOneOff: !isOneOff,
-    movedInPlace: isOneOff,
   };
 
   // Built-in exact-occurrence readiness check: any linked saved log or active draft blocks whole-occurrence move.
@@ -434,29 +300,6 @@ function evaluateInternal(
     recordKind: b.recordKind,
     recordId: b.recordId,
   }));
-
-  if (opts.readinessGuard) {
-    const raw = opts.readinessGuard({
-      data,
-      request,
-      sourcePlan,
-      participantIds: [...sourceEffectiveIds],
-      targetDate,
-      targetStart,
-      targetMinutes,
-    });
-    const guardList = !raw ? [] : Array.isArray(raw) ? raw : [raw];
-    for (const b of guardList) {
-      if (!b || typeof b.message !== 'string') continue;
-      readinessBlockers.push({
-        code: b.code || 'readiness-blocked',
-        message: b.message,
-        recordKind: b.recordKind,
-        recordId: b.recordId,
-        fromReadinessGuard: true,
-      });
-    }
-  }
 
   if (readinessBlockers.length > 0) {
     return {
@@ -541,9 +384,6 @@ function evaluateInternal(
       },
     },
     nextData,
-    createdPlanId: createdPlan?.id,
-    targetPlanId: evaluatedTargetPlan.id,
-    movedInPlace: isOneOff,
   };
 }
 
@@ -568,8 +408,7 @@ export function applyOccurrenceMove(
   request: OccurrenceMoveRequest,
   opts: OccurrenceMoveOptions = {},
 ): OccurrenceMoveApplyResult {
-  const evaluated = evaluateInternal(data, request, opts);
-  const { result, nextData, createdPlanId, targetPlanId, movedInPlace } = evaluated;
+  const { result, nextData } = evaluateInternal(data, request, opts);
 
   if (result.status === 'blocked' || !nextData) {
     return { ...result, applied: false, data };
@@ -577,17 +416,10 @@ export function applyOccurrenceMove(
   if (result.requiresConfirmation && !opts.allowOverrides) {
     return { ...result, applied: false, data };
   }
-  return {
-    ...result,
-    applied: true,
-    data: nextData,
-    createdPlanId,
-    targetPlanId,
-    movedInPlace,
-  };
+  return { ...result, applied: true, data: nextData };
 }
 
-function participantSummaryLabel(data: AppData, participantIds: readonly string[]): string {
+export function participantSummaryLabel(data: AppData, participantIds: readonly string[]): string {
   if (participantIds.length === 0) return 'session';
   const names = participantIds.map((id) => {
     const s = data.students.find((x) => x.id === id);
@@ -624,26 +456,12 @@ export function commitOccurrenceMoveWithStore(
   currentData: AppData,
   request: OccurrenceMoveRequest,
   opts: OccurrenceMoveOptions = {},
-): OccurrenceMoveCommitResult {
-  const preview = evaluateOccurrenceMove(currentData, request, opts);
-  const undoLabel = buildOccurrenceMoveUndoLabel(currentData, request, preview);
-  let committed: OccurrenceMoveCommitResult | null = null;
-
-  setData((latestData) => {
-    const res = applyOccurrenceMove(latestData, request, opts);
-    committed = {
-      ...res,
-      undoLabel: res.applied ? buildOccurrenceMoveUndoLabel(latestData, request, res) : undefined,
-    };
-    return res.applied ? res.data : latestData;
-  }, undoLabel);
-
-  return (
-    committed ?? {
-      ...preview,
-      applied: false,
-      data: currentData,
-      undoLabel: undefined,
-    }
+): OccurrenceMoveApplyResult {
+  return commitMoveWithStore(
+    setData,
+    currentData,
+    (d) => evaluateOccurrenceMove(d, request, opts),
+    (d) => applyOccurrenceMove(d, request, opts),
+    (d, preview) => buildOccurrenceMoveUndoLabel(d, request, preview),
   );
 }

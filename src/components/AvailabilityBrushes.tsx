@@ -1,5 +1,5 @@
 import { Check, Eraser, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { TextInput } from './cells';
 import { useDialogs } from './Dialog';
 import { RESET_BRUSH } from '../lib/availabilityPaint';
@@ -9,7 +9,6 @@ import { useStore } from '../lib/store';
 import { track } from '../lib/telemetry';
 import type { AvailabilityCategory } from '../lib/types';
 
-/** The paint brush: a category id, FREE_SLOT, or RESET (follow the layer below). */
 /** Theme-safe category hues: no greens, ambers or reds (those mean done, owed, danger) and away from the violet accent. */
 export const CATEGORY_HUES: { color: string; name: string }[] = [
   { color: '#7a879e', name: 'Slate' },
@@ -206,14 +205,18 @@ function CategoryName({ value, focus, onCommit }: { value: string; focus: boolea
 
 function HuePopover({ value, onPick, onClose }: { value: string; onPick: (c: string) => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const handleAway = useEffectEvent((e: PointerEvent) => {
+    if (!ref.current?.parentElement?.contains(e.target as Node)) onClose();
+  });
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('[aria-pressed="true"], button')?.focus();
-    const away = (e: PointerEvent) => {
-      if (!ref.current?.parentElement?.contains(e.target as Node)) onClose();
-    };
+    const away = (e: PointerEvent) => handleAway(e);
     document.addEventListener('pointerdown', away);
     return () => document.removeEventListener('pointerdown', away);
-  }, [onClose]);
+  }, []);
+  const restoreTriggerFocus = () => {
+    ref.current?.parentElement?.querySelector<HTMLButtonElement>('.av-hue-btn')?.focus();
+  };
   return (
     <div
       ref={ref}
@@ -222,7 +225,9 @@ function HuePopover({ value, onPick, onClose }: { value: string; onPick: (c: str
       aria-label="Colors"
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
+          e.preventDefault();
           e.stopPropagation();
+          restoreTriggerFocus();
           onClose();
         }
       }}
@@ -236,7 +241,10 @@ function HuePopover({ value, onPick, onClose }: { value: string; onPick: (c: str
           title={h.name}
           aria-pressed={h.color === value.toLowerCase()}
           style={{ '--cat': h.color } as CSSProperties}
-          onClick={() => onPick(h.color)}
+          onClick={() => {
+            restoreTriggerFocus();
+            onPick(h.color);
+          }}
         />
       ))}
     </div>

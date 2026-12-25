@@ -1,12 +1,9 @@
 // The optional start time + length fields on the IEP meeting, re-eval and initial eval drawers.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 
 let server, fields, iepForm, ceForm, ieForm, dialog, nav, defaults;
 

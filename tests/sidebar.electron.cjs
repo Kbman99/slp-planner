@@ -1,76 +1,30 @@
 // Run by sidebar.test.mjs: drives the real Tempo sidebar in an invisible Electron window.
-const fs = require('node:fs');
 const path = require('node:path');
 
 const dir = process.env.SLP_SIDEBAR_TEST_DIR;
 
 if (process.type === 'renderer') {
-  const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
-  const none = async () => {};
   window.__locked = 0;
-  window.desktop = {
-    load: async () => data,
-    apply: async () => {},
-    replaceAll: async () => {},
-    appVersion: async () => '0.0.0',
-    isDev: async () => false,
-    backupStatus: none,
+  window.desktop = require('./desktopStub.cjs')(dir, {
     lock: {
       status: async () => ({ enabled: true, unlocked: true }),
       lock: async () => void window.__locked++,
     },
-    updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
-    telemetry: {
-      consent: async () => ({ value: false, changed: false }),
-      setConsent: none,
-      track() {},
-      pending: async () => ({ counts: {}, sessionSteps: [] }),
-    },
-    report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '', send: none },
-  };
+  });
 } else {
   const assert = require('node:assert/strict');
-  const { app, BrowserWindow, session } = require('electron');
-  app.setPath('userData', path.join(dir, 'profile'));
+  const openPage = require('./electronPage.cjs');
 
-  const run = async () => {
-    const errors = [];
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => done({ cancel: /^(https?|wss?):/i.test(d.url) }));
-
-    const win = new BrowserWindow({ enableLargerThanScreen: true,
-      show: false,
-      width: 1280,
-      height: 800,
-      skipTaskbar: true,
-      opacity: 0,
-      webPreferences: {
-        // Keep CSS transitions advancing when the Windows desktop is locked or occluded.
-        offscreen: true,
-        preload: __filename,
-        contextIsolation: false,
-        sandbox: false,
-        backgroundThrottling: false,
-      },
-    });
-    win.setIgnoreMouseEvents(true);
-    // Windows and macOS clamp a new window to the screen (CI runners have 1024x768, under the 1100px pin minimum); resizing afterwards isn't clamped.
-    win.setContentSize(1280, 800);
-    // The offscreen surface accepts synthetic input without taking focus.
-    const wc = win.webContents;
-    wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
-    wc.on('page-title-updated', (e) => e.preventDefault());
-
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const js = (body) => wc.executeJavaScript(`(async () => { ${body} })()`);
-    const eq = async (expr, expected, note) => assert.deepEqual(await js(`return (${expr})`), expected, note ?? expr);
-    const until = async (expr, note = expr) => {
-      const end = Date.now() + 8000;
-      while (Date.now() < end) {
-        if (await js(`return Boolean(${expr})`)) return;
-        await sleep(30);
-      }
-      assert.fail(`timed out: ${note}`);
-    };
+  openPage({
+    dir,
+    width: 1280,
+    height: 800,
+    preload: __filename,
+    // Keep CSS transitions advancing when the Windows desktop is locked or occluded.
+    offscreen: true,
+    untilTimeout: 8000,
+    untilInterval: 30,
+  }, async ({ win, wc, js, sleep, until, eq, step }) => {
     const key = async (keyCode, modifiers = []) => {
       wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
       if (keyCode === 'Enter' || keyCode === 'Space') wc.sendInputEvent({ type: 'char', keyCode, modifiers });
@@ -81,7 +35,6 @@ if (process.type === 'renderer') {
       wc.sendInputEvent({ type: 'mouseMove', x, y, modifiers });
       await sleep(25);
     };
-    const step = (name) => console.log(`- ${name}`);
 
     await wc.loadFile(path.join(dir, 'dist', 'index.html'));
     wc.debugger.attach('1.3');
@@ -170,6 +123,17 @@ if (process.type === 'renderer') {
     step('pointer leave collapses unpinned overlay after grace period');
     await moveMouse(600, 300);
     await until(`document.querySelector('.sidebar.sb-dock').dataset.expanded === 'false'`, 'pointer leave collapses overlay');
+
+    step('first Tab into collapsed sidebar keeps focus inside and outside click closes it');
+    await js(`document.activeElement?.blur?.()`);
+    await key('Tab');
+    await until(`document.querySelector('.sidebar.sb-dock').dataset.expanded === 'true'`, 'first Tab expands overlay');
+    await eq(`document.querySelector('.sidebar.sb-dock').contains(document.activeElement)`, true, 'focus stays inside sidebar');
+    await eq(`document.activeElement.classList.contains('sb-btn')`, true, 'first Tab lands on nav button, not unmounted toggle');
+    wc.sendInputEvent({ type: 'mouseDown', x: 700, y: 20, button: 'left', clickCount: 1 });
+    await sleep(30);
+    wc.sendInputEvent({ type: 'mouseUp', x: 700, y: 20, button: 'left', clickCount: 1 });
+    await until(`document.querySelector('.sidebar.sb-dock').dataset.expanded === 'false'`, 'outside pointerdown closes focus-expanded overlay');
 
     step('keyboard focus expands overlay and Escape closes it restoring focus outside sidebar');
     await js(`document.querySelector('.main button')?.focus()`);
@@ -267,16 +231,5 @@ if (process.type === 'renderer') {
     await eq(`document.querySelector('.sidebar.sb-dock').dataset.expanded`, 'false', 'modal suppresses hover expand');
     await key('Escape');
     await until(`!document.querySelector('dialog[open]')`);
-
-    assert.deepEqual(errors, []);
-    console.log('all checks passed');
-  };
-
-  app.whenReady().then(run).then(
-    () => app.exit(0),
-    (e) => {
-      console.log(e.stack);
-      app.exit(1);
-    },
-  );
+  });
 }

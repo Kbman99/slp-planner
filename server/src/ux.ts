@@ -3,7 +3,7 @@
 import {
   formatTarget, formatValue, missesTarget, type Finding, type VersionPeriod, type VersionRow,
 } from "./attention.ts";
-import { add, average, BUCKETS, entry, mean, ordered, sum, type Counts, type Measure, type UxMetrics } from "./metrics.ts";
+import { add, average, BUCKETS, entry, ordered, sum, type Counts, type Measure, type UxMetrics } from "./metrics.ts";
 import {
   barChart, bucketLabel, distribution, esc, fmt, inlineList, meter, miniBars, pct, pctN, sampled, shareTable, type Bucket,
 } from "./html.ts";
@@ -114,7 +114,7 @@ function card(title: string, body: string): string {
 }
 
 export function overviewSection(m: UxMetrics, range: number): string {
-  const rating = mean(m.ratings);
+  const rating = average(m.ratings).value;
   return `<section id="overview">
   <h2>Overview <small>last ${range} days</small></h2>
   <div class="tiles">
@@ -129,7 +129,7 @@ export function overviewSection(m: UxMetrics, range: number): string {
 }
 
 export function engagementSection(m: UxMetrics): string {
-  const stickiness = mean(m.activeDays7);
+  const stickiness = average(m.activeDays7).value;
   return `<section id="engagement">
   <h2>Engagement &amp; retention <small>one sample per install-day</small></h2>
   <div class="cards">

@@ -9,7 +9,7 @@ import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { DISMISSAL_REASONS, type AppData, type Dismissal } from '../lib/types';
 
-const newDismissal = (studentId = '', date = ''): Dismissal => ({ id: uid(), studentId, date, reason: '', notes: '' });
+const newDismissal = (studentId: string, date: string): Dismissal => ({ id: uid(), studentId, date, reason: '', notes: '' });
 
 function columns(data: AppData): Column<Dismissal>[] {
   const stu = (r: Dismissal) => data.students.find((s) => s.id === r.studentId);

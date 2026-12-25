@@ -29,12 +29,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { fmtDowMD, fmtMD, parseISO } from '../lib/dates';
+import { fmtDowMD } from '../lib/dates';
 import { DEFAULT_SCHOOL_DAY, SLOT_MIN, fmtClock, fmtRange } from '../lib/schedule';
 import {
   DEFAULT_EVENT_DURATION_MIN,
   DEFAULT_HOUR_HEIGHT_PX,
-  DEFAULT_MIN_EVENT_HEIGHT_PX,
   WEEK_LENS_DURATION_MIN,
   clampWeekLensStart,
   computeWeekGridLayout,
@@ -44,7 +43,6 @@ import {
   type SessionWeekCalendarKind,
   type SessionWeekDay,
   type SessionWeekEvent,
-  type SessionWeekEventAction,
   type SessionWeekEventKind,
   type SessionWeekParticipant,
   type SessionWeekStatusTone,
@@ -55,20 +53,7 @@ import { SessionWeekTimeScaleContext } from './SessionWeekTimeScale';
 import { computeHoverGrowth, visibleCardRect, type HoverGrowth, type HoverRect } from '../lib/sessionHoverGeometry';
 import './SessionWeekGrid.css';
 
-export type {
-  SessionWeekCalendarKind,
-  SessionWeekDay,
-  SessionWeekDayClosure,
-  SessionWeekEvent,
-  SessionWeekEventAction,
-  SessionWeekEventKind,
-  SessionWeekParticipant,
-  SessionWeekParticipantStatus,
-  SessionWeekStatusTone,
-  TimedEventPlacement,
-  WeekTimeScale,
-} from '../lib/sessionWeekGridGeometry';
-export { SessionWeekTimeScaleContext, useSessionWeekTimeScale } from './SessionWeekTimeScale';
+export type { SessionWeekEvent, SessionWeekParticipant } from '../lib/sessionWeekGridGeometry';
 
 export interface SessionWeekSlotSelection {
   date: string;
@@ -110,30 +95,22 @@ export interface SessionWeekGridProps {
   schoolEndMin?: number;
   /** Optional current local time in minutes after midnight to render a subtle indicator on today's column. */
   nowMin?: number | null;
-  /** Slot snap size in minutes when clicking empty canvas space. Defaults to 15. */
-  slotMinutes?: number;
-  /** Vertical pixels per hour on the time rail. Defaults to 72. */
-  hourHeightPx?: number;
   /** Optional CSS max-height for the internal vertical scroll viewport (e.g. '520px' or '68vh'). */
   maxHeight?: string | number;
-  /** Label for the untimed tray rail. Defaults to 'No time'. */
-  untimedLabel?: string;
   /** Accessible landmark label for the week grid section. */
   ariaLabel?: string;
-  /** Optional empty state content when no events exist in the displayed week. */
-  emptyState?: SessionWeekEmptyState;
-  /** Controlled open event detail id. Omit to let the grid manage selection internally. */
-  selectedEventId?: string | null;
+  /** Empty state content when no events exist in the displayed week. */
+  emptyState: SessionWeekEmptyState;
+  /** Controlled open event detail id. */
+  selectedEventId: string | null;
   /** Fires when the open detail event changes. */
   onSelectedEventChange?: (eventId: string | null) => void;
-  /** Fires when the user activates an event action (or default open action). */
+  /** Fires when the user activates an event action. */
   onOpenEvent?: (event: SessionWeekEvent, actionId?: string) => void;
   /** Optional callback when the user clicks an empty time slot in a day column. */
   onSelectSlot?: (slot: SessionWeekSlotSelection) => void;
   /** Optional callback when the user activates a weekday header. */
   onSelectDay?: (iso: string) => void;
-  /** Optional custom action renderer for the named focusable details panel (e.g. Log / Resume / Edit). */
-  renderEventActions?: (event: SessionWeekEvent) => ReactNode;
   /** Supplements the event's standard actions in the details panel. */
   renderAdditionalEventActions?: (event: SessionWeekEvent) => ReactNode;
   /** Session review stays separate from generic calendar and hover card content. */
@@ -214,29 +191,10 @@ const HOVER_MIN_WIDTH = 228;
 const HOVER_MAX_WIDTH = 300;
 const HOVER_MARGIN = 10;
 
-const DOW_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-
-function deriveWeekdayLabel(day: SessionWeekDay): string {
-  if (day.weekdayLabel) return day.weekdayLabel;
-  const parsed = parseISO(day.iso);
-  return parsed ? DOW_SHORT[parsed.getDay()] : day.iso;
-}
-
-function deriveDateLabel(day: SessionWeekDay): string {
-  if (day.dateLabel) return day.dateLabel;
-  return fmtMD(day.iso) || day.iso;
-}
-
 function formatEventTime(event: SessionWeekEvent): string {
-  if (event.timeLabel) return event.timeLabel;
-  if (typeof event.startMin === 'number' && Number.isFinite(event.startMin)) {
-    const dur =
-      typeof event.durationMin === 'number' && Number.isFinite(event.durationMin) && event.durationMin > 0
-        ? event.durationMin
-        : DEFAULT_EVENT_DURATION_MIN;
-    return fmtRange(event.startMin, dur);
-  }
-  return 'No time recorded';
+  return event.startMin == null
+    ? 'No time recorded'
+    : fmtRange(event.startMin, event.durationMin || DEFAULT_EVENT_DURATION_MIN);
 }
 
 function deriveEventTitle(event: SessionWeekEvent): string {
@@ -247,14 +205,6 @@ function deriveEventTitle(event: SessionWeekEvent): string {
     return `${event.participants[0].shortName || event.participants[0].name} & ${event.participants[1].shortName || event.participants[1].name}`;
   }
   return `${event.participants.length} students`;
-}
-
-function resolveStatusTone(event: SessionWeekEvent): SessionWeekStatusTone {
-  if (event.statusTone) return event.statusTone;
-  if (event.isDraft || event.kind === 'draft') return 'accent';
-  if (event.kind === 'logged') return 'done';
-  if (event.kind === 'missed' || event.kind === 'mixed') return 'owed';
-  return 'neutral';
 }
 
 /** Visible word for a timed commitment type. */
@@ -343,14 +293,6 @@ function StatusIcon({ tone, kind, isDraft }: { tone: SessionWeekStatusTone; kind
   return <Clock size={11} strokeWidth={2.3} aria-hidden="true" />;
 }
 
-function defaultActionLabel(event: SessionWeekEvent): { id: string; label: string } {
-  if (event.calendarKind) return { id: 'open', label: 'Open record' };
-  if (event.isDraft || event.kind === 'draft') return { id: 'resume', label: 'Resume draft' };
-  if (event.kind === 'logged') return { id: 'edit', label: 'Edit session' };
-  if (event.kind === 'planned') return { id: 'log', label: 'Log session' };
-  return { id: 'open', label: 'Open session' };
-}
-
 function hasMixedParticipantTones(participants: readonly SessionWeekParticipant[]): boolean {
   if (participants.length <= 1) return false;
   const first = participants[0].status.tone;
@@ -388,7 +330,6 @@ function computePopoverPosition(rect: DOMRect, popoverWidth = 340, popoverHeight
   return { top, left };
 }
 
-/** How much of the roster a card shows itself. The hover bubble starts from the same layout. */
 /**
  * Line boxes of a card below its time row, in px, matching SessionWeekGrid.css: name rows (12px / 10.5px names,
  * 20px handle chips) and the "+N more" / note lines. Estimates round up, so a card never shows half a line.
@@ -561,11 +502,11 @@ const TimedEventCard = memo(function TimedEventCard({
   onHoverEnd,
   onHoverCancel,
 }: TimedEventCardProps) {
-  const { event, topPx, heightPx, laneIndex, laneCount, laneSpan, isDense } = placement;
-  const tone = resolveStatusTone(event);
+  const { event, topPx, heightPx, laneIndex, laneCount, laneSpan } = placement;
+  const tone = event.statusTone;
   const { isNarrow, compact, micro, visibleCount, hiddenCount, showCardHandles, nameRows, oneLine, moreOwnLine, showNote, stackKind, canHoverExpand } =
     cardDensity(placement, Boolean(renderCardParticipantHandle));
-  const timeText = event.timeLabel || fmtClock(placement.startMin);
+  const timeText = fmtClock(placement.startMin);
   const mixedTones = hasMixedParticipantTones(event.participants);
   const visibleParticipants = event.participants.slice(0, visibleCount);
   const sessionDragProps = getSessionDragTriggerProps?.(event) ?? null;
@@ -601,12 +542,9 @@ const TimedEventCard = memo(function TimedEventCard({
       data-conflict={event.conflictReasons?.length ? true : undefined}
       data-followed={followed}
       data-start-min={placement.startMin}
-      data-lane-count={laneCount}
-      data-dense={isDense ? 'true' : 'false'}
       data-cramped={canHoverExpand ? 'true' : 'false'}
       data-calendar-kind={event.calendarKind}
       data-stack-kind={stackKind ? 'true' : undefined}
-      data-can-drag-session={sessionDragProps ? 'true' : undefined}
       aria-label={eventAriaLabel(event)}
       aria-expanded={isSelected}
       aria-haspopup="dialog"
@@ -723,10 +661,7 @@ export function SessionWeekGrid({
   schoolStartMin = DEFAULT_SCHOOL_DAY.start,
   schoolEndMin = DEFAULT_SCHOOL_DAY.end,
   nowMin = null,
-  slotMinutes = SLOT_MIN,
-  hourHeightPx = DEFAULT_HOUR_HEIGHT_PX,
   maxHeight,
-  untimedLabel = 'No time',
   ariaLabel = 'Weekly sessions timeline',
   emptyState,
   selectedEventId,
@@ -734,7 +669,6 @@ export function SessionWeekGrid({
   onOpenEvent,
   onSelectSlot,
   onSelectDay,
-  renderEventActions,
   renderAdditionalEventActions,
   peek,
   renderParticipantActions,
@@ -754,9 +688,7 @@ export function SessionWeekGrid({
   const detailTitleId = useId();
   const lensStatusId = useId();
   const untimedTrayId = useId();
-  const isControlled = selectedEventId !== undefined;
-  const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
-  const activeEventId = isControlled ? selectedEventId : internalSelectedId;
+  const activeEventId = selectedEventId;
 
   const internalScrollRef = useRef<HTMLDivElement | null>(null);
   const setScrollNode = useCallback(
@@ -779,6 +711,7 @@ export function SessionWeekGrid({
   const hoverKeyRef = useRef(0);
   /** Event whose bubble was dismissed with Escape. It stays closed until the pointer leaves its card. */
   const hoverDismissedIdRef = useRef<string | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const isDraggingRef = useRef(isDragging);
   isDraggingRef.current = isDragging;
 
@@ -791,7 +724,6 @@ export function SessionWeekGrid({
   const [dragPinnedHoverId, setDragPinnedHoverId] = useState<string | null>(null);
   const dragPinnedHoverIdRef = useRef<string | null>(null);
   dragPinnedHoverIdRef.current = dragPinnedHoverId;
-  const [untimedOverride, setUntimedOverride] = useState<boolean | null>(null);
 
   // Freeze the lens for the length of a drag: drop slots, overlays and the pointer must agree
   // on one transform from pickup to release, even if the caller moves the lens meanwhile.
@@ -808,12 +740,10 @@ export function SessionWeekGrid({
         events,
         schoolStartMin,
         schoolEndMin,
-        hourHeightPx,
-        minEventHeightPx: DEFAULT_MIN_EVENT_HEIGHT_PX,
-        defaultDurationMin: DEFAULT_EVENT_DURATION_MIN,
+        hourHeightPx: DEFAULT_HOUR_HEIGHT_PX,
         lensStartMin: effectiveLens,
       }),
-    [days, events, schoolStartMin, schoolEndMin, hourHeightPx, effectiveLens],
+    [days, events, schoolStartMin, schoolEndMin, effectiveLens],
   );
   const { scale } = layout;
   const scaleKey = `${scale.startMin}:${scale.endMin}:${scale.hourHeightPx}:${scale.lensStartMin ?? 'full'}`;
@@ -839,27 +769,15 @@ export function SessionWeekGrid({
 
   const activeEvent = activeEventId ? (eventsById.get(activeEventId) ?? null) : null;
 
-  const isUntimedControlled = untimedExpanded !== undefined;
   const defaultUntimedExpanded = !shouldDefaultCollapseUntimed(layout.totalUntimedCount, layout.maxUntimedInDay);
   const isSelectedEventUntimed = Boolean(activeEventId && untimedEventIds.has(activeEventId));
-  const baseUntimedExpanded = isUntimedControlled
-    ? Boolean(untimedExpanded)
-    : (untimedOverride ?? defaultUntimedExpanded);
+  const baseUntimedExpanded = untimedExpanded ?? defaultUntimedExpanded;
   const effectiveUntimedExpanded = baseUntimedExpanded || isSelectedEventUntimed;
 
   useEffect(() => {
     if (!isSelectedEventUntimed || baseUntimedExpanded) return;
-    if (!isUntimedControlled) setUntimedOverride(true);
     onUntimedExpandedChange?.(true);
-  }, [isSelectedEventUntimed, baseUntimedExpanded, isUntimedControlled, onUntimedExpandedChange]);
-
-  const setUntimedExpandedState = useCallback(
-    (next: boolean) => {
-      if (!isUntimedControlled) setUntimedOverride(next);
-      onUntimedExpandedChange?.(next);
-    },
-    [isUntimedControlled, onUntimedExpandedChange],
-  );
+  }, [isSelectedEventUntimed, baseUntimedExpanded, onUntimedExpandedChange]);
 
   const cancelHoverClose = useCallback(() => {
     if (hoverCloseTimerRef.current !== null) {
@@ -1048,18 +966,37 @@ export function SessionWeekGrid({
       if (!hoverStateRef.current || isDraggingRef.current || dragPinnedHoverIdRef.current) return;
       clearHoverCard();
     };
+    const onPointerMove = (e: PointerEvent) => {
+      lastPointerRef.current = { x: e.clientX, y: e.clientY };
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || isDraggingRef.current || dragPinnedHoverIdRef.current || activeEventIdRef.current) return;
-      const dismissedId = hoverIntentRef.current?.eventId ?? hoverStateRef.current?.eventId;
+      const pending = hoverIntentRef.current;
+      const activeHover = hoverStateRef.current;
+      const dismissedId = pending?.eventId ?? activeHover?.eventId;
       if (!dismissedId) return;
       cancelHoverIntent();
-      hoverDismissedIdRef.current = dismissedId;
+      const cardRect =
+        pending?.triggerEl.getBoundingClientRect() ??
+        hoverTriggerElRef.current?.getBoundingClientRect() ??
+        activeHover?.card;
+      const pt = lastPointerRef.current;
+      const overCard =
+        !pt ||
+        !cardRect ||
+        (pt.x >= cardRect.left &&
+          pt.x <= cardRect.left + cardRect.width &&
+          pt.y >= cardRect.top &&
+          pt.y <= cardRect.top + cardRect.height);
+      hoverDismissedIdRef.current = overCard ? dismissedId : null;
       closeHoverCard();
     };
+    document.addEventListener('pointermove', onPointerMove, { passive: true });
     document.addEventListener('scroll', onCardsMoved, { capture: true, passive: true });
     window.addEventListener('resize', onCardsMoved);
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      document.removeEventListener('pointermove', onPointerMove);
       document.removeEventListener('scroll', onCardsMoved, { capture: true });
       window.removeEventListener('resize', onCardsMoved);
       document.removeEventListener('keydown', onKeyDown);
@@ -1087,17 +1024,9 @@ export function SessionWeekGrid({
     window.addEventListener('pointercancel', onEnd, true);
   }, [cancelHoverClose, cancelHoverIntent, handleHoverEnd]);
 
-  const setActiveEventId = useCallback(
-    (nextId: string | null) => {
-      if (!isControlled) setInternalSelectedId(nextId);
-      onSelectedEventChange?.(nextId);
-    },
-    [isControlled, onSelectedEventChange],
-  );
-
   const closeDetail = useCallback(
     (restoreFocus: boolean) => {
-      setActiveEventId(null);
+      onSelectedEventChange?.(null);
       setPopoverPos(null);
       if (restoreFocus) {
         const trigger = triggerRef.current;
@@ -1106,7 +1035,7 @@ export function SessionWeekGrid({
         }
       }
     },
-    [setActiveEventId],
+    [onSelectedEventChange],
   );
 
   const handleSelectEvent = useCallback(
@@ -1118,22 +1047,33 @@ export function SessionWeekGrid({
         return;
       }
       triggerRef.current = triggerEl;
-      if (typeof window !== 'undefined') {
-        setPopoverPos(computePopoverPosition(triggerEl.getBoundingClientRect()));
-      }
-      setActiveEventId(event.id);
+      onSelectedEventChange?.(event.id);
     },
-    [activeEventId, cancelHoverIntent, closeDetail, setActiveEventId, shouldIgnoreClick],
+    [activeEventId, cancelHoverIntent, closeDetail, onSelectedEventChange, shouldIgnoreClick],
   );
 
-  // Re-clamp popover position using its actual rendered dimensions so dense 6+ student panels never overflow 640px height.
-  useLayoutEffect(() => {
-    if (!activeEvent || !detailRef.current || !triggerRef.current || typeof window === 'undefined') return;
+  const placeDetail = useCallback(() => {
+    if (!detailRef.current || !triggerRef.current?.isConnected) return;
     const detailRect = detailRef.current.getBoundingClientRect();
-    const triggerRect = triggerRef.current.getBoundingClientRect();
-    const next = computePopoverPosition(triggerRect, detailRect.width || 340, detailRect.height || 360);
+    const next = computePopoverPosition(
+      triggerRef.current.getBoundingClientRect(),
+      detailRect.width || 340,
+      detailRect.height || 360,
+    );
     setPopoverPos((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
-  }, [activeEvent, scaleKey]);
+  }, []);
+
+  // Sync triggerRef when activeEvent changes externally (e.g. Next/Previous peek navigation),
+  // and re-clamp popover position using its actual rendered dimensions so dense 6+ student panels never overflow 640px height.
+  useLayoutEffect(() => {
+    if (!activeEvent || typeof window === 'undefined') return;
+    if (!triggerRef.current?.isConnected || triggerRef.current.dataset.eventId !== activeEvent.id) {
+      const scope = internalScrollRef.current?.closest('.swg') ?? internalScrollRef.current;
+      const cardEl = scope?.querySelector<HTMLButtonElement>(`button[data-event-id="${CSS.escape(activeEvent.id)}"]`) ?? null;
+      if (cardEl) triggerRef.current = cardEl;
+    }
+    placeDetail();
+  }, [activeEvent, scaleKey, placeDetail]);
 
   // A lens change moves every card: drop a hover bubble measured against the old layout.
   const lastScaleKeyRef = useRef(scaleKey);
@@ -1162,11 +1102,7 @@ export function SessionWeekGrid({
     const viewBottom = scrollEl.scrollTop + scrollEl.clientHeight;
     if (bandTop >= viewTop && bandBottom <= viewBottom) return;
     const top = Math.max(0, bandTop - headH - 12);
-    if (typeof scrollEl.scrollTo === 'function') {
-      scrollEl.scrollTo({ top, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-    } else {
-      scrollEl.scrollTop = top;
-    }
+    scrollEl.scrollTo({ top, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }, [scale]);
 
   // Move focus into the named details dialog on open, and handle Escape / outside click.
@@ -1196,28 +1132,15 @@ export function SessionWeekGrid({
       closeDetail(false);
     };
 
-    const onResize = () => {
-      if (triggerRef.current && triggerRef.current.isConnected) {
-        const dRect = detailRef.current?.getBoundingClientRect();
-        setPopoverPos(
-          computePopoverPosition(
-            triggerRef.current.getBoundingClientRect(),
-            dRect?.width || 340,
-            dRect?.height || 360,
-          ),
-        );
-      }
-    };
-
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('resize', onResize);
+    window.addEventListener('resize', placeDetail);
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', placeDetail);
     };
-  }, [openDetailId, closeDetail]);
+  }, [openDetailId, closeDetail, placeDetail]);
 
   const handleColumnClick = useCallback(
     (iso: string, e: MouseEvent<HTMLDivElement>) => {
@@ -1227,10 +1150,10 @@ export function SessionWeekGrid({
       const rect = e.currentTarget.getBoundingClientRect();
       const offsetY = e.clientY - rect.top;
       // Same inverse transform as drag drops, so a click lands on the slot drawn under it.
-      const startMin = snapOffsetPxToSlot(scale, offsetY, slotMinutes, 'floor');
+      const startMin = snapOffsetPxToSlot(scale, offsetY, SLOT_MIN, 'floor');
       onSelectSlot({ date: iso, startMin });
     },
-    [onSelectSlot, shouldIgnoreClick, scale, slotMinutes],
+    [onSelectSlot, shouldIgnoreClick, scale],
   );
 
   const lensActive = scale.lensStartMin !== null && scale.lensEndMin !== null;
@@ -1314,15 +1237,8 @@ export function SessionWeekGrid({
       ? ({ '--swg-max-height': typeof maxHeight === 'number' ? `${maxHeight}px` : maxHeight } as CSSProperties)
       : undefined;
 
-  const activeDay = activeEvent ? days.find((d) => d.iso === activeEvent.date) : undefined;
-  const activeTone = activeEvent ? resolveStatusTone(activeEvent) : 'neutral';
-  const activeActions: readonly SessionWeekEventAction[] = useMemo(() => {
-    if (!activeEvent) return [];
-    if (activeEvent.actions && activeEvent.actions.length > 0) return activeEvent.actions;
-    if (!onOpenEvent) return [];
-    const fallback = defaultActionLabel(activeEvent);
-    return [{ id: fallback.id, label: fallback.label, primary: true }];
-  }, [activeEvent, onOpenEvent]);
+  const activeTone = activeEvent?.statusTone ?? 'neutral';
+  const activeActions = activeEvent?.actions ?? [];
 
   const nowOffsetPx =
     typeof nowMin === 'number' &&
@@ -1368,15 +1284,15 @@ export function SessionWeekGrid({
             </span>
           </div>
           {days.map((day) => {
-            const dow = deriveWeekdayLabel(day);
-            const dateText = deriveDateLabel(day);
+            const dayLabel = fmtDowMD(day.iso) || day.iso;
+            const [dow, dateText = ''] = dayLabel.split(' ');
             const headClass = `swg-day-head${day.isToday ? ' is-today' : ''}${day.isSelected ? ' is-selected' : ''}${day.closure ? ' is-closed' : ''}`;
             const content = (
               <>
                 {calendarHeader && <span className="tempo-date-number">{Number(day.iso.slice(-2))}</span>}
                 <span className="swg-day-top">
                   <span className="swg-day-dow">{dow}</span>
-                  {!calendarHeader && <span className="swg-day-date">{dateText}</span>}
+                  {!calendarHeader && dateText && <span className="swg-day-date">{dateText}</span>}
                   {day.isToday && <span className="swg-today-pill">Today</span>}
                   {day.closure && (
                     <span className="swg-closed-pill" title={day.closure.note || day.closure.label}>
@@ -1394,7 +1310,7 @@ export function SessionWeekGrid({
                   <button
                     type="button"
                     className="swg-day-btn"
-                    aria-label={day.fullDateLabel || `${dow} ${dateText}${day.isToday ? ', today' : ''}${day.closure ? `, ${day.closure.label}` : ''}`}
+                    aria-label={`${dayLabel}${day.isToday ? ', today' : ''}${day.closure ? `, ${day.closure.label}` : ''}`}
                     aria-pressed={Boolean(day.isSelected)}
                     aria-current={day.isToday ? 'date' : undefined}
                     onClick={() => onSelectDay(day.iso)}
@@ -1416,7 +1332,7 @@ export function SessionWeekGrid({
           <div
             className={`swg-untimed${effectiveUntimedExpanded ? ' is-expanded' : ' is-collapsed'}`}
             role="region"
-            aria-label={untimedLabel}
+            aria-label="No time"
             data-untimed-expanded={effectiveUntimedExpanded ? 'true' : 'false'}
           >
             <div className="swg-untimed-rail">
@@ -1425,15 +1341,15 @@ export function SessionWeekGrid({
                 className="swg-untimed-toggle"
                 aria-expanded={effectiveUntimedExpanded}
                 aria-controls={untimedTrayId}
-                aria-label={`${effectiveUntimedExpanded ? 'Collapse' : 'Expand'} ${untimedLabel} (${layout.totalUntimedCount})`}
-                onClick={() => setUntimedExpandedState(!effectiveUntimedExpanded)}
+                aria-label={`${effectiveUntimedExpanded ? 'Collapse' : 'Expand'} No time (${layout.totalUntimedCount})`}
+                onClick={() => onUntimedExpandedChange?.(!effectiveUntimedExpanded)}
               >
                 {effectiveUntimedExpanded ? (
                   <ChevronDown size={12} strokeWidth={2.5} aria-hidden="true" />
                 ) : (
                   <ChevronRight size={12} strokeWidth={2.5} aria-hidden="true" />
                 )}
-                <span className="swg-untimed-toggle-label">{untimedLabel}</span>
+                <span className="swg-untimed-toggle-label">No time</span>
                 <span className="swg-untimed-total">{layout.totalUntimedCount}</span>
               </button>
             </div>
@@ -1448,7 +1364,7 @@ export function SessionWeekGrid({
                   >
                     {effectiveUntimedExpanded ? (
                       untimed.map((ev) => {
-                        const tone = resolveStatusTone(ev);
+                        const tone = ev.statusTone;
                         const isSelected = activeEvent?.id === ev.id;
                         const label =
                           ev.participants.length > 2
@@ -1484,8 +1400,8 @@ export function SessionWeekGrid({
                         type="button"
                         className="swg-untimed-count-btn"
                         data-untimed-count-day={day.iso}
-                        aria-label={`Show ${untimed.length} ${untimed.length === 1 ? 'session' : 'sessions'} with ${untimedLabel.toLowerCase()} on ${deriveWeekdayLabel(day)} ${deriveDateLabel(day)}`}
-                        onClick={() => setUntimedExpandedState(true)}
+                        aria-label={`Show ${untimed.length} ${untimed.length === 1 ? 'session' : 'sessions'} with no time on ${fmtDowMD(day.iso) || day.iso}`}
+                        onClick={() => onUntimedExpandedChange?.(true)}
                       >
                         <span className="swg-untimed-count-num">{untimed.length}</span>
                         <span className="swg-untimed-count-text">
@@ -1607,7 +1523,7 @@ export function SessionWeekGrid({
                   <div className="swg-now-line" style={{ top: `${nowOffsetPx}px` }} aria-hidden="true" />
                 )}
 
-                {renderDayOverlay?.(day.iso, layout.range.startMin, hourHeightPx, scale)}
+                {renderDayOverlay?.(day.iso, layout.range.startMin, DEFAULT_HOUR_HEIGHT_PX, scale)}
 
                 {col?.timed.map((placement) => (
                   <TimedEventCard
@@ -1633,16 +1549,9 @@ export function SessionWeekGrid({
           {!layout.hasAnyEvents && (
             <div className="swg-empty" role="status">
               <div className="swg-empty-card">
-                <p className="swg-empty-title">
-                  {emptyState?.title ?? 'No sessions scheduled this week'}
-                </p>
-                <p className="swg-empty-body">
-                  {emptyState?.body ??
-                    (onSelectSlot
-                      ? 'Click any time slot on the grid to schedule a session, or log one directly.'
-                      : 'Planned, logged, and in-progress sessions for this week will appear here.')}
-                </p>
-                {emptyState?.action && <div className="swg-empty-action">{emptyState.action}</div>}
+                <p className="swg-empty-title">{emptyState.title}</p>
+                {emptyState.body && <p className="swg-empty-body">{emptyState.body}</p>}
+                {emptyState.action && <div className="swg-empty-action">{emptyState.action}</div>}
               </div>
             </div>
           )}
@@ -1652,7 +1561,7 @@ export function SessionWeekGrid({
 
       {hoverCard && liveHoverPlacement && (() => {
         const hoverEvent = liveHoverPlacement.event;
-        const hoverTone = resolveStatusTone(hoverEvent);
+        const hoverTone = hoverEvent.statusTone;
         const hoverEdge = eventEdge(hoverEvent, hoverTone);
         const hoverLogged = isLoggedEvent(hoverEvent);
         const hoverMixed = hasMixedParticipantTones(hoverEvent.participants);
@@ -1666,14 +1575,10 @@ export function SessionWeekGrid({
             hoverTriggerElRef.current?.isConnected && hoverTriggerElRef.current.dataset.eventId === hoverEvent.id
               ? hoverTriggerElRef.current
               : internalScrollRef.current?.querySelector<HTMLButtonElement>(
-                  `button[data-event-id="${typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(hoverEvent.id) : hoverEvent.id.replace(/"/g, '\\"')}"]`,
+                  `button[data-event-id="${CSS.escape(hoverEvent.id)}"]`,
                 );
           closeHoverCard();
-          if (cardEl) {
-            handleSelectEvent(hoverEvent, cardEl, isKeyboard);
-          } else {
-            setActiveEventId(hoverEvent.id);
-          }
+          if (cardEl) handleSelectEvent(hoverEvent, cardEl, isKeyboard);
         };
 
         return (
@@ -1835,7 +1740,7 @@ export function SessionWeekGrid({
                 {deriveEventTitle(activeEvent)}
               </h3>
               <p className="swg-detail-meta">
-                <span>{activeDay ? `${deriveWeekdayLabel(activeDay)} ${deriveDateLabel(activeDay)}` : fmtDowMD(activeEvent.date)}</span>
+                <span>{fmtDowMD(activeEvent.date)}</span>
                 <span aria-hidden="true">·</span>
                 <span>{formatEventTime(activeEvent)}</span>
                 <span aria-hidden="true">·</span>
@@ -1911,27 +1816,18 @@ export function SessionWeekGrid({
             </>
           )}
 
-          {(renderEventActions || renderAdditionalEventActions || activeActions.length > 0) && (
+          {(renderAdditionalEventActions || activeActions.length > 0) && (
             <div className="swg-detail-actions">
-              {renderEventActions
-                ? renderEventActions(activeEvent)
-                : activeActions.map((action) => (
-                    <button
-                      key={action.id}
-                      type="button"
-                      className={`swg-detail-btn${action.primary ? ' is-primary' : ''}`}
-                      disabled={action.disabled}
-                      onClick={() => {
-                        if (action.onSelect) {
-                          action.onSelect();
-                        } else {
-                          onOpenEvent?.(activeEvent, action.id);
-                        }
-                      }}
-                    >
-                      {action.label}
-                    </button>
-                  ))}
+              {activeActions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className={`swg-detail-btn${action.primary ? ' is-primary' : ''}`}
+                  onClick={() => onOpenEvent?.(activeEvent, action.id)}
+                >
+                  {action.label}
+                </button>
+              ))}
               {renderAdditionalEventActions?.(activeEvent)}
             </div>
           )}

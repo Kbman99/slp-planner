@@ -88,8 +88,11 @@ test('weekStreak ignores sessions logged before enrollment, like the tracker', (
   const d = defaults.emptyData();
   d.settings.tracker = { ...d.settings.tracker, firstMonday: '2026-08-17', lastDay: '2026-10-02', sessionDays: 5, indirectWeeks: [], noSchoolWeeks: [], noSchoolDays: [] };
   // Enrolled on a Wednesday: the week they join is not expected; a Monday log before enrollment must not pay off anything.
-  d.students.push({ ...defaults.newStudent(), id: 's1', firstName: 'Ana', lastName: 'Zed', perPeriod: 'Week', sessionsPerPeriod: 1, enrolledDate: '2026-08-26' });
+  d.students.push({ ...defaults.newStudent(), id: 's1', firstName: 'Ana', lastName: 'Zed', perPeriod: 'Weekly', sessionsPerPeriod: 1, enrolledDate: '2026-08-26' });
   d.sessionLogs.push({ ...defaults.newSessionLog(), id: 'pre', date: '2026-08-24', studentId: 's1', attendance: 'Present', setting: 'Individual', minutes: 30 });
   // Week of 8/31 completed with nothing logged after enrollment → no streak.
   assert.equal(tracker.weekStreak(d, new Date(2026, 8, 7)), 0);
+  // Completing the first post-enrollment week (8/31) gives a streak of 1, not 2 (8/24 pre-enrollment week is not counted).
+  d.sessionLogs.push({ ...defaults.newSessionLog(), id: 'post', date: '2026-09-01', studentId: 's1', attendance: 'Present', setting: 'Individual', minutes: 30 });
+  assert.equal(tracker.weekStreak(d, new Date(2026, 8, 7)), 1);
 });

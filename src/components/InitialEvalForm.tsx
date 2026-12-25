@@ -14,7 +14,6 @@ import { useNav } from '../lib/nav';
 import { EVAL_ROLE_LABEL, INTERNAL_DUE_SCHOOL_DAYS, PEER_REQUEST_SCHOOL_DAYS, peerRequestBy } from '../lib/texasRules';
 import { QUALIFIES_CHOICES, awaitingCaseload } from '../lib/initialEvalAgenda';
 import { fullName } from '../lib/people';
-import { DEFAULT_SCHOOL_DAY } from '../lib/schedule';
 import { finalizeAppointmentTime } from '../lib/timedCommitments';
 import type { AppData, Caregiver, InitialEval } from '../lib/types';
 
@@ -79,9 +78,15 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
 
   const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
   const requestCancel = useDiscardGuard(dirty, onCancel, 'eval');
+  const confirmLeave = async () =>
+    !dirty || (await confirm({ title: 'Leave without saving this eval?', confirmLabel: 'Leave', cancelLabel: 'Keep editing' }));
   const leaveFor = async (page: 'customize' | 'tracker') => {
-    if (dirty && !(await confirm({ title: 'Leave without saving this eval?', confirmLabel: 'Leave', cancelLabel: 'Keep editing' }))) return;
+    if (!(await confirmLeave())) return;
     go(page, {}, 'link');
+  };
+  const openStudent = async (studentId: string) => {
+    if (!(await confirmLeave())) return;
+    onOpenStudent(studentId);
   };
 
   return (
@@ -247,7 +252,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
             date={ev.assessmentDate}
             dateLabel="Testing date"
             value={ev}
-            schoolDay={settings.schoolDay ?? DEFAULT_SCHOOL_DAY}
+            schoolDay={settings.schoolDay}
             onChange={(time) => set(time)}
           />
           {testingBeforeConsent && (
@@ -349,7 +354,7 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
           {added ? (
             <p className="ie-on-caseload">
               <Check size={16} strokeWidth={2.4} aria-hidden /> On your caseload ·{' '}
-              <button type="button" className="link-btn" onClick={() => onOpenStudent(added)}>Open {first}&rsquo;s page</button>
+              <button type="button" className="link-btn" onClick={() => void openStudent(added)}>Open {first}&rsquo;s page</button>
             </p>
           ) : awaitingCaseload(ev) && (
             <button type="button" className="btn btn-small" disabled={!complete || !!timeError} onClick={() => onAddToCaseload(saveable(ev))}>

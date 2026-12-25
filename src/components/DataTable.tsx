@@ -242,7 +242,6 @@ export function DataTable<T extends { id: string }>({
       setFitKey(fit.compact || fit.hidden.length ? `${fit.compact ? 'c' : ''}|${fit.hidden.join('|')}` : '');
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(wrap);
     return () => observer.disconnect();
@@ -268,14 +267,6 @@ export function DataTable<T extends { id: string }>({
   const nextBtnRef = useRef<HTMLButtonElement>(null);
   const pendingNavFocus = useRef<'prev' | 'next' | null>(null);
   const pendingDeleteFocus = useRef<number | null>(null);
-
-  const prevPageSize = useRef(pageSize);
-  useEffect(() => {
-    if (prevPageSize.current === pageSize) return;
-    prevPageSize.current = pageSize;
-    setActivePageSize(pageSize);
-    setPageIndex(0);
-  }, [pageSize]);
 
   const prevResetKey = useRef(resetPageKey);
   useEffect(() => {
@@ -385,7 +376,6 @@ export function DataTable<T extends { id: string }>({
   };
 
   const changePageSize = (nextSize: number) => {
-    if (!Number.isFinite(nextSize) || nextSize <= 0) return;
     const nextPage = Math.floor(pagination.startIndex / nextSize);
     setActivePageSize(nextSize);
     setPageIndex(nextPage);
@@ -446,7 +436,6 @@ export function DataTable<T extends { id: string }>({
       setLefts((prev) => (prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next));
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
     // Only the cells left of the last frozen one set an offset. Border box, to match offsetWidth: a padding
     // change resizes the column without changing its content box.
     const observer = new ResizeObserver(measure);

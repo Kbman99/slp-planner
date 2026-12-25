@@ -1,12 +1,9 @@
 // Focused synthetic tests for IEP table responsibility/controls (F8) and Transfer IEP agenda scheduling/late flags (F15b).
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 
 let loader, defaults, evals, iepAgenda, iepPage;
 

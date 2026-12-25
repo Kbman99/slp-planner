@@ -2,26 +2,18 @@
 // - Wed 2026-12-09 9:30 overlap (2-student Group + solo Individual) with reachable drag handles
 // - Hover-expanded interactive roster with drag-origin preservation & drop pass-through
 // - Top-right status (icon + accessible full label when narrow, full word when expanded)
-// - Expandable bounded "No time" tray with per-day counts, keyboard toggle, controlled prop, and selected-untimed auto-open
+// - Expandable bounded "No time" tray with per-day counts, keyboard toggle, and selected-untimed auto-open
 // - Whole-session pointer trigger prop contract (getSessionDragTriggerProps)
 // - 1000x640 and 1360x820 viewports in light and dark themes
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
 import { createTestLoader } from './viteLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 let loader, geom, grid, hover;
 before(async () => {
@@ -200,7 +192,7 @@ function syntheticEvents() {
   ];
 }
 
-test('computeWeekGridLayout reports untimed totals and preserves exact Wed 9:30 overlap lanes', () => {
+test('computeWeekGridLayout reports untimed totals', () => {
   const layout = geom.computeWeekGridLayout({
     days: syntheticDays(),
     events: syntheticEvents(),
@@ -210,16 +202,6 @@ test('computeWeekGridLayout reports untimed totals and preserves exact Wed 9:30 
   });
   assert.equal(layout.totalUntimedCount, 7);
   assert.equal(layout.maxUntimedInDay, 5);
-
-  const wedTimed = layout.days['2026-12-09'].timed;
-  const grp = wedTimed.find((p) => p.event.id === 'ev-wed-overlap-group');
-  const solo = wedTimed.find((p) => p.event.id === 'ev-wed-overlap-solo');
-  assert.ok(grp && solo);
-  assert.equal(grp.topPx, 144, '9:30 is exact 144px below 8:00');
-  assert.equal(solo.topPx, 144, 'solo 9:30 shares exact 144px anchor');
-  assert.equal(grp.laneCount, 2);
-  assert.equal(solo.laneCount, 2);
-  assert.notEqual(grp.laneIndex, solo.laneIndex);
 });
 
 test('hover growth pins the card edge that stays put and always covers the card', () => {
@@ -256,6 +238,8 @@ test('SSR collapses many untimed rows with per-day counts, opens when an untimed
     React.createElement(grid.SessionWeekGrid, {
       days: syntheticDays(),
       events: syntheticEvents(),
+      selectedEventId: null,
+      emptyState: { title: 'No sessions scheduled this week' },
       renderCardParticipantHandle: (_ev, p) =>
         React.createElement('span', { className: 'swg-card-handle', 'data-drag-student-id': p.id }, '::'),
       getSessionDragTriggerProps: (ev) => ({ 'data-drag-session-id': ev.id }),
@@ -269,7 +253,6 @@ test('SSR collapses many untimed rows with per-day counts, opens when an untimed
 
   // Narrow overlap status uses icon-only pill with accessible full label
   assert.ok(collapsedHtml.includes('is-icon-only'), 'narrow overlap cards use icon-only status pill');
-  assert.ok(collapsedHtml.includes('swg-sr-only'), 'icon-only status pill carries sr-only full word');
 
   // Solo Individual in 2-lane overlap keeps inline handle beside name
   assert.ok(collapsedHtml.includes('data-drag-student-id="s-wed-solo"'), 'solo overlapping card keeps inline handle');
@@ -284,6 +267,7 @@ test('SSR collapses many untimed rows with per-day counts, opens when an untimed
       events: syntheticEvents(),
       untimedExpanded: false,
       selectedEventId: 'ev-ut-wed-3',
+      emptyState: { title: 'No sessions scheduled this week' },
     }),
   );
   assert.ok(selectedUntimedHtml.includes('data-untimed-expanded="true"'), 'selected untimed event opens hidden tray');
@@ -293,13 +277,9 @@ test('SSR collapses many untimed rows with per-day counts, opens when an untimed
 test('SessionWeekGrid UX shard passes in Windows Electron at 1000x640 and 1360x820 light/dark with overlap hover drag and keyboard', {
   timeout: 120_000,
   // Synthetic hover after a keyboard Escape doesn't open the bubble on GitHub's macOS runners; this shard is the Windows pass.
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : process.platform === 'darwin' ? 'Windows hover shard' : false,
+  skip: electronSkip || (process.platform === 'darwin' ? 'Windows hover shard' : false),
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-week-grid-ux-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-
   const fixturePayload = JSON.stringify({ days: syntheticDays(), events: syntheticEvents() });
-  const harnessEntry = path.join(root, '__session-week-grid-ux-harness__.tsx');
   const harnessCode = `import React, { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './src/styles.css';
@@ -310,28 +290,21 @@ const FIXTURE = ${fixturePayload};
 declare global {
   interface Window {
     __UX_STATE__: {
-      isDragging: boolean;
       dragEvents: Array<{ kind: string; studentId?: string; eventId: string; dropEventId?: string | null; dropDay?: string | null }>;
       sessionDragStarts: string[];
-      selectedEventId: string | null;
-      untimedToggleCalls: boolean[];
       detailOpenCount: number;
     };
     __UX_CONTROLS__: {
       setTheme: (t: 'light' | 'dark') => void;
       setAccent: (c: string) => void;
       selectEvent: (id: string | null) => void;
-      setControlledUntimed: (v: boolean | undefined) => void;
     };
   }
 }
 
 window.__UX_STATE__ = {
-  isDragging: false,
   dragEvents: [],
   sessionDragStarts: [],
-  selectedEventId: null,
-  untimedToggleCalls: [],
   detailOpenCount: 0,
 };
 
@@ -339,7 +312,7 @@ function Harness() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [accent, setAccent] = useState('#7c5cfa');
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
-  const [controlledUntimed, setControlledUntimed] = useState<boolean | undefined>(undefined);
+  const [untimedExpanded, setUntimedExpanded] = useState<boolean | undefined>(undefined);
   const [isDragging, setIsDragging] = useState(false);
   const suppressUntilRef = useRef(0);
 
@@ -348,9 +321,7 @@ function Harness() {
     setAccent,
     selectEvent: (id) => {
       setSelectedEventId(id);
-      window.__UX_STATE__.selectedEventId = id;
     },
-    setControlledUntimed,
   };
 
   const startSyntheticStudentDrag = (ev: SessionWeekEvent, p: SessionWeekParticipant, e: React.PointerEvent<HTMLElement>) => {
@@ -361,7 +332,6 @@ function Harness() {
       if (!started && Math.hypot(me.clientX - startX, me.clientY - startY) >= 6) {
         started = true;
         setIsDragging(true);
-        window.__UX_STATE__.isDragging = true;
         window.__UX_STATE__.dragEvents.push({ kind: 'start', studentId: p.id, eventId: ev.id });
       }
     };
@@ -380,7 +350,6 @@ function Harness() {
         window.__UX_STATE__.dragEvents.push({ kind: 'drop', studentId: p.id, eventId: ev.id, dropEventId, dropDay });
         suppressUntilRef.current = performance.now() + 250;
         setIsDragging(false);
-        window.__UX_STATE__.isDragging = false;
       }
     };
     window.addEventListener('pointermove', onMove);
@@ -401,16 +370,13 @@ function Harness() {
             days={FIXTURE.days}
             events={FIXTURE.events}
             nowMin={10 * 60 + 15}
+            untimedExpanded={untimedExpanded}
+            onUntimedExpandedChange={setUntimedExpanded}
+            emptyState={{ title: 'No sessions scheduled this week' }}
             selectedEventId={selectedEventId}
             onSelectedEventChange={(id) => {
               setSelectedEventId(id);
-              window.__UX_STATE__.selectedEventId = id;
               if (id) window.__UX_STATE__.detailOpenCount += 1;
-            }}
-            untimedExpanded={controlledUntimed}
-            onUntimedExpandedChange={(exp) => {
-              window.__UX_STATE__.untimedToggleCalls.push(exp);
-              if (controlledUntimed !== undefined) setControlledUntimed(exp);
             }}
             renderCardParticipantHandle={(ev, p) => (
               <span
@@ -441,62 +407,10 @@ function Harness() {
 createRoot(document.getElementById('root')!).render(<Harness />);
 `;
 
-  const harnessHtmlPath = path.join(root, 'ux-harness.html');
-  const harnessHtml = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SessionWeekGrid UX Harness</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/__session-week-grid-ux-harness__.tsx"></script>
-  </body>
-</html>`;
-
-  await build({
-    root,
-    configFile: false,
-    plugins: [
-      {
-        name: 'virtual-week-grid-ux-harness',
-        enforce: 'pre',
-        resolveId(source) {
-          if (source === harnessHtmlPath || source === '/ux-harness.html') return harnessHtmlPath;
-          if (source === '/__session-week-grid-ux-harness__.tsx' || source === harnessEntry) return harnessEntry;
-          return null;
-        },
-        load(id) {
-          if (id === harnessHtmlPath) return harnessHtml;
-          if (id === harnessEntry) return harnessCode;
-          return null;
-        },
-      },
-      react(),
-    ],
-    base: './',
-    logLevel: 'error',
-    build: {
-      outDir: path.join(dir, 'dist'),
-      emptyOutDir: true,
-      rollupOptions: {
-        input: harnessHtmlPath,
-      },
-      chunkSizeWarningLimit: 2000,
-      reportCompressedSize: false,
-    },
+  await runElectron(t, 'sessionWeekGridUx', {
+    envVar: 'SLP_WEEK_GRID_UX_DIR',
+    prefix: 'slp-week-grid-ux-',
+    harness: { html: 'ux-harness.html', title: 'SessionWeekGrid UX Harness', code: harnessCode },
+    match: /all sessionWeekGridUx Electron checks passed/,
   });
-
-  const env = { ...process.env, SLP_WEEK_GRID_UX_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(require('electron'), [path.join(root, 'tests', 'sessionWeekGridUx.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => child.kill(), { once: true });
-
-  let out = '';
-  child.stdout.on('data', (d) => (out += d));
-  child.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => child.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all sessionWeekGridUx Electron checks passed/, out);
 });

@@ -1,12 +1,10 @@
 // Wording on the busiest form hints: short rule lines, no repeated dates, no legal citations in hints.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
 
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 const h = React.createElement;
 
 let loader, defaults, meetingCycle, dialogMod, navMod, ceForm, ieForm, cycleUi;
@@ -61,7 +59,6 @@ test('#53 initial eval: Speech only is a plain checkbox with the role on its own
   const base = { ...defaults.newInitialEval(), id: 'i1', firstName: 'Lee', lastName: 'Example', consentDate: '2026-12-01' };
   const only = initialForm(data, { ...base, speechOnly: true });
   assert.match(only, /Speech only\s*<\/label><p class="field-hint">You’re the report manager\.<\/p>/);
-  assert.doesNotMatch(only, /otherwise the support evaluator/);
   const support = initialForm(data, base);
   assert.match(support, /<p class="field-hint">You’re the support evaluator unless speech is the only area tested\.<\/p>/);
   assert.match(support, /<b>Target<\/b> 7 school days before Legal, as support evaluator\./);
@@ -90,8 +87,7 @@ test('#78 after an annual: Legal rule in words, no statute or planner jargon', (
   assert.doesNotMatch(html, /19 TAC|Statutory|planner target|anchor|\+364/);
 });
 
-test('#92 REED-only update: the two conditions are stated once, and the note asks to confirm them', () => {
-  assert.equal(meetingCycle.REED_ONLY_CONDITIONS, 'No additional data were needed. After parent notice, no assessment was requested.');
+test('#92 REED-only update: the confirmation note asks to confirm the conditions without repeating them', () => {
   const data = baseData();
   data.students = [{ ...defaults.newStudent(), id: 'stu', firstName: 'Maya', lastName: 'Lopez', annualDue: '2027-03-01', triennialDue: '2027-03-01' }];
   const meeting = { ...defaults.newIepMeeting(), id: 'm', person: 'stu', meetingType: 'Triennial', date: '2026-12-10', done: true };

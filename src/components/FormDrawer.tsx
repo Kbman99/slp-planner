@@ -33,6 +33,7 @@ export function FormDrawer({ title, onCancel, onSubmit, submit, submitShortcut, 
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDialogElement>(null);
+  const backdropDown = useRef<boolean | null>(null);
   const titleId = useId();
 
   useLayoutEffect(() => {
@@ -74,8 +75,16 @@ export function FormDrawer({ title, onCancel, onSubmit, submit, submitShortcut, 
         e.preventDefault();
         onCancel();
       }}
+      onMouseDown={(e) => {
+        backdropDown.current = e.target === e.currentTarget;
+      }}
+      onMouseUp={(e) => {
+        if (e.target !== e.currentTarget) backdropDown.current = false;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
+        const allow = backdropDown.current !== false;
+        backdropDown.current = null;
+        if (allow && e.target === e.currentTarget) onCancel();
       }}
     >
       <header className="ls-head">

@@ -6,7 +6,7 @@ import {
 import { barChart, esc, fmt, htmlResponse, meter, page, SECURITY_HEADERS, type Bucket } from "./html.ts";
 import { analyzeSessions, type SessionEvent, type SessionRow } from "./journeys.ts";
 import { entry } from "./metrics.ts";
-import { deleteReport } from "./retention.ts";
+import { deleteReport, SESSION_RETENTION_DAYS } from "./retention.ts";
 import {
   clearedSessionCookie, createSession, deleteAllSessions, deleteSession, isValidSession, requestToken, safeNext, sessionCookie,
 } from "./session.ts";
@@ -207,6 +207,9 @@ async function dashboard(env: Env, url: URL): Promise<Response> {
   const today = utcDay(new Date());
   const since = addDays(today, -(range - 1));
   const prevSince = addDays(since, -range);
+  // Skip previous-period sessions when that period predates raw session retention (e.g. range=90),
+  // so per-session comparisons don't divide 90 days of usage counts by ~1 day of surviving sessions.
+  const prevSessionSince = prevSince < addDays(today, -SESSION_RETENTION_DAYS) ? since : prevSince;
   const csvParams = new URLSearchParams();
   if (kind) csvParams.set("kind", kind);
   if (status) csvParams.set("status", status);
@@ -218,7 +221,7 @@ async function dashboard(env: Env, url: URL): Promise<Response> {
     db.prepare("SELECT day AS label, SUM(count) AS n FROM usage_daily WHERE key = ?1 AND day >= ?2 AND day <= ?3 GROUP BY day")
       .bind(INSTALL_DAY_KEY, since, today),
     db.prepare(USAGE_PERIODS_SQL).bind(prevSince, since, today),
-    db.prepare(SESSION_PERIODS_SQL).bind(prevSince, since, today),
+    db.prepare(SESSION_PERIODS_SQL).bind(prevSessionSince, since, today),
     db.prepare("SELECT platform AS label, SUM(count) AS n FROM usage_daily WHERE key = ?1 AND day >= ?2 AND day <= ?3 GROUP BY platform ORDER BY n DESC")
       .bind(INSTALL_DAY_KEY, since, today),
     db.prepare(
@@ -436,11 +439,7 @@ function keyGroups(rows: Bucket[]): string {
   const groups = new Map<string, { total: number; keys: Bucket[] }>();
   for (const row of rows) {
     const prefix = row[0].split(":", 1)[0];
-    let group = groups.get(prefix);
-    if (!group) {
-      group = { total: 0, keys: [] };
-      groups.set(prefix, group);
-    }
+    const group = entry(groups, prefix, () => ({ total: 0, keys: [] }));
     group.total += row[1];
     group.keys.push(row);
   }
@@ -560,14 +559,11 @@ async function screenshot(env: Env, id: string): Promise<Response> {
 async function setStatus(request: Request, env: Env, id: string): Promise<Response> {
   const status = (await request.formData()).get("status");
   if (typeof status !== "string" || !STATUSES.includes(status)) {
-    return new Response("Invalid status\n", { status: 400, headers: SECURITY_HEADERS });
+    return plain("Invalid status\n", 400);
   }
   const result = await env.DB.prepare("UPDATE reports SET status = ? WHERE id = ?").bind(status, id).run();
   if (!result.meta.changes) return htmlResponse(page("Not found", "<h1>Report not found</h1>"), 404);
-  return new Response(null, {
-    status: 303,
-    headers: { ...SECURITY_HEADERS, Location: `/admin/reports/${encodeURIComponent(id)}` },
-  });
+  return redirect(`/admin/reports/${encodeURIComponent(id)}`);
 }
 
 /** Deleting can't be undone, so the form has to repeat the report's id. */

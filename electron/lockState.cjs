@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const { removeLocalCopies } = require('./localBackups.cjs');
+const { backupDaily, removeLocalCopies } = require('./localBackups.cjs');
 
 function readLockRecord(db, legacyFile) {
   const state = db.lockState();
@@ -22,7 +22,7 @@ function finishLockMaintenance(db, legacyFile, backupDir) {
     // A retry can now keep any replacement that was published before an interruption.
     db.markOldLockCopiesRemoved();
   }
-  db.backupDaily(backupDir);
+  backupDaily(db, backupDir);
   db.finishLockCleanup();
 }
 

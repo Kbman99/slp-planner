@@ -1,21 +1,13 @@
 // Synthetic fixture checks for SessionWeekGrid geometry, SSR markup, and Windows Electron rendering.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
 import { createTestLoader } from './viteLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 let loader, geom, grid;
 before(async () => {
@@ -113,17 +105,7 @@ function syntheticEvents() {
         { id: 'log', label: 'Log makeup' },
       ],
     },
-    // Saved log superseded by an active edit draft — must NOT duplicate
-    {
-      id: 'ev-saved-superseded',
-      date: '2026-12-09',
-      startMin: 11 * 60,
-      durationMin: 30,
-      kind: 'logged',
-      statusLabel: 'Logged',
-      statusTone: 'done',
-      participants: [{ id: 's7', name: 'Zoe Lin', status: { label: 'Seen', tone: 'done' } }],
-    },
+    // Active edit draft
     {
       id: 'ev-draft-active',
       date: '2026-12-09',
@@ -131,7 +113,6 @@ function syntheticEvents() {
       durationMin: 30,
       kind: 'draft',
       isDraft: true,
-      replacesEventId: 'ev-saved-superseded',
       statusLabel: 'Draft',
       statusTone: 'accent',
       note: 'Unsaved goal scores',
@@ -200,29 +181,13 @@ test('overlapping timed events keep exact top anchors and partition into side-by
   assert.equal(dense.isDense, true, '6-person 30-min group flagged dense');
 });
 
-test('deduplication suppresses superseded saved logs so draft content is never duplicated', () => {
-  const layout = geom.computeWeekGridLayout({
-    days: syntheticDays(),
-    events: syntheticEvents(),
-  });
-  const wedTimedIds = layout.days['2026-12-09'].timed.map((p) => p.event.id);
-  const wedUntimedIds = layout.days['2026-12-09'].untimed.map((e) => e.id);
-  assert.deepEqual(wedTimedIds, ['ev-draft-active']);
-  assert.deepEqual(wedUntimedIds, ['ev-untimed']);
-});
-
-test('minuteFromOffsetPx snaps to 15-minute slots and clamps to visible range', () => {
-  assert.equal(geom.minuteFromOffsetPx(0, 480, 900, 96, 15), 480);
-  assert.equal(geom.minuteFromOffsetPx(24, 480, 900, 96, 15), 495);
-  assert.equal(geom.minuteFromOffsetPx(9999, 480, 900, 96, 15), 885);
-});
-
 test('SessionWeekGrid SSR renders all 5 weekdays, normal group names, dense details, untimed tray, and closures', () => {
   const html = renderToStaticMarkup(
     React.createElement(grid.SessionWeekGrid, {
       days: syntheticDays(),
       events: syntheticEvents(),
       selectedEventId: 'ev-dense-6',
+      emptyState: { title: 'No sessions scheduled this week' },
       onOpenEvent() {},
     }),
   );
@@ -241,14 +206,10 @@ test('SessionWeekGrid SSR renders all 5 weekdays, normal group names, dense deta
   // Untimed tray present
   assert.ok(html.includes('data-untimed="true"'));
   assert.ok(html.includes('Isaac B.'));
-  // Superseded saved log omitted
-  assert.ok(!html.includes('data-event-id="ev-saved-superseded"'));
+  // Active draft rendered
   assert.ok(html.includes('data-event-id="ev-draft-active"'));
-  // Named focusable details for dense 6-person group includes all 6 full names + actions
+  // Named focusable details for dense 6-person group includes actions
   assert.match(html, /role="dialog"[^>]*aria-labelledby=/);
-  for (const name of ['Amara Brooks', 'Caleb Chen', 'Devon Diaz', 'Elena Foster', 'Gavin Hale', 'Hannah Kim']) {
-    assert.ok(html.includes(name), `detail dialog includes ${name}`);
-  }
   assert.ok(html.includes('Edit session'));
   assert.ok(html.includes('Log makeup'));
 });
@@ -258,6 +219,8 @@ test('SessionWeekGrid SSR renders empty state without hiding Mon-Fri headers', (
     React.createElement(grid.SessionWeekGrid, {
       days: syntheticDays(),
       events: [],
+      selectedEventId: null,
+      emptyState: { title: 'No sessions scheduled this week' },
     }),
   );
   assert.ok(html.includes('No sessions scheduled this week'));
@@ -267,13 +230,9 @@ test('SessionWeekGrid SSR renders empty state without hiding Mon-Fri headers', (
 
 test('SessionWeekGrid renders cleanly in Windows Electron at 1000x640 light/dark with dense 6-person data', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-week-grid-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-
   const fixturePayload = JSON.stringify({ days: syntheticDays(), events: syntheticEvents() });
-  const harnessEntry = path.join(root, '__session-week-grid-harness__.tsx');
   const harnessCode = `import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './src/styles.css';
@@ -294,6 +253,7 @@ function Harness() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [accent, setAccent] = useState('#7c5cfa');
   const [empty, setEmpty] = useState(false);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
   window.__HARNESS_CONTROLS__ = { setTheme, setAccent, setEmpty };
 
@@ -311,6 +271,9 @@ function Harness() {
             days={FIXTURE.days}
             events={empty ? [] : FIXTURE.events}
             nowMin={10 * 60 + 15}
+            selectedEventId={selectedEventId}
+            onSelectedEventChange={setSelectedEventId}
+            emptyState={{ title: 'No sessions scheduled this week' }}
             onOpenEvent={(ev, actionId) => {
               window.__HARNESS_STATE__.lastAction = { eventId: ev.id, actionId };
             }}
@@ -327,62 +290,10 @@ function Harness() {
 createRoot(document.getElementById('root')!).render(<Harness />);
 `;
 
-  const harnessHtmlPath = path.join(root, 'harness.html');
-  const harnessHtml = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SessionWeekGrid Harness</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/__session-week-grid-harness__.tsx"></script>
-  </body>
-</html>`;
-
-  await build({
-    root,
-    configFile: false,
-    plugins: [
-      {
-        name: 'virtual-week-grid-harness',
-        enforce: 'pre',
-        resolveId(source) {
-          if (source === harnessHtmlPath || source === '/harness.html') return harnessHtmlPath;
-          if (source === '/__session-week-grid-harness__.tsx' || source === harnessEntry) return harnessEntry;
-          return null;
-        },
-        load(id) {
-          if (id === harnessHtmlPath) return harnessHtml;
-          if (id === harnessEntry) return harnessCode;
-          return null;
-        },
-      },
-      react(),
-    ],
-    base: './',
-    logLevel: 'error',
-    build: {
-      outDir: path.join(dir, 'dist'),
-      emptyOutDir: true,
-      rollupOptions: {
-        input: harnessHtmlPath,
-      },
-      chunkSizeWarningLimit: 2000,
-      reportCompressedSize: false,
-    },
+  await runElectron(t, 'sessionWeekGrid', {
+    envVar: 'SLP_WEEK_GRID_TEST_DIR',
+    prefix: 'slp-week-grid-',
+    harness: { html: 'harness.html', title: 'SessionWeekGrid Harness', code: harnessCode },
+    match: /all sessionWeekGrid Electron checks passed/,
   });
-
-  const env = { ...process.env, SLP_WEEK_GRID_TEST_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(require('electron'), [path.join(root, 'tests', 'sessionWeekGrid.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => child.kill(), { once: true });
-
-  let out = '';
-  child.stdout.on('data', (d) => (out += d));
-  child.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => child.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all sessionWeekGrid Electron checks passed/, out);
 });

@@ -15,7 +15,6 @@ import { IEP_CHECKLIST_ITEMS, evalDone, iepMeetingDue, initialArdLegal, initialR
 import type { PostMeetingPlan, PostMeetingSelection } from '../lib/meetingCycle';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { findPerson, personName, personOptions } from '../lib/people';
-import { DEFAULT_SCHOOL_DAY } from '../lib/schedule';
 import { calendarNote } from '../lib/schoolDays';
 import { finalizeAppointmentTime } from '../lib/timedCommitments';
 import { openReedBy, reevalDueMarks } from '../lib/iepAgenda';
@@ -126,7 +125,7 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
           date={meeting.date}
           dateLabel="Meeting date"
           value={meeting}
-          schoolDay={data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY}
+          schoolDay={data.settings.schoolDay}
           onChange={(time) => set(time)}
         />
         <label className="field">
@@ -183,6 +182,7 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
         {meeting.done && (
           <MeetingFollowUp data={data} meeting={meeting} onChange={set}>
             <MeetingCycleUpdate
+              key={`${meeting.id}:${meeting.person}:${meeting.meetingType}`}
               data={data}
               meeting={meeting}
               today={todayStr}

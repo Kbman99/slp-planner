@@ -65,6 +65,66 @@ test('a lost connection stays an error, and Windows never switches to manual upd
   assert.equal(fresh.state().status, 'error');
 });
 
+test('R02-02: a failed periodic check keeps a downloaded ready update and does not trigger manualMac', async () => {
+  for (const platform of ['darwin', 'win32']) {
+    const { handlers, updater, state } = setup(platform);
+    await handlers['update:check']();
+    updater.emit('update-downloaded', { version: '2.0.0' });
+    assert.equal(state().status, 'ready');
+
+    // Simulate a later 6-hour check that fails on wake (network changed / timed out / arbitrary error).
+    updater.emit('checking-for-update');
+    assert.equal(state().status, 'ready');
+    updater.emit('error', new Error('net::ERR_NETWORK_CHANGED'));
+    assert.equal(state().status, 'ready');
+    assert.equal(state().version, '2.0.0');
+    assert.equal(state().error, '');
+    assert.equal(state().manualMac, false);
+
+    updater.emit('checking-for-update');
+    updater.emit('error', new Error('502 Bad Gateway'));
+    assert.equal(state().status, 'ready');
+    assert.equal(state().manualMac, false);
+  }
+});
+
+test('R02-02: transient network errors during Mac download stay error instead of manualMac', async () => {
+  for (const msg of ['net::ERR_NETWORK_CHANGED', 'net::ERR_NETWORK_IO_SUSPENDED', 'net::ERR_TIMED_OUT']) {
+    const mac = setup('darwin');
+    await mac.handlers['update:check']();
+    mac.updater.emit('error', new Error(msg));
+    assert.equal(mac.state().status, 'error', msg);
+    assert.equal(mac.state().error, 'no internet connection', msg);
+    assert.equal(mac.state().manualMac, false, msg);
+  }
+});
+
+test('R02-03: manualMac clears once a later check succeeds or reaches ready/current', async () => {
+  const mac = setup('darwin');
+  await mac.handlers['update:check']();
+  mac.updater.emit('error', new Error('Code signature at URL did not pass validation'));
+  assert.equal(mac.state().status, 'available');
+  assert.equal(mac.state().manualMac, true);
+
+  // Later check succeeds and downloads -> manualMac must be cleared.
+  mac.updater.emit('checking-for-update');
+  assert.equal(mac.state().manualMac, false);
+  await mac.handlers['update:check']();
+  mac.updater.emit('update-downloaded', { version: '2.0.1' });
+  assert.equal(mac.state().status, 'ready');
+  assert.equal(mac.state().version, '2.0.1');
+  assert.equal(mac.state().manualMac, false);
+
+  // Also clears when a later check finds no update (current).
+  const mac2 = setup('darwin');
+  await mac2.handlers['update:check']();
+  mac2.updater.emit('error', new Error('Code signature at URL did not pass validation'));
+  assert.equal(mac2.state().manualMac, true);
+  mac2.updater.emit('update-not-available');
+  assert.equal(mac2.state().status, 'current');
+  assert.equal(mac2.state().manualMac, false);
+});
+
 test('portable and development builds still skip checks', () => {
   for (const { handlers, state } of [setup('win32', { portable: true }), setup('darwin', { packaged: false })]) {
     assert.equal(state().supported, false);

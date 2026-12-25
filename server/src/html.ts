@@ -205,5 +205,4 @@ small.n { color:var(--muted); font-size:11px; font-weight:normal; white-space:no
 .miss { color:var(--bug); font-weight:600; }
 table.attention td { vertical-align:baseline; } .attention .why { color:var(--muted); font-size:12px; }
 p.low-n { color:var(--muted); font-size:13px; margin:10px 0 0; }
-h2 a.anchor, h3 a.anchor { font-weight:normal; font-size:12px; margin-left:6px; }
 `;

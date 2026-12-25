@@ -1,60 +1,19 @@
 // Synthetic Electron integration test for Sessions Week projection + non-drag integration:
 // statuses, partial/mixed group details, legacy untimed tray, edit draft deduplication, weekend/undated extras,
 // exact-date entry from Availability, Plan drawer, save/draft/return focus & scroll, workbench jumps, Month & Table flows.
-import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
+import { thisWeekPlanner } from './fixtures.mjs';
 import { createTestLoader } from './viteLoader.mjs';
-
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 async function fixture() {
   const loader = await createTestLoader();
   try {
     const { defaults, dates } = await loader.loadLibs(['defaults', 'dates']);
-    const data = defaults.emptyData();
-    const now = dates.today();
-    const monday = dates.toISO(dates.mondayOf(now));
-    const tue = dates.addDaysISO(monday, 1);
-    const wed = dates.addDaysISO(monday, 2);
-    const thu = dates.addDaysISO(monday, 3);
-    const fri = dates.addDaysISO(monday, 4);
+    const { data, monday, tue, wed, thu, fri, mkStudent } = thisWeekPlanner(defaults, dates);
     const sat = dates.addDaysISO(monday, 5);
     const prevMon = dates.addDaysISO(monday, -7);
     const nextWed = dates.addDaysISO(monday, 9);
-
-    data.settings.tutorialSeen = true;
-    data.settings.gettingStarted = { calendarReviewed: true, hidden: true };
-    data.settings.schoolDay = { start: 8 * 60, end: 15 * 60 };
-    data.settings.tracker = {
-      ...data.settings.tracker,
-      firstMonday: dates.addDaysISO(monday, -56),
-      lastDay: dates.addDaysISO(monday, 140),
-      indirectWeeks: [],
-      noSchoolWeeks: [],
-      noSchoolDays: [],
-    };
-
-    const mkStudent = (id, firstName, lastName, grade) => ({
-      ...defaults.newStudent(),
-      id,
-      firstName,
-      lastName,
-      grade,
-      enrolled: true,
-      dateAdded: data.settings.tracker.firstMonday,
-      perPeriod: 'Weekly',
-      sessionsPerPeriod: 2,
-      serviceMinutes: 30,
-    });
 
     data.students = [
       mkStudent('s1', 'Maya', 'Lopez', '3rd'),
@@ -221,32 +180,8 @@ async function fixture() {
 
 test('Sessions Week timeline integration: statuses, partial group, draft return focus, Plan drawer, exact-date nav, Month & Table', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-week-int-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const { data, meta } = await fixture();
-  await writeFile(path.join(dir, 'data.json'), JSON.stringify(data));
-  await writeFile(path.join(dir, 'meta.json'), JSON.stringify(meta));
-
-  await build({
-    root,
-    configFile: false,
-    plugins: [react()],
-    base: './',
-    logLevel: 'error',
-    build: { outDir: path.join(dir, 'dist'), emptyOutDir: true, chunkSizeWarningLimit: 2000, reportCompressedSize: false },
-  });
-
-  const electron = createRequire(import.meta.url)('electron');
-  const env = { ...process.env, SLP_WEEK_INT_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const app = spawn(electron, [path.join(root, 'tests', 'sessionWeekIntegration.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => app.kill(), { once: true });
-  let out = '';
-  app.stdout.on('data', (d) => (out += d));
-  app.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => app.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all checks passed/, out);
+  await runElectron(t, 'sessionWeekIntegration', { envVar: 'SLP_WEEK_INT_DIR', prefix: 'slp-week-int-', data, meta });
 });

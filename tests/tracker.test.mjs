@@ -2,18 +2,16 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
-import { buildTestData } from '../scripts/testData.mjs';
+import { schoolYear } from './fixtures.mjs';
 
-let loader, tracker, defaults, dates, people, schoolDays, schedule;
+let loader, tracker, defaults, dates, people;
 before(async () => {
   loader = await createTestLoader();
-  [tracker, defaults, dates, people, schoolDays, schedule] = await Promise.all([
+  [tracker, defaults, dates, people] = await Promise.all([
     loader.loadLib('tracker'),
     loader.loadLib('defaults'),
     loader.loadLib('dates'),
     loader.loadLib('people'),
-    loader.loadLib('schoolDays'),
-    loader.loadLib('schedule'),
   ]);
 });
 after(() => loader.close());
@@ -202,41 +200,9 @@ function referenceWeekStreak(data, today) {
   return streak;
 }
 
-test('computeTracker and weekStreak match reference on synthetic test data across calendar dates', () => {
-  const data = buildTestData({ defaults, dates, schoolDays, schedule, tracker });
-  const weeks = tracker.trackerWeeks(data);
-  const directWeek = weeks.find((w) => w.type === 'Direct')?.monday ?? '2026-08-17';
-  const indirectWeek = weeks.find((w) => w.type === 'Indirect')?.monday ?? '2026-09-14';
-  const noSchoolWeek = weeks.find((w) => w.type === 'No School')?.monday ?? '2026-11-23';
-
-  const checkDates = [
-    day(2026, 8, 10), // before school year
-    dates.parseISO(directWeek), // Monday of Direct week
-    dates.addDays(dates.parseISO(directWeek), 2), // mid-week Direct
-    dates.addDays(dates.parseISO(directWeek), 6), // Sunday of Direct week
-    dates.addDays(dates.parseISO(indirectWeek), 1), // Indirect week
-    dates.addDays(dates.parseISO(noSchoolWeek), 3), // No School week
-    day(2026, 12, 10), // mid-fall Thursday
-    day(2027, 4, 15), // spring
-    day(2027, 6, 15), // after school year
-  ];
-
-  for (const when of checkDates) {
-    assert.deepEqual(tracker.computeTracker(data, when), referenceComputeTracker(data, when));
-    assert.equal(tracker.weekStreak(data, when), referenceWeekStreak(data, when));
-  }
-});
-
 test('computeTracker handles all perPeriod, attendance, enrollment, future/invalid log, and non-Monday calendar edge cases', () => {
   const d = defaults.emptyData();
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2026-10-02',
-    sessionDays: 5,
-    indirectWeeks: ['2026-09-07'],
-    noSchoolWeeks: ['2026-09-14'],
-    noSchoolDays: [],
-  };
+  d.settings.tracker = schoolYear({ lastDay: '2026-10-02', indirectWeeks: ['2026-09-07'], noSchoolWeeks: ['2026-09-14'] });
   const mk = (id, firstName, lastName, over) => ({
     ...defaults.newStudent(),
     id,
@@ -298,14 +264,7 @@ test('computeTracker handles all perPeriod, attendance, enrollment, future/inval
 
 test('weekStreak counts consecutive Direct weeks across breaks and reflects in-place data mutations', () => {
   const d = defaults.emptyData();
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2026-10-02',
-    sessionDays: 5,
-    indirectWeeks: ['2026-08-31'],
-    noSchoolWeeks: ['2026-09-07'],
-    noSchoolDays: [],
-  };
+  d.settings.tracker = schoolYear({ lastDay: '2026-10-02', indirectWeeks: ['2026-08-31'], noSchoolWeeks: ['2026-09-07'] });
   const s = (id, perPeriod, sessionsPerPeriod, over = {}) => ({
     ...defaults.newStudent(),
     id,

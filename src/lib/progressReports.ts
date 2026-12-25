@@ -102,11 +102,7 @@ export function nextStudentProgressAction(data: AppData, student: Student, today
 
   if (expectedCount === 0) {
     const pending = pendingEnrollment(student, todayStr);
-    const reason = student.dismissed
-      ? 'Dismissed'
-      : pending
-        ? pending
-        : 'No reports expected this year';
+    const reason = student.dismissed ? 'Dismissed' : pending || 'No reports expected this year';
     return {
       status: 'not_expected',
       reason,

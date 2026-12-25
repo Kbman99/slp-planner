@@ -7,13 +7,11 @@
 // a row (they spread the row). When a row is read back, each 15-minute block of `fine` is used only while it still
 // agrees with the 15-minute grid; a block an older release changed is taken from the 15-minute grid instead.
 
-import { blankSlots, FREE_SLOT, SCHEDULE_SLOTS, toFineRow } from './schedule';
+import { blankSlots, FREE_SLOT, LEGACY_SLOTS, SCHEDULE_SLOTS, toFineRow } from './schedule';
 import { WEEKDAYS, type AppData, type AvailabilityRow, type Weekday } from './types';
 
-/** 15-minute slots in the grid older releases read. */
-export const LEGACY_SLOTS = 36;
 /** 5-minute slots in one 15-minute slot. */
-const PER = 3;
+const PER = SCHEDULE_SLOTS / LEGACY_SLOTS;
 
 type Layers = { slots: string[]; days: Partial<Record<Weekday, string[]>> };
 
@@ -44,8 +42,7 @@ export function coarseLayer(fine: string[]): string[] {
 
 /** A row as it is saved: both grids, so older releases read correct 15-minute times. */
 export function toStoredRow(row: AvailabilityRow): StoredAvailabilityRow {
-  const { fine: _old, ...rest } = row as AvailabilityRow & { fine?: unknown };
-  const fineRow = toFineRow(rest as AvailabilityRow);
+  const fineRow = toFineRow(row);
   const days: Partial<Record<Weekday, string[]>> = {};
   for (const [day, layer] of Object.entries(fineRow.days ?? {}) as [Weekday, string[] | undefined][])
     if (layer) days[day] = coarseLayer(layer);

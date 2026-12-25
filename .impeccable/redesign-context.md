@@ -1,5 +1,7 @@
 # SLP Planner redesign: shared brief for every page
 
+> **Historical note:** The `redesign` branch is merged into `main`. Keep `DESIGN.md` and `PRODUCT.md` as the current design and product rules.
+
 Repo: C:/Users/kyleb/Documents/Code/slp, branch `redesign` (never touch `main`). Electron + React + Vite, TypeScript. Read `PRODUCT.md` first, then `.impeccable/surfaces/src-pages-sessionlogs-tsx.md` (the direction contract), then `.claude/skills/impeccable/reference/craft-floor.md` and `.claude/skills/impeccable/reference/operate.md`.
 
 ## The owner's brief (non-negotiable)

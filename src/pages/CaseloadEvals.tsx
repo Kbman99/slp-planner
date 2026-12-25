@@ -19,19 +19,19 @@ import {
   CASELOAD_EVAL_CHECKLIST_ITEMS,
   caseloadEvalIepDue,
   caseloadEvalStage,
-  reevalLockDate,
-  triennialFromLock,
   checklistCount,
   nextChecklistItem,
+  toneClass,
 } from '../lib/evals';
+import { commitCaseloadEvalPatch, commitCaseloadEvalSave } from '../lib/caseloadEvalTriennial';
 import { checklistColumns } from '../lib/evalColumns';
 import {
   RE_EVAL_LEAD_DAYS,
+  RE_EVAL_REED_LEAD_DAYS,
   RE_EVAL_SOON_DAYS,
   buildCaseloadEvalAgenda,
   dueWords,
   reEvalDraft,
-  toneClass,
   type ReEvalAgenda,
   type ReEvalItem,
   type ReEvalSection,
@@ -41,7 +41,7 @@ import type { AppData, CaseloadEval, CaseloadEvalChecklist, Student } from '../l
 type View = 'agenda' | 'table';
 
 export default function CaseloadEvals() {
-  const { data, add, patch, remove } = useStore();
+  const { data, setData, remove } = useStore();
   const { confirm } = useDialogs();
   const nav = useNav();
   const [view, setView] = useState<View>('agenda');
@@ -106,20 +106,11 @@ export default function CaseloadEvals() {
     }));
   };
 
-  /** A locked re-eval (or a REED that needed no testing) resets the student's triennial: 3 years − 1 day from the lock. */
-  const resetTriennial = (ev: CaseloadEval) => {
-    const lock = reevalLockDate(ev);
-    const student = data.students.find((s) => s.id === ev.studentId);
-    const tri = student && lock ? triennialFromLock(student, lock) : null;
-    if (student && tri) patch('students', student.id, tri);
-  };
-
   const save = (ev: CaseloadEval) => {
     if (!editor) return;
     const wasDone = editor.editing && caseloadEvalStage(editor.ev) === 'done';
-    if (editor.editing) patch('caseloadEvals', ev.id, ev);
-    else add('caseloadEvals', ev);
-    resetTriennial(ev);
+    const res = commitCaseloadEvalSave({ data, setData }, ev, editor.editing);
+    if (!editor.editing && res.changed) track('feature', 'record_added', 'caseloadEvals');
     track('feature', 'caseload_eval', editor.editing ? 'edit' : 'add', editor.source);
     if (!wasDone && caseloadEvalStage(ev) === 'done') {
       track('feature', 'caseload_eval', 'done');
@@ -176,11 +167,7 @@ export default function CaseloadEvals() {
           onEdit={(ev) => edit(ev, 'agenda')} onStart={create} hasEvals={data.caseloadEvals.length > 0} />
       ) : (
         <ReEvalTable data={data} iso={iso} onEdit={(ev) => edit(ev, 'table')}
-          onPatch={(id, p) => {
-            patch('caseloadEvals', id, p);
-            const ev = data.caseloadEvals.find((e) => e.id === id);
-            if (ev) resetTriennial({ ...ev, ...p });
-          }}
+          onPatch={(id, p) => commitCaseloadEvalPatch({ data, setData }, id, p)}
           onDelete={(r) => remove('caseloadEvals', r.id, deletedLabel('re-evaluation', name(r)))} />
       )}
       {editor && (
@@ -253,12 +240,12 @@ function ReEvalAgendaView({ data, agenda, iso, fresh, doneOpen, onDoneToggle, on
         hasEvals ? (
           <div className={`ce-all-done-state${fresh ? ' is-fresh' : ''}`} data-area="all-re-evals-done">
             <EmptyState title="All re-evals done" pose="celebrate">
-              Nothing is left open. Students whose triennial is within {RE_EVAL_LEAD_DAYS} days will show up here.
+              Nothing is left open. Students whose triennial is within {RE_EVAL_LEAD_DAYS} days, or whose recommended REED target is within {RE_EVAL_REED_LEAD_DAYS} days, will show up here.
             </EmptyState>
           </div>
         ) : (
           <EmptyState title="No re-evals yet.">
-            Use Add re-eval when one comes up. Students whose triennial is within {RE_EVAL_LEAD_DAYS} days show up here on their own.
+            Use Add re-eval when one comes up. Students whose triennial is within {RE_EVAL_LEAD_DAYS} days, or whose recommended REED target is within {RE_EVAL_REED_LEAD_DAYS} days, show up here on their own.
           </EmptyState>
         )
       )}
@@ -267,7 +254,7 @@ function ReEvalAgendaView({ data, agenda, iso, fresh, doneOpen, onDoneToggle, on
       {agenda.needs.length > 0 && (
         <section aria-labelledby="ce-needs" data-area="needs-re-eval">
           <h2 id="ce-needs" tabIndex={-1}>Needs a re-eval <span className="ce-h-count">{agenda.needs.length}</span></h2>
-          <p className="ce-section-note">Triennial due within {RE_EVAL_LEAD_DAYS} days and no re-eval started.</p>
+          <p className="ce-section-note">Triennial due within {RE_EVAL_LEAD_DAYS} days, or recommended REED target within {RE_EVAL_REED_LEAD_DAYS} days, and no re-eval started.</p>
           <ul className="iep-list">
             {agenda.needs.map(({ student, due, reedBy }) => {
               const words = dueWords(due, iso);
@@ -393,7 +380,7 @@ function ReEvalTable({ data, iso, onEdit, onPatch, onDelete }: {
   onPatch: (id: string, p: Partial<CaseloadEval>) => void;
   onDelete: (ev: CaseloadEval) => void;
 }) {
-  const columns = useMemo(() => buildCaseloadEvalColumns({ data, iso, onEdit }), [data, iso, onEdit]);
+  const columns = buildCaseloadEvalColumns({ data, iso, onEdit });
 
   return (
     <DataTable

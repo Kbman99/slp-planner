@@ -6,7 +6,7 @@ import { useLogSession } from '../components/LogSession';
 import { EmptyState } from '../components/Mascot';
 import { Page, Stat } from '../components/Page';
 import { CopyButton, Select, TextArea, type Opt } from '../components/cells';
-import { absenceNote, billingRows, matchesPersonFilter, monthOptions, WHOLE_YEAR, type BillingRow } from '../lib/billing';
+import { absenceNote, billingRows, inBillingLog, matchesPersonFilter, monthOptions, monthRange, WHOLE_YEAR, type BillingRow } from '../lib/billing';
 import { fmtDate, parseISO, todayISO } from '../lib/dates';
 import { useNav } from '../lib/nav';
 import { personOptions } from '../lib/people';
@@ -21,6 +21,22 @@ const PAGE_SIZE = 50;
 const PAGE_SIZES = [50, 100, 200];
 
 const sessionCount = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`;
+
+/** School-year billing status so prior-year logs never trigger a false "every session is billed" state. */
+export function billingYearStatus(
+  sessionLogs: { date: string; studentId: string; attendance: string; setting: string; billed: boolean }[],
+  today: Date,
+): { thisYearLogs: number; priorYearUnbilled: number } {
+  const [yearStart, yearEnd] = monthRange(WHOLE_YEAR, today);
+  let thisYearLogs = 0;
+  let priorYearUnbilled = 0;
+  for (const log of sessionLogs) {
+    if (!log.date || !inBillingLog(log)) continue;
+    if (log.date >= yearStart && log.date <= yearEnd) thisYearLogs++;
+    else if (log.date < yearStart && !log.billed) priorYearUnbilled++;
+  }
+  return { thisYearLogs, priorYearUnbilled };
+}
 
 export default function Billing() {
   const { data, setData } = useStore();
@@ -161,7 +177,15 @@ export default function Billing() {
     if (ok) markBilled(ids, true, `Marked ${sessionCount(ids.size)} as billed`);
   };
 
-  const allCaughtUp = rows.length === 0 && show === 'not' && data.sessionLogs.length > 0;
+  const yearStatus = useMemo(
+    () => billingYearStatus(data.sessionLogs, parseISO(todayIso)!),
+    [data.sessionLogs, todayIso],
+  );
+  const allCaughtUp = rows.length === 0 && show === 'not' && yearStatus.thisYearLogs > 0;
+  const priorNote =
+    yearStatus.priorYearUnbilled > 0
+      ? `${sessionCount(yearStatus.priorYearUnbilled)} from an earlier school year ${yearStatus.priorYearUnbilled === 1 ? 'is' : 'are'} still unbilled on Sessions.`
+      : '';
 
   return (
     <Page
@@ -191,12 +215,12 @@ export default function Billing() {
     >
       {allCaughtUp && !who && month === WHOLE_YEAR ? (
         <div className="billing-caught-up">
-          <EmptyState pose="celebrate" title="Every session is billed.">
+          <EmptyState pose="celebrate" title="Every session this school year is billed.">
             Switch to{' '}
             <button type="button" className="link-btn" onClick={() => setShow('all')}>
               All sessions
             </button>{' '}
-            to review or copy notes from billed sessions.
+            to review or copy notes from billed sessions.{priorNote && ` ${priorNote}`}
           </EmptyState>
         </div>
       ) : (
@@ -234,7 +258,11 @@ export default function Billing() {
               </label>
             </>
           }
-          emptyText="Nothing to bill for this selection. Sessions you log show up here."
+          emptyText={
+            priorNote && month === WHOLE_YEAR && !who && show === 'not'
+              ? `Nothing to bill this school year yet. ${priorNote}`
+              : 'Nothing to bill for this selection. Sessions you log show up here.'
+          }
         />
       )}
     </Page>

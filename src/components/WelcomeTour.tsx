@@ -145,11 +145,46 @@ function WelcomeIntro({
 }) {
   const [exiting, setExiting] = useState(false);
   const [replay, setReplay] = useState(0);
+  const curtainRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
+  const stageRef = useRef<HTMLButtonElement>(null);
 
   useLayoutEffect(() => {
+    const curtain = curtainRef.current;
+    if (!curtain) return;
+    const opener = document.activeElement;
+    const parent = curtain.parentElement;
+    const siblings: Array<{ el: HTMLElement; prev: boolean }> = [];
+    if (parent) {
+      for (const child of Array.from(parent.children)) {
+        if (child === curtain || !(child instanceof HTMLElement) || child.tagName === 'DIALOG') continue;
+        siblings.push({ el: child, prev: child.inert });
+        child.inert = true;
+      }
+    }
     primaryRef.current?.focus({ preventScroll: true });
+
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target;
+      if (!(target instanceof Node) || curtain.contains(target)) return;
+      if (target instanceof Element && target.closest('dialog[open]')) return;
+      (primaryRef.current ?? focusablesIn(curtain)[0] ?? curtain).focus({ preventScroll: true });
+    };
+    document.addEventListener('focusin', onFocusIn, true);
+
+    return () => {
+      document.removeEventListener('focusin', onFocusIn, true);
+      for (const { el, prev } of siblings) el.inert = prev;
+      const at = document.activeElement;
+      if (opener instanceof HTMLElement && opener.isConnected && (!at || at === document.body || curtain.contains(at))) {
+        opener.focus({ preventScroll: true });
+      }
+    };
   }, []);
+
+  useLayoutEffect(() => {
+    if (replay > 0) stageRef.current?.focus({ preventScroll: true });
+  }, [replay]);
 
   const leave = (action: () => void) => {
     if (exiting) return;
@@ -160,6 +195,8 @@ function WelcomeIntro({
 
   return (
     <div
+      ref={curtainRef}
+      tabIndex={-1}
       className={`welcome-curtain${exiting ? ' is-exiting' : ''}`}
       role="dialog"
       aria-modal="true"
@@ -167,13 +204,32 @@ function WelcomeIntro({
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.preventDefault();
+          e.stopPropagation();
           leave(onSkip);
+          return;
+        }
+        if (e.key === 'Tab' && curtainRef.current) {
+          const items = focusablesIn(curtainRef.current);
+          if (items.length === 0) return;
+          const first = items[0];
+          const last = items[items.length - 1];
+          const active = document.activeElement;
+          if (e.shiftKey) {
+            if (active === first || active === curtainRef.current || !curtainRef.current.contains(active)) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (active === last || active === curtainRef.current || !curtainRef.current.contains(active)) {
+            e.preventDefault();
+            first.focus();
+          }
         }
       }}
     >
       <div className="welcome-curtain-inner">
         <button
           key={replay}
+          ref={stageRef}
           type="button"
           className="welcome-hero-stage"
           aria-label="Replay Pip’s welcome animation"

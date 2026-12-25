@@ -83,7 +83,7 @@ function resealFolderBackups(folder, oldPassword) {
     return folderBackups.reseal(folder, (text) => (oldPassword ? lockCrypto.openBackup(text, oldPassword) : null));
   } catch {
     console.warn('Backup folder not re-encrypted.');
-    return { resealed: 0, skipped: 0, failed: true };
+    return { resealed: 0, skipped: 0, failedFiles: 0, legacyUnencrypted: 0, failed: true };
   }
 }
 
@@ -203,7 +203,7 @@ ipcMain.handle('file:open', async (e, { extensions }) => {
  * "Anyone with the link can view"; otherwise Google answers with a sign-in page.
  */
 ipcMain.handle('sheet:download', async (_e, url) => {
-  const m = /docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/.exec(String(url));
+  const m = /docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/.exec(String(url));
   if (!m) throw new Error("That doesn't look like a Google Sheets link.");
   const res = await net.fetch(`https://docs.google.com/spreadsheets/d/${m[1]}/export?format=xlsx`);
   const type = res.headers.get('content-type') ?? '';
@@ -355,20 +355,37 @@ function createWindow() {
   return win;
 }
 
-app.whenReady().then(() => {
-  db = open(path.join(dataDir(), 'slp-planner.db'));
-  lock.set(readLockRecord(db, legacyLockFile()), null);
-  finishLockCleanup();
-  Menu.setApplicationMenu(null);
-  if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(path.join(__dirname, '..', 'build', 'icon-dev.png'));
-  createWindow();
-  updates.start(closeGuard.prepare);
-  telemetry.start();
-  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
+let startupFailed = false;
+const ready = app.whenReady().then(() => {
+  try {
+    db = open(path.join(dataDir(), 'slp-planner.db'));
+    lock.set(readLockRecord(db, legacyLockFile()), null);
+    finishLockCleanup();
+    Menu.setApplicationMenu(null);
+    if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(path.join(__dirname, '..', 'build', 'icon-dev.png'));
+    createWindow();
+    updates.start(closeGuard.prepare);
+    telemetry.start();
+    app.on('activate', () => !startupFailed && db && BrowserWindow.getAllWindows().length === 0 && createWindow());
+  } catch (err) {
+    startupFailed = true;
+    console.error('SLP Planner failed to start:', err);
+    const reason = err instanceof Error ? err.message : String(err);
+    dialog.showErrorBox(
+      'SLP Planner could not open your data',
+      'The planner database or lock settings could not be read.\n\n' +
+        `Data folder: ${dataDir()}\n` +
+        `Local backups folder: ${backupDir()}\n\n` +
+        `Details: ${reason}`,
+    );
+    quitting = true;
+    app.quit();
+  }
 });
 app.on('second-instance', () => {
   // A launch during startup must wait until the database and first window are ready.
-  void app.whenReady().then(() => {
+  void ready.then(() => {
+    if (startupFailed || !db) return;
     const win = BrowserWindow.getAllWindows()[0] ?? createWindow();
     if (win.isMinimized()) win.restore();
     win.show();

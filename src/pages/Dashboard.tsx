@@ -128,7 +128,7 @@ function TodayAgenda({ clock }: { clock: Date }) {
           </span>
         </button>
         {target && <button type="button" className={hero ? 'btn btn-primary' : 'btn btn-small'}
-          aria-label={`${action} for ${names}`} disabled={primary?.disabled} onClick={() => {
+          aria-label={`${action} for ${names}`} onClick={() => {
             if (target.kind === 'log-plan') {
               if (hero) track('feature', 'dashboard_hero_log');
               log(plannedOpenRequest(target.plan, target.date, { studentIds: target.studentIds }));
@@ -441,20 +441,18 @@ export default function Dashboard() {
                   Makeups owed
                   {d.behind > 0 && <span className="dash-count">{d.behind}</span>}
                 </h3>
-                  <>
-                    <ul className="dash-list">
-                      {d.owedList.slice(0, TOP).map((r) => (
-                        <NameRow
-                          key={r.studentId}
-                          name={r.name}
-                          value={<span className="dash-name-note">{r.owed} owed</span>}
-                          birthday={bdayIds.has(r.studentId)}
-                          onClick={() => toSessions(r.studentId)}
-                        />
-                      ))}
-                    </ul>
-                    <More n={d.owedList.length - TOP} label="owed" onClick={() => toSessions()} />
-                  </>
+                <ul className="dash-list">
+                  {d.owedList.slice(0, TOP).map((r) => (
+                    <NameRow
+                      key={r.studentId}
+                      name={r.name}
+                      value={<span className="dash-name-note">{r.owed} owed</span>}
+                      birthday={bdayIds.has(r.studentId)}
+                      onClick={() => toSessions(r.studentId)}
+                    />
+                  ))}
+                </ul>
+                <More n={d.owedList.length - TOP} label="owed" onClick={() => toSessions()} />
               </div>}
             </div>
           </section>

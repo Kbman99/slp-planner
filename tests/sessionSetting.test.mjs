@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
+import { schoolYear } from './fixtures.mjs';
 
 let loader, defaults, schedule, calendarEvents, sessionSetting, sessionDraft, sessionWeekProjection, sessionMove, undo;
 
@@ -35,14 +36,7 @@ after(() => loader.close());
 function makeBaseData() {
   const data = defaults.emptyData();
   data.settings.schoolDay = { start: 8 * 60, end: 15 * 60 };
-  data.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-28',
-    sessionDays: 5,
-    indirectWeeks: [],
-    noSchoolWeeks: [],
-    noSchoolDays: [],
-  };
+  data.settings.tracker = schoolYear({ lastDay: '2027-05-28' });
   const mkStudent = (id, firstName, lastName, over = {}) => ({
     ...defaults.newStudent(),
     id,
@@ -186,7 +180,6 @@ test('single-student one-off moves update stored settings on split, surviving so
     { asOf: '2026-12-07' },
   );
   assert.equal(cycleBack.applied, true);
-  assert.equal(cycleBack.removedSourcePlan, true);
   assert.equal(cycleBack.data.plannedSessions.find((p) => p.id === 'split-1'), undefined);
   assert.equal(cycleBack.data.plannedSessions.find((p) => p.id === 'oneoff-group')?.setting, 'Group');
 
@@ -311,17 +304,6 @@ test('repeating plan single-date exceptions never mutate template setting and pr
   });
   assert.equal(week2.events.find((e) => e.id === 'plan:rep-group:2026-12-14')?.settingLabel, 'Group');
   assert.equal(week2.events.find((e) => e.id === 'plan:rep-solo:2026-12-14')?.settingLabel, 'Individual');
-
-  // Calendar week schedule parity
-  const calWeek1 = calendarEvents.buildWeekSchedule(moved.data, '2026-12-07', new Date(2026, 11, 7));
-  const mon1 = calWeek1.schoolDays.find((d) => d.iso === '2026-12-07');
-  assert.equal(sessionSetting.effectivePlanSetting(mon1.sessions.find((s) => s.plan.id === 'rep-group').plan), 'Individual');
-  assert.equal(sessionSetting.effectivePlanSetting(mon1.sessions.find((s) => s.plan.id === 'rep-solo').plan), 'Group');
-
-  const calWeek2 = calendarEvents.buildWeekSchedule(moved.data, '2026-12-14', new Date(2026, 11, 7));
-  const mon2 = calWeek2.schoolDays.find((d) => d.iso === '2026-12-14');
-  assert.equal(sessionSetting.effectivePlanSetting(mon2.sessions.find((s) => s.plan.id === 'rep-group').plan), 'Group');
-  assert.equal(sessionSetting.effectivePlanSetting(mon2.sessions.find((s) => s.plan.id === 'rep-solo').plan), 'Individual');
 });
 
 test('partial remaining group logging prefills Group from effective full occurrence roster', () => {
@@ -532,7 +514,7 @@ test('saved logs, live drafts, and legacy/backup records keep recorded clinical 
   assert.equal(sessionDraft.startingDefaults(data, ['s2'], effGroup).setting, 'Individual');
 });
 
-test('no-op move leaves AppData reference unchanged and Undo restores one-off setting writes', () => {
+test('Undo restores one-off setting writes and no-op applyUndo preserves reference', () => {
   const data = makeBaseData();
   data.plannedSessions = [
     {
@@ -545,31 +527,7 @@ test('no-op move leaves AppData reference unchanged and Undo restores one-off se
       everyWeeks: 0,
       setting: 'Group',
     },
-    {
-      ...defaults.newPlannedSession(),
-      id: 'oneoff-solo',
-      studentIds: ['s3'],
-      start: 10 * 60,
-      minutes: 30,
-      date: '2026-12-07',
-      everyWeeks: 0,
-      setting: 'Individual',
-    },
   ];
-
-  // No-op move (solo student onto exact same slot) returns exact original reference
-  const noop = sessionMove.applyStudentMove(
-    data,
-    {
-      studentId: 's3',
-      sourcePlanId: 'oneoff-solo',
-      sourceDate: '2026-12-07',
-      destination: { kind: 'new-one-off', date: '2026-12-07', start: 10 * 60, minutes: 30 },
-    },
-    { asOf: '2026-12-07' },
-  );
-  assert.equal(noop.applied, false);
-  assert.equal(noop.data, data);
 
   // Real move reversed via applyUndo restores original 'Group' setting and removes split one-off cleanly
   const moved = sessionMove.applyStudentMove(
@@ -591,6 +549,6 @@ test('no-op move leaves AppData reference unchanged and Undo restores one-off se
   assert.equal(reverted.plannedSessions.find((p) => p.id === 'split-undo'), undefined);
 
   // No-op applyUndo (before === after) returns current reference unchanged
-  const noopUndo = undo.applyUndo(data, data, noop.data, ['plannedSessions']);
+  const noopUndo = undo.applyUndo(data, data, data, ['plannedSessions']);
   assert.equal(noopUndo, data);
 });

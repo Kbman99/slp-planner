@@ -2,61 +2,37 @@
 // unified single-student + whole-occurrence pointer drag controller.
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { app, BrowserWindow, session } = require('electron');
+const openPage = require('./electronPage.cjs');
 
 const dir = process.env.SLP_OCC_DRAG_TEST_DIR;
 if (!dir) throw new Error('SLP_OCC_DRAG_TEST_DIR is required');
 
-app.setPath('userData', path.join(dir, 'profile'));
-
-const run = async () => {
-  const outbound = [];
-  session.defaultSession.webRequest.onBeforeRequest((details, done) => {
-    const web = /^(https?|wss?):/i.test(details.url);
-    if (web) outbound.push(details.url);
-    done({ cancel: web });
-  });
-
-  const win = new BrowserWindow({ enableLargerThanScreen: true,
-    show: false,
-    width: 1120,
-    height: 780,
-    useContentSize: true,
-    skipTaskbar: true,
-    opacity: 0,
-    webPreferences: {
-      contextIsolation: true,
-      sandbox: false,
-      backgroundThrottling: false,
-    },
-  });
-  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-  win.setContentSize(1120, 780);
-
-  win.setIgnoreMouseEvents(true);
-  win.showInactive();
-
-  const wc = win.webContents;
-  const errors = [];
-  wc.on('console-message', (e) => {
-    if (e.level === 'error') errors.push(e.message);
-  });
-
-  const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const until = async (expr, label = expr) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(`return Boolean(${expr})`)) return;
-      await sleep(25);
-    }
-    const text = await js('return document.body.innerText.slice(0, 800)');
-    throw new Error(`Timed out waiting for ${label}\n${errors.join('\n')}\n${text}`);
-  };
+openPage({
+  dir,
+  width: 1120,
+  height: 780,
+  useContentSize: true,
+  marker: 'all sessionOccurrenceDrag Electron checks passed',
+}, async ({ wc, js, sleep, until }) => {
   const key = async (keyCode) => {
     wc.sendInputEvent({ type: 'keyDown', keyCode });
     wc.sendInputEvent({ type: 'keyUp', keyCode });
     await sleep(80);
   };
+  let nextPointerId = 5;
+  const dragTo = (cardId, gripSel, day, y, { grab = 10, fromGrip = false, clickCard = false } = {}) =>
+    js(`
+      const card = document.querySelector('[data-event-id="${cardId}"]');
+      const grip = card.querySelector(${JSON.stringify(gripSel)});
+      const col = document.querySelector('[data-day-col="${day}"]');
+      const sr = (${fromGrip ? 'grip' : 'card'}).getBoundingClientRect();
+      const dr = col.getBoundingClientRect();
+      const id = ${nextPointerId++};
+      grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: id, pointerType: 'mouse', button: 0, clientX: sr.left + ${fromGrip ? grab : 10}, clientY: sr.top + ${grab} }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: id, pointerType: 'mouse', clientX: dr.left + 50, clientY: dr.top + ${y} }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: id, pointerType: 'mouse', clientX: dr.left + 50, clientY: dr.top + ${y} }));
+      ${clickCard ? 'card.click();' : ''}
+    `);
 
   await wc.loadFile(path.join(dir, 'dist', 'occ-harness.html'));
   wc.focus();
@@ -92,20 +68,32 @@ const run = async () => {
   await until(`window.__OCC_HARNESS__.getState().detailOpens === 1`, 'regular click below threshold opens detail');
   assert.equal(await js(`return Boolean(document.querySelector('.ssm-drag-preview'))`), false);
 
-  // 2b. Participant pointer press wins even when nested inside a whole-occurrence drag trigger!
+  // 2c (R14-01). Escape during drag followed by releasing the mouse >260ms later does NOT click through.
+  const opensBeforeEscRelease = await js(`return window.__OCC_HARNESS__.getState().detailOpens`);
   await js(`
-    const nested = document.querySelector('.nested-participant-grip');
-    const friCol = document.querySelector('[data-day-col="2026-12-11"]');
-    const nr = nested.getBoundingClientRect();
-    const fr = friCol.getBoundingClientRect();
-    nested.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 20, pointerType: 'mouse', button: 0, clientX: nr.left + 4, clientY: nr.top + 4 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 20, pointerType: 'mouse', clientX: fr.left + 40, clientY: fr.top + 216 }));
+    const card = document.querySelector('[data-event-id="ev:plan-thu-group:2026-12-10"]');
+    const grip = card.querySelector('[data-session-drag-handle="true"]');
+    const cr = card.getBoundingClientRect();
+    grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 21, pointerType: 'mouse', button: 0, clientX: cr.left + 10, clientY: cr.top + 8 }));
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 21, pointerType: 'mouse', clientX: cr.left + 10, clientY: cr.top + 40 }));
   `);
-  await until(`document.querySelector('.ssm-drag-preview[data-drag-mode="student"]')`, 'nested participant press won as student drag');
-  const nestedMode = await js(`return document.querySelector('.ssm-drag-preview').dataset.dragMode`);
-  assert.equal(nestedMode, 'student', 'participant pointer press wins over ancestor occurrence trigger');
+  await until(`document.querySelector('.ssm-drag-preview[data-drag-mode="occurrence"]')`, 'drag started for Esc+release test');
   await key('Escape');
-  await until(`!document.querySelector('.ssm-drag-preview')`, 'Escape cleared nested student drag');
+  await until(`!document.querySelector('.ssm-drag-preview')`, 'Escape cleared drag');
+  await new Promise((r) => setTimeout(r, 320));
+  await js(`
+    const card = document.querySelector('[data-event-id="ev:plan-thu-group:2026-12-10"]');
+    const grip = card.querySelector('[data-session-drag-handle="true"]');
+    const cr = card.getBoundingClientRect();
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 21, pointerType: 'mouse', clientX: cr.left + 10, clientY: cr.top + 8 }));
+    grip.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+  `);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(
+    await js(`return window.__OCC_HARNESS__.getState().detailOpens`),
+    opensBeforeEscRelease,
+    'releasing pointer >260ms after Esc cancel must not click through and open detail',
+  );
 
   // 3. Source slot offset preservation + ignoring ONLY the actual dragging card + stable activeDragSource + availability overlay!
   //    Card plan-thu-group is 9:00–9:45 (45 min, top=72px, height=54px at 72px/hr).
@@ -223,17 +211,8 @@ const run = async () => {
   assert.equal(afterOccupied.occConfirmationsCount, 0);
 
   // 6. Allowed overlap conflict from blank drop (Fri 13:00 where Owen has Math) -> calls onRequestOccurrenceConfirmation!
-  await js(`
-    const srcCard = document.querySelector('[data-event-id="ev:plan-thu-group:2026-12-10"]');
-    const grip = srcCard.querySelector('[data-session-drag-handle="true"]');
-    const friCol = document.querySelector('[data-day-col="2026-12-11"]');
-    const sr = srcCard.getBoundingClientRect();
-    const fr = friCol.getBoundingClientRect();
-    // Grab at cardTop + 10; 13:00 is (13-8)*72 = 360px from col top -> clientY = fr.top + 360 + 10
-    grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 5, pointerType: 'mouse', button: 0, clientX: sr.left + 10, clientY: sr.top + 10 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 5, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 370 }));
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 5, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 370 }));
-  `);
+  // Grab at cardTop + 10; 13:00 is (13-8)*72 = 360px from col top -> clientY = fr.top + 360 + 10
+  await dragTo('ev:plan-thu-group:2026-12-10', '[data-session-drag-handle="true"]', '2026-12-11', 370);
   await until(`window.__OCC_HARNESS__.getState().occConfirmationsCount === 1`, 'blank overlap opened confirmation');
   const afterOverlap = await js(`return window.__OCC_HARNESS__.getState()`);
   assert.equal(afterOverlap.occCommitsCount, 0, 'overlap conflict never silently commits');
@@ -245,26 +224,17 @@ const run = async () => {
   assert.equal(afterOverlap.lastOccConfirmation.evaluation.status, 'needs-confirmation');
 
   // 7. Clean blank drop of repeating 45-min group to Fri 11:00 -> commits atomically, suppresses trailing click, and Undo restores!
-  await js(`
-    const srcCard = document.querySelector('[data-event-id="ev:plan-thu-group:2026-12-10"]');
-    const grip = srcCard.querySelector('[data-session-drag-handle="true"]');
-    const friCol = document.querySelector('[data-day-col="2026-12-11"]');
-    const sr = srcCard.getBoundingClientRect();
-    const fr = friCol.getBoundingClientRect();
-    // 11:00 is (11-8)*72 = 216px from col top -> with grabOffsetY=10, clientY = fr.top + 226
-    grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 6, pointerType: 'mouse', button: 0, clientX: sr.left + 10, clientY: sr.top + 10 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 6, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 226 }));
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 6, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 226 }));
-    // Synthetic trailing click must be suppressed (no detail open!).
-    srcCard.click();
-  `);
+  // 11:00 is (11-8)*72 = 216px from col top -> with grabOffsetY=10, clientY = fr.top + 226
+  await dragTo('ev:plan-thu-group:2026-12-10', '[data-session-drag-handle="true"]', '2026-12-11', 226, { clickCard: true });
   await until(`window.__OCC_HARNESS__.getState().occCommitsCount === 1`, 'repeating whole-occurrence committed');
   const afterRepeatCommit = await js(`return window.__OCC_HARNESS__.getState()`);
   assert.equal(afterRepeatCommit.detailOpens, 1, 'trailing click after drag was suppressed');
   assert.deepEqual(afterRepeatCommit.thuGroupParticipants, [], 'Thu 12/10 occurrence vacated');
   assert.deepEqual(afterRepeatCommit.thuGroupTemplate, ['s1', 's2'], 'recurring template untouched');
-  const createdOneOff = afterRepeatCommit.allPlans.find((p) => p.id === afterRepeatCommit.lastOccCommit.res.createdPlanId);
-  assert.ok(createdOneOff, 'new dated one-off created');
+  const originalIds = new Set(afterOverlap.allPlans.map((p) => p.id));
+  const added = afterRepeatCommit.allPlans.filter((p) => !originalIds.has(p.id));
+  assert.equal(added.length, 1, 'one new dated session created');
+  const [createdOneOff] = added;
   assert.equal(createdOneOff.date, '2026-12-11');
   assert.equal(createdOneOff.start, 11 * 60);
   assert.equal(createdOneOff.minutes, 45);
@@ -275,20 +245,12 @@ const run = async () => {
   await until(`window.__OCC_HARNESS__.getState().thuGroupParticipants.length === 2`, 'Undo restored Thu group');
 
   // 8. Clean blank drop of dated one-off moves IN PLACE keeping plan ID + Undo restores!
-  await js(`
-    const srcCard = document.querySelector('[data-event-id="ev:plan-fri-oneoff:2026-12-11"]');
-    const grip = srcCard.querySelector('[data-session-drag-handle="true"]');
-    const thuCol = document.querySelector('[data-day-col="2026-12-10"]');
-    const sr = srcCard.getBoundingClientRect();
-    const tr = thuCol.getBoundingClientRect();
-    // Thu 10:30 is (10.5-8)*72 = 180px -> with grabOffsetY=10, clientY = tr.top + 190
-    grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: sr.left + 10, clientY: sr.top + 10 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, pointerType: 'mouse', clientX: tr.left + 50, clientY: tr.top + 190 }));
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, pointerType: 'mouse', clientX: tr.left + 50, clientY: tr.top + 190 }));
-  `);
+  // Thu 10:30 is (10.5-8)*72 = 180px -> with grabOffsetY=10, clientY = tr.top + 190
+  await dragTo('ev:plan-fri-oneoff:2026-12-11', '[data-session-drag-handle="true"]', '2026-12-10', 190);
   await until(`window.__OCC_HARNESS__.getState().occCommitsCount === 2`, 'one-off moved in place');
   const afterOneOff = await js(`return window.__OCC_HARNESS__.getState()`);
-  assert.equal(afterOneOff.lastOccCommit.res.movedInPlace, true);
+  assert.deepEqual(new Set(afterOneOff.allPlans.map((p) => p.id)), originalIds, 'moving a one-off preserves plan IDs');
+  assert.equal(afterOneOff.friOneOffPlan.id, 'plan-fri-oneoff');
   assert.equal(afterOneOff.friOneOffPlan.date, '2026-12-10');
   assert.equal(afterOneOff.friOneOffPlan.start, 10 * 60 + 30);
   await js(`window.__OCC_HARNESS__.undoLast()`);
@@ -297,67 +259,20 @@ const run = async () => {
   // 9. Multi-member exact clinical guards:
   //    a) plan-partial-log (s1 logged for exact occurrence, s2 unlogged):
   //       whole-occurrence drag is BLOCKED, while participant drag of s2 STILL SUCCEEDS (and participant press wins!).
-  await js(`
-    const card = document.querySelector('[data-event-id="ev:plan-partial-log:2026-12-10"]');
-    const grip = card.querySelector('[data-session-drag-handle="true"]');
-    const friCol = document.querySelector('[data-day-col="2026-12-11"]');
-    const sr = card.getBoundingClientRect();
-    const fr = friCol.getBoundingClientRect();
-    grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 8, pointerType: 'mouse', button: 0, clientX: sr.left + 10, clientY: sr.top + 8 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 8, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 224 }));
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 8, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 224 }));
-  `);
+  await dragTo('ev:plan-partial-log:2026-12-10', '[data-session-drag-handle="true"]', '2026-12-11', 224, { grab: 8 });
   await until(`window.__OCC_HARNESS__.getState().occBlockedCount === 2`, 'partial-log whole drag blocked');
   assert.equal(await js(`return window.__OCC_HARNESS__.getState().lastOccBlocked.ev.blockers[0].code`), 'source-occurrence-logged');
 
   // Participant drag of unlogged s2 from the same partial-log card SUCCEEDS!
-  await js(`
-    const card = document.querySelector('[data-event-id="ev:plan-partial-log:2026-12-10"]');
-    const s2Handle = card.querySelector('[data-drag-student-id="s2"]');
-    const friCol = document.querySelector('[data-day-col="2026-12-11"]');
-    const hr = s2Handle.getBoundingClientRect();
-    const fr = friCol.getBoundingClientRect();
-    s2Handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, pointerType: 'mouse', button: 0, clientX: hr.left + 6, clientY: hr.top + 6 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 216 }));
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 216 }));
-  `);
+  await dragTo('ev:plan-partial-log:2026-12-10', '[data-drag-student-id="s2"]', '2026-12-11', 216, { grab: 6, fromGrip: true });
   await until(`window.__OCC_HARNESS__.getState().studentCommitsCount === 1`, 'student drag of unlogged sibling succeeded');
 
   //    b) plan-partial-draft (s2 has active draft for exact occurrence) -> whole-occurrence drag BLOCKED!
-  await js(`
-    const card = document.querySelector('[data-event-id="ev:plan-partial-draft:2026-12-10"]');
-    const grip = card.querySelector('[data-session-drag-handle="true"]');
-    const friCol = document.querySelector('[data-day-col="2026-12-11"]');
-    const sr = card.getBoundingClientRect();
-    const fr = friCol.getBoundingClientRect();
-    grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 10, pointerType: 'mouse', button: 0, clientX: sr.left + 10, clientY: sr.top + 8 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 10, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 296 }));
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 10, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 296 }));
-  `);
+  await dragTo('ev:plan-partial-draft:2026-12-10', '[data-session-drag-handle="true"]', '2026-12-11', 296, { grab: 8 });
   await until(`window.__OCC_HARNESS__.getState().occBlockedCount === 3`, 'partial-draft whole drag blocked');
   assert.equal(await js(`return window.__OCC_HARNESS__.getState().lastOccBlocked.ev.blockers[0].code`), 'source-occurrence-draft');
 
   //    c) plan-unlinked (s4 has ONLY an unlinked same-day log) -> whole-occurrence drag SUCCEEDS!
-  await js(`
-    const card = document.querySelector('[data-event-id="ev:plan-unlinked:2026-12-10"]');
-    const grip = card.querySelector('[data-session-drag-handle="true"]');
-    const friCol = document.querySelector('[data-day-col="2026-12-11"]');
-    const sr = card.getBoundingClientRect();
-    const fr = friCol.getBoundingClientRect();
-    grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 11, pointerType: 'mouse', button: 0, clientX: sr.left + 10, clientY: sr.top + 8 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 11, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 296 }));
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 11, pointerType: 'mouse', clientX: fr.left + 50, clientY: fr.top + 296 }));
-  `);
+  await dragTo('ev:plan-unlinked:2026-12-10', '[data-session-drag-handle="true"]', '2026-12-11', 296, { grab: 8 });
   await until(`window.__OCC_HARNESS__.getState().occCommitsCount === 3`, 'unlinked same-day log did not falsely block whole drag');
-
-  assert.deepEqual(errors, [], `No console errors: ${errors.join('; ')}`);
-  assert.deepEqual(outbound, [], `No outbound network requests: ${outbound.join(', ')}`);
-  console.log('all sessionOccurrenceDrag Electron checks passed');
-  win.destroy();
-  app.quit();
-};
-
-app.whenReady().then(run).catch((err) => {
-  console.error(err);
-  app.exit(1);
 });

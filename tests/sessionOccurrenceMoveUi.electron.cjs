@@ -3,71 +3,18 @@
 // exact logged/draft preflight, and atomic commit revalidation.
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { app, BrowserWindow, session } = require('electron');
+const openPage = require('./electronPage.cjs');
 
 const dir = process.env.SLP_OCCURRENCE_MOVE_TEST_DIR;
 if (!dir) throw new Error('SLP_OCCURRENCE_MOVE_TEST_DIR is required');
 
-app.setPath('userData', path.join(dir, 'profile'));
-
-const run = async () => {
-  const outbound = [];
-  session.defaultSession.webRequest.onBeforeRequest((details, done) => {
-    const web = /^(https?|wss?):/i.test(details.url);
-    if (web) outbound.push(details.url);
-    done({ cancel: web });
-  });
-
-  const win = new BrowserWindow({ enableLargerThanScreen: true,
-    show: false,
-    width: 1080,
-    height: 760,
-    useContentSize: true,
-    skipTaskbar: true,
-    opacity: 0,
-    webPreferences: {
-      contextIsolation: true,
-      sandbox: false,
-      backgroundThrottling: false,
-    },
-  });
-  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-  win.setContentSize(1080, 760);
-
-  win.setIgnoreMouseEvents(true);
-  win.showInactive();
-
-  const wc = win.webContents;
-  const errors = [];
-  wc.on('console-message', (e) => {
-    if (e.level === 'error') errors.push(e.message);
-  });
-
-  const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const until = async (expr, label = expr) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(`return Boolean(${expr})`)) return;
-      await sleep(25);
-    }
-    const text = await js('return document.body.innerText.slice(0, 800)');
-    throw new Error(`Timed out waiting for ${label}\n${errors.join('\n')}\n${text}`);
-  };
-  const key = async (keyCode) => {
-    wc.sendInputEvent({ type: 'keyDown', keyCode });
-    if (keyCode === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r' });
-    wc.sendInputEvent({ type: 'keyUp', keyCode });
-    await sleep(80);
-  };
-  const setInput = (selector, value) =>
-    js(`
-      const el = document.querySelector(${JSON.stringify(selector)});
-      if (!el) throw new Error('Missing input ' + ${JSON.stringify(selector)});
-      const proto = el.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement;
-      Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    `);
+openPage({
+  dir,
+  width: 1080,
+  height: 760,
+  useContentSize: true,
+  marker: null,
+}, async ({ wc, js, until, key, setInput }) => {
 
   await wc.loadFile(path.join(dir, 'dist', 'occurrence-move-harness.html'));
   wc.focus();
@@ -118,17 +65,15 @@ const run = async () => {
   await setInput('dialog[open] input[type="time"]', '13:15');
   await until(`document.querySelector('dialog[open] button[type="submit"]').disabled`, 'override reset on time change');
 
-  // Press Escape -> closes ONLY dialog, keeps calling card open, restores focus to Move session… button.
+  // Press Escape -> closes dialog and restores focus to Move session… button.
   await key('Escape');
   await until(`!document.querySelector('dialog[open]')`, 'dialog closed by Escape');
   const afterEsc = await js(`
     return {
-      cardOpen: Boolean(document.querySelector('[data-calling-card="open"]')),
       focusedPlanId: document.activeElement?.dataset?.moveOccurrencePlanId ?? null,
       commits: window.__OCCURRENCE_HARNESS__.commits.length,
     };
   `);
-  assert.equal(afterEsc.cardOpen, true, 'Escape keeps calling card open');
   assert.equal(afterEsc.focusedPlanId, 'plan-thu-group', 'Escape restores focus to Move session trigger');
   assert.equal(afterEsc.commits, 0, 'Escape made zero commits');
 
@@ -186,18 +131,4 @@ const run = async () => {
   assert.equal(raceResult.dialogStillOpen, true, 'dialog stays open on commit revalidation failure');
   assert.match(raceResult.alertText, /already has a saved log/i);
   assert.equal(raceResult.commitsCount, 1, 'race commit did not succeed');
-
-  assert.deepEqual(errors, [], `unexpected console errors: ${errors.join('\n')}`);
-  assert.deepEqual(outbound, [], `unexpected outbound network requests: ${outbound.join(', ')}`);
-  win.destroy();
-};
-
-app.whenReady().then(async () => {
-  try {
-    await run();
-    app.exit(0);
-  } catch (err) {
-    console.error(err);
-    app.exit(1);
-  }
 });

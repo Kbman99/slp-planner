@@ -2,13 +2,10 @@
 // dates, peer-review ask dates and sound positions) must load, and every due date the app works out from it must be a
 // real date or blank: never undefined, NaN or "Invalid Date" on a list, the dashboard, the calendar or a form.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 
 let loader, defaults, backup, evals, dashboard, calendar, ceAgenda, ieAgenda, iepAgenda, tracker, pip, ceForm, ieForm, dialog, nav;
 
@@ -143,7 +140,7 @@ test('the previous release\'s file restores, gains the new settings and keeps wh
   assert.equal(d.caseloadEvals.find((e) => e.id === 'ce-typed-peer').peerReviewBy, '2026-11-20', 'typed dates kept');
   assert.equal(d.initialEvals.find((e) => e.id === 'ie-typed').evalDue, '2026-10-31');
   // Missing new fields read as their "not set" meaning, not as errors.
-  for (const ev of d.caseloadEvals) assert.equal(evals.reedOutcomeOf(ev), '');
+  for (const ev of d.caseloadEvals) assert.equal(ev.reedOutcome ?? '', '');
   for (const ev of d.initialEvals) assert.equal(evals.initialEvalRole(ev), 'supportEvaluator');
 });
 
@@ -208,13 +205,48 @@ test('dashboard, calendar, agendas and Pip read an old file without broken dates
   }
   assert.ok(events.some((e) => /^Ask for peer review/.test(e.summary)), 'peer review asks appear for old evals');
 
+  const okMark = (label, m) => {
+    if (!m) return;
+    okDate(`${label}.shown`, m.shown);
+    okDate(`${label}.legal`, m.legal);
+    okDate(`${label}.target`, m.target);
+    for (const text of [m.legalRule, m.targetRule]) {
+      if (text) assert.doesNotMatch(text, BAD, `${label}: ${text}`);
+    }
+  };
+
   const ce = ceAgenda.buildCaseloadEvalAgenda(d, TODAY);
-  assert.doesNotMatch(JSON.stringify(ce), /NaN|Invalid Date/);
+  for (const item of [...ce.overdue, ...ce.soon, ...ce.consent, ...ce.active, ...ce.done]) {
+    okDate(`ce ${item.ev.id} due`, item.due);
+    assert.doesNotMatch(item.name, BAD, item.name);
+  }
+  for (const n of ce.needs) {
+    okDate(`ce need ${n.student.id} due`, n.due);
+    okDate(`ce need ${n.student.id} reedBy`, n.reedBy);
+  }
+
   const ie = ieAgenda.buildInitialEvalAgenda(d.initialEvals, d.settings, TODAY);
-  assert.doesNotMatch(JSON.stringify(ie), /NaN|Invalid Date/);
+  for (const item of [...ie.urgent, ...ie.consent, ...ie.active, ...ie.decision, ...ie.decided]) {
+    okDate(`ie ${item.ev.id} due`, item.due);
+    okMark(`ie ${item.ev.id} mark`, item.mark);
+    assert.doesNotMatch(item.basis, BAD, item.basis);
+  }
+
   const iep = iepAgenda.buildIepAgenda(d, TODAY);
-  assert.doesNotMatch(JSON.stringify(iep), /NaN|Invalid Date/);
-  for (const s of d.students) assert.doesNotMatch(JSON.stringify(iepAgenda.reevalDueMarks(d, s.id) ?? {}), BAD);
+  for (const n of iep.scheduling) {
+    okDate(`iep scheduling ${n.person} due`, n.due);
+    okMark(`iep scheduling ${n.person} mark`, n.mark);
+    if (n.note) assert.doesNotMatch(n.note, BAD, n.note);
+  }
+  for (const f of iep.attention) okDate(`iep attention ${f.meeting.id} due`, f.due);
+  for (const c of iep.copies) okDate(`iep copy ${c.meeting.id} due`, c.due);
+  for (const s of d.students) {
+    const marks = iepAgenda.reevalDueMarks(d, s.id);
+    if (marks) {
+      okMark(`reevalDueMarks ${s.id} report`, marks.report);
+      okMark(`reevalDueMarks ${s.id} triennial`, marks.triennial);
+    }
+  }
 
   const t = tracker.computeTracker(d, NOW);
   for (const r of t.rows) assert.ok(Number.isInteger(r.makeupsLeft) && r.makeupsLeft >= 0, JSON.stringify(r));

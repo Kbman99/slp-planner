@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { useDialogs } from './Dialog';
+import { useDiscardGuard } from './discardGuard';
 import { FormDrawer } from './FormDrawer';
 import { LineChart } from './charts';
 import { uid } from '../lib/defaults';
@@ -21,7 +21,6 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
   onDelete?: () => void;
   onCancel: () => void;
 }) {
-  const { confirm } = useDialogs();
   const [d, setD] = useState<Goal>(() => ({ ...initial, notes: initial.notes ?? '', objectives: initial.objectives ?? [] }));
   const set = (p: Partial<Goal>) => setD((x) => ({ ...x, ...p }));
   const objectives = d.objectives ?? [];
@@ -38,19 +37,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
   const dirty =
     JSON.stringify(d) !== JSON.stringify({ ...initial, notes: initial.notes ?? '', objectives: initial.objectives ?? [] });
   const valid = Boolean(d.studentId && d.goal && (d.nickname.trim() || d.fullGoal.trim()));
-  const requestCancel = async () => {
-    if (dirty) {
-      const ok = await confirm({
-        title: 'Discard unsaved goal changes?',
-        message: 'Your changes to this goal will be lost.',
-        confirmLabel: 'Discard changes',
-        cancelLabel: 'Keep editing',
-        danger: true,
-      });
-      if (!ok) return;
-    }
-    onCancel();
-  };
+  const requestCancel = useDiscardGuard(dirty, onCancel, 'goal');
   const stage = useRef<CancelStage>('empty');
   stage.current = d.nickname.trim() || d.fullGoal.trim() ? 'partial' : 'empty';
   useTask(isNew ? 'add_goal' : null, 'goals', stage);
@@ -66,7 +53,7 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
       wide
       submitShortcut
       title={isNew ? 'Add goal' : 'Edit goal'}
-      onCancel={() => void requestCancel()}
+      onCancel={requestCancel}
       onSubmit={() => onSave(d)}
       submit={{ label: isNew ? 'Add goal' : 'Save goal', disabled: !valid }}
       footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete goal</button>}

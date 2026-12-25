@@ -26,8 +26,9 @@ serves a small admin dashboard.
   as an in-memory rate-limit key. Workers invocation logs are disabled in `wrangler.jsonc` because they
   record request headers; only the Worker's own `console` output is kept.
 - Usage data is aggregated counts per day, key, app version and platform. There is no per-install
-  identifier. Active installs are counted from one `_install_day` row per usage request (the client
-  sends one request per install per finished day).
+  identifier. Clients send partial updates periodically and a final update after the day ends;
+  active installs are counted from one `_install_day` row per install-day (added on the first upload
+  carrying `retention:install_age:*`, or on legacy final sends).
 - No location is stored anywhere: not the IP address and not the country.
 - Report contact details are stored only when the user typed them into the report form.
 - **Reports can contain personal information.** They are free text typed by people who work with students,
@@ -59,7 +60,7 @@ Every `/v1` request must send `X-SLP-Client: desktop/<semver>`; requests without
 
 | Endpoint | Body | Success | Rate limit |
 | --- | --- | --- | --- |
-| `POST /v1/usage` | `{ v: 1, day, app: { version, platform }, counts }` | 204 | 30/min per IP |
+| `POST /v1/usage` | `{ v: 1, day, app: { version, platform }, counts, partial?, uploadId? }` | 204 | 30/min per IP |
 | `POST /v1/session` | `{ v: 1, session, day, app: { version, platform }, seq, events }` | 204 | shares the usage limit |
 | `POST /v1/report` | `{ v: 1, kind, app, message, title?, expected?, steps?, category?, rating?, contact?, diagnostics?, screenshot?, page? }` | 200 `{ "id": "..." }` | 5/min per IP |
 
@@ -70,7 +71,9 @@ See `src/validate.ts` for the exact rules. Notes:
 - Usage `day` must be between 35 days ago and tomorrow (UTC). Keys match
   `^[a-z0-9_]{1,40}(:[a-z0-9_.-]{1,40}){0,3}$`; keys starting with `_` are reserved for the server.
   At most 200 keys, each count an integer 1..100000. `counts` may be empty (the install was active
-  but sent no events).
+  but sent no events). `partial` is an optional boolean (`true` for in-progress updates during the
+  day, omitted/`false` for the final send). `uploadId` is an optional random UUID used to deduplicate
+  retries of the same upload.
 - Session chunks: `session` is the session's random id, 22 characters `[A-Za-z0-9_-]` (16 random
   bytes, base64url). `day` is the client's local day when the session started, with the same window
   as usage. `seq` (integer 0..20000) is the index of the chunk's first event within the session.
@@ -88,8 +91,9 @@ consistent), so a burst can get a few requests past the limit before 429s start.
 
 ## Storage
 
-- **D1** `slp-planner`: `usage_daily` (upserted counts), `reports`, `report_screenshots` (JPEG bytes, only for reports
-  received before screenshots were dropped),
+- **D1** `slp-planner`: `usage_daily` (upserted counts), `usage_uploads` (upload receipts from
+  `migrations/0006_usage_uploads.sql`, kept 45 days for retry deduplication), `reports`,
+  `report_screenshots` (JPEG bytes, only for reports received before screenshots were dropped),
   `admin_sessions` (SHA-256 of admin session tokens with created / expires / last-seen times),
   `sessions` and `session_events` (below).
 - **Session tables** (`migrations/0003_sessions.sql`):
@@ -277,8 +281,8 @@ catalog are still accepted and appear under **All keys**.
 | `state:<setting>:<value>` | Settings snapshot, one per install-day, e.g. `state:auto_lock:15`, `state:caseload:<size>` (same size buckets as above) |
 | `report:<bug\|feedback>`, `report:rating:<1-5>`, `report:category:<…>` | Reports sent from the app |
 
-`_install_day` is reserved: the server adds it once per usage request, and clients may not send
-keys starting with `_`.
+`_install_day` is reserved: the server adds it once per install-day (on the first upload carrying
+`retention:install_age:*`, or on legacy final sends), and clients may not send keys starting with `_`.
 
 ## Email notifications
 
@@ -312,9 +316,8 @@ npx wrangler secret put ADMIN_PASSWORD
 npx wrangler secret put NOTIFY_EMAIL
 ```
 
-Run `npm run migrate` **before** `npm run deploy`: this version can't store reports until migration 0005 is
-applied, and the version before it works with or without it. Deploy before releasing a desktop version that
-shows the retention notice, so the notice is true from the start.
+Run `npm run migrate` **before** `npm run deploy` so all D1 migrations (including `0006_usage_uploads.sql`)
+are applied before the Worker starts handling requests.
 
 `wrangler.jsonc` pins the account and the D1 database id. The custom domain route creates the
 DNS record for `slpplanner.kbdot.dev` on deploy.

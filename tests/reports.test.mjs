@@ -75,6 +75,11 @@ test('group notes, which can name other students, stay out unless asked for', ()
 test('attendance and progress count only the dates asked for', () => {
   const a = build('attendance', { who: ['s1'] });
   assert.deepEqual(Object.fromEntries(a.sheets[0].blocks[0].items), { Attended: '1 session', 'Of those, makeups': '0', Missed: 'Student Absent 1', 'Minutes served': '30' });
+  // R18-01: Attendance CSV leaves Minutes blank for missed sessions, matching the printed table and Minutes served total
+  assert.deepEqual(a.csv.rows, [
+    ['2026-10-01', 'Ana Reyes', 'Present', 'Group', '30'],
+    ['2026-11-01', 'Ana Reyes', 'Student Absent', 'Group', ''],
+  ]);
   const p = JSON.stringify(build('progress', { who: ['s1'] }));
   assert.match(p, /80% from 1 score/);
   assert.match(p, /"Start of words","Active","50%","1"/);

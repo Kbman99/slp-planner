@@ -8,9 +8,18 @@ import { isTransfer, transferIepDue, transferIepEstimated } from '../lib/evals';
 import { calendarNote } from '../lib/schoolDays';
 import { useStore } from '../lib/store';
 import { HOW_ADDED_OPTIONS, type Caregiver, type Student } from '../lib/types';
-import { useDialogs } from './Dialog';
 import { FormDrawer } from './FormDrawer';
+import { useDiscardGuard } from './discardGuard';
 import { MultiSelect } from './cells';
+
+/** Parse an in-progress decimal string (`""`, `"1."`, `"1.5"`, `".5"`), returning null to reject invalid input. */
+export function parseDecimalInput(raw: string): { text: string; value: number | null } | null {
+  const t = raw.trim();
+  if (!/^\d*\.?\d*$/.test(t)) return null;
+  if (t === '' || t === '.') return { text: raw, value: null };
+  const n = Number(t);
+  return Number.isFinite(n) ? { text: raw, value: n } : null;
+}
 
 /** Right-side drawer form for one caseload student; changes apply on Save, and dirty drafts confirm before discarding. */
 export function StudentForm({
@@ -30,10 +39,13 @@ export function StudentForm({
   onDelete?: () => void;
 }) {
   const { data, add } = useStore();
-  const { confirm } = useDialogs();
   const l = data.settings.lists;
   const selfName = data.settings.userName.trim() || 'Me';
   const [d, setD] = useState<Student>(student);
+  const [numText, setNumText] = useState<Record<'serviceMinutes' | 'sessionsPerPeriod', string>>({
+    serviceMinutes: student.serviceMinutes == null ? '' : String(student.serviceMinutes),
+    sessionsPerPeriod: student.sessionsPerPeriod == null ? '' : String(student.sessionsPerPeriod),
+  });
   const set = (p: Partial<Student>) => setD((x) => ({ ...x, ...p }));
   const setCg = (which: 'caregiver1' | 'caregiver2', p: Partial<Caregiver>) =>
     setD((x) => ({ ...x, [which]: { ...x[which], ...p } }));
@@ -67,19 +79,7 @@ export function StudentForm({
     onSave(next);
   };
 
-  const requestCancel = async () => {
-    if (dirty) {
-      const ok = await confirm({
-        title: 'Discard unsaved changes?',
-        message: 'Your changes to this student will be lost.',
-        confirmLabel: 'Discard changes',
-        cancelLabel: 'Keep editing',
-        danger: true,
-      });
-      if (!ok) return;
-    }
-    onCancel();
-  };
+  const requestCancel = useDiscardGuard(dirty, onCancel, 'student');
 
   const text = (label: string, key: keyof Student, type = 'text', initialFocus = false) => (
     <Field label={label}>
@@ -115,12 +115,14 @@ export function StudentForm({
     <Field label={label}>
       <input
         inputMode="decimal"
-        value={d[key] ?? ''}
+        value={numText[key]}
         onChange={(e) => {
-          const t = e.target.value.trim();
-          const n = Number(t);
-          if (t === '' || Number.isFinite(n)) set({ [key]: t === '' ? null : n });
+          const parsed = parseDecimalInput(e.target.value);
+          if (!parsed) return;
+          setNumText((prev) => ({ ...prev, [key]: parsed.text }));
+          set({ [key]: parsed.value });
         }}
+        onBlur={() => setNumText((prev) => ({ ...prev, [key]: d[key] == null ? '' : String(d[key]) }))}
       />
     </Field>
   );
@@ -140,7 +142,7 @@ export function StudentForm({
         <input type="tel" value={d[which].phone} onChange={(e) => setCg(which, { phone: e.target.value })} />
       </Field>
       <Field label="Email">
-        <input type="email" value={d[which].email} onChange={(e) => setCg(which, { email: e.target.value })} />
+        <input type="text" inputMode="email" value={d[which].email} onChange={(e) => setCg(which, { email: e.target.value })} />
       </Field>
     </fieldset>
   );
@@ -212,7 +214,14 @@ export function StudentForm({
               </Field>
             )}
             {text('Services', 'services')}
-            {text('Data link', 'dataLink', 'url')}
+            <Field label="Data link">
+              <input
+                type="text"
+                inputMode="url"
+                value={d.dataLink}
+                onChange={(e) => set({ dataLink: e.target.value })}
+              />
+            </Field>
           </div>
           {!d.speechOnly && (
             <p className="field-hint">

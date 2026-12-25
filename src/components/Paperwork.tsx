@@ -18,12 +18,13 @@ import {
   slpSendsIepNotice,
   caseloadEvalIepDue,
   caseloadEvalStage,
-  checklistProgress,
+  checklistCount,
   evalDone,
   iepMeetingDue,
   reportNotExpected,
 } from '../lib/evals';
 import { applyPostMeetingUpdate, type PostMeetingPlan, type PostMeetingSelection } from '../lib/meetingCycle';
+import { commitCaseloadEvalPatch } from '../lib/caseloadEvalTriennial';
 import { DISMISSAL_REASONS, QUARTERS, type AppData, type CaseloadEval, type IepMeeting, type Quarter, type Settings, type Student } from '../lib/types';
 import { Card, Modal } from './Page';
 import { MeetingCycleUpdate } from './MeetingCycleUpdate';
@@ -35,7 +36,7 @@ import { datedItemPatch, tickPatch } from './evalChecklistDates';
  * One student's paperwork: IEP meetings, re-evaluations and progress-report checkboxes.
  * Edits write to the same records the IEP Meetings, Caseload Evals and Progress Reports tabs use.
  */
-export function PaperworkCard({ student, onReviewGoals }: { student: Student; onReviewGoals?: () => void }) {
+export function PaperworkCard({ student, onReviewGoals }: { student: Student; onReviewGoals: () => void }) {
   const { data, add, patch, remove, setData } = useStore();
   const { confirm } = useDialogs();
   const { go } = useNav();
@@ -123,7 +124,6 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
             {open === m.id && (
               <MeetingPaperworkDetail
                 data={data}
-                student={student}
                 meeting={m}
                 onPatch={set}
                 onApplyCycleUpdate={(selection, plan) => {
@@ -134,9 +134,7 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
                     return liveMeeting === m ? applyPostMeetingUpdate(d, liveMeeting, selection).next : d;
                   }, label);
                 }}
-                onReviewGoals={(studentId) =>
-                  onReviewGoals ? onReviewGoals() : go('caseload', { studentId, tab: 'goals' }, 'link')
-                }
+                onReviewGoals={onReviewGoals}
                 onDelete={async () =>
                   (await confirm({ title: 'Delete this meeting?', confirmLabel: 'Delete', danger: true })) &&
                   remove('iepMeetings', m.id, deletedLabel('meeting', student.firstName))
@@ -155,10 +153,10 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
       </h3>
       {evals.length === 0 && <p className="muted">No re-evaluations.</p>}
       {evals.map((ev) => {
-        const p = checklistProgress(ev.checklist);
+        const p = checklistCount(ev.checklist);
         const stage = caseloadEvalStage(ev);
         const iepDue = caseloadEvalIepDue(ev, data);
-        const set = (x: Partial<CaseloadEval>) => patch('caseloadEvals', ev.id, x);
+        const set = (x: Partial<CaseloadEval>) => commitCaseloadEvalPatch({ data, setData }, ev.id, x);
         return (
           <div key={ev.id} className={`pw-item${stage === 'done' ? ' pw-done' : ''}`}>
             <div className="pw-line">
@@ -169,10 +167,10 @@ export function PaperworkCard({ student, onReviewGoals }: { student: Student; on
                 {iepDue && <span className="muted">report due <DueDate mark={reevalMark(ev, data)} closed={!!ev.checklist.report} /></span>}
                 {ev.peerReviewBy && <span className="muted">peer review <DueDate mark={peerMark(ev, data)} closed={!!ev.checklist.report} /></span>}
                 <span className="pw-bar">
-                  <ProgressBar value={p.value} max={p.max} />
+                  <ProgressBar value={p.done} max={p.total} />
                 </span>
                 <span className="muted">
-                  {p.value} of {p.max}
+                  {p.done} of {p.total}
                   {ev.ready && stage !== 'done' ? ' · Ready for the ARD' : ''}
                 </span>
                 <span className="pw-caret">{open === ev.id ? <ChevronDown size={16} strokeWidth={2.2} /> : <ChevronRight size={16} strokeWidth={2.2} />}</span>
@@ -306,7 +304,6 @@ export function reactivate(setData: Store['setData'], studentId: string) {
 /** Expanded IEP meeting controls inside the Snapshot Paperwork card. */
 export function MeetingPaperworkDetail({
   data,
-  student,
   meeting,
   today,
   onPatch,
@@ -315,7 +312,6 @@ export function MeetingPaperworkDetail({
   onDelete,
 }: {
   data: AppData;
-  student: Student;
   meeting: IepMeeting;
   today?: string;
   onPatch: (patch: Partial<IepMeeting>) => void;
@@ -349,11 +345,12 @@ export function MeetingPaperworkDetail({
       {meeting.done && (
         <MeetingFollowUp data={data} meeting={meeting} onChange={onPatch}>
           <MeetingCycleUpdate
+            key={`${meeting.id}:${meeting.person}:${meeting.meetingType}`}
             data={data}
             meeting={meeting}
             today={today}
             onApply={onApplyCycleUpdate}
-            onReviewGoals={onReviewGoals ?? (() => void student.id)}
+            onReviewGoals={onReviewGoals}
           />
         </MeetingFollowUp>
       )}

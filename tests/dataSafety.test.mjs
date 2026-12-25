@@ -1,20 +1,12 @@
 // Restoring, locking, exporting and closing in the real app, when saving or copying goes wrong. Invented students only.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import os from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
 import { openLock } from '../electron/crypto.cjs';
 import { open } from '../electron/db.cjs';
+import { electronSkip, runElectron } from './electronRunner.mjs';
 import { createTestLoader } from './viteLoader.mjs';
-
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 async function fixture(dir) {
   const loader = await createTestLoader();
@@ -40,30 +32,14 @@ async function fixture(dir) {
 
 test('Edits and the current planner survive failed saves, wrong files, locking and closing', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-data-safety-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  await fixture(dir);
-  await build({
-    root,
-    configFile: false,
-    plugins: [react()],
-    base: './',
-    logLevel: 'error',
-    build: { outDir: path.join(dir, 'dist'), emptyOutDir: true, chunkSizeWarningLimit: 2000, reportCompressedSize: false },
+  const { dir } = await runElectron(t, 'dataSafety', {
+    envVar: 'SLP_SAFETY_TEST_DIR',
+    prefix: 'slp-data-safety-',
+    setup: fixture,
+    match: /quitting straight after typing saves first/,
   });
-  const electron = createRequire(import.meta.url)('electron');
-  const env = { ...process.env, SLP_SAFETY_TEST_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const app = spawn(electron, [path.join(root, 'tests', 'dataSafety.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => app.kill(), { once: true });
-  let out = '';
-  app.stdout.on('data', (d) => (out += d));
-  app.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => app.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /quitting straight after typing saves first/, out);
 
   const db = open(path.join(dir, 'data', 'slp-planner.db'));
   try {

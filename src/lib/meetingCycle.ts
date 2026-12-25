@@ -4,7 +4,7 @@
 // distinguishes planner targets (+364 days / 3 years - 1 day) from statutory limits (+365 days / 3 years),
 // and validates inside atomic setData updates so stale UI state or newer cycles cannot be overwritten.
 import { fmtDate, todayISO, validISO } from './dates';
-import { annualStatutoryLimit, isTransfer, reportFinished, triennialStatutoryLimit } from './evals';
+import { isTransfer, reportFinished } from './evals';
 import { findPerson } from './people';
 import { annualPlanningTarget, nextAnnualDue, threeYearsAfter, triennialPlanningTarget } from './texasRules';
 import type { AppData, CaseloadEval, IepMeeting, ISODate, Student } from './types';
@@ -15,12 +15,9 @@ export interface TriennialAnchorCandidate {
   /** Stable selection key (`eval:<id>:report`, `eval:<id>:reed`, `initial:<id>:report`). */
   id: string;
   evalId: string;
-  source: 'caseloadEval' | 'initialEval';
   kind: TriennialAnchorKind;
   date: ISODate;
   label: string;
-  /** True for REED dates where no additional assessment was started; still requires explicit TEA attestation. */
-  requiresReedAttestation: boolean;
 }
 
 export interface IncompleteReevalNotice {
@@ -60,7 +57,6 @@ export interface AnnualCyclePlan {
   allowed: boolean;
   requiresExplicitConfirm: boolean;
   currentTarget: ISODate;
-  currentStatutory: ISODate;
   proposedTarget: ISODate;
   proposedStatutory: ISODate;
   status: AnnualPlanStatus;
@@ -81,10 +77,7 @@ export interface TriennialCyclePlan {
   allowed: boolean;
   candidates: TriennialAnchorCandidate[];
   incompleteReevals: IncompleteReevalNotice[];
-  anchorKind?: TriennialAnchorKind;
-  anchorDate: ISODate;
   currentTarget: ISODate;
-  currentStatutory: ISODate;
   proposedTarget: ISODate;
   proposedStatutory: ISODate;
   status: TriennialPlanStatus;
@@ -122,41 +115,32 @@ export function classifyMeetingType(meetingType: string): MeetingTypeQualificati
     };
   }
   // Amendments, revisions, brief meetings, and transfer adoptions alone cannot reset annual or triennial cycles.
-  if (
+  const blocked =
     t === 'revision' ||
     t.includes('amend') ||
     t.includes('revision') ||
     t.includes('transfer') ||
-    t.includes('brief')
-  ) {
-    return {
-      annualAllowed: false,
-      annualRequiresConfirm: false,
-      triennialAllowed: false,
-      reason: `${raw} meetings alone do not change annual or triennial dates.`,
-    };
-  }
-  if (t === 'annual') {
-    return { annualAllowed: true, annualRequiresConfirm: false, triennialAllowed: true, reason: '' };
-  }
-  if (t === 'initial') {
-    return { annualAllowed: true, annualRequiresConfirm: false, triennialAllowed: true, reason: '' };
-  }
-  if (t === 'triennial' || t.includes('triennial')) {
-    return {
-      annualAllowed: true,
-      annualRequiresConfirm: true,
-      triennialAllowed: true,
-      reason: '',
-    };
-  }
-  if (t === 'reed') {
-    return {
-      annualAllowed: false,
-      annualRequiresConfirm: false,
-      triennialAllowed: true,
-      reason: 'A REED does not change the annual date.',
-    };
+    t.includes('brief');
+  if (!blocked) {
+    if (t === 'annual' || t === 'initial') {
+      return { annualAllowed: true, annualRequiresConfirm: false, triennialAllowed: true, reason: '' };
+    }
+    if (t === 'triennial' || t.includes('triennial')) {
+      return {
+        annualAllowed: true,
+        annualRequiresConfirm: true,
+        triennialAllowed: true,
+        reason: '',
+      };
+    }
+    if (t === 'reed') {
+      return {
+        annualAllowed: false,
+        annualRequiresConfirm: false,
+        triennialAllowed: true,
+        reason: 'A REED does not change the annual date.',
+      };
+    }
   }
   return {
     annualAllowed: false,
@@ -208,24 +192,38 @@ export function getTriennialAnchorCandidates(
 
   for (const ev of data.caseloadEvals) {
     if (ev.studentId !== studentId) continue;
-    const report = reportFinished(ev);
+    const outcome = ev.reedOutcome ?? '';
+    const reed = validISO(ev.reedDate);
+
+    if (outcome === 'noTesting') {
+      if (reed && withinBounds(reed)) {
+        candidates.push({
+          id: `eval:${ev.id}:reed`,
+          evalId: ev.id,
+          kind: 'reed',
+          date: reed,
+          label: `REED completed ${fmtDate(reed)} (qualifying REED-only reevaluation)`,
+        });
+      }
+      continue;
+    }
+
+    const report = outcome === 'otherTesting' ? validISO(ev.reportDate ?? '') : reportFinished(ev);
     if (report) {
       if (withinBounds(report)) {
         candidates.push({
           id: `eval:${ev.id}:report`,
           evalId: ev.id,
-          source: 'caseloadEval',
           kind: 'report',
           date: report,
           label: `Written report completed ${fmtDate(report)}`,
-          requiresReedAttestation: false,
         });
       }
       continue;
     }
-    const reed = validISO(ev.reedDate);
+
     if (!reed) continue;
-    if (hasAdditionalAssessmentStarted(ev)) {
+    if (outcome === 'speechTesting' || outcome === 'speechOnlyTesting' || outcome === 'otherTesting' || hasAdditionalAssessmentStarted(ev)) {
       incompleteReevals.push({
         evalId: ev.id,
         reedDate: reed,
@@ -235,11 +233,9 @@ export function getTriennialAnchorCandidates(
       candidates.push({
         id: `eval:${ev.id}:reed`,
         evalId: ev.id,
-        source: 'caseloadEval',
         kind: 'reed',
         date: reed,
         label: `REED completed ${fmtDate(reed)} (qualifying REED-only reevaluation)`,
-        requiresReedAttestation: true,
       });
     }
   }
@@ -251,11 +247,9 @@ export function getTriennialAnchorCandidates(
       candidates.push({
         id: `initial:${ev.id}:report`,
         evalId: ev.id,
-        source: 'initialEval',
         kind: 'report',
         date: report,
         label: `Initial eval report completed ${fmtDate(report)}`,
-        requiresReedAttestation: false,
       });
     }
   }
@@ -287,7 +281,6 @@ export function planPostMeetingUpdate(
 
   // --- Annual review plan ---
   const currentAnnualTarget = student ? validISO(student.annualDue) : '';
-  const currentAnnualStatutory = student ? annualStatutoryLimit(student) : '';
   const proposedAnnualTarget = held ? annualPlanningTarget(held) : '';
   const proposedAnnualStatutory = held ? nextAnnualDue(held) : '';
 
@@ -317,7 +310,6 @@ export function planPostMeetingUpdate(
     allowed: qualification.annualAllowed,
     requiresExplicitConfirm: qualification.annualRequiresConfirm,
     currentTarget: currentAnnualTarget,
-    currentStatutory: currentAnnualStatutory,
     proposedTarget: proposedAnnualTarget,
     proposedStatutory: proposedAnnualStatutory,
     status: annualStatus,
@@ -329,7 +321,6 @@ export function planPostMeetingUpdate(
     ? getTriennialAnchorCandidates(data, student.id, held, now)
     : { candidates: [], incompleteReevals: [] };
   const currentTriTarget = student ? validISO(student.triennialDue) : '';
-  const currentTriStatutory = student ? triennialStatutoryLimit(student) : '';
   const anchorKind = selection.triennialAnchorKind;
   const anchorDate = validISO(selection.triennialAnchorDate);
   let proposedTriTarget = '';
@@ -389,10 +380,7 @@ export function planPostMeetingUpdate(
     allowed: qualification.triennialAllowed,
     candidates,
     incompleteReevals,
-    anchorKind,
-    anchorDate,
     currentTarget: currentTriTarget,
-    currentStatutory: currentTriStatutory,
     proposedTarget: proposedTriTarget,
     proposedStatutory: proposedTriStatutory,
     status: triStatus,

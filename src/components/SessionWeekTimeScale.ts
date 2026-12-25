@@ -7,17 +7,12 @@ import { createWeekTimeScale, type WeekTimeScale } from '../lib/sessionWeekGridG
 
 export const SessionWeekTimeScaleContext = createContext<WeekTimeScale | null>(null);
 
-/** The enclosing SessionWeekGrid's time scale, or null outside a grid. */
-export function useSessionWeekTimeScale(): WeekTimeScale | null {
-  return useContext(SessionWeekTimeScaleContext);
-}
-
 /**
  * Scale for an overlay given the coordinates its caller passed. Uses the grid's live scale when it
  * describes the same canvas (same start minute and full-week hour height); otherwise a uniform one.
  */
 export function useOverlayTimeScale(rangeStartMin: number, hourHeightPx: number): WeekTimeScale {
-  const live = useSessionWeekTimeScale();
+  const live = useContext(SessionWeekTimeScaleContext);
   if (live && live.startMin === rangeStartMin && live.hourHeightPx === hourHeightPx) return live;
   return createWeekTimeScale({ startMin: rangeStartMin, endMin: Math.max(rangeStartMin + 60, live?.endMin ?? 24 * 60) }, hourHeightPx, null);
 }

@@ -3,23 +3,28 @@
 // and never mutate existing SessionLogs or SessionDrafts.
 
 import { schoolClosureLabel, schoolClosureReason } from './calendarEvents';
-import { fmtDate, parseISO, todayISO } from './dates';
+import { fmtDate, todayISO } from './dates';
 import { uid } from './defaults';
-import { canHaveSessions, listName } from './people';
+import { listName } from './people';
 import {
-  commitmentConflicts,
   conflictLines,
-  dismissalCutoff,
   effectivePlanStudentIds,
   occurrenceStudentIds,
   occursOn,
   planConflicts,
-  plansOn,
   weekdayOf,
   type Conflict,
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
-import { isValidClockRange, moveOverrideKind, normalizeException, setDateException, type MoveOverrideKind } from './sessionMoveShared';
+import {
+  isValidClockRange,
+  moveOverrideKind,
+  normalizeException,
+  setDateException,
+  targetEligibilityBlocker,
+  validateMoveSourceAndDates,
+  type MoveOverrideKind,
+} from './sessionMoveShared';
 import { effectivePlannedSetting } from './sessionSetting';
 import type { AppData, ISODate, PlannedSession } from './types';
 
@@ -30,10 +35,6 @@ export interface MoveToNewOneOffDestination {
   start: number;
   /** Optional explicit duration in minutes; defaults to the source plan's duration. */
   minutes?: number;
-  /** Optional explicit setting; defaults to effectivePlannedSetting(sourcePlan.setting, 1) (Individual for Group/Individual/blank, preserving Push-In/Evaluation/custom). */
-  setting?: string;
-  /** Optional notes for the new one-off; defaults to ''. */
-  notes?: string;
 }
 
 export interface MoveToExistingOccurrenceDestination {
@@ -72,7 +73,7 @@ export interface StudentMoveReadinessBlocker {
  */
 export type StudentMoveReadinessGuard = (
   context: StudentMoveReadinessContext,
-) => readonly StudentMoveReadinessBlocker[] | StudentMoveReadinessBlocker | null | undefined;
+) => readonly StudentMoveReadinessBlocker[];
 
 export interface StudentMoveOptions {
   /** Reference date ('YYYY-MM-DD') for undated dismissal cutoffs; defaults to todayISO(). */
@@ -110,8 +111,6 @@ export type StudentMoveBlockCode =
 export interface StudentMoveBlocker {
   code: StudentMoveBlockCode | (string & {});
   message: string;
-  /** True when produced by a caller-supplied readinessGuard rather than core schedule validation. */
-  fromReadinessGuard?: boolean;
 }
 
 /** 'timed-commitment': a timed IEP meeting or eval assessment (tentative or confirmed) overlaps the target time. */
@@ -144,29 +143,31 @@ export interface StudentMoveApplyResult extends StudentMovePlanResult {
   applied: boolean;
   /** Updated AppData when `applied` is true; otherwise the exact original `data` reference unchanged. */
   data: AppData;
-  createdPlanId?: string;
-  targetPlanId?: string;
-  removedSourcePlan?: boolean;
 }
 
-/** Combine multiple optional readiness guards into a single composable guard. */
-export function composeReadinessGuards(
-  ...guards: readonly (StudentMoveReadinessGuard | null | undefined)[]
-): StudentMoveReadinessGuard {
-  const active = guards.filter((g): g is StudentMoveReadinessGuard => typeof g === 'function');
-  return (ctx) => {
-    const out: StudentMoveReadinessBlocker[] = [];
-    for (const guard of active) {
-      const res = guard(ctx);
-      if (!res) continue;
-      if (Array.isArray(res)) {
-        for (const item of res) if (item) out.push(item);
-      } else {
-        out.push(res as StudentMoveReadinessBlocker);
-      }
-    }
-    return out;
-  };
+/** Update a one-off plan's roster, clear `studentId` from any dated exception, and keep its setting aligned. */
+function updateOneOffRoster(
+  data: Pick<AppData, 'students' | 'dismissals'>,
+  plan: PlannedSession,
+  iso: ISODate,
+  studentId: string,
+  studentIds: string[],
+  asOf: ISODate,
+): PlannedSession | null {
+  let updated: PlannedSession = studentIds === plan.studentIds ? plan : { ...plan, studentIds };
+  const prevEx = updated.participantExceptions?.[iso];
+  if (prevEx) {
+    const nextEx = normalizeException({
+      add: prevEx.add?.filter((id) => id !== studentId),
+      remove: prevEx.remove?.filter((id) => id !== studentId),
+    });
+    updated = setDateException(updated, iso, nextEx);
+  }
+  const remainingAdd = updated.participantExceptions?.[iso]?.add?.length ?? 0;
+  if (updated.studentIds.length === 0 && remainingAdd === 0) return null;
+  const eligibleCount = effectivePlanStudentIds(data, updated, iso, asOf).length;
+  const nextSetting = effectivePlannedSetting(updated.setting, eligibleCount);
+  return nextSetting !== updated.setting ? { ...updated, setting: nextSetting } : updated;
 }
 
 /**
@@ -184,23 +185,14 @@ function removeStudentFromOccurrence(
 ): PlannedSession | null {
   if (plan.everyWeeks === 0) {
     const studentIds = plan.studentIds.filter((id) => id !== studentId);
-    const prevEx = plan.participantExceptions?.[iso];
-    let updated: PlannedSession = studentIds.length === plan.studentIds.length ? plan : { ...plan, studentIds };
-    if (prevEx) {
-      const nextEx = normalizeException({
-        add: prevEx.add?.filter((id) => id !== studentId),
-        remove: prevEx.remove?.filter((id) => id !== studentId),
-      });
-      updated = setDateException(updated, iso, nextEx);
-    }
-    const remainingAdd = updated.participantExceptions?.[iso]?.add?.length ?? 0;
-    if (updated.studentIds.length === 0 && remainingAdd === 0) return null;
-    const eligibleCount = effectivePlanStudentIds(data, updated, iso, asOf).length;
-    const nextSetting = effectivePlannedSetting(updated.setting, eligibleCount);
-    if (nextSetting !== updated.setting) {
-      updated = { ...updated, setting: nextSetting };
-    }
-    return updated;
+    return updateOneOffRoster(
+      data,
+      plan,
+      iso,
+      studentId,
+      studentIds.length === plan.studentIds.length ? plan.studentIds : studentIds,
+      asOf,
+    );
   }
 
   const prevEx = plan.participantExceptions?.[iso];
@@ -228,21 +220,7 @@ function addStudentToOccurrence(
 ): PlannedSession {
   if (plan.everyWeeks === 0) {
     const studentIds = plan.studentIds.includes(studentId) ? plan.studentIds : [...plan.studentIds, studentId];
-    let updated: PlannedSession = studentIds === plan.studentIds ? plan : { ...plan, studentIds };
-    const prevEx = updated.participantExceptions?.[iso];
-    if (prevEx) {
-      const nextEx = normalizeException({
-        add: prevEx.add?.filter((id) => id !== studentId),
-        remove: prevEx.remove?.filter((id) => id !== studentId),
-      });
-      updated = setDateException(updated, iso, nextEx);
-    }
-    const eligibleCount = effectivePlanStudentIds(data, updated, iso, asOf).length;
-    const nextSetting = effectivePlannedSetting(updated.setting, eligibleCount);
-    if (nextSetting !== updated.setting) {
-      updated = { ...updated, setting: nextSetting };
-    }
-    return updated;
+    return updateOneOffRoster(data, plan, iso, studentId, studentIds, asOf)!;
   }
 
   const prevEx = plan.participantExceptions?.[iso];
@@ -263,40 +241,7 @@ function collectMoveOverrides(
   isExistingTarget: boolean,
   asOf: ISODate,
 ): StudentMoveOverride[] {
-  const wd = weekdayOf(targetDate);
-  let conflicts: Conflict[];
-  if (wd) {
-    conflicts = planConflicts(nextData, targetPlan, wd, targetDate, asOf);
-  } else {
-    // Manually dated weekend closure one-off: no weekday availability layer, but still check overlapping bookings.
-    conflicts = [];
-    const targetParticipants = effectivePlanStudentIds(nextData, targetPlan, targetDate, asOf);
-    const targetSet = new Set(targetParticipants);
-    const others = plansOn(nextData, targetDate, asOf).filter(
-      (o) =>
-        o.id !== targetPlan.id &&
-        o.start < targetPlan.start + targetPlan.minutes &&
-        targetPlan.start < o.start + o.minutes,
-    );
-    for (const o of others) {
-      const overlapStart = Math.max(o.start, targetPlan.start);
-      const overlapEnd = Math.min(o.start + o.minutes, targetPlan.start + targetPlan.minutes);
-      if (o.studentIds.includes(movedStudentId)) {
-        conflicts.push({ studentId: movedStudentId, planId: o.id, start: overlapStart, end: overlapEnd });
-      }
-      if (!o.studentIds.some((sid) => targetSet.has(sid))) {
-        conflicts.push({
-          studentId: '',
-          clinician: true,
-          clinicianStudentIds: o.studentIds,
-          planId: o.id,
-          start: overlapStart,
-          end: overlapEnd,
-        });
-      }
-    }
-    conflicts.push(...commitmentConflicts(nextData, targetDate, targetPlan.start, targetPlan.minutes));
-  }
+  const conflicts = planConflicts(nextData, targetPlan, weekdayOf(targetDate), targetDate, asOf);
 
   // Clinician-time conflicts (other groups, timed meetings/assessments) always matter; on an existing target only the
   // moved student's own conflicts are new.
@@ -315,9 +260,6 @@ function collectMoveOverrides(
 interface InternalMoveEvaluation {
   result: StudentMovePlanResult;
   nextData?: AppData;
-  createdPlanId?: string;
-  targetPlanId?: string;
-  removedSourcePlan?: boolean;
 }
 
 function evaluateInternal(
@@ -327,60 +269,32 @@ function evaluateInternal(
 ): InternalMoveEvaluation {
   const asOf = opts.asOf ?? todayISO();
   const tracker = data.settings.tracker;
-  const blockers: StudentMoveBlocker[] = [];
   const { studentId, sourcePlanId, sourceDate, destination } = request;
   const targetDate = destination.kind === 'new-one-off' ? destination.date : destination.targetDate;
 
-  const sourceDateValid = !!parseISO(sourceDate);
-  if (!sourceDateValid) {
-    blockers.push({ code: 'invalid-source-date', message: 'Source date is not a valid calendar date.' });
-  }
-  const targetDateValid = !!parseISO(targetDate);
-  if (!targetDateValid) {
-    blockers.push({ code: 'invalid-target-date', message: 'Target date is not a valid calendar date.' });
-  }
+  const base = validateMoveSourceAndDates(data, sourcePlanId, sourceDate, targetDate);
+  const blockers: StudentMoveBlocker[] = [...base.blockers];
+  const { sourcePlan, sourceDateValid, targetDateValid, sourceOccurs } = base;
 
   const student = data.students.find((s) => s.id === studentId);
   if (!student) {
     blockers.push({ code: 'unknown-student', message: 'Student no longer exists on the caseload.' });
   }
 
-  const sourcePlan = data.plannedSessions.find((p) => p.id === sourcePlanId);
-  if (!sourcePlan) {
-    blockers.push({ code: 'unknown-source-plan', message: 'Source planned session no longer exists.' });
-  }
-
   let sourceEffectiveIds: string[] = [];
-  if (sourcePlan && sourceDateValid) {
-    const sourceOccurs =
-      (isSchoolDay(tracker, sourceDate) || sourcePlan.everyWeeks === 0) &&
-      occursOn(sourcePlan, sourceDate, tracker.noSchoolWeeks, tracker.lastDay, tracker.noSchoolDays);
-    if (!sourceOccurs) {
-      blockers.push({ code: 'source-occurrence-missing', message: `Source session does not occur on ${sourceDate}.` });
-    } else if (student) {
-      sourceEffectiveIds = effectivePlanStudentIds(data, sourcePlan, sourceDate, asOf);
-      if (!sourceEffectiveIds.includes(student.id)) {
-        blockers.push({
-          code: 'student-not-in-source',
-          message: `${listName(data, student)} is not scheduled in the source session on ${sourceDate}.`,
-        });
-      }
+  if (sourcePlan && sourceOccurs && student) {
+    sourceEffectiveIds = effectivePlanStudentIds(data, sourcePlan, sourceDate, asOf);
+    if (!sourceEffectiveIds.includes(student.id)) {
+      blockers.push({
+        code: 'student-not-in-source',
+        message: `${listName(data, student)} is not scheduled in the source session on ${sourceDate}.`,
+      });
     }
   }
 
   if (student && targetDateValid) {
-    const cutoff = dismissalCutoff(data, student, asOf);
-    if (cutoff && targetDate >= cutoff) {
-      blockers.push({
-        code: 'student-dismissed-on-target',
-        message: `${listName(data, student)} is dismissed as of ${cutoff} and cannot be scheduled on ${targetDate}.`,
-      });
-    } else if (!canHaveSessions(student, targetDate)) {
-      blockers.push({
-        code: 'student-unenrolled-on-target',
-        message: `${listName(data, student)} is not enrolled for sessions on ${targetDate}.`,
-      });
-    }
+    const eligibility = targetEligibilityBlocker(data, student, targetDate, asOf);
+    if (eligibility) blockers.push(eligibility);
   }
 
   let targetPlan: PlannedSession | undefined;
@@ -474,7 +388,7 @@ function evaluateInternal(
   };
 
   if (opts.readinessGuard) {
-    const raw = opts.readinessGuard({
+    const readinessBlockers = opts.readinessGuard({
       data,
       request,
       sourcePlan,
@@ -483,21 +397,13 @@ function evaluateInternal(
       targetStart,
       targetMinutes,
     });
-    const guardList = !raw ? [] : Array.isArray(raw) ? raw : [raw];
-    const readinessBlockers: StudentMoveBlocker[] = guardList
-      .filter((b): b is StudentMoveReadinessBlocker => !!b && typeof b.message === 'string')
-      .map((b) => ({
-        code: b.code || 'readiness-blocked',
-        message: b.message,
-        fromReadinessGuard: true,
-      }));
     if (readinessBlockers.length > 0) {
       return {
         result: {
           status: 'blocked',
           canApply: false,
           requiresConfirmation: false,
-          blockers: readinessBlockers,
+          blockers: [...readinessBlockers],
           overrides: [],
           target,
         },
@@ -507,7 +413,6 @@ function evaluateInternal(
 
   // Build single immutable AppData transaction touching only `plannedSessions`.
   const nextPlannedSessions: PlannedSession[] = [];
-  let removedSourcePlan = false;
   let createdPlan: PlannedSession | undefined;
   let updatedTargetPlan: PlannedSession | undefined;
   const samePlanDifferentDate = !!targetPlan && targetPlan.id === sourcePlan.id;
@@ -521,8 +426,6 @@ function evaluateInternal(
       }
       if (updated) {
         nextPlannedSessions.push(updated);
-      } else {
-        removedSourcePlan = true;
       }
       continue;
     }
@@ -536,8 +439,8 @@ function evaluateInternal(
 
   if (destination.kind === 'new-one-off') {
     const makeId = opts.newId ?? uid;
-    const inheritedSetting =
-      destination.setting ?? effectivePlannedSetting(sourcePlan.setting, 1);
+    // Individual for Group/Individual/blank, preserving Push-In/Evaluation/custom settings.
+    const inheritedSetting = effectivePlannedSetting(sourcePlan.setting, 1);
     createdPlan = {
       id: makeId(),
       studentIds: [student.id],
@@ -548,7 +451,7 @@ function evaluateInternal(
       weekdays: [],
       until: '',
       setting: inheritedSetting,
-      notes: destination.notes ?? '',
+      notes: '',
     };
     nextPlannedSessions.push(createdPlan);
   }
@@ -582,9 +485,6 @@ function evaluateInternal(
       },
     },
     nextData,
-    createdPlanId: createdPlan?.id,
-    targetPlanId: updatedTargetPlan?.id,
-    removedSourcePlan,
   };
 }
 
@@ -606,8 +506,7 @@ export function applyStudentMove(
   request: StudentMoveRequest,
   opts: StudentMoveOptions = {},
 ): StudentMoveApplyResult {
-  const evaluated = evaluateInternal(data, request, opts);
-  const { result, nextData, createdPlanId, targetPlanId, removedSourcePlan } = evaluated;
+  const { result, nextData } = evaluateInternal(data, request, opts);
 
   if (result.status === 'blocked' || !nextData) {
     return { ...result, applied: false, data };
@@ -615,14 +514,7 @@ export function applyStudentMove(
   if (result.requiresConfirmation && !opts.allowOverrides) {
     return { ...result, applied: false, data };
   }
-  return {
-    ...result,
-    applied: true,
-    data: nextData,
-    createdPlanId,
-    targetPlanId,
-    removedSourcePlan,
-  };
+  return { ...result, applied: true, data: nextData };
 }
 
 /** Blocker text for a destination that isn't a school day. */

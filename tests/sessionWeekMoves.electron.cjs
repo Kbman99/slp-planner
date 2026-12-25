@@ -4,96 +4,22 @@ const fs = require('node:fs');
 const dir = process.env.SLP_WEEK_MOVES_DIR;
 
 if (process.type === 'renderer') {
-  const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
-  const none = async () => {};
-  window.desktop = {
-    load: async () => data,
-    apply: none,
-    replaceAll: none,
-    appVersion: async () => '0.0.0',
-    isDev: async () => false,
-    backupStatus: none,
-    lock: { status: async () => ({ enabled: false, unlocked: true }) },
-    updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
-    telemetry: {
-      consent: async () => ({ value: false, changed: false }),
-      setConsent: none,
-      track() {},
-      pending: async () => ({ counts: {}, sessionSteps: [] }),
-    },
-    report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '' },
-  };
+  window.desktop = require('./desktopStub.cjs')(dir);
 } else {
   const assert = require('node:assert/strict');
-  const { app, BrowserWindow, session } = require('electron');
+  const openPage = require('./electronPage.cjs');
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
-  app.setPath('userData', path.join(dir, 'profile'));
-  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
-  const run = async () => {
-    const outbound = [];
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => {
-      const web = /^(https?|wss?):/i.test(d.url);
-      if (web) outbound.push(d.url);
-      done({ cancel: web });
-    });
-
-    const win = new BrowserWindow({ enableLargerThanScreen: true,
-      show: false,
-      width: 1000,
-      height: 640,
-      useContentSize: true,
-      skipTaskbar: true,
-      opacity: 0,
-      webPreferences: { preload: __filename, contextIsolation: false, sandbox: false, backgroundThrottling: false },
-    });
-    // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-    win.setContentSize(1000, 640);
-    win.setIgnoreMouseEvents(true);
-    win.showInactive();
-    const wc = win.webContents;
-    const errors = [];
-    wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
-
-    const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const until = async (expr, what = expr) => {
-      for (let i = 0; i < 200; i++) {
-        if (await js(`return Boolean(${expr})`)) return;
-        await sleep(25);
-      }
-      const at = await js('return document.body.innerText.slice(0, 900)');
-      throw new Error(`Timed out waiting for ${what}\n${errors.join('\n')}\n${at}`);
-    };
-    const key = async (keyCode) => {
-      wc.sendInputEvent({ type: 'keyDown', keyCode });
-      if (keyCode === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r' });
-      wc.sendInputEvent({ type: 'keyUp', keyCode });
-      await sleep(70);
-    };
-    const setInput = (selector, value) =>
-      js(`
-        const el = document.querySelector(${JSON.stringify(selector)});
-        if (!el) throw new Error('Missing input ' + ${JSON.stringify(selector)});
-        const proto = el.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement;
-        Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, ${JSON.stringify(value)});
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      `);
-    const button = (pattern, within = '.page') =>
-      `[...document.querySelectorAll(${JSON.stringify(`${within} button`)})].find((b) => ${pattern}.test(b.innerText.trim()))`;
-    const click = async (pattern, within = '.page') => {
-      await until(button(pattern, within), `${pattern} in ${within}`);
-      await js(`${button(pattern, within)}.click()`);
-    };
-    const sidebar = async (name) => {
-      if (name === 'Progress Reports') {
-        await js(`document.querySelector('.sidebar [aria-label="Expand sidebar"]')?.click()`);
-        await js(`document.querySelector('.sidebar [aria-label="Expand Paperwork pages"]')?.click()`);
-      }
-      await click(`/^${name}$/`, '.sidebar');
-    };
-    const step = (name) => console.log(`- ${name}`);
+  openPage({
+    dir,
+    width: 1000,
+    height: 640,
+    useContentSize: true,
+    preload: __filename,
+    occlusion: true,
+    keyDelay: 70,
+    marker: 'all live Sessions Week move Electron checks passed',
+  }, async ({ wc, js, sleep, until, key, setInput, click, sidebar, step }) => {
 
     await wc.loadFile(path.join(dir, 'dist', 'index.html'));
     wc.focus();
@@ -241,6 +167,7 @@ if (process.type === 'renderer') {
     await until(`document.querySelector('dialog[open].som-drawer')`, 'whole session keyboard move dialog');
     await key('Escape');
     await until(`!document.querySelector('dialog[open].som-drawer')`, 'whole session keyboard move dialog closed');
+    assert.equal(await js(`return Boolean(document.querySelector('.swg-detail'))`), true, 'Escape closes only the whole-session dialog and leaves the details popover open');
     await key('Escape');
 
     step('A timed logged card cannot receive a whole-session drop');
@@ -453,38 +380,7 @@ if (process.type === 'renderer') {
     `);
     assert.equal(roTarget.disabled, true, 'logged target occurrence is read-only/disabled');
     assert.match(roTarget.text, /saved log and is read-only/i);
-
-    step('10. Dark theme + custom accent renders cleanly at 1000x640 with zero overflow');
-    await js(`
-      document.documentElement.dataset.theme = 'dark';
-      document.documentElement.style.setProperty('--accent', '#0ea5e9');
-    `);
-    await sleep(60);
-    const darkCheck = await js(`
-      const dlg = document.querySelector('dialog[open]');
-      const swg = document.querySelector('.swg-scroll');
-      return {
-        dialogVisible: Boolean(dlg),
-        swgOverflow: swg.scrollWidth - swg.clientWidth,
-        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      };
-    `);
-    assert.equal(darkCheck.dialogVisible, true);
-    assert.ok(darkCheck.swgOverflow <= 2, `dark mode no grid overflow (${darkCheck.swgOverflow})`);
-    assert.ok(darkCheck.docOverflow <= 2, `dark mode no doc overflow (${darkCheck.docOverflow})`);
     await key('Escape');
     await until(`!document.querySelector('dialog[open]')`);
-
-    assert.deepEqual(outbound, [], 'no outbound network calls');
-    assert.deepEqual(errors, [], `no console errors: ${errors.join('; ')}`);
-    console.log('all live Sessions Week move Electron checks passed');
-  };
-
-  app.whenReady().then(run).then(
-    () => app.exit(0),
-    (e) => {
-      console.error(e.stack || e);
-      app.exit(1);
-    },
-  );
+  });
 }

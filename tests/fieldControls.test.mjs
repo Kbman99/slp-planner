@@ -1,28 +1,15 @@
 // Markup contracts of the shared form controls (src/components/cells.tsx) and the fields that rely on them.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createTestLoader, storeStub } from './viteLoader.mjs';
 
 let server, cells, defaults, nav, dialog, log;
 
 before(async () => {
-  globalThis.__TEST_FIELD_STORE__ = { data: null, setData: () => {}, add: () => {}, patch: () => {} };
-  server = await createTestLoader({
-    plugins: [
-      {
-        name: 'test-mock-field-store',
-        enforce: 'pre',
-        resolveId: (source, importer) =>
-          source === '../lib/store' && importer?.includes('LogSession') ? '\0test-field-store' : null,
-        load: (id) => (id === '\0test-field-store' ? 'export const useStore = () => globalThis.__TEST_FIELD_STORE__;' : null),
-      },
-    ],
-  });
+  globalThis.__TEST_STORE__ = { data: null, setData: () => {}, add: () => {}, patch: () => {} };
+  server = await createTestLoader({ plugins: [storeStub('LogSession')] });
   [cells, defaults, nav, dialog, log] = await Promise.all(
     ['components/cells.tsx', 'lib/defaults.ts', 'lib/nav.tsx', 'components/Dialog.tsx', 'components/LogSession.tsx'].map((f) =>
       server.load(`/src/${f}`),
@@ -31,7 +18,7 @@ before(async () => {
 });
 
 after(async () => {
-  delete globalThis.__TEST_FIELD_STORE__;
+  delete globalThis.__TEST_STORE__;
   await server?.close();
 });
 
@@ -53,7 +40,7 @@ test('Select passes its id, name, description and placeholder to the native cont
 });
 
 test('the Session Logger Minutes label points at the minutes input', () => {
-  globalThis.__TEST_FIELD_STORE__.data = defaults.emptyData();
+  globalThis.__TEST_STORE__.data = defaults.emptyData();
   const html = renderToStaticMarkup(
     React.createElement(
       nav.NavCtx.Provider,

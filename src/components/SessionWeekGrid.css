@@ -515,10 +515,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  padding: 4px 6px;
-  border-radius: var(--radius-s);
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
+  border: 1px solid transparent;
   color: var(--text);
   text-align: left;
   overflow: hidden;
@@ -528,38 +525,12 @@
 
 .swg-event:is(:hover, .is-hover-source) {
   z-index: 12;
-  background: var(--hover);
-  border-color: var(--accent-line);
 }
 
 .swg-event:focus-visible {
   z-index: 14;
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-
-.swg-event.is-selected {
-  z-index: 13;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.swg-event.is-drop-join {
-  z-index: 15;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.swg-event.is-drop-warn {
-  z-index: 15;
-  border-color: var(--warning);
-  box-shadow: 0 0 0 3px var(--warning-soft);
-}
-
-.swg-event.is-drop-blocked {
-  z-index: 15;
-  border-color: var(--danger);
-  box-shadow: 0 0 0 3px var(--danger-soft);
 }
 
 /* Semantic status tones — full border + soft tint (no one-sided bars). */
@@ -588,29 +559,21 @@
   border-color: color-mix(in srgb, var(--danger) 42%, var(--line));
 }
 
-.swg-event.swg-tone-done:is(:hover, .is-hover-source),
-.swg-hover-card.swg-tone-done:not(.is-closing),
 .swg-untimed-chip.swg-tone-done:hover {
   background: var(--success-soft);
   border-color: color-mix(in srgb, var(--success) 55%, var(--line));
 }
 
-.swg-event.swg-tone-owed:is(:hover, .is-hover-source),
-.swg-hover-card.swg-tone-owed:not(.is-closing),
 .swg-untimed-chip.swg-tone-owed:hover {
   background: var(--warning-soft);
   border-color: color-mix(in srgb, var(--warning) 62%, var(--line));
 }
 
-.swg-event.swg-tone-danger:is(:hover, .is-hover-source),
-.swg-hover-card.swg-tone-danger:not(.is-closing),
 .swg-untimed-chip.swg-tone-danger:hover {
   background: var(--danger-soft);
   border-color: color-mix(in srgb, var(--danger) 58%, var(--line));
 }
 
-.swg-event.swg-tone-accent:is(:hover, .is-hover-source),
-.swg-hover-card.swg-tone-accent:not(.is-closing),
 .swg-untimed-chip.swg-tone-accent:hover {
   background: var(--accent-soft);
   border-color: var(--accent);
@@ -835,7 +798,6 @@
 
 /* Compact density inside narrow overlap lanes or short blocks */
 .swg-event.is-compact {
-  padding: 2px 4px;
   gap: 1px;
 }
 
@@ -932,7 +894,6 @@
   --grow: 200ms var(--ease-out);
   position: fixed;
   z-index: 45;
-  border-radius: var(--radius-s);
   border-width: 1px;
   border-style: solid;
   color: var(--text);
@@ -943,11 +904,6 @@
   transition: top var(--grow), right var(--grow), bottom var(--grow), left var(--grow), width var(--grow),
     height var(--grow), box-shadow var(--grow), background-color 120ms var(--ease-out),
     border-color 120ms var(--ease-out), opacity 100ms var(--ease-out);
-}
-
-.swg-hover-card.swg-tone-neutral:not(.is-closing) {
-  background: var(--hover);
-  border-color: var(--accent-line);
 }
 
 .swg-hover-card.is-open {

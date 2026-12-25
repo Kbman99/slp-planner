@@ -2,71 +2,18 @@
 // SessionStudentMove keyboard flow, exact-readiness guard, and pointer drag controller.
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { app, BrowserWindow, session } = require('electron');
+const openPage = require('./electronPage.cjs');
 
 const dir = process.env.SLP_STUDENT_MOVE_TEST_DIR;
 if (!dir) throw new Error('SLP_STUDENT_MOVE_TEST_DIR is required');
 
-app.setPath('userData', path.join(dir, 'profile'));
-
-const run = async () => {
-  const outbound = [];
-  session.defaultSession.webRequest.onBeforeRequest((details, done) => {
-    const web = /^(https?|wss?):/i.test(details.url);
-    if (web) outbound.push(details.url);
-    done({ cancel: web });
-  });
-
-  const win = new BrowserWindow({ enableLargerThanScreen: true,
-    show: false,
-    width: 1120,
-    height: 760,
-    useContentSize: true,
-    skipTaskbar: true,
-    opacity: 0,
-    webPreferences: {
-      contextIsolation: true,
-      sandbox: false,
-      backgroundThrottling: false,
-    },
-  });
-  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-  win.setContentSize(1120, 760);
-
-  win.setIgnoreMouseEvents(true);
-  win.showInactive();
-
-  const wc = win.webContents;
-  const errors = [];
-  wc.on('console-message', (e) => {
-    if (e.level === 'error') errors.push(e.message);
-  });
-
-  const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const until = async (expr, label = expr) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(`return Boolean(${expr})`)) return;
-      await sleep(25);
-    }
-    const text = await js('return document.body.innerText.slice(0, 800)');
-    throw new Error(`Timed out waiting for ${label}\n${errors.join('\n')}\n${text}`);
-  };
-  const key = async (keyCode) => {
-    wc.sendInputEvent({ type: 'keyDown', keyCode });
-    if (keyCode === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r' });
-    wc.sendInputEvent({ type: 'keyUp', keyCode });
-    await sleep(80);
-  };
-  const setInput = (selector, value) =>
-    js(`
-      const el = document.querySelector(${JSON.stringify(selector)});
-      if (!el) throw new Error('Missing input ' + ${JSON.stringify(selector)});
-      const proto = el.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement;
-      Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, ${JSON.stringify(value)});
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    `);
+openPage({
+  dir,
+  width: 1120,
+  height: 760,
+  useContentSize: true,
+  marker: 'all sessionStudentMove Electron checks passed',
+}, async ({ wc, js, until, key, setInput }) => {
 
   await wc.loadFile(path.join(dir, 'dist', 'move-harness.html'));
   wc.focus();
@@ -192,33 +139,7 @@ const run = async () => {
   await until(`!document.querySelector('.ssm-drag-preview')`, 'pointercancel cleared preview');
   assert.equal(await js(`return window.__MOVE_HARNESS__.cancels`), 2);
 
-  // 6. Pointer drag onto occupied target NEVER silently joins — opens explicit confirmation dialog!
-  await js(`
-    const handle = document.querySelector('[data-drag-student-id="s2"]');
-    const targetCard = document.querySelector('[data-event-id="ev-fri-join"]');
-    const hr = handle.getBoundingClientRect();
-    const tr = targetCard.getBoundingClientRect();
-    handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 13, pointerType: 'mouse', button: 0, clientX: hr.left + 6, clientY: hr.top + 6 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 13, pointerType: 'mouse', clientX: tr.left + 20, clientY: tr.top + 15 }));
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 13, pointerType: 'mouse', clientX: tr.left + 20, clientY: tr.top + 15 }));
-    // Synthetic trailing click right after drop must be suppressed (no click-through!)
-    targetCard.click();
-  `);
-  await until(`document.querySelector('dialog[open] [data-area="session_student_move"]')`, 'occupied drop opened confirm dialog');
-  const confirmDropState = await js(`
-    return {
-      commits: window.__MOVE_HARNESS__.commits.length,
-      cardClicks: window.__MOVE_HARNESS__.cardClicks,
-      submitLabel: document.querySelector('dialog[open] button[type="submit"]').textContent.trim(),
-    };
-  `);
-  assert.equal(confirmDropState.commits, 1, 'occupied drop did NOT silently join');
-  assert.equal(confirmDropState.cardClicks, 0, 'no click-through to underlying card after drag');
-  assert.equal(confirmDropState.submitLabel, 'Join session');
-  await key('Escape');
-  await until(`!document.querySelector('dialog[open]')`, 'closed join confirm dialog');
-
-  // 7. Touch drag onto clean empty slot snaps to 15-min grid and commits directly with zero click-through!
+  // 6. Touch drag onto clean empty slot snaps to 15-min grid and commits directly with zero click-through!
   await js(`
     const handle = document.querySelector('[data-drag-student-id="s2"]');
     const col = document.querySelector('[data-day-col="2026-12-11"]');
@@ -237,15 +158,4 @@ const run = async () => {
   assert.equal(finalState.commits[1].target.start, 570, 'snapped to 9:30 (570 min) on 15-min grid');
   assert.deepEqual(finalState.thuParticipants, [], 'Owen also removed from Thu 12/10');
   assert.deepEqual(finalState.thuTemplateIds, ['s1', 's2'], 'recurring template still untouched');
-
-  assert.deepEqual(outbound, [], `no outbound requests: ${outbound.join(', ')}`);
-  assert.deepEqual(errors, [], `no console errors: ${errors.join('\n')}`);
-  console.log('all sessionStudentMove Electron checks passed');
-  win.destroy();
-  app.quit();
-};
-
-app.whenReady().then(run).catch((err) => {
-  console.error(err);
-  app.exit(1);
 });

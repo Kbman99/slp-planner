@@ -114,6 +114,24 @@ function LockProvider({ enabled, cleanupPending, refresh, children }: {
 /** Set by <AutoLock/> (inside the data store) so locking saves pending edits first. */
 const flushHook: { current: (() => Promise<boolean>) | null } = { current: null };
 
+/** Tracks idle time and locks if elapsed time already exceeds `limitMs` (e.g. first input after OS wake). */
+export function createIdleTracker(limitMs: number, onIdle: () => void, now: () => number = () => Date.now()) {
+  let last = now();
+  const expired = () => now() - last > limitMs;
+  return {
+    activity() {
+      if (expired()) {
+        onIdle();
+        return;
+      }
+      last = now();
+    },
+    tick() {
+      if (expired()) onIdle();
+    },
+  };
+}
+
 /**
  * Locks after settings.autoLockMinutes without mouse/keyboard activity, and shows what a lock is waiting for.
  * Mount inside DataProvider.
@@ -131,21 +149,22 @@ export function AutoLock() {
   }, [flushNow]);
 
   useEffect(() => {
-    if (!enabled || !minutes) return;
-    let last = Date.now();
-    const bump = () => {
-      last = Date.now();
-    };
+    if (!enabled || !minutes || hold === 'covered') return;
+    const tracker = createIdleTracker(minutes * 60_000, () => void lockNow('auto'));
+    const bump = () => tracker.activity();
+    const check = () => tracker.tick();
     const events = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'] as const;
     for (const e of events) window.addEventListener(e, bump, { passive: true });
-    const timer = window.setInterval(() => {
-      if (Date.now() - last > minutes * 60_000) void lockNow('auto');
-    }, 15_000);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    const timer = window.setInterval(check, 15_000);
     return () => {
       for (const e of events) window.removeEventListener(e, bump);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
       window.clearInterval(timer);
     };
-  }, [enabled, minutes, lockNow]);
+  }, [enabled, minutes, lockNow, hold]);
 
   return hold === 'covered' ? <Covered /> : hold === 'ask' ? <AskBeforeLock /> : null;
 }

@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { writeFileAtomic } = require('./atomicFile.cjs');
 const { scrub } = require('./scrub.cjs');
+const { piiPattern, replacePiiTerms } = require('./piiMatch.mjs');
 const { localDate: localDay } = require('./dates.cjs');
 
 const API = process.env.SLP_API_URL || 'https://slpplanner.kbdot.dev';
@@ -43,7 +44,6 @@ const readJson = (f, fallback) => {
     return fallback;
   }
 };
-const writeJson = (f, v) => fs.writeFileSync(f, JSON.stringify(v));
 function writeJsonAtomic(f, value) {
   try {
     writeFileAtomic(f, JSON.stringify(value));
@@ -122,6 +122,21 @@ const ageBucket = (day) => {
   return pickBucket(age, [[1, '0d'], [8, '1-7d'], [31, '8-30d'], [91, '31-90d'], [366, '91-365d']], '365d_plus');
 };
 
+/** Environment and settings snapshots are sampled at most once per install-day (per env:<name> / state:<name>). */
+function dailySamplePrefix(key) {
+  const parts = key.split(':');
+  if ((parts[0] === 'env' || parts[0] === 'state') && parts.length >= 3) {
+    return `${parts[0]}:${parts[1]}:`;
+  }
+  return null;
+}
+
+const hasPrefix = (counts, prefix) => Object.keys(counts).some((k) => k.startsWith(prefix));
+const daysUsed7 = (day) => {
+  const d = dayNum(day);
+  return prefs.activeDays.filter((a) => d - dayNum(a) >= 0 && d - dayNum(a) < 7).length || 1;
+};
+
 function track(key) {
   if (consent !== true || typeof key !== 'string' || !KEY.test(key)) return;
   const today = localDay();
@@ -131,7 +146,24 @@ function track(key) {
     savePrefs();
   }
   const day = (pending[today] ??= {});
-  count(day, key, false);
+  const sentToday = sent[today] ?? {};
+  // Record install-day retention markers on the first event of the day so partial uploads carry
+  // the same denominator as their reach, activation, and event counts.
+  if (!hasPrefix(day, 'retention:install_age:') && !hasPrefix(sentToday, 'retention:install_age:')) {
+    count(day, `retention:install_age:${ageBucket(today)}`, true);
+    dirty = true;
+  }
+  if (!hasPrefix(day, 'retention:active_days_7:') && !hasPrefix(sentToday, 'retention:active_days_7:')) {
+    count(day, `retention:active_days_7:${daysUsed7(today)}`, true);
+    dirty = true;
+  }
+  const samplePrefix = dailySamplePrefix(key);
+  if (samplePrefix) {
+    if (hasPrefix(day, samplePrefix) || hasPrefix(sentToday, samplePrefix)) return;
+    count(day, key, true);
+  } else {
+    count(day, key, false);
+  }
   const reach = reachKey(key);
   if (reach) count(day, reach, true);
   const m = milestone(key);
@@ -242,13 +274,11 @@ const pickBucket = (n, steps, last) => steps.find(([max]) => n < max)?.[1] ?? la
 
 /** The day's counts plus derived engagement/retention buckets (one of each per install-day). */
 function withDerived(day, counts) {
-  const d = dayNum(day);
-  const daysUsed7 = prefs.activeDays.filter((a) => d - dayNum(a) >= 0 && d - dayNum(a) < 7).length || 1;
   const minutes = counts['engagement:active_min'] ?? 0;
   return {
     ...counts,
-    [`retention:install_age:${ageBucket(day)}`]: 1,
-    [`retention:active_days_7:${daysUsed7}`]: 1,
+    ...(hasPrefix(counts, 'retention:install_age:') ? {} : { [`retention:install_age:${ageBucket(day)}`]: 1 }),
+    ...(hasPrefix(counts, 'retention:active_days_7:') ? {} : { [`retention:active_days_7:${daysUsed7(day)}`]: 1 }),
     [`engagement:day_active:${pickBucket(minutes, [[5, '0-5m'], [15, '5-15m'], [30, '15-30m'], [60, '30-60m'], [120, '1-2h']], '2h_plus')}`]: 1,
   };
 }
@@ -379,19 +409,15 @@ let logTimer = null;
 function saveLogs() {
   clearTimeout(logTimer);
   logTimer = null;
-  try {
-    writeJson(ERROR_LOG(), logs);
-  } catch {
-    // The data folder may be the very thing that's failing.
-  }
+  // The data folder may be the very thing that's failing.
+  writeJsonAtomic(ERROR_LOG(), logs);
 }
 /** Names, IDs and contacts in the planner, handed over by the window once the data is open. Kept in memory only. */
 let names = null;
-const clean = (text) => (names ? text.replace(names, '[private]') : text);
+const clean = (text) => (names ? replacePiiTerms(text, names, '[private]') : text);
 function setNames(terms) {
   const list = (Array.isArray(terms) ? terms : []).filter((t) => typeof t === 'string' && t.length > 1);
-  const any = list.sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
-  names = any.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${any.join('|')})(?![\\p{L}\\p{N}])`, 'giu') : null;
+  names = piiPattern(list, 'giu');
   // Anything logged before the names were known.
   let changed = false;
   for (const l of logs) {

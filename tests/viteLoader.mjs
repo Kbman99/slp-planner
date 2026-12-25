@@ -55,3 +55,18 @@ export async function createTestLoader({ react = false, plugins = [] } = {}) {
 
   return { server, load, loadLib, loadLibs, close };
 }
+
+export function storeStub(importer) {
+  return {
+    name: 'test-mock-store',
+    enforce: 'pre',
+    resolveId(source, from) {
+      if (!/\/lib\/store$/.test(source) || (importer && !from?.includes(importer))) return null;
+      return '\0test-store';
+    },
+    load(id) {
+      if (id !== '\0test-store') return null;
+      return 'export const useStore = () => globalThis.__TEST_STORE__;\nexport function openLink() {}\nexport function commitFocusedField() {}\n';
+    },
+  };
+}

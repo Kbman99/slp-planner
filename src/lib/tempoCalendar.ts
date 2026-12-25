@@ -8,7 +8,7 @@ import type { AppData } from './types';
 
 export function plannerRecords(data: AppData, now: Date, who = '') {
   const records = collectCalendarEvents(data, now, {
-    initialsOnly: false, cutoff: '', includeAssessments: true, includeInitialReportCopy: true,
+    initialsOnly: false, cutoff: '', inApp: true,
   });
   if (!who) return records;
   const people = new Map(data.iepMeetings.map(m => [m.id, m.person]));

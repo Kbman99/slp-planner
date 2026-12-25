@@ -35,7 +35,12 @@ export function TextInput({
       placeholder={placeholder}
       aria-label={ariaLabel}
       onChange={(e) => setV(e.target.value)}
-      onBlur={() => v !== value && onCommit(v)}
+      onBlur={() => {
+        if (v !== value) {
+          onCommit(v);
+          setV(value);
+        }
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
         if (revertOnEscape && e.key === 'Escape') setV(value);
@@ -70,7 +75,12 @@ export function TextArea({
       placeholder={placeholder}
       aria-label={ariaLabel}
       onChange={(e) => setV(e.target.value)}
-      onBlur={() => v !== value && onCommit(v)}
+      onBlur={() => {
+        if (v !== value) {
+          onCommit(v);
+          setV(value);
+        }
+      }}
     />
   );
 }
@@ -104,7 +114,7 @@ export function NumberInput({
         if (v === str) return;
         const n = v.trim() === '' ? null : Number(v);
         if (n === null || Number.isFinite(n)) onCommit(n);
-        else setV(str);
+        setV(str);
       }}
       onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
     />
@@ -308,12 +318,10 @@ export function MultiSelect({
 export function Check({
   value,
   onCommit,
-  title,
   ariaLabel,
 }: {
   value: boolean;
   onCommit: (v: boolean) => void;
-  title?: string;
   ariaLabel?: string;
 }) {
   return (
@@ -321,7 +329,6 @@ export function Check({
       type="checkbox"
       className="cell-check"
       checked={value}
-      title={title}
       aria-label={ariaLabel}
       onChange={(e) => onCommit(e.target.checked)}
     />

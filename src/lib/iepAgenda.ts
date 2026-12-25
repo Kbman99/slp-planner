@@ -1,5 +1,5 @@
 import { cycleMark, reevalMark, ardMark, meetingMark, transferMark, type DueMark } from './dueMarks';
-import { addDaysISO, mondayOf, parseISO, toISO, validISO } from './dates';
+import { addDaysISO, diffDays, mondayOf, parseISO, toISO, validISO } from './dates';
 import {
   EVAL_ARD_WINDOW_DAYS,
   annualStatutoryLimit,
@@ -12,11 +12,11 @@ import {
   iepMeetingStatutoryDue,
   initialArdDue,
   initialArdLegal,
+  initialEvalLimit,
   reevalTriennial,
   reportFinished,
   transferIepDue,
   transferIepEstimated,
-  triennialStatutoryLimit,
 } from './evals';
 import { reedBy } from './texasRules';
 import type { AppData, IepMeeting } from './types';
@@ -56,6 +56,7 @@ export function buildIepAgenda(data: AppData, today: string) {
   const undated = new Map<string, IepMeeting>();
   const countedDrafts = new Set<string>();
   const latestDated = new Map<string, string>();
+  const latestOpenDated = new Map<string, string>();
   const added = new Map(data.initialEvals.map((e) => [e.id, e.addedStudentId]));
   const keyOf = (person: string, type: string) =>
     `${added.get(person) || person}:${type}`;
@@ -75,8 +76,10 @@ export function buildIepAgenda(data: AppData, today: string) {
     const personId = added.get(m.person) || m.person;
     const key = keyOf(m.person, m.meetingType);
     const date = parseISO(m.date);
-    if (date) latestDated.set(key, m.date);
-    else if (!m.done && !undated.has(key)) undated.set(key, m);
+    if (date) {
+      latestDated.set(key, m.date);
+      if (!m.done) latestOpenDated.set(key, m.date);
+    } else if (!m.done && !undated.has(key)) undated.set(key, m);
 
     const openTransfer = date ? openTransfers.get(personId) : undefined;
     let transferDue = '';
@@ -109,6 +112,8 @@ export function buildIepAgenda(data: AppData, today: string) {
   const addNeed = (person: string, meetingType: string, due: string, cycleStart: string, mark: DueMark) => {
     if (!parseISO(due) || due > soon) return;
     const key = keyOf(person, meetingType);
+    const open = latestOpenDated.get(key);
+    if (open && (open >= today || open > cycleStart)) return;
     const latest = latestDated.get(key);
     if (latest && latest > cycleStart) return;
     const draft = undated.get(key);
@@ -122,12 +127,35 @@ export function buildIepAgenda(data: AppData, today: string) {
       continue;
     }
     // Historical meetings from a previous cycle do not satisfy the current deadline.
+    // Annual planning targets are 364 days after the held review (statutory limit is 365), so measuring
+    // 364 days back from the stored target matches both paired and target-only records (including leap years).
+    // When an IEP snapshot exists for this cycle, its start date is explicit evidence of the prior meeting.
     const annualDue = effectiveAnnualDue(s, today);
     const annualLimit = annualStatutoryLimit(s);
+    const annualAnchor = validISO(s.annualDue) || annualDue;
+    let annualCycleStart = addDaysISO(annualAnchor, -364);
+    const annualDueDate = parseISO(annualDue);
+    const annualEndLimit = annualLimit || annualDue;
+    for (const iep of s.ieps ?? []) {
+      const start = validISO(iep.start);
+      if (!start || start >= annualDue) continue;
+      const end = validISO(iep.end);
+      // Treat a snapshot as the prior cycle when it ends by the annual limit, or when annualDue was shortened
+      // ahead of the snapshot's original end (closer to end than to start, unlike a new next-year IEP).
+      const isPriorCycle =
+        !end ||
+        end <= annualEndLimit ||
+        (annualDueDate !== null &&
+          diffDays(parseISO(start)!, annualDueDate) >= diffDays(annualDueDate, parseISO(end)!));
+      if (isPriorCycle && start > annualCycleStart) annualCycleStart = start;
+    }
+
     const triennialDue = effectiveTriennialDue(s, today);
-    const triennialLimit = triennialStatutoryLimit(s);
-    addNeed(s.id, 'Annual', annualDue, addDaysISO(annualLimit || annualDue, -365), cycleMark(s, 'annual', today));
-    addNeed(s.id, 'Triennial', triennialDue, addDaysISO(triennialLimit || triennialDue, -365), cycleMark(s, 'triennial', today));
+    const triennialAnchor = validISO(s.triennialDue) || triennialDue;
+    const triennialCycleStart = addDaysISO(triennialAnchor, -364);
+
+    addNeed(s.id, 'Annual', annualDue, annualCycleStart, cycleMark(s, 'annual', today));
+    addNeed(s.id, 'Triennial', triennialDue, triennialCycleStart, cycleMark(s, 'triennial', today));
   }
   for (const [studentId, { due }] of openTransfers) {
     // The 20 days are short, so a transfer shows here from the day eligibility is verified.
@@ -148,6 +176,9 @@ export function buildIepAgenda(data: AppData, today: string) {
     if (lock && lock <= today) {
       if (today > addDaysISO(lock, EVAL_ARD_WINDOW_DAYS)) continue;
       if (parseISO(ardMeetingFor(data, [e.id, e.addedStudentId].filter(Boolean), lock, today)?.date ?? '')) continue;
+    } else if (!lock && evalDone(e)) {
+      const projected = initialEvalLimit(e, data.settings).date || initialArdDue(e, data.settings, today);
+      if (projected && today > addDaysISO(projected, EVAL_ARD_WINDOW_DAYS)) continue;
     }
     const legal = initialArdLegal(e, data.settings, today);
     if (legal.summerEsy) {

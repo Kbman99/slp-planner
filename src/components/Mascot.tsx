@@ -292,25 +292,19 @@ export function PipDressProvider({ firstMonday, lastDay, dark, children }: { fir
   return <PipDressCtx.Provider value={dress}>{children}</PipDressCtx.Provider>;
 }
 
-/**
- * Pip in one pose. Decorative by default; pass `label` when Pip carries meaning on its own.
- * `accessory` overrides the calendar's (null for none); left out, Pip wears what PipDressProvider picks.
- */
+/** Pip in one pose. Decorative by default; pass `label` when Pip carries meaning on its own. */
 export function Mascot({
   pose,
   size = 96,
   label,
   className,
-  accessory,
 }: {
   pose: MascotPose;
   size?: number;
   label?: string;
   className?: string;
-  accessory?: PipAccessory | null;
 }) {
   const dress = useContext(PipDressCtx);
-  const acc = accessory === undefined ? dress : accessory;
   return (
     <svg
       className={`pip pip-${pose}${className ? ` ${className}` : ''}`}
@@ -326,7 +320,7 @@ export function Mascot({
       aria-hidden={label ? undefined : true}
       focusable="false"
     >
-      <Body pose={pose} acc={acc} />
+      <Body pose={pose} acc={dress} />
     </svg>
   );
 }

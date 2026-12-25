@@ -1,12 +1,10 @@
 // QA pass fixes: matching an evaluation's ARD to a meeting, transfer IEP marks, and wording that has to agree with the rules.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
 
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 const h = React.createElement;
 
 let loader, defaults, evals, dueMarks, iepAgenda, dashboard, iepForm, ceForm, ieForm, dialog, nav;
@@ -73,10 +71,12 @@ test('a recent lock still finds its ARD, and an undated meeting counts only whil
   d.iepMeetings = [meeting('b', 't', 'Annual', '')];
   assert.equal(evals.evalArdFor(d, d.iepMeetings[0], TODAY)?.kind, 'reeval');
   assert.deepEqual(evals.reevalArdOwed(d, 't', TODAY), { kind: 'reeval', evalId: 're', lock: '2026-12-01', due: '2026-12-31' });
-  const later = '2027-07-01';
-  assert.equal(evals.evalArdFor(d, d.iepMeetings[0], later), null);
-  assert.equal(evals.reevalArdOwed(d, 't', later), null);
-  assert.equal(evals.EVAL_ARD_WINDOW_DAYS, 180);
+  const atLimit = '2027-05-30';
+  assert.equal(evals.evalArdFor(d, d.iepMeetings[0], atLimit)?.kind, 'reeval');
+  assert.equal(evals.reevalArdOwed(d, 't', atLimit)?.evalId, 're');
+  const pastLimit = '2027-05-31';
+  assert.equal(evals.evalArdFor(d, d.iepMeetings[0], pastLimit), null);
+  assert.equal(evals.reevalArdOwed(d, 't', pastLimit), null);
 });
 
 test('the meeting after an initial lock answers the ARD whatever its type, so Meetings does not also ask to schedule it', () => {

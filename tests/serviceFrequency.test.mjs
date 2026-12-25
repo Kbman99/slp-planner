@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import * as XLSX from 'xlsx';
 import { createTestLoader } from './viteLoader.mjs';
+import { schoolYear } from './fixtures.mjs';
 
 let loader, defaults, people, dashboard, snapshot, importXlsx;
 before(async () => {
@@ -31,14 +32,7 @@ function makeStudent(id, firstName, over = {}) {
 
 function makePlanner(students) {
   const d = defaults.emptyData();
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-27',
-    sessionDays: 5,
-    indirectWeeks: [],
-    noSchoolWeeks: [],
-    noSchoolDays: [],
-  };
+  d.settings.tracker = schoolYear();
   d.students = students;
   return d;
 }
@@ -87,8 +81,7 @@ test('service-frequency helpers distinguish direct schedules, consult-only, inco
   }
 });
 
-test('weeklyMinutes is consolidated in people and re-exported by dashboard with identical formulas', () => {
-  assert.equal(dashboard.weeklyMinutes, people.weeklyMinutes);
+test('weeklyMinutes converts each service period to weekly minutes', () => {
   assert.equal(people.weeklyMinutes({ serviceMinutes: 30, perPeriod: 'Weekly' }), 30);
   assert.equal(people.weeklyMinutes({ serviceMinutes: 30, perPeriod: '3:1 Model' }), 30);
   assert.equal(people.weeklyMinutes({ serviceMinutes: 120, perPeriod: 'Monthly' }), 30);

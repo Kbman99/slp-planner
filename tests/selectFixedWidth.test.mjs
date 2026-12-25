@@ -1,19 +1,10 @@
 // `fixedWidth` selects must look and work exactly like ordinary ones; only the browser's layout work differs.
 // Drives both in an invisible Electron window, with the app's own styles and invented choices.
-import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, repoRoot, runElectron } from './electronRunner.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
-const src = (file) => JSON.stringify(path.join(root, 'src', file).replaceAll('\\', '/'));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+const src = (file) => JSON.stringify(path.join(repoRoot, 'src', file).replaceAll('\\', '/'));
 
 const entry = `
 import { useState } from 'react';
@@ -37,41 +28,11 @@ createRoot(document.getElementById('root')).render(<div className="app" style={{
 
 test('a fixed-width select keeps the size, choices, keyboard and first click of an ordinary one', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-select-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  await writeFile(path.join(dir, 'index.html'), '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/virtual-entry.jsx"></script>');
-  await build({
-    root: dir,
-    configFile: false,
-    plugins: [
-      {
-        name: 'select-test-entry',
-        enforce: 'pre',
-        resolveId(id) {
-          // Resolved from inside the repo, so its packages are found.
-          if (id === '/virtual-entry.jsx') return path.join(root, 'tests', 'virtual-entry.jsx');
-        },
-        load(id) {
-          if (id.endsWith('virtual-entry.jsx')) return entry;
-        },
-      },
-      react(),
-    ],
-    publicDir: path.join(root, 'public'),
-    base: './',
-    logLevel: 'error',
-    build: { outDir: path.join(dir, 'dist'), emptyOutDir: true, chunkSizeWarningLimit: 2000, reportCompressedSize: false },
+  await runElectron(t, 'selectFixedWidth', {
+    envVar: 'SLP_SELECT_TEST_DIR',
+    prefix: 'slp-select-',
+    harness: { code: entry },
   });
-  const env = { ...process.env, SLP_SELECT_TEST_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const app = spawn(createRequire(import.meta.url)('electron'), [path.join(root, 'tests', 'selectFixedWidth.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => app.kill(), { once: true });
-  let out = '';
-  app.stdout.on('data', (d) => (out += d));
-  app.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => app.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all checks passed/, out);
 });

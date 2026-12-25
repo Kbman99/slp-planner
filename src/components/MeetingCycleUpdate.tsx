@@ -48,45 +48,18 @@ export function MeetingCycleUpdate({
   onReviewGoals,
 }: MeetingCycleUpdateProps) {
   const now = today ?? todayISO();
-  const scopeKey = `${meeting.id}:${meeting.person}:${meeting.meetingType}`;
-  const [state, setState] = useState<{
-    scopeKey: string;
+  const [current, setState] = useState<{
     selection: PostMeetingSelection;
     anchorChoice: string;
     appliedSummary: string;
   }>(() => ({
-    scopeKey,
     selection: defaultPostMeetingSelection(meeting.meetingType),
     anchorChoice: '',
     appliedSummary: '',
   }));
 
-  // Reset user selections cleanly when switching to a different meeting, student, or meeting type.
-  const current =
-    state.scopeKey === scopeKey
-      ? state
-      : {
-          scopeKey,
-          selection: defaultPostMeetingSelection(meeting.meetingType),
-          anchorChoice: '',
-          appliedSummary: '',
-        };
-
-  const updateState = (
-    updater: (prev: typeof current) => Partial<typeof current>,
-  ) => {
-    setState((prev) => {
-      const base =
-        prev.scopeKey === scopeKey
-          ? prev
-          : {
-              scopeKey,
-              selection: defaultPostMeetingSelection(meeting.meetingType),
-              anchorChoice: '',
-              appliedSummary: '',
-            };
-      return { ...base, ...updater(base) };
-    });
+  const updateState = (updater: (prev: typeof current) => Partial<typeof current>) => {
+    setState((prev) => ({ ...prev, ...updater(prev) }));
   };
 
   const plan = planPostMeetingUpdate(data, meeting, current.selection, now);
@@ -94,45 +67,19 @@ export function MeetingCycleUpdate({
   const maxAnchorDate = validISO(meeting.date) && meeting.date < now ? meeting.date : now;
 
   const setAnchorChoice = (value: string) => {
-    if (!value) {
-      updateState((prev) => ({
-        anchorChoice: '',
-        appliedSummary: '',
-        selection: {
-          ...prev.selection,
-          triennialAnchorKind: undefined,
-          triennialAnchorDate: '',
-          triennialEvalId: undefined,
-          reedOnlyConfirmed: false,
-        },
-      }));
-      return;
-    }
-    if (value === MANUAL_REPORT || value === MANUAL_REED) {
-      const kind: TriennialAnchorKind = value === MANUAL_REED ? 'reed' : 'report';
-      updateState((prev) => ({
-        anchorChoice: value,
-        appliedSummary: '',
-        selection: {
-          ...prev.selection,
-          triennialAnchorKind: kind,
-          triennialAnchorDate: '',
-          triennialEvalId: undefined,
-          reedOnlyConfirmed: false,
-        },
-      }));
-      return;
-    }
-    const candidate = plan.triennial.candidates.find((c) => c.id === value);
-    if (!candidate) return;
+    const manual = value === MANUAL_REPORT || value === MANUAL_REED;
+    const candidate = value && !manual ? plan.triennial.candidates.find((c) => c.id === value) : undefined;
+    if (value && !manual && !candidate) return;
+    const triennialAnchorKind: TriennialAnchorKind | undefined =
+      value === MANUAL_REED ? 'reed' : value === MANUAL_REPORT ? 'report' : candidate?.kind;
     updateState((prev) => ({
       anchorChoice: value,
       appliedSummary: '',
       selection: {
         ...prev.selection,
-        triennialAnchorKind: candidate.kind,
-        triennialAnchorDate: candidate.date,
-        triennialEvalId: candidate.evalId,
+        triennialAnchorKind,
+        triennialAnchorDate: candidate?.date ?? '',
+        triennialEvalId: candidate?.evalId,
         reedOnlyConfirmed: false,
       },
     }));
@@ -167,7 +114,7 @@ export function MeetingCycleUpdate({
         <h4>Next IEP cycle</h4>
         {plan.student && meeting.done && validISO(meeting.date) && meeting.date <= now &&
           ['Annual', 'Revision'].includes(meeting.meetingType) && (
-            <IepAction key={scopeKey} student={plan.student} meeting={meeting} onReviewGoals={onReviewGoals} />
+            <IepAction student={plan.student} meeting={meeting} onReviewGoals={onReviewGoals} />
           )}
         {plan.student && onReviewGoals ? (
           <button

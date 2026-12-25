@@ -1,73 +1,33 @@
 // Run by availabilityGroup.test.mjs: the Electron side, used both as the main process and as the window's preload.
 // Set SLP_AVAILABILITY_SHOTS to a folder to also save pictures of each state.
 const path = require('node:path');
-const fs = require('node:fs');
 const dir = process.env.SLP_AVAILABILITY_TEST_DIR;
 const shots = process.env.SLP_AVAILABILITY_SHOTS;
 
 if (process.type === 'renderer') {
-  const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
-  data.settings.theme = new URLSearchParams(location.search).get('theme') ?? 'light';
-  const none = async () => {};
-  window.desktop = {
-    load: async () => data,
-    apply: none,
-    replaceAll: none,
-    saveFile: async () => false,
-    appVersion: async () => '0.0.0',
-    isDev: async () => false,
-    backupStatus: none,
-    lock: { status: async () => ({ enabled: false, unlocked: true }) },
-    updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
-    telemetry: { consent: async () => ({ value: false, changed: false }), setConsent: none, track() {}, pending: async () => ({ counts: {}, sessionSteps: [] }) },
-    report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '' },
-  };
+  window.desktop = require('./desktopStub.cjs')(dir, (data) => {
+    data.settings.theme = new URLSearchParams(location.search).get('theme') ?? 'light';
+    return { saveFile: async () => false };
+  });
 } else {
   const assert = require('node:assert/strict');
-  const { app, BrowserWindow, session } = require('electron');
-  app.setPath('userData', path.join(dir, 'profile'));
+  const openPage = require('./electronPage.cjs');
 
-  const run = async () => {
-    const outbound = [];
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => {
-      const web = /^(https?|wss?):/i.test(d.url);
-      if (web) outbound.push(d.url);
-      done({ cancel: web });
-    });
-    const win = new BrowserWindow({ enableLargerThanScreen: true,
-      show: false, width: 1366, height: 768, useContentSize: true, skipTaskbar: true, opacity: 0,
-      webPreferences: { preload: __filename, contextIsolation: false, sandbox: false, backgroundThrottling: false },
-    });
-    // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-    win.setContentSize(1366, 768);
-    win.setIgnoreMouseEvents(true);
-    win.showInactive();
-    const wc = win.webContents;
-    const errors = [];
-    wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
-
-    const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
+  openPage({
+    dir,
+    width: 1366,
+    height: 768,
+    useContentSize: true,
+    preload: __filename,
+    shotDir: shots,
+    shotDelay: 250,
+  }, async ({ win, wc, js, sleep, until, eq, step, shot }) => {
     const get = (expr) => js(`return ${expr}`);
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const until = async (expr) => {
-      for (let i = 0; i < 200; i++) {
-        if (await get(`Boolean(${expr})`)) return;
-        await sleep(25);
-      }
-      throw new Error(`Timed out waiting for ${expr}\n${errors.join('\n')}\n${await get('document.body.innerText.slice(0, 600)')}`);
-    };
-    const eq = async (expr, expected, message) => assert.deepEqual(await get(expr), expected, message ?? expr);
     const key = async (keyCode, modifiers = []) => {
       wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
       if (keyCode === 'Space') wc.sendInputEvent({ type: 'char', keyCode, modifiers });
       wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
       await sleep(80);
-    };
-    const step = (name) => console.log(`- ${name}`);
-    const shot = async (name) => {
-      if (!shots) return;
-      await sleep(250);
-      fs.writeFileSync(path.join(shots, `${name}.png`), (await wc.capturePage()).toPNG());
     };
     const button = (text, within = 'document') => `[...${within}.querySelectorAll('button')].find((b) => b.innerText.trim() === ${JSON.stringify(text)})`;
     const click = async (text, within) => {
@@ -143,10 +103,10 @@ if (process.type === 'renderer') {
     await find('zzzz');
     await eq(ROWS, []);
     await eq(`document.querySelector('.av-empty p').textContent`, 'No students match.');
+    await eq('Object.values(sessionStorage).join().includes("zzzz")', false, 'searches are not stored');
     await shot('02-none');
     await key('Escape');
     await eq(`${ROWS}.length`, everyone);
-    await eq('Object.values(sessionStorage).join().includes("zzzz")', false, 'searches are not stored');
 
     step('a group picked across filters');
     await find('farah');
@@ -397,17 +357,5 @@ if (process.type === 'renderer') {
         await shot(`10-${theme}-${w}-picked`);
       }
     }
-
-    assert.deepEqual(outbound, [], 'nothing tried to reach the web');
-    assert.deepEqual(errors, []);
-    console.log('all checks passed');
-  };
-
-  app.whenReady().then(run).then(
-    () => app.exit(0),
-    (e) => {
-      console.log(e.stack);
-      app.exit(1);
-    },
-  );
+  });
 }

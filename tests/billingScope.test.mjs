@@ -1,19 +1,9 @@
 // Billing: the search, the counts, the copied notes and "Mark as billed" cover the same sessions, on every page.
 // Drives the built app in an invisible Electron window with invented data; the clipboard and the save bridge are stand-ins.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
 import { createTestLoader } from './viteLoader.mjs';
-
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 /** 130 unbilled sessions and 2 billed: 3 + 1 billed for Zinnia, 60 for Quillon, 67 + 1 billed for Bodhi. */
 async function fixture() {
@@ -70,28 +60,7 @@ test('searchRows matches visible text only and keeps every row for a blank searc
 
 test('Billing counts, copies, bills and undoes exactly the sessions the search and filters leave', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-billing-scope-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  await writeFile(path.join(dir, 'data.json'), JSON.stringify(await fixture()));
-  await build({
-    root,
-    configFile: false,
-    plugins: [react()],
-    base: './',
-    logLevel: 'error',
-    build: { outDir: path.join(dir, 'dist'), emptyOutDir: true, chunkSizeWarningLimit: 2000, reportCompressedSize: false },
-  });
-  const electron = createRequire(import.meta.url)('electron');
-  const env = { ...process.env, SLP_BILLING_TEST_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const app = spawn(electron, [path.join(root, 'tests', 'billingScope.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => app.kill(), { once: true });
-  let out = '';
-  app.stdout.on('data', (d) => (out += d));
-  app.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => app.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all checks passed/, out);
+  await runElectron(t, 'billingScope', { envVar: 'SLP_BILLING_TEST_DIR', prefix: 'slp-billing-scope-', data: await fixture() });
 });

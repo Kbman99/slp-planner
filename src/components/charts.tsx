@@ -11,7 +11,6 @@ export function LineChart({
   from,
   to,
   target,
-  color = 'var(--accent)',
   height = 170,
   width = 420,
 }: {
@@ -19,7 +18,6 @@ export function LineChart({
   from: string;
   to: string;
   target?: number | null;
-  color?: string;
   height?: number;
   width?: number;
 }) {
@@ -56,9 +54,9 @@ export function LineChart({
           strokeWidth={2}
         />
       )}
-      {points.length > 1 && <path d={path} fill="none" stroke={color} strokeWidth={small ? 2 : 2.5} />}
+      {points.length > 1 && <path d={path} fill="none" stroke="var(--accent)" strokeWidth={small ? 2 : 2.5} />}
       {points.map((p, i) => (
-        <circle key={i} cx={x(p.date)} cy={y(p.value)} r={small ? 2.25 : 3.5} fill={color}>
+        <circle key={i} cx={x(p.date)} cy={y(p.value)} r={small ? 2.25 : 3.5} fill="var(--accent)">
           <title>{`${fmtDate(p.date)}: ${Math.round(p.value)}%`}</title>
         </circle>
       ))}

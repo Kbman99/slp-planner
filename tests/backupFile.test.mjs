@@ -82,22 +82,6 @@ test('availability restores weekday slots and migrates rows without days', () =>
   assert.deepEqual(migrated.slots.filter(Boolean), legacy.slots.filter(Boolean).flatMap((v) => [v, v, v]));
 });
 
-test('availability saved with 15-minute slots moves onto the 5-minute grid on load', () => {
-  const base = firstVersionBackup();
-  const old = Array(36).fill('');
-  old[4] = 'lunch'; // 8:00–8:15
-  const dayOld = Array(36).fill('');
-  dayOld[0] = 'recess'; // 7:00–7:15
-  const row = { ...base.availability[0], slots: old, days: { mon: dayOld } };
-  const [fine] = read({ ...base, availability: [row] }).availability;
-  assert.equal(fine.slots.length, 108);
-  assert.deepEqual(fine.slots.slice(12, 15), ['lunch', 'lunch', 'lunch']);
-  assert.equal(fine.slots[15], '');
-  assert.deepEqual(fine.days.mon.slice(0, 4), ['recess', 'recess', 'recess', '']);
-  // Already fine: left alone.
-  assert.deepEqual(read({ ...base, availability: [fine] }).availability[0].slots, fine.slots);
-});
-
 test('availability rejects malformed weekday slots and unsupported weekday keys', () => {
   const base = firstVersionBackup();
   const withDays = (days) => ({ ...base, availability: [{ ...base.availability[0], days }] });
@@ -165,7 +149,7 @@ test('genuine backups restore: empty, sample and first-version ones', async () =
   assert.deepEqual(read(empty), empty);
   assert.equal(backupFile.countsText(read(empty), 'nothing'), 'nothing');
   for (const edge of [false, true]) {
-    const data = JSON.parse(JSON.stringify(await loadTestData(undefined, { edge })));
+    const data = JSON.parse(JSON.stringify(await loadTestData({ edge })));
     const restored = read(data);
     for (const key of ['students', 'goals', 'sessionLogs', 'plannedSessions', 'sessionDrafts', 'iepMeetings', 'availability', 'progressReports'])
       assert.deepEqual(restored[key], data[key], key);

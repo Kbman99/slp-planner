@@ -1,38 +1,12 @@
 // Run by selectFixedWidth.test.mjs in Electron: the same table of selects, with and without `fixedWidth`.
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { app, BrowserWindow, session } = require('electron');
+const openPage = require('./electronPage.cjs');
 const dir = process.env.SLP_SELECT_TEST_DIR;
-app.setPath('userData', path.join(dir, 'profile'));
-// Another window in front must not stop this one drawing.
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
-const run = async () => {
-  session.defaultSession.webRequest.onBeforeRequest((d, done) => done({ cancel: /^(https?|wss?):/i.test(d.url) }));
-  const win = new BrowserWindow({ enableLargerThanScreen: true,
-    show: false,
-    width: 1000,
-    height: 700,
-    skipTaskbar: true,
-    opacity: 0,
-    webPreferences: { backgroundThrottling: false },
-  });
-  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-  win.setSize(1000, 700);
-  win.showInactive();
-  const wc = win.webContents;
-  const errors = [];
-  wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
+// Another window in front must not stop this one drawing.
+openPage({ dir, width: 1000, height: 700, occlusion: true }, async ({ win, wc, js, sleep: pause, until }) => {
   await wc.loadFile(path.join(dir, 'dist', 'index.html'));
-  const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-  const until = async (expr) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(`return Boolean(${expr})`)) return;
-      await pause(25);
-    }
-    throw new Error(`Timed out waiting for ${expr}\n${errors.join('\n')}`);
-  };
   await until(`document.querySelectorAll('select').length === 8`);
   wc.debugger.attach('1.3');
   const cdp = (method, params) => wc.debugger.sendCommand(method, params);
@@ -132,14 +106,4 @@ const run = async () => {
     // A saved value that left the list is still shown.
     assert.equal(await js(`return ${el(id(3))}.selectedOptions[0].text`), 'Retired choice', kind);
   }
-  assert.deepEqual(errors, []);
-  console.log('all checks passed');
-};
-
-app.whenReady().then(run).then(
-  () => app.exit(0),
-  (e) => {
-    console.log(e.stack);
-    app.exit(1);
-  },
-);
+});

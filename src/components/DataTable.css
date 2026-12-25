@@ -106,12 +106,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-@media print {
-  .table-pager {
-    display: none;
-  }
-}
-
 /* fitNarrow tables in a narrow window: wrap to the box instead of scrolling sideways. */
 .table-wrap.is-compact table.grid {
   width: 100%;

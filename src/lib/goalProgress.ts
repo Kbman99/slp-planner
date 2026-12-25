@@ -1,14 +1,40 @@
 import { addDaysISO } from './dates';
 import { parseScore } from './people';
-import { levelText, type Goal, type SessionLog } from './types';
+import { GOAL_NUMBERS, levelText, type AppData, type Goal, type SessionLog } from './types';
+
+const ALL_PCT_RE = /(\d+)\s*%/g;
+const TO_PCT_RE = /\bto\s+(?:at\s+least\s+|no\s+more\s+than\s+|a\s+minimum\s+of\s+)?(\d+)\s*%/i;
+const CUE_PCT_RE = /\b(?:with|at\s+least)\s+(?:at\s+least\s+|no\s+more\s+than\s+|a\s+minimum\s+of\s+)?(\d+)\s*%/i;
 
 /** The goal's target accuracy, read from its text ("… with 80% accuracy"); null when it names none. */
 export function goalCriterion(fullGoal: string): number | null {
-  const m = /(\d+)\s*%/.exec(fullGoal);
-  return m ? Number(m[1]) : null;
+  const matches = [...fullGoal.matchAll(ALL_PCT_RE)];
+  if (!matches.length) return null;
+  if (matches.length === 1) return Number(matches[0][1]);
+  const cue = TO_PCT_RE.exec(fullGoal) ?? CUE_PCT_RE.exec(fullGoal);
+  return cue ? Number(cue[1]) : Number(matches[matches.length - 1][1]);
 }
 
-export const isClosedGoal = (g: Goal) => g.status === 'Mastered' || g.status === 'Discontinued';
+export const isClosedGoal = (g: { status: Goal['status'] }) => g.status === 'Mastered' || g.status === 'Discontinued';
+
+/** First unused Goal 1..10 slot among a student's active goals. */
+export function nextGoalNumber(data: AppData, studentId: string): string {
+  const used = new Set(data.goals.filter((g) => g.studentId === studentId && !isClosedGoal(g)).map((g) => g.goal));
+  return GOAL_NUMBERS.find((n) => !used.has(n)) ?? '';
+}
+
+/** Confirmation dialog options for deleting a goal, noting any logged sessions that reference it. */
+export function deleteGoalConfirm(data: AppData, g: Goal) {
+  const used = data.sessionLogs.filter((l) => l.goals.some((x) => x.goalId === g.id)).length;
+  return {
+    title: `Delete "${g.nickname || g.goal || 'this goal'}"?`,
+    message: used
+      ? `Scores in ${used} logged ${used === 1 ? 'session' : 'sessions'} will stay. Their notes will show “IEP goal targets” in place of the goal name.`
+      : undefined,
+    confirmLabel: 'Delete goal',
+    danger: true,
+  };
+}
 
 /** Adds masteredOn to a goal change: today when the status becomes Mastered, cleared when it moves off Mastered. */
 export function stampMastered(prev: Goal | undefined, p: Partial<Goal>, todayISO: string): Partial<Goal> {

@@ -1,7 +1,7 @@
 // Local-date helpers. All stored dates are 'YYYY-MM-DD' strings in local time.
 
 const DAY_MS = 86_400_000;
-const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 export function today(): Date {
   const d = new Date();
@@ -97,8 +97,9 @@ export function dateDiff(start: Date, end: Date): { y: number; m: number; d: num
   let d = end.getDate() - start.getDate();
   if (d < 0) {
     m -= 1;
-    // days in the month before `end`
-    d += new Date(end.getFullYear(), end.getMonth(), 0).getDate();
+    // Clamp start's day to the borrowed month's length so month-end DOBs never yield negative days.
+    const daysInPrev = new Date(end.getFullYear(), end.getMonth(), 0).getDate();
+    d = Math.max(0, daysInPrev - start.getDate()) + end.getDate();
   }
   if (m < 0) {
     y -= 1;

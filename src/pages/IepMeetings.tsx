@@ -1,10 +1,10 @@
 import { DueDate } from '../components/DueDate';
 import { meetingMark } from '../lib/dueMarks';
-import { CalendarDays, ChevronRight, Pencil, Plus, Search } from 'lucide-react';
+import { CalendarDays, ChevronRight, Pencil, Plus } from 'lucide-react';
 import { useNav, useVisitState } from '../lib/nav';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarExportDialog } from '../components/CalendarExportDialog';
-import { Page, Stat, useFindShortcut } from '../components/Page';
+import { Page, Stat, StudentSearch, useFindShortcut } from '../components/Page';
 import { DataTable, type Column } from '../components/DataTable';
 import { IepMeetingForm } from '../components/IepMeetingForm';
 import { Check, toOpts } from '../components/cells';
@@ -56,7 +56,7 @@ export function iepMeetingColumns(
       header: 'IEP due date',
       kind: 'computed',
       width: 100,
-      render: (r) => <DueDate mark={meetingMark(data, r, todayISO)} closed={r.done} full />,
+      render: (r) => <DueDate mark={meetingMark(data, r, todayISO)} closed={r.done} />,
       sortValue: (r) => iepMeetingDue(data, r, todayISO),
     },
     { key: 'meetingType', header: 'Meeting type', kind: 'select', width: 120, options: toOpts(lists.meetingType) },
@@ -102,8 +102,6 @@ export function iepMeetingColumns(
   ];
 }
 
-const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
-
 /**
  * Names for the agenda, by person id ('' when nobody is picked). Where grade, teacher and ID number don't tell two people
  * with one name apart, whether they're an initial eval or dismissed, or else their birthday, does.
@@ -135,15 +133,18 @@ export function agendaNames(data: AppData): (person: string) => string {
 export default function IepMeetings() {
   const { data, patch, remove, setData } = useStore();
   const [exporting, setExporting] = useState(false);
-  const [view, setView] = useState<'agenda' | 'table'>('agenda');
-  const [query, setQuery] = useState('');
-  const searched = useRef(false);
+  const [view, setView] = useVisitState<'agenda' | 'table'>('view', 'agenda');
+  const [query, setQuery] = useVisitState('query', '');
+  const searched = useRef(query !== '');
   const { params } = useNav();
-  // The Calendar's Schedule link opens a new meeting once per visit: coming back to it (from the logger) must not open another.
-  const [createUsed, setCreateUsed] = useVisitState('iep.createOn', false);
-  useEffect(() => { if (params.createOn) setCreateUsed(true); }, [params.createOn]);
+  // The Calendar's Schedule or meeting link opens the drawer once per visit: returning (e.g. from the logger) must not reopen it.
+  const [linkUsed, setLinkUsed] = useVisitState('iep.linkOpen', false);
+  useEffect(() => {
+    if (params.createOn || params.calendarRecordId) setLinkUsed(true);
+  }, [params.createOn, params.calendarRecordId]);
   const [editor, setEditor] = useState<{ meeting: IepMeeting; editing: boolean } | null>(() => {
-    if (params.createOn && !createUsed) return {
+    if (linkUsed) return null;
+    if (params.createOn) return {
       meeting: { ...newIepMeeting(), date: params.createOn, status: 'Tentative' }, editing: false,
     };
     const meeting = data.iepMeetings.find((m) => m.id === params.calendarRecordId);
@@ -184,30 +185,13 @@ export default function IepMeetings() {
       actions={
         <>
           {view === 'agenda' && (
-            <label className="goal-search">
-              <Search size={16} strokeWidth={2.4} aria-hidden />
-              <input
-                type="search"
-                className="search"
-                placeholder={`Find a student  (${IS_MAC ? 'Cmd' : 'Ctrl'}+F)`}
-                aria-label="Find a student on the agenda"
-                aria-keyshortcuts={IS_MAC ? 'Meta+F' : 'Control+F'}
-                value={query}
-                onChange={(e) => find(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
-                  if (e.key === 'Escape' && query) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setQuery('');
-                  } else if (e.key === 'Enter' && query) {
-                    // On to the results; Enter again opens the one in focus.
-                    e.preventDefault();
-                    document.querySelector<HTMLElement>('.iep-agenda .iep-row')?.focus();
-                  }
-                }}
-              />
-            </label>
+            <StudentSearch
+              value={query}
+              onChange={find}
+              onClear={() => setQuery('')}
+              ariaLabel="Find a student on the agenda"
+              onEnter={() => document.querySelector<HTMLElement>('.iep-agenda .iep-row')?.focus()}
+            />
           )}
           <div className="seg" role="group" aria-label="Meeting view">
             <button type="button" className={view === 'agenda' ? 'on' : ''} aria-pressed={view === 'agenda'} onClick={() => setView('agenda')}>Agenda</button>

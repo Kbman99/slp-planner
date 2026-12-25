@@ -15,8 +15,6 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-  type RefObject,
 } from 'react';
 import { fmtDowMD, todayISO } from '../lib/dates';
 import { listName, listShortName } from '../lib/people';
@@ -28,26 +26,23 @@ import {
   toTimeInput,
 } from '../lib/schedule';
 import type {
-  DragAvailabilityCell,
   DragAvailabilityMap,
   DragAvailabilitySource,
 } from '../lib/sessionDragAvailability';
 import { getDragAvailabilityCell } from '../lib/sessionDragAvailability';
 import type {
+  StudentMoveApplyResult,
   StudentMoveDestination,
   StudentMovePlanResult,
-  StudentMoveReadinessGuard,
   StudentMoveRequest,
 } from '../lib/sessionMove';
 import {
-  applyOccurrenceMove,
   checkSourceOccurrenceReadiness,
   commitOccurrenceMoveWithStore,
   evaluateOccurrenceMove,
-  type OccurrenceMoveCommitResult,
+  type OccurrenceMoveApplyResult,
   type OccurrenceMoveDestination,
   type OccurrenceMovePlanResult,
-  type OccurrenceMoveReadinessGuard,
   type OccurrenceMoveRequest,
   type OccurrenceMoveSource,
   type SourceOccurrenceReadiness,
@@ -55,7 +50,6 @@ import {
 import {
   DRAG_SNAP_MINUTES,
   DRAG_THRESHOLD_PX,
-  applyStudentMoveWithReadiness,
   buildOccupiedOccurrenceBlockResult,
   checkSourceParticipantReadiness,
   commitStudentMoveWithStore,
@@ -67,21 +61,16 @@ import {
   formatOccurrenceParticipantsSummary,
   hasExceededDragThreshold,
   listEligibleJoinTargets,
-  snapCardOffsetToSlot,
-  snapOffsetToSlot,
   type DragDropResolveContext,
-  type DragMoveSource,
   type DragPointerPoint,
-  type GridDropDestinationResolver,
-  type OccurrencePointerDropDecision,
   type ResolvedGridDropTarget,
   type SourceParticipantReadiness,
-  type StudentMoveCommitResult,
   type StudentMoveSource,
   type UnifiedGridDropDestinationResolver,
 } from '../lib/sessionMoveReadiness';
 import {
   DEFAULT_HOUR_HEIGHT_PX,
+  createWeekTimeScale,
   minuteToOffsetPx,
   readWeekTimeScale,
   snapOffsetPxToSlot,
@@ -91,51 +80,16 @@ import { restoreFocusElement } from '../lib/sessionMoveShared';
 import { effectivePlanSetting, effectivePlannedSetting } from '../lib/sessionSetting';
 import type { AppData, ISODate } from '../lib/types';
 import { FormDrawer } from './FormDrawer';
+import { MoveIssues, type PendingOccurrenceMoveConfirmation } from './SessionOccurrenceMove';
 import './SessionStudentMove.css';
 
-export {
-  OCCUPIED_OCCURRENCE_MERGE_BLOCK_CODE,
-  buildOccupiedOccurrenceBlockResult,
-  createOccurrenceMoveCandidateEvaluator,
-  decideOccurrencePointerDropOutcome,
-  formatOccurrenceParticipantsSummary,
-  snapCardOffsetToSlot,
-} from '../lib/sessionMoveReadiness';
-
-export type {
-  DragAvailabilitySource,
-  DragDropResolveContext,
-  DragMoveSource,
-  DragPointerPoint,
-  GridDropDestinationResolver,
-  OccurrenceMoveCommitResult,
-  OccurrenceMoveDestination,
-  OccurrenceMovePlanResult,
-  OccurrenceMoveReadinessGuard,
-  OccurrenceMoveRequest,
-  OccurrenceMoveSource,
-  OccurrencePointerDropDecision,
-  ResolvedGridDropTarget,
-  SourceOccurrenceReadiness,
-  SourceParticipantReadiness,
-  StudentMoveCommitResult,
-  StudentMoveSource,
-  UnifiedGridDropDestinationResolver,
-};
+export type { StudentMoveSource };
 
 export interface PendingMoveConfirmation {
   source: StudentMoveSource;
   initialDestination: StudentMoveDestination;
   reason: 'join-existing' | 'override';
   evaluation: StudentMovePlanResult;
-  returnFocusTo?: HTMLElement | null;
-}
-
-export interface PendingOccurrenceMoveConfirmation {
-  source: OccurrenceMoveSource;
-  initialDestination: OccurrenceMoveDestination;
-  reason: 'override';
-  evaluation: OccurrenceMovePlanResult;
   returnFocusTo?: HTMLElement | null;
 }
 
@@ -156,13 +110,9 @@ export interface ActiveStudentDragState {
   durationMin?: number;
   /** Effective participant count when dragging a whole occurrence. */
   participantCount?: number;
-  /** Source `[data-event-id]` of the card currently being dragged, if started from a grid card. */
-  sourceEventId?: string;
   pointer: DragPointerPoint;
   resolvedTarget: ResolvedGridDropTarget | null;
   evaluation: StudentMovePlanResult | OccurrenceMovePlanResult | null;
-  sourceReadiness: SourceParticipantReadiness;
-  occurrenceReadiness?: SourceOccurrenceReadiness;
 }
 
 export interface MoveStudentActionButtonProps {
@@ -170,8 +120,6 @@ export interface MoveStudentActionButtonProps {
   source: StudentMoveSource;
   /** Visible button text; defaults to "Move student…". */
   label?: string;
-  /** Disable button directly when source participant is already logged/drafted. Defaults to false so users can open and read why. */
-  disableWhenBlocked?: boolean;
   className?: string;
   onOpenMove: (source: StudentMoveSource, triggerEl: HTMLButtonElement) => void;
 }
@@ -184,7 +132,6 @@ export function MoveStudentActionButton({
   data,
   source,
   label = 'Move student…',
-  disableWhenBlocked = false,
   className,
   onOpenMove,
 }: MoveStudentActionButtonProps) {
@@ -203,7 +150,6 @@ export function MoveStudentActionButton({
       data-move-blocked={!readiness.canMove ? 'true' : 'false'}
       aria-label={`Move ${fullName}…`}
       title={blockedReason ?? `Move ${fullName} on ${fmtDowMD(source.sourceDate) || source.sourceDate}`}
-      disabled={disableWhenBlocked && !readiness.canMove}
       onClick={(e) => {
         e.stopPropagation();
         onOpenMove(source, e.currentTarget);
@@ -220,21 +166,14 @@ export interface SessionStudentMoveDialogProps {
   source: StudentMoveSource;
   /** Optional pre-populated destination (e.g. from a pointer drop onto an occupied group or override slot). */
   initialDestination?: StudentMoveDestination | null;
-  /** Optional element or ref to restore focus to on Esc / Cancel / Commit. */
-  returnFocusTo?: HTMLElement | RefObject<HTMLElement | null> | null;
+  /** Optional element to restore focus to on Esc / Cancel / Commit. */
+  returnFocusTo?: HTMLElement | null;
   /** Reference date for dismissal cutoffs; defaults to todayISO(). */
   asOf?: ISODate;
-  /** Optional extra readiness guard composed with the exact-occurrence guard. */
-  readinessGuard?: StudentMoveReadinessGuard;
   /** Store `setData` to commit the move directly in a fresh AppData transaction with Undo. */
-  setData?: (fn: (d: AppData) => AppData, undoLabel?: string) => boolean;
-  /** Custom commit handler when the parent owns AppData transactions outside `useStore()`. */
-  onCommitMove?: (
-    request: StudentMoveRequest,
-    opts: { allowOverrides: boolean },
-  ) => StudentMoveCommitResult;
+  setData: (fn: (d: AppData) => AppData, undoLabel?: string) => boolean;
   /** Called with the clean publish result once a move commits. */
-  onMoved?: (result: StudentMoveCommitResult, request: StudentMoveRequest) => void;
+  onMoved?: (result: StudentMoveApplyResult, request: StudentMoveRequest) => void;
   /** Called when the user cancels or closes the dialog (Esc / Cancel / backdrop). */
   onClose: () => void;
 }
@@ -252,9 +191,7 @@ export function SessionStudentMoveDialog({
   initialDestination,
   returnFocusTo,
   asOf,
-  readinessGuard,
   setData,
-  onCommitMove,
   onMoved,
   onClose,
 }: SessionStudentMoveDialogProps) {
@@ -304,13 +241,8 @@ export function SessionStudentMoveDialog({
   const [transactionError, setTransactionError] = useState<StudentMovePlanResult | null>(null);
 
   const joinTargets = useMemo(
-    () =>
-      listEligibleJoinTargets(data, source, targetDate, {
-        asOf,
-        readinessGuard,
-        includeBlocked: true,
-      }),
-    [data, source, targetDate, asOf, readinessGuard],
+    () => listEligibleJoinTargets(data, source, targetDate, { asOf }),
+    [data, source, targetDate, asOf],
   );
 
   const joinableCount = useMemo(
@@ -364,8 +296,8 @@ export function SessionStudentMoveDialog({
   }, [destKey]);
 
   const liveEvaluation = useMemo(
-    () => evaluateStudentMoveWithReadiness(data, request, { asOf, readinessGuard }),
-    [data, request, asOf, readinessGuard],
+    () => evaluateStudentMoveWithReadiness(data, request, { asOf }),
+    [data, request, asOf],
   );
 
   const evaluation = transactionError ?? liveEvaluation;
@@ -383,12 +315,8 @@ export function SessionStudentMoveDialog({
   );
 
   const finishClose = useCallback(() => {
-    const explicit =
-      returnFocusTo && 'current' in returnFocusTo
-        ? returnFocusTo.current
-        : (returnFocusTo ?? null);
     onClose();
-    restoreFocusElement(explicit ?? fallbackOpener);
+    restoreFocusElement(returnFocusTo ?? fallbackOpener);
   }, [onClose, returnFocusTo, fallbackOpener]);
 
   const handleSubmit = useCallback(() => {
@@ -396,23 +324,10 @@ export function SessionStudentMoveDialog({
     if (evaluation.requiresConfirmation && !overrideConfirmed) return;
 
     const allowOverrides = evaluation.requiresConfirmation && overrideConfirmed;
-    let result: StudentMoveCommitResult;
-
-    if (onCommitMove) {
-      result = onCommitMove(request, { allowOverrides });
-    } else if (setData) {
-      result = commitStudentMoveWithStore(setData, data, request, {
-        asOf,
-        allowOverrides,
-        readinessGuard,
-      });
-    } else {
-      result = applyStudentMoveWithReadiness(data, request, {
-        asOf,
-        allowOverrides,
-        readinessGuard,
-      });
-    }
+    const result = commitStudentMoveWithStore(setData, data, request, {
+      asOf,
+      allowOverrides,
+    });
 
     if (!result.applied) {
       // Fresh in-transaction re-check blocked or discovered new overrides.
@@ -426,12 +341,10 @@ export function SessionStudentMoveDialog({
   }, [
     evaluation,
     overrideConfirmed,
-    onCommitMove,
     setData,
     data,
     request,
     asOf,
-    readinessGuard,
     onMoved,
     finishClose,
   ]);
@@ -630,41 +543,15 @@ export function SessionStudentMoveDialog({
           </p>
         </section>
 
-        {evaluation.status === 'blocked' && (
-          <div className="ssm-blocked" role="alert" data-move-alert="blocked">
-            <p className="ssm-blocked-title">
-              <AlertCircle size={16} strokeWidth={2.2} aria-hidden="true" />
-              <span>Cannot move student</span>
-            </p>
-            <ul>
-              {evaluation.blockers.map((b, idx) => (
-                <li key={`${b.code}-${idx}`}>{b.message}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {evaluation.status === 'needs-confirmation' && (
-          <div className="ssm-override" role="status" data-move-alert="override">
-            <p className="ssm-override-title">
-              <AlertTriangle size={16} strokeWidth={2.2} aria-hidden="true" />
-              <span>Confirm these conflicts to continue</span>
-            </p>
-            <ul>
-              {evaluation.overrides.map((ov, idx) => (
-                <li key={`${ov.kind}-${idx}`}>{ov.message}</li>
-              ))}
-            </ul>
-            <label className="ssm-override-check">
-              <input
-                type="checkbox"
-                checked={overrideConfirmed}
-                onChange={(e) => setOverrideConfirmed(e.target.checked)}
-              />
-              <span>Move {studentShort} despite {evaluation.overrides.length === 1 ? 'this conflict' : 'these conflicts'}</span>
-            </label>
-          </div>
-        )}
+        <MoveIssues
+          evaluation={evaluation}
+          classPrefix="ssm"
+          alertAttr="data-move-alert"
+          blockedNoun="student"
+          overrideSubject={studentShort}
+          overrideConfirmed={overrideConfirmed}
+          onOverrideConfirmedChange={setOverrideConfirmed}
+        />
       </div>
     </FormDrawer>
   );
@@ -691,9 +578,6 @@ export interface WeekGridDropResolverOptions {
     durationMin: number;
     label?: string;
   } | null;
-  getSourceDurationMin?: (source: StudentMoveSource) => number;
-  /** Optional duration lookup for whole-occurrence drags; falls back to `context.durationMin` and `getSourceDurationMin`. */
-  getOccurrenceDurationMin?: (source: OccurrenceMoveSource) => number;
 }
 
 /**
@@ -709,8 +593,6 @@ export function createWeekGridDropResolver(options: WeekGridDropResolverOptions)
     hourHeightPx = DEFAULT_HOUR_HEIGHT_PX,
     slotMinutes = DRAG_SNAP_MINUTES,
     resolveEventTarget,
-    getSourceDurationMin,
-    getOccurrenceDurationMin,
   } = options;
 
   return (point, source, context) => {
@@ -788,34 +670,15 @@ export function createWeekGridDropResolver(options: WeekGridDropResolverOptions)
 
     if (!dayCol || !dayIso) return null;
     const bodyEl = dayCol.closest<HTMLElement>('.swg-body');
-    const liveStart = Number(bodyEl?.dataset.rangeStartMin);
-    const liveEnd = Number(bodyEl?.dataset.rangeEndMin);
-    const liveHourPx = Number(bodyEl?.dataset.hourHeightPx);
-    const effStart = Number.isFinite(liveStart) && bodyEl?.dataset.rangeStartMin ? liveStart : rangeStartMin;
-    const effEnd = Number.isFinite(liveEnd) && bodyEl?.dataset.rangeEndMin ? liveEnd : rangeEndMin;
-    const effHourPx = Number.isFinite(liveHourPx) && liveHourPx > 0 ? liveHourPx : hourHeightPx;
-
     const rect = dayCol.getBoundingClientRect();
     const hasGrabOffset = typeof point.grabOffsetY === 'number' && Number.isFinite(point.grabOffsetY);
     const offsetY = point.clientY - (hasGrabOffset ? point.grabOffsetY! : 0) - rect.top;
     // A Week Lens makes the column non-linear: map through the grid's own inverse transform.
-    const liveScale = readWeekTimeScale(bodyEl?.dataset);
-    const snappedStart = liveScale?.lensStartMin != null
-      ? snapOffsetPxToSlot(liveScale, offsetY, slotMinutes, hasGrabOffset ? 'round' : 'floor')
-      : hasGrabOffset
-        ? snapCardOffsetToSlot(offsetY, effStart, effEnd, effHourPx, slotMinutes)
-        : snapOffsetToSlot(offsetY, effStart, effEnd, effHourPx, slotMinutes);
-
-    const durationMin =
-      context?.durationMin ??
-      (mode === 'occurrence'
-        ? getOccurrenceDurationMin?.({
-            sourcePlanId: source.sourcePlanId,
-            sourceDate: source.sourceDate,
-          })
-        : undefined) ??
-      getSourceDurationMin?.(source) ??
-      30;
+    const liveScale =
+      readWeekTimeScale(bodyEl?.dataset) ??
+      createWeekTimeScale({ startMin: rangeStartMin, endMin: rangeEndMin }, hourHeightPx, null);
+    const snappedStart = snapOffsetPxToSlot(liveScale, offsetY, slotMinutes, hasGrabOffset ? 'round' : 'floor');
+    const durationMin = context?.durationMin ?? 30;
 
     return {
       destination: {
@@ -840,25 +703,12 @@ export interface UseSessionStudentDragOptions {
   data: AppData;
   resolveDestination: UnifiedGridDropDestinationResolver;
   asOf?: ISODate;
-  readinessGuard?: StudentMoveReadinessGuard;
-  /** Optional extra readiness guard composed into whole-occurrence exact-date moves. */
-  occurrenceReadinessGuard?: OccurrenceMoveReadinessGuard;
-  thresholdPx?: number;
-  setData?: (fn: (d: AppData) => AppData, undoLabel?: string) => boolean;
-  onCommitMove?: (
-    request: StudentMoveRequest,
-    opts: { allowOverrides: boolean },
-  ) => StudentMoveCommitResult;
-  onMoveCommitted?: (result: StudentMoveCommitResult, request: StudentMoveRequest) => void;
+  setData: (fn: (d: AppData) => AppData, undoLabel?: string) => boolean;
+  onMoveCommitted?: (result: StudentMoveApplyResult, request: StudentMoveRequest) => void;
   onRequestConfirmation?: (pending: PendingMoveConfirmation) => void;
   onMoveBlocked?: (evaluation: StudentMovePlanResult, request: StudentMoveRequest) => void;
-  /** Custom commit handler for whole-occurrence moves when the parent owns AppData transactions outside `useStore()`. */
-  onCommitOccurrenceMove?: (
-    request: OccurrenceMoveRequest,
-    opts: { allowOverrides: boolean },
-  ) => OccurrenceMoveCommitResult;
   /** Called once a clean whole-occurrence drop commits atomically. */
-  onOccurrenceMoveCommitted?: (result: OccurrenceMoveCommitResult, request: OccurrenceMoveRequest) => void;
+  onOccurrenceMoveCommitted?: (result: OccurrenceMoveApplyResult, request: OccurrenceMoveRequest) => void;
   /**
    * Called when a whole-occurrence blank-slot drop hits allowed overlap/availability conflicts
    * requiring explicit confirmation (mounts standalone occurrence move dialog).
@@ -877,14 +727,8 @@ export interface DragHandleBindProps {
 }
 
 export interface OccurrenceDragHandleMeta {
-  /** Concise display label shown in the floating drag preview (defaults to participant roster summary). */
-  label?: string;
   /** Source `[data-event-id]` on the week grid so same-source hit resolution ignores only this card. */
   eventId?: string;
-  /** Explicit duration in minutes; defaults to the source plan's duration. */
-  durationMin?: number;
-  /** Optional custom tooltip title for the drag trigger. */
-  title?: string;
 }
 
 export type OccurrenceDragHandleBindProps = {
@@ -951,7 +795,6 @@ interface ActivePointerSession {
   started: boolean;
   captured: boolean;
   lastResolved: ResolvedGridDropTarget | null;
-  lastEvaluation: StudentMovePlanResult | OccurrenceMovePlanResult | null;
 }
 
 function resolveOccurrenceCardContext(
@@ -1002,73 +845,33 @@ function resolveOccurrenceCardContext(
  *   and never silently overrides conflicts.
  */
 export function useSessionStudentDrag(options: UseSessionStudentDragOptions): UseSessionStudentDragResult {
-  const {
-    data,
-    resolveDestination,
-    asOf,
-    readinessGuard,
-    occurrenceReadinessGuard,
-    thresholdPx = DRAG_THRESHOLD_PX,
-    setData,
-    onCommitMove,
-    onMoveCommitted,
-    onRequestConfirmation,
-    onMoveBlocked,
-    onCommitOccurrenceMove,
-    onOccurrenceMoveCommitted,
-    onRequestOccurrenceConfirmation,
-    onOccurrenceMoveBlocked,
-    onDragCancel,
-  } = options;
+  const { data, asOf } = options;
 
   const [dragState, setDragState] = useState<ActiveStudentDragState | null>(null);
 
-  // Keep latest callbacks/data in refs so active window listeners never go stale.
-  const latestRef = useRef({
-    data,
-    resolveDestination,
-    asOf,
-    readinessGuard,
-    occurrenceReadinessGuard,
-    thresholdPx,
-    setData,
-    onCommitMove,
-    onMoveCommitted,
-    onRequestConfirmation,
-    onMoveBlocked,
-    onCommitOccurrenceMove,
-    onOccurrenceMoveCommitted,
-    onRequestOccurrenceConfirmation,
-    onOccurrenceMoveBlocked,
-    onDragCancel,
-  });
-  latestRef.current = {
-    data,
-    resolveDestination,
-    asOf,
-    readinessGuard,
-    occurrenceReadinessGuard,
-    thresholdPx,
-    setData,
-    onCommitMove,
-    onMoveCommitted,
-    onRequestConfirmation,
-    onMoveBlocked,
-    onCommitOccurrenceMove,
-    onOccurrenceMoveCommitted,
-    onRequestOccurrenceConfirmation,
-    onOccurrenceMoveBlocked,
-    onDragCancel,
-  };
+  // Keep latest callbacks/data in a ref so active window listeners never go stale.
+  const latestRef = useRef(options);
+  latestRef.current = options;
 
   const suppressClickUntilRef = useRef<number>(0);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const clickSuppressCleanupRef = useRef<(() => void) | null>(null);
   const activeSessionRef = useRef<ActivePointerSession | null>(null);
 
+  const clearClickSuppressor = useCallback(() => {
+    clickSuppressCleanupRef.current?.();
+    clickSuppressCleanupRef.current = null;
+    suppressClickUntilRef.current = 0;
+  }, []);
+
   const installClickSuppressor = useCallback(() => {
+    clickSuppressCleanupRef.current?.();
     suppressClickUntilRef.current = performance.now() + 250;
+    let timer = 0;
     const stopClick = (ev: MouseEvent) => {
       window.removeEventListener('click', stopClick, true);
+      window.clearTimeout(timer);
+      if (clickSuppressCleanupRef.current === cleanup) clickSuppressCleanupRef.current = null;
       if (ev.isTrusted && ev.detail === 0) return;
       if (ev.target instanceof Element && ev.target.closest('.undo-toast, dialog')) {
         suppressClickUntilRef.current = 0;
@@ -1081,12 +884,60 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
       }
       suppressClickUntilRef.current = 0;
     };
+    const cleanup = () => {
+      window.removeEventListener('click', stopClick, true);
+      window.clearTimeout(timer);
+    };
+    clickSuppressCleanupRef.current = cleanup;
     window.addEventListener('click', stopClick, true);
-    window.setTimeout(() => window.removeEventListener('click', stopClick, true), 260);
+    timer = window.setTimeout(() => {
+      cleanup();
+      if (clickSuppressCleanupRef.current === cleanup) clickSuppressCleanupRef.current = null;
+    }, 260);
   }, []);
 
+  const installClickSuppressorUntilRelease = useCallback(
+    (pointerId: number) => {
+      clickSuppressCleanupRef.current?.();
+      suppressClickUntilRef.current = Number.POSITIVE_INFINITY;
+      const stopClick = (ev: MouseEvent) => {
+        if (ev.isTrusted && ev.detail === 0) return;
+        if (ev.target instanceof Element && ev.target.closest('.undo-toast, dialog')) {
+          clearClickSuppressor();
+          return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+      };
+      const onRelease = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup();
+        installClickSuppressor();
+      };
+      const onReset = () => {
+        clearClickSuppressor();
+      };
+      const cleanup = () => {
+        window.removeEventListener('click', stopClick, true);
+        window.removeEventListener('pointerup', onRelease, true);
+        window.removeEventListener('pointercancel', onRelease, true);
+        window.removeEventListener('pointerdown', onReset, true);
+        window.removeEventListener('blur', onReset);
+        if (clickSuppressCleanupRef.current === cleanup) clickSuppressCleanupRef.current = null;
+      };
+      clickSuppressCleanupRef.current = cleanup;
+      window.addEventListener('click', stopClick, true);
+      window.addEventListener('pointerup', onRelease, true);
+      window.addEventListener('pointercancel', onRelease, true);
+      window.addEventListener('pointerdown', onReset, true);
+      window.addEventListener('blur', onReset);
+    },
+    [clearClickSuppressor, installClickSuppressor],
+  );
+
   const teardownSession = useCallback(
-    (wasDrag: boolean) => {
+    (wasDrag: boolean, opts?: { waitForPointerRelease?: number }) => {
       const sess = activeSessionRef.current;
       if (sess && sess.captured && sess.triggerEl?.isConnected) {
         try {
@@ -1101,20 +952,32 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
       cleanupRef.current = null;
       activeSessionRef.current = null;
       setDragState(null);
-      if (wasDrag) installClickSuppressor();
+      if (wasDrag) {
+        if (opts?.waitForPointerRelease !== undefined) {
+          installClickSuppressorUntilRelease(opts.waitForPointerRelease);
+        } else {
+          installClickSuppressor();
+        }
+      }
     },
-    [installClickSuppressor],
+    [installClickSuppressor, installClickSuppressorUntilRelease],
   );
 
   const cancelDrag = useCallback(() => {
     const sess = activeSessionRef.current;
     if (!sess) return;
     const wasStarted = sess.started;
-    teardownSession(wasStarted);
+    teardownSession(wasStarted, wasStarted ? { waitForPointerRelease: sess.pointerId } : undefined);
     if (wasStarted) latestRef.current.onDragCancel?.();
   }, [teardownSession]);
 
-  useEffect(() => () => teardownSession(false), [teardownSession]);
+  useEffect(
+    () => () => {
+      teardownSession(false);
+      clearClickSuppressor();
+    },
+    [teardownSession, clearClickSuppressor],
+  );
 
   const beginPointerDrag = useCallback(
     (sess: ActivePointerSession) => {
@@ -1157,7 +1020,6 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
                 },
                 {
                   asOf: live.asOf,
-                  readinessGuard: live.occurrenceReadinessGuard,
                 },
               );
             }
@@ -1179,7 +1041,6 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
             },
             {
               asOf: live.asOf,
-              readinessGuard: live.readinessGuard,
             },
           );
         } else if (!sess.sourceReadiness.canMove) {
@@ -1187,16 +1048,12 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
             status: 'blocked',
             canApply: false,
             requiresConfirmation: false,
-            blockers: sess.sourceReadiness.blockers.map((b) => ({
-              ...b,
-              fromReadinessGuard: true,
-            })),
+            blockers: [...sess.sourceReadiness.blockers],
             overrides: [],
           };
         }
 
         sess.lastResolved = resolved;
-        sess.lastEvaluation = evaluation;
         setDragState({
           mode: sess.mode,
           source: sess.source,
@@ -1204,12 +1061,9 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
           studentName: sess.studentName,
           durationMin: sess.durationMin,
           participantCount: sess.participantCount,
-          sourceEventId: sess.sourceEventId,
           pointer: point,
           resolvedTarget: resolved,
           evaluation,
-          sourceReadiness: sess.sourceReadiness,
-          occurrenceReadiness: sess.occurrenceReadiness,
         });
       };
 
@@ -1218,7 +1072,7 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
         const point = makePoint(ev);
 
         if (!sess.started) {
-          if (!hasExceededDragThreshold(sess.startX, sess.startY, ev.clientX, ev.clientY, latestRef.current.thresholdPx)) {
+          if (!hasExceededDragThreshold(sess.startX, sess.startY, ev.clientX, ev.clientY, DRAG_THRESHOLD_PX)) {
             return;
           }
           sess.started = true;
@@ -1260,42 +1114,32 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
         if (sess.mode === 'occurrence' && sess.occurrenceSource) {
           const occSource = sess.occurrenceSource;
           const freshReadiness = checkSourceOccurrenceReadiness(live.data, occSource);
-
-          if (resolved.destination.kind === 'existing-occurrence') {
-            const occDest: OccurrenceMoveDestination = {
-              date: resolved.destination.targetDate,
-              start: resolved.highlight?.startMin ?? 0,
-              minutes: sess.durationMin,
-            };
-            const request: OccurrenceMoveRequest = {
-              sourcePlanId: occSource.sourcePlanId,
-              sourceDate: occSource.sourceDate,
-              destination: occDest,
-            };
-            const blockedEval = buildOccupiedOccurrenceBlockResult(freshReadiness);
-            live.onOccurrenceMoveBlocked?.(blockedEval, request);
-            return;
-          }
-
-          const occDest: OccurrenceMoveDestination = {
-            date: resolved.destination.date,
-            start: resolved.destination.start,
-            minutes: resolved.destination.minutes ?? sess.durationMin,
-          };
+          const occDest: OccurrenceMoveDestination =
+            resolved.destination.kind === 'existing-occurrence'
+              ? {
+                  date: resolved.destination.targetDate,
+                  start: resolved.highlight?.startMin ?? 0,
+                  minutes: sess.durationMin,
+                }
+              : {
+                  date: resolved.destination.date,
+                  start: resolved.destination.start,
+                  minutes: resolved.destination.minutes ?? sess.durationMin,
+                };
           const request: OccurrenceMoveRequest = {
             sourcePlanId: occSource.sourcePlanId,
             sourceDate: occSource.sourceDate,
             destination: occDest,
           };
-          if (resolved.occupied) {
+
+          if (resolved.destination.kind === 'existing-occurrence' || resolved.occupied) {
             live.onOccurrenceMoveBlocked?.(buildOccupiedOccurrenceBlockResult(freshReadiness), request);
             return;
           }
           const evaluation = evaluateOccurrenceMove(live.data, request, {
             asOf: live.asOf,
-            readinessGuard: live.occurrenceReadinessGuard,
           });
-          const decision = decideOccurrencePointerDropOutcome(resolved.destination, evaluation, freshReadiness);
+          const decision = decideOccurrencePointerDropOutcome(evaluation);
 
           if (decision.action === 'block') {
             live.onOccurrenceMoveBlocked?.(decision.evaluation, request);
@@ -1314,22 +1158,10 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
           }
 
           // Clean blank-slot ready drop: commit atomically with fresh inside-transaction re-check.
-          let result: OccurrenceMoveCommitResult;
-          if (live.onCommitOccurrenceMove) {
-            result = live.onCommitOccurrenceMove(request, { allowOverrides: false });
-          } else if (live.setData) {
-            result = commitOccurrenceMoveWithStore(live.setData, live.data, request, {
-              asOf: live.asOf,
-              allowOverrides: false,
-              readinessGuard: live.occurrenceReadinessGuard,
-            });
-          } else {
-            result = applyOccurrenceMove(live.data, request, {
-              asOf: live.asOf,
-              allowOverrides: false,
-              readinessGuard: live.occurrenceReadinessGuard,
-            });
-          }
+          const result = commitOccurrenceMoveWithStore(live.setData, live.data, request, {
+            asOf: live.asOf,
+            allowOverrides: false,
+          });
 
           if (result.applied) {
             live.onOccurrenceMoveCommitted?.(result, request);
@@ -1347,14 +1179,12 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
           return;
         }
 
-        // Single-student drop flow (preserved verbatim).
         const request: StudentMoveRequest = {
           ...sess.source,
           destination: resolved.destination,
         };
         const evaluation = evaluateStudentMoveWithReadiness(live.data, request, {
           asOf: live.asOf,
-          readinessGuard: live.readinessGuard,
         });
         const decision = decidePointerDropOutcome(resolved.destination, evaluation);
 
@@ -1375,22 +1205,10 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
         }
 
         // Clean empty-slot ready drop: commit immediately with fresh inside-transaction re-check.
-        let result: StudentMoveCommitResult;
-        if (live.onCommitMove) {
-          result = live.onCommitMove(request, { allowOverrides: false });
-        } else if (live.setData) {
-          result = commitStudentMoveWithStore(live.setData, live.data, request, {
-            asOf: live.asOf,
-            allowOverrides: false,
-            readinessGuard: live.readinessGuard,
-          });
-        } else {
-          result = applyStudentMoveWithReadiness(live.data, request, {
-            asOf: live.asOf,
-            allowOverrides: false,
-            readinessGuard: live.readinessGuard,
-          });
-        }
+        const result = commitStudentMoveWithStore(live.setData, live.data, request, {
+          asOf: live.asOf,
+          allowOverrides: false,
+        });
 
         if (result.applied) {
           live.onMoveCommitted?.(result, request);
@@ -1421,7 +1239,7 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
           ev.preventDefault();
           ev.stopPropagation();
         }
-        teardownSession(wasStarted);
+        teardownSession(wasStarted, wasStarted ? { waitForPointerRelease: sess.pointerId } : undefined);
         if (wasStarted) latestRef.current.onDragCancel?.();
       };
 
@@ -1473,7 +1291,6 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
           started: false,
           captured: false,
           lastResolved: null,
-          lastEvaluation: null,
         });
       },
     }),
@@ -1490,9 +1307,7 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
         'data-drag-plan-id': source.sourcePlanId,
         'data-drag-date': source.sourceDate,
         'data-drag-blocked': readiness.canMove ? 'false' : 'true',
-        title:
-          meta?.title ??
-          (blockedMsg ?? 'Drag to move this session on this date'),
+        title: blockedMsg ?? 'Drag to move this session on this date',
         onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
           // Ignore right/middle click on mouse.
           if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -1518,8 +1333,8 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
               sourceDate: source.sourceDate,
             },
             occurrenceSource: source,
-            studentName: meta?.label ?? summary.label,
-            durationMin: meta?.durationMin ?? sourcePlan?.minutes ?? 30,
+            studentName: summary.label,
+            durationMin: sourcePlan?.minutes ?? 30,
             participantCount: summary.participantIds.length,
             sourceEventId: cardCtx.sourceEventId,
             grabOffsetY: cardCtx.grabOffsetY,
@@ -1529,7 +1344,6 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
             started: false,
             captured: false,
             lastResolved: null,
-            lastEvaluation: null,
           });
         },
       };
@@ -1568,12 +1382,9 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
       sourcePlanId: activePlanId,
       sourceDate: activeDate,
       durationMin: activeDurationMin,
-      evaluateCandidate: createOccurrenceMoveCandidateEvaluator(data, occSource, {
-        asOf,
-        readinessGuard: occurrenceReadinessGuard,
-      }),
+      evaluateCandidate: createOccurrenceMoveCandidateEvaluator(data, occSource, { asOf }),
     };
-  }, [activeMode, activePlanId, activeDate, activeStudentId, activeDurationMin, data, asOf, occurrenceReadinessGuard]);
+  }, [activeMode, activePlanId, activeDate, activeStudentId, activeDurationMin, data, asOf]);
 
   const hl = dragState?.resolvedTarget?.highlight;
   const dropTargetEventId = hl?.targetEventId ?? null;
@@ -1608,13 +1419,11 @@ export function useSessionStudentDrag(options: UseSessionStudentDragOptions): Us
 }
 
 export interface SessionStudentDragHandleProps {
-  source: StudentMoveSource;
   studentName: string;
   bindProps: DragHandleBindProps;
   isDragging?: boolean;
   isBlocked?: boolean;
   className?: string;
-  children?: ReactNode;
 }
 
 /**
@@ -1627,7 +1436,6 @@ export function SessionStudentDragHandle({
   isDragging = false,
   isBlocked = false,
   className,
-  children,
 }: SessionStudentDragHandleProps) {
   return (
     <span
@@ -1637,42 +1445,6 @@ export function SessionStudentDragHandle({
       title={isBlocked ? `${studentName} cannot be moved` : `Drag ${studentName} to another slot`}
     >
       <GripVertical size={14} strokeWidth={2.2} aria-hidden="true" />
-      {children}
-    </span>
-  );
-}
-
-export interface SessionOccurrenceDragHandleProps {
-  source: OccurrenceMoveSource;
-  label: string;
-  bindProps: OccurrenceDragHandleBindProps;
-  isDragging?: boolean;
-  isBlocked?: boolean;
-  className?: string;
-  children?: ReactNode;
-}
-
-/**
- * Composable non-button pointer drag grip for moving a whole planned occurrence on its exact date.
- * Uses `touch-action: none` ONLY on the actual grip and never nests buttons.
- */
-export function SessionOccurrenceDragHandle({
-  label,
-  bindProps,
-  isDragging = false,
-  isBlocked = false,
-  className,
-  children,
-}: SessionOccurrenceDragHandleProps) {
-  return (
-    <span
-      {...bindProps}
-      role="presentation"
-      className={`ssm-drag-handle ssm-occurrence-drag-handle${isDragging ? ' is-dragging' : ''}${isBlocked ? ' is-blocked' : ''}${className ? ` ${className}` : ''}`}
-      title={bindProps.title ?? (isBlocked ? `${label} cannot be moved` : `Drag ${label} to another slot`)}
-    >
-      <GripVertical size={14} strokeWidth={2.2} aria-hidden="true" />
-      {children}
     </span>
   );
 }
@@ -1681,8 +1453,6 @@ export interface SessionStudentDragPreviewProps {
   dragState: ActiveStudentDragState | null;
   /** Optional precomputed availability map to display a compact PII-free slot note when hovering. */
   availabilityMap?: DragAvailabilityMap | null;
-  /** Optional pre-resolved availability cell for the hovered slot. */
-  availabilityCell?: DragAvailabilityCell | null;
 }
 
 /**
@@ -1693,7 +1463,6 @@ export interface SessionStudentDragPreviewProps {
 export function SessionStudentDragPreview({
   dragState,
   availabilityMap,
-  availabilityCell,
 }: SessionStudentDragPreviewProps) {
   if (!dragState) return null;
 
@@ -1741,11 +1510,9 @@ export function SessionStudentDragPreview({
 
   const hl = resolvedTarget?.highlight;
   const resolvedAvailabilityCell =
-    availabilityCell !== undefined
-      ? availabilityCell
-      : availabilityMap && hl && !hl.targetEventId
-        ? getDragAvailabilityCell(availabilityMap, hl.date, hl.startMin)
-        : null;
+    availabilityMap && hl && !hl.targetEventId
+      ? getDragAvailabilityCell(availabilityMap, hl.date, hl.startMin)
+      : null;
 
   const effectiveDuration = hl?.durationMin ?? durationMin;
   const occurrenceMetaText = isOccurrence

@@ -10,13 +10,35 @@ import { useDialogs } from './Dialog';
 import { useNav } from '../lib/nav';
 import { addDaysISO, ageNow, ageString, fmtDate, todayISO } from '../lib/dates';
 import { CASELOAD_EVAL_CHECKLIST_ITEMS, caseloadEvalInternalDue, caseloadEvalRole, checklistCount, hasConsent, nextChecklistItem, noSpeechTesting, reevalFederalDue, reevalLockDate, reevalTriennial } from '../lib/evals';
+import { applyCaseloadEvalSave } from '../lib/caseloadEvalTriennial';
 import { calendarNote } from '../lib/schoolDays';
 import { EVAL_ROLE_LABEL, INTERNAL_DUE_SCHOOL_DAYS, PEER_REQUEST_SCHOOL_DAYS, peerRequestBy, reedBy, triennialPlanningTarget, threeYearsAfter } from '../lib/texasRules';
 import { defaultReasons } from '../lib/caseloadEvalAgenda';
 import { activeStudents, listName, personName } from '../lib/people';
 import { DEFAULT_SCHOOL_DAY } from '../lib/schedule';
 import { finalizeAppointmentTime } from '../lib/timedCommitments';
-import { REED_OUTCOMES, type AppData, type CaseloadEval, type CaseloadEvalChecklist } from '../lib/types';
+import { REED_OUTCOMES, type AppData, type CaseloadEval, type CaseloadEvalChecklist, type Settings, type Student } from '../lib/types';
+
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+
+/** Student-switch patch for a new re-eval: replaces reasons/areas when empty or still matching the previous student's defaults. */
+export function pickNewReEvalStudentPatch(
+  ev: Pick<CaseloadEval, 'reasons' | 'areasOfConcern'>,
+  prevStudent: Student | undefined,
+  nextStudent: Student | undefined,
+  settings: Settings,
+): Pick<CaseloadEval, 'studentId' | 'reasons' | 'areasOfConcern'> {
+  const prevReasons = prevStudent ? defaultReasons(prevStudent, settings) : [];
+  const prevAreas = prevStudent ? prevStudent.goalAreas : [];
+  const replaceReasons = !ev.reasons.length || (Boolean(prevStudent) && sameList(ev.reasons, prevReasons));
+  const replaceAreas = !ev.areasOfConcern.length || (Boolean(prevStudent) && sameList(ev.areasOfConcern, prevAreas));
+  return {
+    studentId: nextStudent?.id ?? '',
+    reasons: replaceReasons ? (nextStudent ? defaultReasons(nextStudent, settings) : []) : ev.reasons,
+    areasOfConcern: replaceAreas ? (nextStudent ? [...nextStudent.goalAreas] : []) : ev.areasOfConcern,
+  };
+}
 
 /** Add or edit one re-eval: who, why, the dates in the order of the work, and the checklist. */
 export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onCancel }: {
@@ -52,6 +74,7 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
   const name = personName(data, ev.studentId);
   const noSpeech = noSpeechTesting(ev);
   const lock = reevalLockDate(ev);
+  const triennialPlan = applyCaseloadEvalSave(data, ev, editing);
   const ardDays = settings.reevalArdDays ?? 30;
 
   // One truth for consent: the date drives the "Consent to eval" item.
@@ -69,21 +92,17 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
   const tick = (key: keyof CaseloadEvalChecklist, on: boolean) => set(tickPatch(ev, key, on));
 
   const pickStudent = (studentId: string) => {
-    const s = data.students.find((x) => x.id === studentId);
-    // A new re-eval starts with the student's reasons and areas, unless some were already picked.
-    if (!editing && s) {
-      set({
-        studentId,
-        reasons: ev.reasons.length ? ev.reasons : defaultReasons(s, settings),
-        areasOfConcern: ev.areasOfConcern.length ? ev.areasOfConcern : [...s.goalAreas],
-      });
+    // A new re-eval starts with the student's reasons and areas, unless some were edited by hand.
+    if (!editing) {
+      const s = data.students.find((x) => x.id === studentId);
+      set(pickNewReEvalStudentPatch(ev, student, s, settings));
     } else set({ studentId });
   };
 
   const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
   const requestCancel = useDiscardGuard(dirty, onCancel, 're-eval');
-  // An optional testing time must be a whole start + length pair; it only saves with a testing date.
-  const timeError = ev.assessmentDate ? appointmentTimeError(ev) : '';
+  // An optional testing time must be a whole start + length pair; it only applies when speech testing is shown.
+  const timeError = !noSpeech && ev.assessmentDate ? appointmentTimeError(ev) : '';
   const openSettings = async () => {
     if (dirty && !(await confirm({ title: 'Leave without saving this re-eval?', confirmLabel: 'Leave', cancelLabel: 'Keep editing' }))) return;
     go('customize', {}, 'link');
@@ -100,6 +119,25 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
     student.triennialDue && `Triennial due ${dueText(cycleMark(student, 'triennial'))}`,
     student.annualDue && `Annual due ${dueText(cycleMark(student, 'annual'))}`,
   ].filter(Boolean).join(' · ');
+
+  const reportField = (label: string) => (
+    <label className="field ce-field-single">
+      {label}
+      <input type="date" value={futureReport || (ev.reportDate ?? '')} aria-invalid={futureReport ? true : undefined} onChange={(e) => setReportDate(e.target.value)} />
+      {!futureReport && ev.reportDate && ev.reportDate > todayISO() && (
+        <Hint danger>
+          {fmtDate(ev.reportDate)} hasn’t happened yet, but the report counts as written.{' '}
+          <button type="button" className="link-btn" onClick={() => setReportDate('')}>Clear date</button>
+        </Hint>
+      )}
+      {futureReport && <Hint danger>{fmtDate(futureReport)} hasn’t happened yet, so it won’t be saved. Enter it once the report is written.</Hint>}
+      <span className="field-hint">
+        {lock
+          ? <>Next triennial · {dueText(cycleMark({ annualDue: '', triennialDue: triennialPlanningTarget(lock), triennialStatutoryDue: threeYearsAfter(lock) }, 'triennial'))}<br />Revision ARD due by {fmtDate(addDaysISO(lock, ardDays))}.</>
+          : `Enter the date the team finalized the report. The triennial restarts then. The revision ARD is due within ${ardDays} days.`}
+      </span>
+    </label>
+  );
 
   return (
     <FormDrawer
@@ -164,28 +202,13 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
         {ev.reedOutcome === 'noTesting' && (
           <p className="ce-form-note">
             {lock
-              ? <>Saving updates the triennial dates.<br />{dueText(cycleMark({ annualDue: '', triennialDue: triennialPlanningTarget(lock), triennialStatutoryDue: threeYearsAfter(lock) }, 'triennial'))}</>
+              ? triennialPlan.triennial.kind === 'updated'
+                ? <>Saving updates the triennial dates.<br />{dueText(cycleMark({ annualDue: '', triennialDue: triennialPlanningTarget(lock), triennialStatutoryDue: threeYearsAfter(lock) }, 'triennial'))}</>
+                : <>Triennial from this REED · {dueText(cycleMark({ annualDue: '', triennialDue: triennialPlanningTarget(lock), triennialStatutoryDue: threeYearsAfter(lock) }, 'triennial'))}</>
               : 'Enter the REED date to calculate the next triennial target.'}
           </p>
         )}
-        {ev.reedOutcome === 'otherTesting' && (
-          <label className="field ce-field-single">
-            Team report locked (optional)
-            <input type="date" value={futureReport || (ev.reportDate ?? '')} aria-invalid={futureReport ? true : undefined} onChange={(e) => setReportDate(e.target.value)} />
-            {!futureReport && ev.reportDate && ev.reportDate > todayISO() && (
-              <Hint danger>
-                {fmtDate(ev.reportDate)} hasn’t happened yet, but the report counts as written.{' '}
-                <button type="button" className="link-btn" onClick={() => setReportDate('')}>Clear date</button>
-              </Hint>
-            )}
-            {futureReport && <Hint danger>{fmtDate(futureReport)} hasn’t happened yet, so it won’t be saved. Enter it once the report is written.</Hint>}
-            <span className="field-hint">
-              {lock
-                ? <>Next triennial · {dueText(cycleMark({ annualDue: '', triennialDue: triennialPlanningTarget(lock), triennialStatutoryDue: threeYearsAfter(lock) }, 'triennial'))}<br />Revision ARD due by {fmtDate(addDaysISO(lock, ardDays))}.</>
-                : `Enter the date the team finalized the report. The triennial restarts then. The revision ARD is due within ${ardDays} days.`}
-            </span>
-          </label>
-        )}
+        {ev.reedOutcome === 'otherTesting' && reportField('Team report locked (optional)')}
         {!noSpeech && (
           <>
           <div className="drawer-field-pair">
@@ -234,22 +257,7 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
             onChange={(time) => set(time)}
           />
 
-            <label className="field ce-field-single">
-              Report locked
-              <input type="date" value={futureReport || (ev.reportDate ?? '')} aria-invalid={futureReport ? true : undefined} onChange={(e) => setReportDate(e.target.value)} />
-              {!futureReport && ev.reportDate && ev.reportDate > todayISO() && (
-                <Hint danger>
-                  {fmtDate(ev.reportDate)} hasn’t happened yet, but the report counts as written.{' '}
-                  <button type="button" className="link-btn" onClick={() => setReportDate('')}>Clear date</button>
-                </Hint>
-              )}
-              {futureReport && <Hint danger>{fmtDate(futureReport)} hasn’t happened yet, so it won’t be saved. Enter it once the report is written.</Hint>}
-              <span className="field-hint">
-                {lock
-                  ? <>Next triennial · {dueText(cycleMark({ annualDue: '', triennialDue: triennialPlanningTarget(lock), triennialStatutoryDue: threeYearsAfter(lock) }, 'triennial'))}<br />Revision ARD due by {fmtDate(addDaysISO(lock, ardDays))}.</>
-                  : `Enter the date the team finalized the report. The triennial restarts then. The revision ARD is due within ${ardDays} days.`}
-              </span>
-            </label>
+          {reportField('Report locked')}
           </>
         )}
 

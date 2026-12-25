@@ -41,6 +41,23 @@ const LIST_GROUPS: { tab: string; lists: [keyof DropdownLists, string][] }[] = [
   { tab: 'Initial evals', lists: [['initialEvalReason', 'Reason for eval']] },
 ];
 
+export type DayCountKey = 'caseloadEvalDays' | 'initialIepDays' | 'reevalArdDays';
+
+/** Normalize a day-count edit: blank restores the default; values below 1 (or non-finite) are refused. */
+export function normalizeDayCount(key: DayCountKey, next: number | null, current: number): number {
+  if (next === null) return defaultSettings()[key];
+  if (!Number.isFinite(next) || next < 1) return current;
+  return Math.round(next);
+}
+
+/** Rename one dropdown list option, refusing blank, unchanged, or duplicate values. */
+export function renameListItem(items: string[], index: number, raw: string): string[] | null {
+  const current = items[index];
+  const next = raw.trim();
+  if (!next || next === current || items.includes(next)) return null;
+  return items.map((x, k) => (k === index ? next : x));
+}
+
 function ListEditor({ items, onChange }: { items: string[]; onChange: (v: string[]) => void }) {
   const [draft, setDraft] = useState('');
   const move = (i: number, d: -1 | 1) => {
@@ -63,8 +80,8 @@ function ListEditor({ items, onChange }: { items: string[]; onChange: (v: string
           <TextInput
             value={it}
             onCommit={(v) => {
-              const t = v.trim();
-              if (t && t !== it) onChange(items.map((x, k) => (k === i ? t : x)));
+              const next = renameListItem(items, i, v);
+              if (next) onChange(next);
             }}
           />
           <button
@@ -185,6 +202,10 @@ export default function Customize() {
   const { data, setSettings } = useStore();
   const s = data.settings;
   const set = <K extends keyof SettingsT>(k: K, v: SettingsT[K]) => setSettings((p) => ({ ...p, [k]: v }));
+  const setDayCount = (k: DayCountKey, v: number | null) => {
+    const next = normalizeDayCount(k, v, s[k]);
+    if (next !== s[k]) set(k, next);
+  };
   const palette = effectivePalette(s.palette);
 
   return (
@@ -250,15 +271,15 @@ export default function Customize() {
           <div className="cz-days">
             <label className="field">
               <span>Re-eval report · Calendar days after consent</span>
-              <NumberInput value={s.caseloadEvalDays} onCommit={(v) => set('caseloadEvalDays', v ?? 0)} />
+              <NumberInput value={s.caseloadEvalDays} onCommit={(v) => setDayCount('caseloadEvalDays', v)} />
             </label>
             <label className="field">
               <span>Initial ARD · Calendar days after the report is locked, up to 30</span>
-              <NumberInput value={s.initialIepDays} onCommit={(v) => set('initialIepDays', v ?? 0)} />
+              <NumberInput value={s.initialIepDays} onCommit={(v) => setDayCount('initialIepDays', v)} />
             </label>
             <label className="field">
               <span>Revision ARD · Calendar days after the re-eval is locked</span>
-              <NumberInput value={s.reevalArdDays} onCommit={(v) => set('reevalArdDays', v ?? 0)} />
+              <NumberInput value={s.reevalArdDays} onCommit={(v) => setDayCount('reevalArdDays', v)} />
             </label>
             <p className="field-hint">The re-eval count is the legal deadline. The initial ARD’s legal deadline (30 calendar days, or the summer rule) is calculated separately. Check district breaks and summer ESY exceptions against your school calendar.</p>
           </div>

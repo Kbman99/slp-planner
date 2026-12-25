@@ -92,39 +92,39 @@ export function initialArdRule(
   reportDate: string,
   reportRule?: Pick<EvalReportRule, 'date' | 'june30'>,
 ): InitialArdRule {
+  const afterSummerRule = (anchor: string, rule: string, june30: boolean): InitialArdRule | null => {
+    const start = summerEnds(t, anchor);
+    if (!start) return null;
+    // Count from the day before the first day, so that day is number one.
+    const date = addSchoolDays(t, addDaysISO(start, -1), 15);
+    return {
+      date,
+      rule,
+      afterSummer: true,
+      june30,
+      summerEsy: false,
+      estimated: isEstimatedCount(t, anchor, date),
+      note: calendarNote(t, anchor, date),
+    };
+  };
   if (reportRule?.june30 && parseISO(reportRule.date)) {
-    const start = summerEnds(t, reportRule.date);
-    if (start) {
-      // Count from the day before the first day, so that day is number one.
-      const date = addSchoolDays(t, addDaysISO(start, -1), 15);
-      return {
-        date,
-        rule: '15th school day of next year. The June 30 rule applies even if the report is ready early',
-        afterSummer: true,
-        june30: true,
-        summerEsy: false,
-        estimated: isEstimatedCount(t, reportRule.date, date),
-        note: calendarNote(t, reportRule.date, date),
-      };
-    }
+    const res = afterSummerRule(
+      reportRule.date,
+      '15th school day of next year. The June 30 rule applies even if the report is ready early',
+      true,
+    );
+    if (res) return res;
   }
   if (!parseISO(reportDate)) {
     return { date: '', rule: '', afterSummer: false, june30: false, summerEsy: false, estimated: false, note: '' };
   }
   const legal30 = addDaysISO(reportDate, 30);
-  const start = summerEnds(t, legal30);
-  if (start) {
-    const date = addSchoolDays(t, addDaysISO(start, -1), 15);
-    return {
-      date,
-      rule: '15th school day of next year, because the 30th calendar day falls in summer',
-      afterSummer: true,
-      june30: false,
-      summerEsy: false,
-      estimated: isEstimatedCount(t, legal30, date),
-      note: calendarNote(t, legal30, date),
-    };
-  }
+  const res = afterSummerRule(
+    legal30,
+    '15th school day of next year, because the 30th calendar day falls in summer',
+    false,
+  );
+  if (res) return res;
   return {
     date: legal30,
     rule: '30 calendar days after the written report',

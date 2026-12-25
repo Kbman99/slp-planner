@@ -26,7 +26,7 @@ import { useNav, useVisitState, type NavParams } from '../lib/nav';
 import { DataTable, type Column } from '../components/DataTable';
 import { BirthdayCake } from '../components/BirthdayCake';
 import { useDialogs } from '../components/Dialog';
-import { IconChip, Page, Stat, useFindShortcut } from '../components/Page';
+import { ARIA_MOD, IconChip, MOD, Page, Stat, useFindShortcut } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
 import { MoveSessionActionButton, SessionOccurrenceMoveDialog, type PendingOccurrenceMoveConfirmation } from '../components/SessionOccurrenceMove';
 import { SessionDragAvailabilityLayer, SessionDragAvailabilityLegend, useDragAvailabilityMap } from '../components/SessionDragAvailabilityLayer';
@@ -47,13 +47,13 @@ import { Confetti } from '../components/Confetti';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { isBillableLog, matchesPersonFilter } from '../lib/billing';
 import { emptyGoalScore, newPlannedSession, newSessionLog } from '../lib/defaults';
-import { MONTH_NAMES, addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
+import { DOW, MONTH_NAMES, addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
 import { birthdaysOn, findPerson, listShortName, personName, personOptions, scoreLabel, studentOptions } from '../lib/people';
 import { computeTracker, weekStreak, type TrackerResult } from '../lib/tracker';
 import { streakLine } from '../lib/pip';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
-import { track, trackSessionPeek } from '../lib/telemetry';
+import { track } from '../lib/telemetry';
 import { opensPlan } from '../lib/sessionPeek';
 import { peekContent, useListPeek } from '../components/SessionPeek';
 import {
@@ -72,7 +72,7 @@ import { DEFAULT_SCHOOL_DAY, SLOT_MIN, conflictLines, effectivePlanStudentIds, f
 import { plannedOpenRequest } from '../lib/sessionDraft';
 import { effectivePlanSetting } from '../lib/sessionSetting';
 import type { StudentMoveDestination } from '../lib/sessionMove';
-import { checkSourceOccurrenceReadiness, type OccurrenceMoveSource, type OccurrenceMoveTargetSummary } from '../lib/sessionOccurrenceMove';
+import { checkSourceOccurrenceReadiness, type OccurrenceMoveSource } from '../lib/sessionOccurrenceMove';
 import { checkSourceParticipantReadiness } from '../lib/sessionMoveReadiness';
 import { minuteToOffsetPx, computeWeekTimeRange, DEFAULT_EVENT_DURATION_MIN, DEFAULT_HOUR_HEIGHT_PX } from '../lib/sessionWeekGridGeometry';
 import {
@@ -96,8 +96,6 @@ export function sessionPersonOptions(data: AppData): Opt[] {
     ...all.filter((o) => o.kind === 'initialEval'),
   ];
 }
-
-export { sessionPersonLabel };
 
 function rememberDrafts(all: boolean) {
   place.allDrafts = all;
@@ -263,18 +261,14 @@ const RANGE_OPTS = [
 ];
 
 const DOW_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const DOW_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** "Week of Dec 7–11" for the Monday given. */
 function weekLabel(monday: Date): string {
   const fri = addDays(monday, 4);
-  const end = fri.getMonth() === monday.getMonth() ? `${fri.getDate()}` : `${MONTH_SHORT[fri.getMonth()]} ${fri.getDate()}`;
-  return `Week of ${MONTH_SHORT[monday.getMonth()]} ${monday.getDate()}–${end}`;
+  const monShort = MONTH_NAMES[monday.getMonth()].slice(0, 3);
+  const end = fri.getMonth() === monday.getMonth() ? `${fri.getDate()}` : `${MONTH_NAMES[fri.getMonth()].slice(0, 3)} ${fri.getDate()}`;
+  return `Week of ${monShort} ${monday.getDate()}–${end}`;
 }
-
-/** Logs that count as a session the student received (sheet: billable attendance). */
-const counts = (l: SessionLog) => isBillableLog(l);
 
 /** Students seen and absent in a set of logs: the one unit the day tiles, month cells and day headings count in. */
 interface Tally {
@@ -285,7 +279,7 @@ function tally(logs: SessionLog[]): Tally {
   const out = { seen: 0, absent: 0 };
   for (const l of logs) {
     if (!l.studentId) continue;
-    if (counts(l)) out.seen++;
+    if (isBillableLog(l)) out.seen++;
     else out.absent++;
   }
   return out;
@@ -312,11 +306,6 @@ function weekendTag(iso: string): string {
   return dow === 6 ? 'Sat' : dow === 0 ? 'Sun' : '';
 }
 
-/** Fields a group session shares: editing one in the table edits the whole group. */
-const GROUP_FIELDS = ['date', 'startMinute', 'setting', 'minutes', 'plannedOccurrence'] as const;
-
-const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
-
 /** A session's identity in the lists: its group, or the single log. */
 const sessionKey = (l: SessionLog) => l.groupId || l.id;
 
@@ -337,9 +326,8 @@ interface Place {
   toSee: number;
   week: { offset: number; day: string };
   month: { month: Date; day: string };
-  /** Vertical scroll offsets restored after returning from the logger. */
+  /** Vertical scroll offset restored after returning from the logger. */
   weekScrollTop: number;
-  pageScrollTop: number;
   /** Event id focused/opened in the week grid before entering the logger. */
   focusedEventId: string | null;
   /** Every unfinished session was listed, not just the first few. */
@@ -358,7 +346,6 @@ const place: Place = {
   week: { offset: 0, day: '' },
   month: { month: new Date(0), day: '' },
   weekScrollTop: 0,
-  pageScrollTop: 0,
   focusedEventId: null,
   allDrafts: false,
   focus: null,
@@ -372,14 +359,9 @@ const areaButtons = (area: Element) => [...area.querySelectorAll<HTMLButtonEleme
 function useFocusPlace(back: Back | null) {
   useEffect(() => {
     if (back) {
-      const main = document.querySelector<HTMLElement>('.main');
-      if (main && back.pageScrollTop > 0) {
-        main.scrollTop = back.pageScrollTop;
-      }
       let focused = false;
       if (back.focusedEventId) {
-        const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(back.focusedEventId) : back.focusedEventId.replace(/"/g, '\\"');
-        const evBtn = document.querySelector<HTMLElement>(`.page [data-event-id="${escaped}"]`);
+        const evBtn = document.querySelector<HTMLElement>(`.page [data-event-id="${CSS.escape(back.focusedEventId)}"]`);
         if (evBtn) {
           evBtn.focus({ preventScroll: true });
           const { top, bottom } = evBtn.getBoundingClientRect();
@@ -418,14 +400,34 @@ function useFocusPlace(back: Back | null) {
     document.addEventListener('focusin', onFocus);
     return () => {
       document.removeEventListener('focusin', onFocus);
-      const main = document.querySelector<HTMLElement>('.main');
-      place.pageScrollTop = main ? main.scrollTop : 0;
     };
   }, []); // once, on arrival
 }
 
+/** Keeps the Sessions page fresh when left open past midnight. */
+function useTodayKey(): string {
+  const [key, setKey] = useState(todayISO);
+  useEffect(() => {
+    const sync = () => {
+      const next = todayISO();
+      setKey((prev) => (prev === next ? prev : next));
+    };
+    const timer = window.setInterval(sync, 60_000);
+    const onVisible = () => { if (!document.hidden) sync(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', sync);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', sync);
+    };
+  }, []);
+  const live = todayISO();
+  return live !== key ? live : key;
+}
+
 export default function SessionLogs() {
-  const { data, add, patch, remove, setData } = useStore();
+  const { data, add, remove, setData } = useStore();
   const logSession = useLogSession();
   const nav = useNav();
   const [back, setBack] = useState<Back | null>(() => {
@@ -450,30 +452,27 @@ export default function SessionLogs() {
   useFindShortcut();
   const opts = sessionPersonOptions(data);
 
-  const now = today();
-  const monday = mondayOf(now);
-  const t = useMemo(() => computeTracker(data, today()), [data]);
+  const todayKey = useTodayKey();
+  const now = useMemo(() => parseISO(todayKey) ?? today(), [todayKey]);
+  const monday = useMemo(() => mondayOf(now), [now]);
+  const t = useMemo(() => computeTracker(data, now), [data, todayKey]);
   const weekExpected = t.rows.reduce((n, r) => n + r.weekExpected, 0);
   const weekLogged = t.rows.reduce((n, r) => n + Math.min(r.weekLogged, r.weekExpected), 0);
   const owed = t.rows.reduce((n, r) => n + Math.max(r.owed, 0), 0);
-  const unbilled = data.sessionLogs.filter((l) => !l.billed && counts(l)).length;
+  const unbilled = data.sessionLogs.filter((l) => !l.billed && isBillableLog(l)).length;
   const weekNote = t.weekType && t.weekType !== 'Direct' ? ` · ${t.weekType} week` : '';
-  const streak = useMemo(() => weekStreak(data, today()), [data]);
+  const streak = useMemo(() => weekStreak(data, now), [data, todayKey]);
   const toSeeIds = new Set(t.toSee.map((s) => s.studentId));
   const pickedNow = picked.filter((id) => toSeeIds.has(id));
   /** Students are ticked: the pick bar's button is the page's one primary. */
-  const picking = !calendar && (view === 'week' || view === 'today') && pickedNow.length > 0;
+  const picking = (view === 'week' || view === 'today') && pickedNow.length > 0;
 
   /** Table edits; date, startMinute, setting, minutes and plannedOccurrence on a group row stay consistent across the group. */
-  const patchLog = (id: string, p: Partial<SessionLog>) => {
-    const row = data.sessionLogs.find((l) => l.id === id);
-    const shared = GROUP_FIELDS.filter((k) => k in p);
-    if (!row?.groupId || !shared.length) return patch('sessionLogs', id, p);
+  const patchLog = (id: string, p: Partial<SessionLog>) =>
     setData((d) => ({
       ...d,
       sessionLogs: patchGroupSessionLogs(d.sessionLogs, id, p),
     }));
-  };
 
   // The week's milestone: the last student still to see gets logged while the page is open. Plays once.
   const toSeeCount = t.toSee.length;
@@ -495,9 +494,9 @@ export default function SessionLogs() {
       className={view === v ? 'on' : ''}
       onClick={() => {
         setBack(null);
-        if (!calendar) setNavDate('');
+        setNavDate('');
         setView(v);
-        if (!calendar && v !== 'today') track('feature', 'view', 'sessions', v);
+        if (v !== 'today') track('feature', 'view', 'sessions', v);
       }}
     >
       {label}
@@ -530,9 +529,9 @@ export default function SessionLogs() {
   }
   return (
     <Page
-      title={calendar ? "Calendar" : "Sessions"}
-      subtitle={calendar ? undefined : `${weekLabel(monday)} · Today is ${DOW_LONG[now.getDay()]}, ${MONTH_SHORT[now.getMonth()]} ${now.getDate()}${weekNote}`}
-      stats={!calendar && (
+      title="Sessions"
+      subtitle={`${weekLabel(monday)} · Today is ${DOW_LONG[now.getDay()]}, ${MONTH_NAMES[now.getMonth()].slice(0, 3)} ${now.getDate()}${weekNote}`}
+      stats={
         <>
           {weekExpected > 0 && <Stat value={`${weekLogged} of ${weekExpected}`} label="logged this week" />}
           {streak >= 2 && (
@@ -547,7 +546,7 @@ export default function SessionLogs() {
           <Stat value={owed} label={owed === 1 ? 'makeup owed' : 'makeups owed'} tone={owed ? 'warning' : undefined} />
           <Stat value={unbilled} label="not billed" onClick={() => nav.go('billing')} />
         </>
-      )}
+      }
       actions={
         <>
           <div className="seg" role="group" aria-label="View">
@@ -559,9 +558,9 @@ export default function SessionLogs() {
           <button
             type="button"
             data-tour-anchor="log-session"
-            className={picking || calendar ? 'btn' : 'btn btn-primary'}
-            title={`Log session (${IS_MAC ? 'Cmd' : 'Ctrl'}+L)`}
-            aria-keyshortcuts={IS_MAC ? 'Meta+L' : 'Control+L'}
+            className={picking ? 'btn' : 'btn btn-primary'}
+            title={`Log session (${MOD}+L)`}
+            aria-keyshortcuts={`${ARIA_MOD}+L`}
             onClick={() => logSession({ studentIds: [] })}
           >
             <Plus size={18} strokeWidth={2.6} aria-hidden /> Log session
@@ -570,7 +569,7 @@ export default function SessionLogs() {
       }
     >
       {tablePeek.panel}
-      {!calendar && <UnfinishedSessions remember={rememberDrafts} showAll={back?.allDrafts ?? false} />}
+      <UnfinishedSessions remember={rememberDrafts} showAll={back?.allDrafts ?? false} />
       {milestone === 'playing' && <Confetti onDone={() => setMilestone('done')} />}
       {view === 'week' || view === 'today' ? (
         weekView
@@ -762,6 +761,14 @@ function WeekView({
 
   const isThisWeek = offset === 0;
   const isPast = offset < 0;
+  const prevTd = useRef(td);
+  useEffect(() => {
+    if (prevTd.current !== td) {
+      const oldTd = prevTd.current;
+      prevTd.current = td;
+      if (isThisWeek && day === oldTd) setDay(td);
+    }
+  }, [td, isThisWeek, day]);
   const navigated = useRef(false);
   const goWeek = (n: number) => {
     closeSearch();
@@ -804,7 +811,7 @@ function WeekView({
   const togglePick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   /** Earlier days can be caught up from the checklist: Log goes to the picked day, and says so. Otherwise it's today. */
   const logDay = day < td ? day : undefined;
-  const logOn = logDay ? ` on ${DOW_SHORT[parseISO(logDay)!.getDay()]}` : day > td ? ' today' : '';
+  const logOn = logDay ? ` on ${DOW[parseISO(logDay)!.getDay()]}` : day > td ? ' today' : '';
   // The ticks stay until a session is saved, so Back from the logger finds them.
   const logPicked = () => logSession({ studentIds: pickedNow, date: logDay });
 
@@ -865,7 +872,7 @@ function WeekView({
         return;
       }
     }
-    if (event) trackSessionPeek('open');
+    if (event) track('feature', 'session_peek', 'open');
     setSelectedEventId(id);
   };
 
@@ -888,10 +895,10 @@ function WeekView({
     return { sourcePlanId: projected.planId, sourceDate: projected.planDate };
   };
 
-  const finishOccurrenceMove = (target?: OccurrenceMoveTargetSummary) => {
+  const finishOccurrenceMove = (target?: { planId?: string; date?: string }) => {
     setSelectedEventId(null);
     setMoveBlockedMsg(null);
-    if (!target?.planId) return;
+    if (!target?.planId || !target.date) return;
     const eventId = `plan:${target.planId}:${target.date}`;
     requestAnimationFrame(() => {
       gridScrollRef.current?.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(eventId)}"]`)?.focus({ preventScroll: true });
@@ -931,7 +938,6 @@ function WeekView({
             durationMin: projected.durationMin ?? plan.minutes,
           };
         },
-        getSourceDurationMin: (source) => plansById.get(source.sourcePlanId)?.minutes ?? 30,
       }),
     [schoolDay.start, schoolDay.end, projectedById, plansById],
   );
@@ -997,7 +1003,6 @@ function WeekView({
       drag.dragState?.source.sourceDate === source.sourceDate;
     return (
       <SessionStudentDragHandle
-        source={source}
         studentName={participant.shortName || participant.name}
         bindProps={drag.getDragHandleProps(source, { studentName: participant.shortName || participant.name })}
         isDragging={isDraggingThis}
@@ -1026,7 +1031,6 @@ function WeekView({
       <span className="ssm-action-group">
         {follow}
         <SessionStudentDragHandle
-          source={source}
           studentName={participant.shortName || participant.name}
           bindProps={drag.getDragHandleProps(source, { studentName: participant.shortName || participant.name })}
           isDragging={isDraggingThis}
@@ -1095,7 +1099,6 @@ function WeekView({
     const target = actionId ? projected.actionTargets[actionId] : Object.values(projected.actionTargets)[0];
     if (!target) return;
 
-    place.weekScrollTop = gridScrollRef.current?.scrollTop ?? 0;
     if (target.kind === 'edit-plan') {
       openEditPlan(target.planId);
       return;
@@ -1116,7 +1119,7 @@ function WeekView({
     const sec = document.getElementById(sectionId);
     const heading = document.getElementById(headingId);
     if (sec) {
-      const reduce = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       sec.scrollIntoView({ behavior: reduce ? 'instant' : 'smooth', block: 'start' });
     }
     if (heading) {
@@ -1176,13 +1179,13 @@ function WeekView({
           )}
           {todaysEvents.map(e => (
               <div key={e.id} className="tempo-row">
-                <strong>{e.timeLabel || (e.startMin == null ? 'Time unset' : fmtClock(e.startMin))}</strong>
+                <strong>{e.startMin == null ? 'Time unset' : fmtClock(e.startMin)}</strong>
                 <span><button type="button" className="peek-link" title="View session" onClick={() => listPeek.show(todaysEvents, e)}>
                   {e.participants.map(p => p.name).join(', ') || e.title}
                 </button></span>
                 <span>{e.statusLabel}</span>
                 {e.actions?.filter(a => a.primary).map(a => <button key={a.id} className="btn btn-small"
-                  disabled={a.disabled} onClick={() => handleOpenProjectedEvent(e, a.id)}>{a.label}</button>)}
+                  onClick={() => handleOpenProjectedEvent(e, a.id)}>{a.label}</button>)}
               </div>
             ))}
           {!todaysEvents.length &&
@@ -1363,7 +1366,6 @@ function WeekView({
         maxHeight={calendar ? undefined : 'min(74vh, 720px)'}
         untimedExpanded={untimedExpanded}
         onUntimedExpandedChange={setUntimedExpanded}
-        untimedLabel="No time"
         ariaLabel={`${relWeek} timeline`}
         selectedEventId={selectedEventId}
         onSelectedEventChange={selectCard}
@@ -1457,88 +1459,51 @@ function WeekView({
       )}
       {hasExtras && combined.showTherapy && (!calendar || showExtras) && (
         <section className="sw-extras" aria-label="Weekend and undated sessions" data-area="week_extras">
-          {projection.weekendEvents.length > 0 && (
-            <div className="sw-extras-group">
-              <h3 className="sw-extras-head">Weekend sessions</h3>
-              <ul className="sw-extras-list">
-                {projection.weekendEvents.map((ev) => {
-                  const primary = ev.actions?.[0];
-                  return (
-                    <li key={ev.id} className="sw-extra-row">
-                      <button type="button" className="sw-extra-main peek-link" title="View session"
-                        onClick={() => listPeek.show(projection.weekendEvents, ev)}>
-                        <span className="sw-extra-date">{ev.extraDateLabel || fmtDowMD(ev.date)}</span>
-                        <span className="sw-extra-who">{ev.participants.map((p) => p.name).join(', ') || ev.title}</span>
-                        <span className="sw-extra-meta">
-                          {[
-                            typeof ev.startMin === 'number' ? fmtRange(ev.startMin, ev.durationMin ?? 30) : 'No time recorded',
-                            ev.statusLabel,
-                            ev.settingLabel,
-                            ev.note,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      </button>
-                      {primary && (
-                        <span className="sw-extra-actions">
-                          <button
-                            type="button"
-                            className="btn btn-quiet btn-small"
-                            data-event-id={ev.id}
-                            onClick={() => handleOpenProjectedEvent(ev, primary.id)}
-                          >
-                            {primary.label}
-                          </button>
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-
-          {projection.undatedEvents.length > 0 && (
-            <div className="sw-extras-group">
-              <h3 className="sw-extras-head">Undated records</h3>
-              <ul className="sw-extras-list">
-                {projection.undatedEvents.map((ev) => {
-                  const primary = ev.actions?.[0];
-                  return (
-                    <li key={ev.id} className="sw-extra-row">
-                      <button type="button" className="sw-extra-main peek-link" title="View session"
-                        onClick={() => listPeek.show(projection.undatedEvents, ev)}>
-                        <span className="sw-extra-date">{ev.extraDateLabel || 'No date'}</span>
-                        <span className="sw-extra-who">{ev.participants.map((p) => p.name).join(', ') || ev.title}</span>
-                        <span className="sw-extra-meta">
-                          {[
-                            typeof ev.startMin === 'number' ? fmtRange(ev.startMin, ev.durationMin ?? 30) : 'No time recorded',
-                            ev.statusLabel,
-                            ev.settingLabel,
-                            ev.note,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      </button>
-                      {primary && (
-                        <span className="sw-extra-actions">
-                          <button
-                            type="button"
-                            className="btn btn-quiet btn-small"
-                            data-event-id={ev.id}
-                            onClick={() => handleOpenProjectedEvent(ev, primary.id)}
-                          >
-                            {primary.label}
-                          </button>
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+          {[
+            { title: 'Weekend sessions', events: projection.weekendEvents, fallback: (ev: ProjectedWeekEvent) => fmtDowMD(ev.date) },
+            { title: 'Undated records', events: projection.undatedEvents, fallback: () => 'No date' },
+          ].map(({ title, events, fallback }) =>
+            events.length > 0 && (
+              <div key={title} className="sw-extras-group">
+                <h3 className="sw-extras-head">{title}</h3>
+                <ul className="sw-extras-list">
+                  {events.map((ev) => {
+                    const primary = ev.actions?.[0];
+                    return (
+                      <li key={ev.id} className="sw-extra-row">
+                        <button type="button" className="sw-extra-main peek-link" title="View session"
+                          onClick={() => listPeek.show(events, ev)}>
+                          <span className="sw-extra-date">{ev.extraDateLabel || fallback(ev)}</span>
+                          <span className="sw-extra-who">{ev.participants.map((p) => p.name).join(', ') || ev.title}</span>
+                          <span className="sw-extra-meta">
+                            {[
+                              typeof ev.startMin === 'number' ? fmtRange(ev.startMin, ev.durationMin ?? 30) : 'No time recorded',
+                              ev.statusLabel,
+                              ev.settingLabel,
+                              ev.note,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        </button>
+                        {primary && (
+                          <span className="sw-extra-actions">
+                            <button
+                              type="button"
+                              className="btn btn-quiet btn-small"
+                              data-event-id={ev.id}
+                              onClick={() => handleOpenProjectedEvent(ev, primary.id)}
+                            >
+                              {primary.label}
+                            </button>
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ),
           )}
         </section>
       )}
@@ -1677,7 +1642,7 @@ function WeekView({
             },
             onDetails: () => {
               setPlanDrawer(null);
-              trackSessionPeek('open');
+              track('feature', 'session_peek', 'open');
               setSelectedEventId(planDrawer.occurrence!.id);
             },
           }}
@@ -1697,20 +1662,8 @@ function WeekView({
           asOf={td}
           setData={setData}
           onMoved={(result) => {
-            setSelectedEventId(null);
-            setMoveBlockedMsg(null);
             track('feature', 'move_student', moveModal.initialDestination ? 'drag_confirm' : 'dialog');
-            if (result.target?.planId && result.target?.date) {
-              const targetEventId = `plan:${result.target.planId}:${result.target.date}`;
-              requestAnimationFrame(() => {
-                const escaped =
-                  typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-                    ? CSS.escape(targetEventId)
-                    : targetEventId.replace(/"/g, '\\"');
-                const targetBtn = document.querySelector<HTMLElement>(`.swg [data-event-id="${escaped}"]`);
-                if (targetBtn && targetBtn.isConnected) targetBtn.focus({ preventScroll: true });
-              });
-            }
+            finishOccurrenceMove(result.target);
           }}
           onClose={() => setMoveModal(null)}
         />
@@ -1895,7 +1848,7 @@ function MonthView({ t, who, setWho, back }: { t: TrackerResult; who: string; se
         if (!l.studentId) continue;
         const key = schoolDay(l.date);
         const d = out.get(key) ?? { iso: key, seen: 0, absent: 0, names: [], weekend: [] };
-        if (counts(l)) {
+        if (isBillableLog(l)) {
           d.seen++;
           let name = names.get(l.studentId);
           if (name === undefined) {
@@ -1954,7 +1907,7 @@ function MonthView({ t, who, setWho, back }: { t: TrackerResult; who: string; se
 
             <div className="mv-grid" role="grid" aria-labelledby="mv-title">
               <div className="mv-row mv-dows" role="row">
-                {DOW_SHORT.slice(1, 6).map((d) => (
+                {DOW.slice(1, 6).map((d) => (
                   <span key={d} role="columnheader">
                     {d}
                   </span>
@@ -2186,7 +2139,7 @@ function DoneRow({ item, fresh, onOpen }: { item: SessionItem; fresh: boolean; o
   const { data } = useStore();
   const { group, short } = useWho(item);
   const first = item.logs[0];
-  const missed = item.logs.every((l) => !counts(l));
+  const missed = item.logs.every((l) => !isBillableLog(l));
   const { absent } = tally(item.logs);
   const wknd = weekendTag(item.date);
   const meta = [
@@ -2208,7 +2161,7 @@ function DoneRow({ item, fresh, onOpen }: { item: SessionItem; fresh: boolean; o
         {item.logs.map((l, i) => (
           <Fragment key={l.id}>
             {i > 0 && ', '}
-            {group && !missed && !counts(l) ? (
+            {group && !missed && !isBillableLog(l) ? (
               <span className="tf-done-absent">
                 {short(l.studentId)}
                 <span className="tf-sr"> ({l.attendance || 'absent'})</span>

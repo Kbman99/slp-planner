@@ -1,22 +1,14 @@
 // IEP agenda search and the meeting form's links, with invented students: first as rendered markup, then with real keys
 // in an invisible Electron window.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
 import { createTestLoader } from './viteLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 let loader, defaults, dates, page, form, storage;
 before(async () => {
@@ -114,7 +106,9 @@ test('an empty search says whether the student is unknown or just has nothing on
 
 test('no agenda row holds another control, and none changes a checklist from the list', () => {
   const html = render(fixture('2026-10-05'), '');
-  for (const [, inside] of html.matchAll(/<button type="button" class="iep-row">([\s\S]*?)<\/button>/g)) assert.doesNotMatch(inside, /<(button|a|input|select)\b/);
+  const rowButtons = [...html.matchAll(/<button type="button" class="iep-row">([\s\S]*?)<\/button>/g)];
+  assert.equal(rowButtons.length, 5);
+  for (const [, inside] of rowButtons) assert.doesNotMatch(inside, /<(button|a|input|select)\b/);
   assert.doesNotMatch(html, /type="checkbox"/);
 });
 
@@ -135,27 +129,11 @@ test('the form links to the student, the initial eval or the open re-eval behind
 
 test('IEP agenda search, date updates, Undo, and goal navigation work in the app', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-iep-search-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  await writeFile(path.join(dir, 'data.json'), JSON.stringify(storage.toStoredData(fixture(dates.todayISO()))));
-  await build({
-    root,
-    configFile: false,
-    plugins: [react()],
-    base: './',
-    logLevel: 'error',
-    build: { outDir: path.join(dir, 'dist'), emptyOutDir: true, chunkSizeWarningLimit: 2000, reportCompressedSize: false },
+  await runElectron(t, 'iepAgendaSearch', {
+    envVar: 'SLP_IEP_TEST_DIR',
+    prefix: 'slp-iep-search-',
+    data: storage.toStoredData(fixture(dates.todayISO())),
   });
-  const env = { ...process.env, SLP_IEP_TEST_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const app = spawn(require('electron'), [path.join(root, 'tests', 'iepAgendaSearch.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => app.kill(), { once: true });
-  let out = '';
-  app.stdout.on('data', (d) => (out += d));
-  app.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => app.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all checks passed/, out);
 });

@@ -10,7 +10,7 @@ before(async () => {
 after(() => loader?.close());
 
 const monday = '2026-12-07';
-const session = { date: monday, id: 'group', title: 'Maya and Alex', participants: [], startMin: 540, durationMin: 30, statusLabel: 'Planned' };
+const session = { date: monday, id: 'group', title: 'Maya and Alex', participants: [], startMin: 540, durationMin: 30, statusLabel: 'Planned', statusTone: 'neutral' };
 const meeting = { date: monday, uid: 'iep-m', kind: 'meeting', summary: 'ARD', timed: true,
   startMinute: 550, durationMinutes: 25, page: 'iep', params: { calendarRecordId: 'm' } };
 

@@ -103,6 +103,8 @@ export default function StaffInfo() {
         columns={COLUMNS}
         onPatch={(id, p) => patch('staff', id, p)}
         onDelete={(r) => remove('staff', r.id, `Deleted ${r.name || 'staff member'}`)}
+        rowLabel={(r) => r.name}
+        rowNoun="contact info"
         defaultSort={{ key: 'name', dir: 1 }}
         emptyText="No staff added yet. Use Add staff for the teachers you work with most."
       />

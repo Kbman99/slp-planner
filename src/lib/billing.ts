@@ -213,13 +213,23 @@ function goalSentence(data: AppData, fnm: string, gs: GoalScore): string {
   return extras.join(' ');
 }
 
+function indefiniteArticle(phrase: string): 'a' | 'an' {
+  const num = /^(\d+)/.exec(phrase);
+  if (num) {
+    const n = Number(num[1]);
+    return n === 8 || n === 11 || n === 18 || (n >= 80 && n <= 89) || (n >= 800 && n <= 899) ? 'an' : 'a';
+  }
+  return /^[aeiou]/i.test(phrase) ? 'an' : 'a';
+}
+
 export function progressNote(data: AppData, log: SessionLog, studentName: string): string {
   const fnm = /^(\S+)/.exec(`${studentName} `)?.[1] ?? '';
-  const ln = log.minutes === null ? 'a ' : `a ${log.minutes}-minute `;
-  const opening =
+  const dur = log.minutes === null ? '' : `${log.minutes}-minute `;
+  const sessionPhrase =
     log.setting === 'Evaluation'
-      ? `${fnm} participated in ${ln}speech-language evaluation session.`
-      : `${fnm} participated in ${ln}${log.attendance === 'Makeup' ? 'makeup ' : ''}${SETTING_WORDS[log.setting] ?? ''}speech-language therapy session.`;
+      ? `${dur}speech-language evaluation session.`
+      : `${dur}${log.attendance === 'Makeup' ? 'makeup ' : ''}${SETTING_WORDS[log.setting] ?? ''}speech-language therapy session.`;
+  const opening = `${fnm} participated in ${indefiniteArticle(sessionPhrase)} ${sessionPhrase}`;
   const parts = [opening];
   for (const gs of log.goals) {
     const s = goalSentence(data, fnm, gs);

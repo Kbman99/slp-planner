@@ -2,62 +2,25 @@
 // labels, cards, slot clicks, availability shading, the drop highlight, DOM drop resolution and
 // keyboard lens moves; the lens freezes during a drag; Tempo marks keep words beside colour and a
 // readable selection in both themes and with extreme custom accents.
-// Set SLP_WEEK_LENS_SHOTS to a directory path to save PNG captures.
 const path = require('node:path');
-const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const { app, BrowserWindow, session } = require('electron');
+const openPage = require('./electronPage.cjs');
 
 const dir = process.env.SLP_WEEK_LENS_TEST_DIR;
 if (!dir) throw new Error('SLP_WEEK_LENS_TEST_DIR is required');
 
-app.setPath('userData', path.join(dir, 'profile'));
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
-
-const run = async () => {
-  session.defaultSession.webRequest.onBeforeRequest((details, done) => {
-    done({ cancel: /^(https?|wss?):/i.test(details.url) });
-  });
-
-  const win = new BrowserWindow({ enableLargerThanScreen: true,
-    show: false,
-    width: 1280,
-    height: 900,
-    useContentSize: true,
-    skipTaskbar: true,
-    opacity: 0,
-    webPreferences: { contextIsolation: true, sandbox: false, backgroundThrottling: false },
-  });
-  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-  win.setContentSize(1280, 900);
-  win.setIgnoreMouseEvents(true);
-  win.showInactive();
-
-  const wc = win.webContents;
-  const errors = [];
-  wc.on('console-message', (e) => {
-    if (e.level === 'error') errors.push(e.message);
-  });
-  const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const until = async (expr, what = expr) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(`return Boolean(${expr})`)) return;
-      await sleep(25);
-    }
-    throw new Error(`Timed out waiting for ${what}\n${errors.join('\n')}`);
-  };
+openPage({
+  dir,
+  width: 1280,
+  height: 900,
+  useContentSize: true,
+  occlusion: true,
+  marker: 'all sessionWeekLens Electron checks passed',
+}, async ({ wc, js, sleep, until }) => {
   const key = async (keyCode) => {
     wc.sendInputEvent({ type: 'keyDown', keyCode });
     wc.sendInputEvent({ type: 'keyUp', keyCode });
     await sleep(120);
-  };
-  const shot = async (name) => {
-    if (!process.env.SLP_WEEK_LENS_SHOTS) return;
-    fs.mkdirSync(process.env.SLP_WEEK_LENS_SHOTS, { recursive: true });
-    await sleep(250);
-    const img = await wc.capturePage();
-    fs.writeFileSync(path.join(process.env.SLP_WEEK_LENS_SHOTS, `${name}.png`), img.toPNG());
   };
 
   await wc.loadFile(path.join(dir, 'dist', 'lens-harness.html'));
@@ -132,7 +95,6 @@ const run = async () => {
   assert.ok(base.overflowX <= 1, `no horizontal overflow (${base.overflowX})`);
   assert.equal(base.nested, 0);
   assert.deepEqual(await alignment(), [], 'uniform scale aligns');
-  await shot('full-week-light');
 
   // 2. Activating an hour asks for that lens; the grid follows the caller's value.
   await js(`document.querySelector('.swg-hour-btn[data-lens-hour="600"]').click()`);
@@ -272,7 +234,6 @@ const run = async () => {
     const c = await contrast();
     assert.ok(c.time >= 4.5 && c.name >= 4.5, `${theme} ${accent} selected text contrast ${JSON.stringify(c)}`);
     assert.ok(c.plain >= 4.5, `${theme} ${accent} card time contrast ${JSON.stringify(c)}`);
-    if (accent === '#7c5cfa') await shot(`lens-${theme}-selected`);
     await js(`window.__CTRL__.setSelected(null)`);
     await until(`!document.querySelector('.swg-detail')`);
   }
@@ -281,19 +242,4 @@ const run = async () => {
   await js(`window.__CTRL__.setTheme('light'); window.__CTRL__.setAccent('#7c5cfa'); window.__CTRL__.setLens(null)`);
   await until(`document.querySelector('.swg-body').dataset.lensStartMin === undefined`, 'full week');
   assert.deepEqual(await alignment(), [], 'uniform again');
-  await js(`window.__CTRL__.setTheme('dark')`);
-  await shot('full-week-dark');
-
-  assert.deepEqual(errors, [], `no console errors\n${errors.join('\n')}`);
-  console.log('all sessionWeekLens Electron checks passed');
-};
-
-app.whenReady().then(async () => {
-  try {
-    await run();
-    app.exit(0);
-  } catch (err) {
-    console.error(err);
-    app.exit(1);
-  }
 });

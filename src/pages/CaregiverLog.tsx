@@ -100,6 +100,13 @@ export default function CaregiverLog() {
     [data, who, typeFilter, query, view, personIndex],
   );
 
+  const filters = (
+    <>
+      <Select value={who} options={people} onCommit={setWho} className="filter" placeholder="All students" ariaLabel="Filter by student" />
+      <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" ariaLabel="Filter by contact type" />
+    </>
+  );
+
   return (
     <Page
       title="Caregiver Contact Log"
@@ -153,26 +160,20 @@ export default function CaregiverLog() {
           rowNoun="caregiver contact"
           defaultSort={{ key: 'date', dir: -1 }}
           fitNarrow
-          toolbar={
-            <>
-              <Select value={who} options={people} onCommit={setWho} className="filter" placeholder="All students" ariaLabel="Filter by student" />
-              <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" ariaLabel="Filter by contact type" />
-            </>
-          }
+          toolbar={filters}
           emptyText="No caregiver contacts yet. Use Log contact after a call, email or note home."
         />
       ) : (
         <ContactFeed
           query={query}
           onQueryChange={setQuery}
-          filters={
-            <>
-              <Select value={who} options={people} onCommit={setWho} className="filter" placeholder="All students" ariaLabel="Filter by student" />
-              <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" ariaLabel="Filter by contact type" />
-            </>
-          }
+          filters={filters}
           empty={!rows.length}
-          emptyText="No caregiver contacts match your filters."
+          emptyText={
+            data.caregiverContacts.length
+              ? 'No caregiver contacts match your filters.'
+              : 'No caregiver contacts yet. Use Log contact after a call, email or note home.'
+          }
         >
           {rows.map((c) => {
             const name = resolvedName(data, personIndex, c.person) || 'Unknown student';

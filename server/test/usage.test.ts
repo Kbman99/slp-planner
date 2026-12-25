@@ -104,3 +104,55 @@ test("daily cleanup expires old receipts while preserving recent receipts and us
   assert.equal(usageCount(KEY), 6);
   assert.equal(usageCount(INSTALL_DAY_KEY), 2);
 });
+
+test("R03-01: partial with retention:install_age counts install-day immediately and final upload does not double-count", async () => {
+  const id1 = "11111111-1111-4111-8111-111111111111";
+  const id2 = "22222222-2222-4222-8222-222222222222";
+  const id3 = "33333333-3333-4333-8333-333333333333";
+
+  // First partial from a new client carries retention:install_age:* and reach/activation counts.
+  const firstPayload = {
+    uploadId: id1,
+    partial: true,
+    counts: { "retention:install_age:0d": 1, "reach:page:caseload": 1, "activation:session_logged:0d": 1 },
+  };
+  assert.equal((await send(firstPayload)).status, 204);
+  assert.equal(usageCount(INSTALL_DAY_KEY), 1);
+  assert.equal(usageCount("retention:install_age:0d"), 1);
+  assert.equal(usageCount("reach:page:caseload"), 1);
+
+  // Retry of the same first partial does not double-count.
+  assert.equal((await send(firstPayload)).status, 204);
+  assert.equal(usageCount(INSTALL_DAY_KEY), 1);
+
+  // Second partial without retention:install_age:* does not add another install-day.
+  assert.equal((await send({ uploadId: id2, partial: true, counts: { "reach:page:goals": 1 } })).status, 204);
+  assert.equal(usageCount(INSTALL_DAY_KEY), 1);
+
+  // Final upload carrying engagement:day_active:* (and no retention:install_age:*) does not double-count.
+  assert.equal((await send({ uploadId: id3, counts: { "engagement:day_active:5-15m": 1 } })).status, 204);
+  assert.equal(usageCount(INSTALL_DAY_KEY), 1);
+  assert.equal(usageCount("engagement:day_active:5-15m"), 1);
+});
+
+test("R03-01: offline-all-day new client and legacy client both count install-day once on final upload", async () => {
+  const id1 = "44444444-4444-4444-8444-444444444444";
+  const id2 = "55555555-5555-4555-8555-555555555555";
+  const id3 = "66666666-6666-4666-8666-666666666666";
+
+  // Offline-all-day new client: single final upload has both retention:install_age:* and engagement:day_active:*.
+  assert.equal((await send({
+    uploadId: id1,
+    counts: { "retention:install_age:1-7d": 1, "engagement:day_active:0-5m": 1, "reach:page:caseload": 1 },
+  })).status, 204);
+  assert.equal(usageCount(INSTALL_DAY_KEY), 1);
+
+  // Legacy client: partial without retention:install_age:* does not count; final with both counts once.
+  assert.equal((await send({ uploadId: id2, partial: true, counts: { "reach:page:caseload": 1 } })).status, 204);
+  assert.equal(usageCount(INSTALL_DAY_KEY), 1);
+  assert.equal((await send({
+    uploadId: id3,
+    counts: { "retention:install_age:1-7d": 1, "engagement:day_active:5-15m": 1 },
+  })).status, 204);
+  assert.equal(usageCount(INSTALL_DAY_KEY), 2);
+});

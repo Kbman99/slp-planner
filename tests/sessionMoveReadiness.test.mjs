@@ -1,24 +1,23 @@
 // Pure unit tests for exact-occurrence readiness guard, join target listing,
 // transaction re-check, pointer drag helpers, and per-participant SSR markup.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { moveStudents, schoolYear } from './fixtures.mjs';
 import { createTestLoader } from './viteLoader.mjs';
 
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
-
-let loader, defaults, readiness, moveUi, availability, schedule;
+let loader, defaults, readiness, moveUi, availability, schedule, geom;
 
 before(async () => {
   loader = await createTestLoader({ react: true });
-  [defaults, readiness, moveUi, availability, schedule] = await Promise.all([
+  [defaults, readiness, moveUi, availability, schedule, geom] = await Promise.all([
     loader.loadLib('defaults'),
     loader.loadLib('sessionMoveReadiness'),
     loader.load('/src/components/SessionStudentMove.tsx'),
     loader.loadLib('sessionDragAvailability'),
     loader.loadLib('schedule'),
+    loader.loadLib('sessionWeekGridGeometry'),
   ]);
 });
 
@@ -26,52 +25,8 @@ after(() => loader?.close());
 
 function makeBaseData() {
   const data = defaults.emptyData();
-  data.settings.tracker = {
-    ...data.settings.tracker,
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-28',
-    indirectWeeks: [],
-    noSchoolWeeks: [],
-    noSchoolDays: ['2026-12-09'],
-  };
-  data.students = [
-    {
-      ...defaults.newStudent(),
-      id: 's1',
-      firstName: 'Maya',
-      lastName: 'Sample',
-      grade: '3',
-      enrolled: true,
-      dateAdded: '2026-08-17',
-      perPeriod: 'Weekly',
-      sessionsPerPeriod: 2,
-      serviceMinutes: 30,
-    },
-    {
-      ...defaults.newStudent(),
-      id: 's2',
-      firstName: 'Owen',
-      lastName: 'Tate',
-      grade: '3',
-      enrolled: true,
-      dateAdded: '2026-08-17',
-      perPeriod: 'Weekly',
-      sessionsPerPeriod: 2,
-      serviceMinutes: 30,
-    },
-    {
-      ...defaults.newStudent(),
-      id: 's3',
-      firstName: 'Nora',
-      lastName: 'Vance',
-      grade: '4',
-      enrolled: true,
-      dateAdded: '2026-08-17',
-      perPeriod: 'Weekly',
-      sessionsPerPeriod: 1,
-      serviceMinutes: 30,
-    },
-  ];
+  data.settings.tracker = schoolYear({ lastDay: '2027-05-28', noSchoolDays: ['2026-12-09'] });
+  data.students = moveStudents(defaults, {}, 3);
   data.plannedSessions = [
     {
       ...defaults.newPlannedSession(),
@@ -290,23 +245,15 @@ test('target occurrence becomes read-only once ANY log or active draft reference
   assert.equal(joinBlockedByDraft.status, 'blocked');
   assert.equal(joinBlockedByDraft.blockers[0].code, 'target-occurrence-draft');
 
-  // listEligibleJoinTargets includes the read-only target when includeBlocked is true and omits it otherwise.
+  // listEligibleJoinTargets includes the read-only target with its blocked evaluation.
   const allTargets = readiness.listEligibleJoinTargets(
     data,
     { studentId: 's1', sourcePlanId: 'plan-thu', sourceDate: '2026-12-10' },
     '2026-12-11',
-    { asOf: '2026-12-10', includeBlocked: true },
+    { asOf: '2026-12-10' },
   );
   assert.equal(allTargets.length, 1);
   assert.equal(allTargets[0].evaluation.status, 'blocked');
-
-  const onlyJoinable = readiness.listEligibleJoinTargets(
-    data,
-    { studentId: 's1', sourcePlanId: 'plan-thu', sourceDate: '2026-12-10' },
-    '2026-12-11',
-    { asOf: '2026-12-10', includeBlocked: false },
-  );
-  assert.equal(onlyJoinable.length, 0);
 });
 
 test('commitStudentMoveWithStore re-checks exact readiness inside AppData transaction before mutating', () => {
@@ -367,7 +314,7 @@ test('commitStudentMoveWithStore re-checks exact readiness inside AppData transa
     { asOf: '2026-12-10' },
   );
   assert.equal(committed.applied, true);
-  assert.ok(committed.createdPlanId);
+  assert.ok(committed.target?.planId);
   assert.match(undoPushed, /Moved Owen T\./);
   assert.equal(storeData.sessionLogs.length, 1, 'existing logs untouched');
   assert.equal(storeData.plannedSessions.find((p) => p.id === 'plan-thu').studentIds.length, 2, 'recurring template untouched');
@@ -378,9 +325,10 @@ test('pointer drag helpers enforce threshold, 15-min snap, and never silently jo
   assert.equal(readiness.hasExceededDragThreshold(100, 100, 106, 100), true);
 
   // 8:00 start (480), 15:00 end (900), 96px/hr -> 24px per 15-min slot
-  assert.equal(readiness.snapOffsetToSlot(0, 480, 900, 96, 15), 480);
-  assert.equal(readiness.snapOffsetToSlot(25, 480, 900, 96, 15), 495);
-  assert.equal(readiness.snapOffsetToSlot(73, 480, 900, 96, 15), 525);
+  const scale96 = geom.createWeekTimeScale({ startMin: 480, endMin: 900 }, 96, null);
+  assert.equal(geom.snapOffsetPxToSlot(scale96, 0, 15, 'floor'), 480);
+  assert.equal(geom.snapOffsetPxToSlot(scale96, 25, 15, 'floor'), 495);
+  assert.equal(geom.snapOffsetPxToSlot(scale96, 73, 15, 'floor'), 525);
 
   const readyEval = { status: 'ready', canApply: true, requiresConfirmation: false, blockers: [], overrides: [] };
   const warnEval = { status: 'needs-confirmation', canApply: true, requiresConfirmation: true, blockers: [], overrides: [{ kind: 'availability', message: 'Math' }] };
@@ -427,22 +375,23 @@ test('MoveStudentActionButton renders one accessible action per participant', ()
   assert.match(html, /Move student…/);
 });
 
-test('snapCardOffsetToSlot preserves source card top without subpixel floor shift', () => {
+test('snapOffsetPxToSlot round mode preserves source card top without subpixel floor shift', () => {
   // 8:00 start (480), 15:00 end (900), 72px/hr -> 18px per 15-min slot; 9:00 is at 72px.
-  assert.equal(readiness.snapCardOffsetToSlot(72, 480, 900, 72, 15), 540);
+  const scale72 = geom.createWeekTimeScale({ startMin: 480, endMin: 900 }, 72, null);
+  assert.equal(geom.snapOffsetPxToSlot(scale72, 72, 15, 'round'), 540);
   // Subpixel negative jitter (-0.5px) or small vertical hand jitter (-6px / +6px) stays on 9:00!
-  assert.equal(readiness.snapCardOffsetToSlot(71.5, 480, 900, 72, 15), 540);
-  assert.equal(readiness.snapCardOffsetToSlot(66, 480, 900, 72, 15), 540);
-  assert.equal(readiness.snapCardOffsetToSlot(78, 480, 900, 72, 15), 540);
+  assert.equal(geom.snapOffsetPxToSlot(scale72, 71.5, 15, 'round'), 540);
+  assert.equal(geom.snapOffsetPxToSlot(scale72, 66, 15, 'round'), 540);
+  assert.equal(geom.snapOffsetPxToSlot(scale72, 78, 15, 'round'), 540);
   // +15 min (+18px -> 90px) snaps to 9:15; -15 min (-18px -> 54px) snaps to 8:45.
-  assert.equal(readiness.snapCardOffsetToSlot(90, 480, 900, 72, 15), 555);
-  assert.equal(readiness.snapCardOffsetToSlot(54, 480, 900, 72, 15), 525);
+  assert.equal(geom.snapOffsetPxToSlot(scale72, 90, 15, 'round'), 555);
+  assert.equal(geom.snapOffsetPxToSlot(scale72, 54, 15, 'round'), 525);
   // Clamps cleanly at start and end boundaries.
-  assert.equal(readiness.snapCardOffsetToSlot(-20, 480, 900, 72, 15), 480);
-  assert.equal(readiness.snapCardOffsetToSlot(999, 480, 900, 72, 15), 885);
+  assert.equal(geom.snapOffsetPxToSlot(scale72, -20, 15, 'round'), 480);
+  assert.equal(geom.snapOffsetPxToSlot(scale72, 999, 15, 'round'), 885);
 });
 
-test('decideOccurrencePointerDropOutcome blocks occupied merge and confirms blank overlap conflicts', () => {
+test('decideOccurrencePointerDropOutcome confirms blank overlap conflicts and buildOccupiedOccurrenceBlockResult blocks merge', () => {
   const readyEval = { status: 'ready', canApply: true, requiresConfirmation: false, blockers: [], overrides: [] };
   const warnEval = {
     status: 'needs-confirmation',
@@ -460,34 +409,22 @@ test('decideOccurrencePointerDropOutcome blocks occupied merge and confirms blan
   };
 
   // Occupied destination for whole occurrence ALWAYS blocks merge with clear reason.
-  const occupied = readiness.decideOccurrencePointerDropOutcome(
-    { kind: 'existing-occurrence', targetPlanId: 'plan-fri', targetDate: '2026-12-11' },
-    readyEval,
-  );
-  assert.equal(occupied.action, 'block');
-  assert.equal(occupied.evaluation.status, 'blocked');
-  assert.equal(occupied.evaluation.blockers[0].code, readiness.OCCUPIED_OCCURRENCE_MERGE_BLOCK_CODE);
-  assert.match(occupied.evaluation.blockers[0].message, /cannot be merged/i);
+  const occupiedEval = readiness.buildOccupiedOccurrenceBlockResult();
+  assert.equal(occupiedEval.status, 'blocked');
+  assert.equal(occupiedEval.blockers[0].code, readiness.OCCUPIED_OCCURRENCE_MERGE_BLOCK_CODE);
+  assert.match(occupiedEval.blockers[0].message, /cannot be merged/i);
+  assert.equal(readiness.decideOccurrencePointerDropOutcome(occupiedEval).action, 'block');
 
   // Blank drop with allowed overlap conflicts opens explicit confirmation.
-  const confirm = readiness.decideOccurrencePointerDropOutcome(
-    { kind: 'new-one-off', date: '2026-12-11', start: 780, minutes: 30 },
-    warnEval,
-  );
+  const confirm = readiness.decideOccurrencePointerDropOutcome(warnEval);
   assert.deepEqual(confirm, { action: 'confirm', reason: 'override', evaluation: warnEval });
 
   // Clean blank drop commits directly.
-  const commit = readiness.decideOccurrencePointerDropOutcome(
-    { kind: 'new-one-off', date: '2026-12-11', start: 660, minutes: 30 },
-    readyEval,
-  );
+  const commit = readiness.decideOccurrencePointerDropOutcome(readyEval);
   assert.equal(commit.action, 'commit');
 
   // Blocked blank drop stays blocked.
-  const blocked = readiness.decideOccurrencePointerDropOutcome(
-    { kind: 'new-one-off', date: '2026-12-09', start: 660, minutes: 30 },
-    blockedEval,
-  );
+  const blocked = readiness.decideOccurrencePointerDropOutcome(blockedEval);
   assert.equal(blocked.action, 'block');
 });
 
@@ -575,25 +512,4 @@ test('createOccurrenceMoveCandidateEvaluator integrates with computeDragAvailabi
   );
   assert.equal(blockedMap.counts.free, 0, 'linked log on any member blocks whole-occurrence availability');
   assert.equal(availability.getDragAvailabilityCell(blockedMap, '2026-12-11', 11 * 60)?.reasonCode, 'readiness-blocked');
-});
-
-test('SessionOccurrenceDragHandle renders non-button grip with occurrence data attributes', () => {
-  const html = renderToStaticMarkup(
-    React.createElement(moveUi.SessionOccurrenceDragHandle, {
-      source: { sourcePlanId: 'plan-thu', sourceDate: '2026-12-10' },
-      label: 'Maya S. & Owen T.',
-      bindProps: {
-        onPointerDown: () => {},
-        'data-drag-mode': 'occurrence',
-        'data-drag-session-id': 'plan:plan-thu:2026-12-10',
-        'data-drag-plan-id': 'plan-thu',
-        'data-drag-date': '2026-12-10',
-        'data-drag-blocked': 'false',
-      },
-    }),
-  );
-  assert.doesNotMatch(html, /<button/i, 'occurrence drag handle must never render a nested button');
-  assert.match(html, /role="presentation"/);
-  assert.match(html, /data-drag-mode="occurrence"/);
-  assert.match(html, /data-drag-plan-id="plan-thu"/);
 });

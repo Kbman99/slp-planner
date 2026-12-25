@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, mock, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
+import { schoolYear } from './fixtures.mjs';
 import { buildTestData } from '../scripts/testData.mjs';
 
 let loader, schedule, defaults, mods;
@@ -44,14 +45,7 @@ test('malformed legacy end and enrollment dates do not hide valid suggestions', 
 function makeFixture() {
   const d = defaults.emptyData();
   d.settings.schoolDay = { start: 8 * 60, end: 12 * 60 }; // 8:00–12:00
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-27',
-    sessionDays: 5,
-    indirectWeeks: [],
-    noSchoolWeeks: ['2026-12-21'],
-    noSchoolDays: ['2026-12-11'],
-  };
+  d.settings.tracker = schoolYear({ noSchoolWeeks: ['2026-12-21'], noSchoolDays: ['2026-12-11'] });
   const s1 = { ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', grade: '3rd' };
   const s2 = { ...defaults.newStudent(), id: 's2', firstName: 'Theo', lastName: 'Nguyen', grade: '3rd' };
   const s3 = { ...defaults.newStudent(), id: 's3', firstName: 'Aria', lastName: 'Patel', grade: '4th' };

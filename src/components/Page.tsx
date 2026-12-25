@@ -1,10 +1,51 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { Search, type LucideIcon } from 'lucide-react';
 
-const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 /** This computer's shortcut modifier, as shown to the user and as `aria-keyshortcuts` spells it. */
 export const MOD = IS_MAC ? 'Cmd' : 'Ctrl';
 export const ARIA_MOD = IS_MAC ? 'Meta' : 'Control';
+
+/** Shared student search box for agenda/progress views (Ctrl/Cmd+F, Escape to clear, optional Enter jump). */
+export function StudentSearch({
+  value,
+  onChange,
+  onClear,
+  ariaLabel = 'Find a student',
+  onEnter,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onClear: () => void;
+  ariaLabel?: string;
+  onEnter?: () => void;
+}) {
+  return (
+    <label className="goal-search">
+      <Search size={16} strokeWidth={2.4} aria-hidden />
+      <input
+        type="search"
+        className="search"
+        placeholder={`Find a student  (${MOD}+F)`}
+        aria-label={ariaLabel}
+        aria-keyshortcuts={`${ARIA_MOD}+F`}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Escape' && value) {
+            e.preventDefault();
+            e.stopPropagation();
+            onClear();
+          } else if (e.key === 'Enter' && value && onEnter) {
+            e.preventDefault();
+            onEnter();
+          }
+        }}
+      />
+    </label>
+  );
+}
 
 /** Focus and select a page's search input on Ctrl+F / Cmd+F, unless a modal dialog is open. */
 export function useFindShortcut(inputRef?: RefObject<HTMLInputElement | null>) {

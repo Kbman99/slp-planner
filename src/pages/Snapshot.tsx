@@ -22,7 +22,7 @@ import { focusOnReturn, studentOrder, studentOrigin, useNav, useVisitState } fro
 import { PAGE_META } from '../lib/navModel';
 import { ageNow, daysUntil, relDays, fmtDate, fmtMD, fmtShort, isBirthday, today, todayISO } from '../lib/dates';
 import { effectiveAnnualDue, effectiveTriennialDue, isTransfer, transferIepDue } from '../lib/evals';
-import { stampMastered } from '../lib/goalProgress';
+import { deleteGoalConfirm, goalTitle, isClosedGoal, nextGoalNumber, stampMastered } from '../lib/goalProgress';
 import {
   deleteStudentData,
   hasServiceFrequency,
@@ -33,12 +33,11 @@ import {
   studentOptions,
 } from '../lib/people';
 import { newGoal, uid } from '../lib/defaults';
-import { ATTENDANCE_OPTIONS, GOAL_NUMBERS, levelText, type AppData, type Goal, type SessionLog, type Student } from '../lib/types';
+import { ATTENDANCE_OPTIONS, levelText, type AppData, type CaregiverContact, type Goal, type SessionLog, type Student } from '../lib/types';
 import {
   SNAP_PERIODS,
   computeSnapshot,
   currentPeriod,
-  dueLine,
   periodLabel,
   studentCaregiverContacts,
   type GoalSummary,
@@ -81,7 +80,7 @@ function Due({ iso, mark }: { iso: string; mark?: DueMark }) {
   if (!iso) return <span className="muted">—</span>;
   const n = daysUntil(iso);
   const cls = n === null ? undefined : n < 0 ? 'tone-danger' : n <= 30 ? 'tone-warning' : undefined;
-  return <span className={cls}>{mark ? <><DueDate mark={mark} full /> · {relDays(iso)}</> : dueLine(iso, today())}</span>;
+  return <span className={cls}>{mark ? <><DueDate mark={mark} /> · {relDays(iso)}</> : n === null ? '—' : `${fmtDate(iso)} · ${relDays(iso)}`}</span>;
 }
 
 const caregiverLine = (c: { name: string; phone: string; email: string }) => {
@@ -296,7 +295,7 @@ function ActionReviewPanel({
 
 /** Compact, scannable goal progress row with objectives, notes, and on-demand full details. */
 function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) {
-  const grey = s.goal.status === 'Mastered' || s.goal.status === 'Discontinued';
+  const grey = isClosedGoal(s.goal);
   const missingData = s.sessions === 0 || s.cnt < 3;
   const progressLabel =
     s.sessions === 0
@@ -306,13 +305,7 @@ function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) 
         : s.cnt < 3
           ? `Limited data (${s.cnt} of 3 numeric scores)`
           : `Progress: ${s.making}`;
-  const progressTone = missingData
-    ? 'muted'
-    : s.making === 'Yes'
-      ? 'tone-success'
-      : s.making === 'No'
-        ? 'tone-warning'
-        : 'muted';
+  const progressTone = missingData ? 'muted' : s.making === 'Yes' ? 'tone-success' : 'tone-warning';
   const metTone = s.met.startsWith('Mastered') ? 'tone-success' : 'muted';
   const objectives = s.goal.objectives ?? [];
 
@@ -322,7 +315,7 @@ function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) 
         <div className="snap-goal-id">
           <div className="snap-goal-head">
             <span className="snap-goal-num">{s.goal.goal}</span>
-            <span className="snap-goal-nick">{s.goal.nickname || 'Untitled goal'}</span>
+            <span className="snap-goal-nick">{goalTitle({ ...s.goal, goal: '' })}</span>
             {objectives.length > 0 && (
               <span className="snap-obj-pill">
                 {objectives.length} {objectives.length === 1 ? 'objective' : 'objectives'}
@@ -385,7 +378,7 @@ function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) 
       {objectives.length > 0 && (
         <ul className="snap-obj-list" aria-label={`Objectives for ${s.goal.goal}`}>
           {objectives.map((obj, oi) => (
-            <li key={obj.id} className={`snap-obj-item${obj.status === 'Mastered' || obj.status === 'Discontinued' ? ' is-closed' : ''}`}>
+            <li key={obj.id} className={`snap-obj-item${isClosedGoal(obj) ? ' is-closed' : ''}`}>
               <div className="snap-obj-head">
                 <span className="snap-obj-text">
                   <b>{oi + 1}.</b> {obj.text || 'Untitled objective'}
@@ -443,7 +436,7 @@ function GoalProgressRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) 
 }
 
 function GoalTableRow({ s, onEdit }: { s: GoalSummary; onEdit: () => void }) {
-  const grey = s.goal.status === 'Mastered' || s.goal.status === 'Discontinued';
+  const grey = isClosedGoal(s.goal);
   return (
     <tr className={grey ? 'row-grey' : undefined}>
       <td className="snap-nowrap no-print">
@@ -528,7 +521,7 @@ function SessionEntryCard({
         <ul className="snap-session-goals">
           {log.goals.map((gs, i) => {
             const goal = goalsById.get(gs.goalId);
-            const label = goal ? `${goal.goal} · ${goal.nickname || goal.goal}` : 'IEP goal';
+            const label = goal ? goalTitle(goal) : 'IEP goal';
             const details = [scoreLabel(gs.score), levelText(gs), gs.support, gs.rating].filter(Boolean).join(' · ');
             const objMap = new Map((goal?.objectives ?? []).map((o) => [o.id, o.text]));
             return (
@@ -594,16 +587,31 @@ function facts(s: Student): string {
   return [s.grade && `Grade ${s.grade}`, s.teacher, service, s.dismissed ? 'Dismissed' : ''].filter(Boolean).join('  ·  ');
 }
 
+function ContactItem({ c, showEmpty }: { c: CaregiverContact; showEmpty?: boolean }) {
+  return (
+    <li className="snap-contact-item">
+      <div className="snap-contact-meta">
+        <strong>{fmtDate(c.date) || 'No date'}</strong>
+        {c.contactType && <span className="snap-contact-type">{c.contactType}</span>}
+      </div>
+      {c.notes ? (
+        <p className="snap-contact-note">{c.notes}</p>
+      ) : (
+        showEmpty && <p className="muted snap-contact-note">No notes recorded.</p>
+      )}
+    </li>
+  );
+}
+
 /**
  * One student's page, shown inside the Caseload page (nav params: studentId, period, tab).
  * Back returns to the page the student was opened from, as it was; the arrows and arrow keys step through the students
  * that page's filters left (or the whole caseload), keeping the report period & tab.
  */
 export function StudentSnapshot({ studentId }: { studentId: string }) {
-  const { data } = useStore();
+  const { data, patch, remove, add, setData } = useStore();
   const { params, go } = useNav();
   const logSession = useLogSession();
-  const { patch, remove, add, setData } = useStore();
   const { confirm } = useDialogs();
   const [editing, setEditing] = useVisitState('editing', params.edit === '1');
   const [focusFreq, setFocusFreq] = useState(params.setup === 'frequency');
@@ -639,7 +647,6 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     [data.sessionLogs, studentId],
   );
 
-  /** Filtered sessions for the Sessions tab. */
   const filteredSessions = useMemo(() => {
     const q = sessionQuery.trim().toLowerCase();
     return allSessions.filter((l) => {
@@ -693,6 +700,8 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const t = e.target as HTMLElement;
       if (t.closest('input, select, textarea, [contenteditable]') || document.querySelector('dialog[open]')) return;
       // On the section tabs the arrows move between tabs instead.
@@ -837,10 +846,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     back();
   };
 
-  const usedNumbers = new Set(
-    data.goals.filter((g) => g.studentId === studentId && g.status !== 'Mastered' && g.status !== 'Discontinued').map((g) => g.goal),
-  );
-  const blankGoal = (): Goal => ({ ...newGoal(), studentId, goal: GOAL_NUMBERS.find((n) => !usedNumbers.has(n)) ?? '' });
+  const blankGoal = (): Goal => ({ ...newGoal(), studentId, goal: nextGoalNumber(data, studentId) });
   const saveGoal = (g: Goal) => {
     const prev = data.goals.find((x) => x.id === g.id);
     const next = { ...g, ...stampMastered(prev, g, todayISO()) };
@@ -852,16 +858,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     setGoalDrawer(null);
   };
   const deleteGoal = async (g: Goal) => {
-    const used = data.sessionLogs.filter((l) => l.goals.some((x) => x.goalId === g.id)).length;
-    const ok = await confirm({
-      title: `Delete "${g.nickname || g.goal}"?`,
-      message: used
-        ? `Scores in ${used} logged ${used === 1 ? 'session' : 'sessions'} will stay. Their notes will show “IEP goal targets” in place of the goal name.`
-        : undefined,
-      confirmLabel: 'Delete goal',
-      danger: true,
-    });
-    if (!ok) return;
+    if (!(await confirm(deleteGoalConfirm(data, g)))) return;
     remove('goals', g.id, deletedLabel('goal', s.firstName));
     setGoalDrawer(null);
   };
@@ -928,7 +925,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             onClick={async () => {
               if (!s.dismissed) return setDismissOpen(true);
               const ok = await confirm({
-                title: `Reactivate ${s.firstName}?`,
+                title: `Reactivate ${name}?`,
                 message: `${s.firstName || 'They'} will return to the active caseload. The dismissal entry will be removed.`,
                 confirmLabel: 'Reactivate',
               });
@@ -961,7 +958,6 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
     >
       {bar}
 
-      {/* Student overview tabs */}
       <nav className="snap-tabs no-print" role="tablist" aria-label="Student sections" onKeyDown={onTabKey}>
         {(
           [
@@ -987,7 +983,6 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
         ))}
       </nav>
 
-      {/* OVERVIEW TAB */}
       {tab === 'overview' && (
         <>
           <section className="snap-overview" aria-label="Student key dates and details">
@@ -1055,7 +1050,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                       ['Age', ageNow(s.dob)],
                       ['Status', s.dismissed ? 'Dismissed' : pending || 'Active'],
                       ['Enrolled', s.enrolled === false ? 'Not enrolled yet' : s.enrolledDate ? fmtDate(s.enrolledDate) : 'Yes'],
-                      ['Notes', s.notes || '—'],
+                      ['Notes', s.notes],
                     ]}
                   />
                 </Section>
@@ -1076,13 +1071,8 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                     rows={[
                       ['Minutes', s.serviceMinutes !== null || s.perPeriod ? `${s.serviceMinutes ?? ''} min  ·  ${s.perPeriod}` : ''],
                       ['Sessions', s.sessionsPerPeriod !== null ? `${s.sessionsPerPeriod} per period` : ''],
-                      ['IEP setting', s.iepSetting || '—'],
-                      [
-                        'Eligibility',
-                        s.primaryEligibility || s.secondaryEligibility
-                          ? s.primaryEligibility + (s.secondaryEligibility ? ` / ${s.secondaryEligibility}` : '')
-                          : '—',
-                      ],
+                      ['IEP setting', s.iepSetting],
+                      ['Eligibility', [s.primaryEligibility, s.secondaryEligibility].filter(Boolean).join(' / ')],
                       ['Goal areas', s.goalAreas.join(', ')],
                       ['Services', [s.services, s.speechOnly ? 'Speech only' : ''].filter(Boolean).join('  ·  ')],
                       ['Case manager', caseManagerDisplay],
@@ -1092,7 +1082,7 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                 <Section title="Family & language">
                   <Info
                     rows={[
-                      ['Language', (s.homeLanguage || '—') + (s.interpreter ? '  ·  Interpreter needed' : '')],
+                      ['Language', [s.homeLanguage, s.interpreter ? 'Interpreter needed' : ''].filter(Boolean).join('  ·  ')],
                       ['Caregiver 1', caregiverLine(s.caregiver1)],
                       ['Caregiver 2', caregiverLine(s.caregiver2)],
                       ['Last contact', snap.lastContact],
@@ -1197,26 +1187,10 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
                 </div>
               }
             >
-              {contactOpen && (
-                <ContactForm
-                  title="Log caregiver contact"
-                  onCancel={() => setContactOpen(false)}
-                  onSave={(c) => {
-                    add('caregiverContacts', { id: uid(), person: studentId, ...c });
-                    setContactOpen(false);
-                  }}
-                />
-              )}
               {allContacts.length ? (
                 <ul className="snap-contact-list">
                   {allContacts.slice(0, 4).map((c) => (
-                    <li key={c.id} className="snap-contact-item">
-                      <div className="snap-contact-meta">
-                        <strong>{fmtDate(c.date) || 'No date'}</strong>
-                        {c.contactType && <span className="snap-contact-type">{c.contactType}</span>}
-                      </div>
-                      {c.notes && <p className="snap-contact-note">{c.notes}</p>}
-                    </li>
+                    <ContactItem key={c.id} c={c} />
                   ))}
                 </ul>
               ) : (
@@ -1278,7 +1252,6 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
         </Card>
       )}
 
-      {/* GOALS TAB */}
       {tab === 'goals' && (
         <Card
           title={`Goals · ${snap.label}`}
@@ -1368,30 +1341,10 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
             </button>
           }
         >
-          {contactOpen && (
-            <ContactForm
-              title="Log caregiver contact"
-              onCancel={() => setContactOpen(false)}
-              onSave={(c) => {
-                add('caregiverContacts', { id: uid(), person: studentId, ...c });
-                setContactOpen(false);
-              }}
-            />
-          )}
           {allContacts.length ? (
             <ul className="snap-contact-list is-full">
               {allContacts.map((c) => (
-                <li key={c.id} className="snap-contact-item">
-                  <div className="snap-contact-meta">
-                    <strong>{fmtDate(c.date) || 'No date'}</strong>
-                    {c.contactType && <span className="snap-contact-type">{c.contactType}</span>}
-                  </div>
-                  {c.notes ? (
-                    <p className="snap-contact-note">{c.notes}</p>
-                  ) : (
-                    <p className="muted snap-contact-note">No notes recorded.</p>
-                  )}
-                </li>
+                <ContactItem key={c.id} c={c} showEmpty />
               ))}
             </ul>
           ) : (
@@ -1400,17 +1353,25 @@ export function StudentSnapshot({ studentId }: { studentId: string }) {
         </Card>
       )}
 
-      {/* PAPERWORK TAB */}
       {tab === 'paperwork' && <PaperworkCard student={s} onReviewGoals={() => setTab('goals')} />}
 
       {editing && (
         <StudentForm
           student={s}
-          isNew={isNew}
           focusFrequency={focusFreq}
           onSave={saveInfo}
           onCancel={cancelInfo}
-          onDelete={isNew ? undefined : deleteStudent}
+          onDelete={deleteStudent}
+        />
+      )}
+      {contactOpen && (
+        <ContactForm
+          title="Log caregiver contact"
+          onCancel={() => setContactOpen(false)}
+          onSave={(c) => {
+            add('caregiverContacts', { id: uid(), person: studentId, ...c });
+            setContactOpen(false);
+          }}
         />
       )}
       {goalDrawer && (

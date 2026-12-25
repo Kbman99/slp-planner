@@ -26,12 +26,11 @@ database.open = (file) => {
   return db;
 };
 
-/** Each message box shown by the main process, and the button it will answer with. */
+/** Each message box shown by the main process, answered with the first button (0). */
 const boxes = [];
-let boxAnswer = 0;
 dialog.showMessageBox = async (_win, options) => {
   boxes.push(options);
-  return { response: boxAnswer };
+  return { response: 0 };
 };
 let picked = '';
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
@@ -143,11 +142,6 @@ async function run() {
   await click('Take a quick tour');
   await says('Protect student records');
   await shot('setup');
-  if (process.env.SLP_SAFETY_SHOT) {
-    await js("document.documentElement.classList.add('dark'); document.querySelector('.app').dataset.theme = 'dark'");
-    await shot('setup-dark');
-    await js("document.documentElement.classList.remove('dark'); document.querySelector('.app').dataset.theme = 'light'");
-  }
   await click('Skip for now', 'dialog');
   await says('stay unencrypted');
   await shot('skip');
@@ -250,14 +244,15 @@ async function run() {
   if (process.env.SLP_SAFETY_SHOT) await new Promise((resolve) => setTimeout(resolve, 1800));
   await shot('print');
   await js("document.querySelector('.pv-head button').click()");
-  if (process.env.SLP_SAFETY_SHOT) {
-    const original = wc.printToPDF;
-    wc.printToPDF = async () => { throw new Error('Synthetic preview failure'); };
+  const originalPrintToPDF = wc.printToPDF;
+  wc.printToPDF = async () => { throw new Error('Synthetic preview failure'); };
+  try {
     await click('Print');
     await says('Print this report?');
     await shot('fallback');
     await click('Cancel', 'dialog');
-    wc.printToPDF = original;
+  } finally {
+    wc.printToPDF = originalPrintToPDF;
   }
   await settings();
   await click('Export backup (.json)');

@@ -1,5 +1,6 @@
 import { fmtDate, todayISO, validISO } from './dates';
 import * as rules from './evals';
+import { findPerson } from './people';
 import { EVAL_ROLE_LABEL, INTERNAL_DUE_SCHOOL_DAYS, PEER_REQUEST_SCHOOL_DAYS, absenceExtensionDays, peerRequestBy, type EvalRole } from './texasRules';
 import type { AppData, CaseloadEval, IepMeeting, InitialEval, Settings, Student } from './types';
 
@@ -113,12 +114,36 @@ export function revisionMark(date: string, settings: Settings, today = todayISO(
 export function meetingMark(data: AppData, m: IepMeeting, today = todayISO()) {
   const shown = rules.iepMeetingDue(data, m, today);
   const linked = rules.evalArdFor(data, m, today);
-  if (linked?.kind === 'reeval') return revisionMark(shown, data.settings, today);
-  if (linked || m.meetingType === 'Initial') {
-    const ev = data.initialEvals.find(e => e.id === m.person || (!!m.person && e.addedStudentId === m.person));
-    if (ev && shown) return ardMark(ev, data.settings, today);
+  const p = m.person ? findPerson(data, m.person) : null;
+  const s = p?.kind === 'student' ? p.rec : undefined;
+  const cycle = s && (m.meetingType === 'Annual' || m.meetingType === 'Triennial')
+    ? cycleMark(s, m.meetingType === 'Triennial' ? 'triennial' : 'annual', today)
+    : null;
+  const ev = linked?.kind === 'initial' || m.meetingType === 'Initial'
+    ? data.initialEvals.find(e => e.id === m.person || (!!m.person && e.addedStudentId === m.person))
+    : undefined;
+  const evalM = linked?.kind === 'reeval'
+    ? revisionMark(linked.due, data.settings, today)
+    : linked?.kind === 'initial' && ev
+      ? ardMark(ev, data.settings, today)
+      : null;
+
+  if (evalM && cycle?.shown) {
+    if (!evalM.shown) return cycle;
+    const evalLimit = evalM.legal || evalM.shown;
+    const cycleLimit = cycle.legal || cycle.shown;
+    if (cycle.shown < evalM.shown || (cycle.shown === evalM.shown && cycleLimit < evalLimit)) return cycle;
+    if (cycleLimit && (!evalLimit || cycleLimit < evalLimit)) {
+      return mark(evalM.shown, today, evalM.heading, evalM.rule, {
+        target: evalM.target && evalM.target < cycleLimit ? evalM.target : '',
+        legal: cycleLimit,
+        legalRule: cycle.legalRule ? `${cycle.heading}: ${cycle.legalRule}` : `${cycle.heading} date on file`,
+      });
+    }
+    return evalM;
   }
-  const s = data.students.find(s => s.id === m.person);
+  if (evalM?.shown) return evalM;
+  if (m.meetingType === 'Initial' && ev && shown) return ardMark(ev, data.settings, today);
   if (s && shown && m.meetingType === 'Revision') {
     // Not an evaluation ARD: a revision has no deadline of its own, only the current IEP's annual dates.
     const annual = cycleMark(s, 'annual', today);
@@ -126,7 +151,8 @@ export function meetingMark(data: AppData, m: IepMeeting, today = todayISO()) {
       rule: `Annual IEP ${annual.target ? 'target' : 'date'}. A revision has no deadline of its own`,
       legalRule: annual.legal ? 'The current IEP ends (365 days after the review)' : '' };
   }
-  if (s && shown) return cycleMark(s, m.meetingType === 'Triennial' ? 'triennial' : 'annual', today);
+  if (cycle?.shown) return cycle;
+  if (s && shown) return cycleMark(s, 'annual', today);
   return mark(shown, today, 'IEP meeting', '', { legal: rules.iepMeetingStatutoryDue(data, m, today) });
 }
 
@@ -136,12 +162,11 @@ export const legalLabel = (m: DueMark) => m.estimated ? 'Est. legal' : 'Legal';
 export const dueLabel = (m: DueMark) => m.kind === 'plain' ? '' : m.kind === 'target' || m.kind === 'yourDate' ? targetLabel(m) : legalLabel(m);
 export const passedLabel = (m: DueMark) => m.typed ? 'Your date passed' : 'Target passed';
 
-/** `withRule` puts the legal rule right after the legal date, so it can't be read as the target's rule. */
-export function dueText(m: DueMark, format: (date: string) => string = fmtDate, closed = false, withRule = false) {
+export function dueText(m: DueMark, format: (date: string) => string = fmtDate, closed = false) {
   if (!m.shown) return '';
   if (m.kind === 'plain') return format(m.shown);
   const target = m.target && `${targetLabel(m)} ${format(m.target)}`;
-  const legal = m.legal && `${legalLabel(m)} ${format(m.legal)}${withRule && m.legalRule ? ` (${m.legalRule})` : ''}`;
+  const legal = m.legal && `${legalLabel(m)} ${format(m.legal)}`;
   return [...(m.shown === m.legal && m.kind !== 'yourDate' ? [legal, target] : [target, legal]),
     !closed && m.passed && passedLabel(m)].filter(Boolean).join(' · ');
 }

@@ -33,8 +33,6 @@ export interface SessionWeekEventAction {
   id: string;
   label: string;
   primary?: boolean;
-  disabled?: boolean;
-  onSelect?: () => void;
 }
 
 export interface SessionWeekEvent {
@@ -57,10 +55,8 @@ export interface SessionWeekEvent {
   calendarKind?: SessionWeekCalendarKind;
   /** Required status text shown alongside semantic color (Words-Plus-Color rule). */
   statusLabel: string;
-  /** Semantic tone mapping to SLP Planner tokens. Defaults to 'neutral'. */
-  statusTone?: SessionWeekStatusTone;
-  /** Optional formatted time range override; auto-formatted from startMin/durationMin when omitted. */
-  timeLabel?: string;
+  /** Semantic tone mapping to SLP Planner tokens. */
+  statusTone: SessionWeekStatusTone;
   /** Optional setting label (e.g. "Pull-out", "Push-in", "Consult"). */
   settingLabel?: string;
   /** Scheduling conflicts to explain in the detail panel only. */
@@ -69,11 +65,6 @@ export interface SessionWeekEvent {
   note?: string;
   /** True when this event represents an active/in-progress draft. */
   isDraft?: boolean;
-  /**
-   * Optional id of an existing saved/planned event that this draft supersedes.
-   * When present, the superseded event is suppressed so draft content is never duplicated.
-   */
-  replacesEventId?: string | null;
   /** Ordered list of participants with individual statuses. */
   participants: readonly SessionWeekParticipant[];
   /** Optional caller-defined actions (e.g. Log, Resume, Edit) shown in the event details. */
@@ -88,12 +79,6 @@ export interface SessionWeekDayClosure {
 export interface SessionWeekDay {
   /** Local ISO date 'YYYY-MM-DD'. */
   iso: string;
-  /** Optional short weekday heading (e.g. "Mon"). Derived from iso if omitted. */
-  weekdayLabel?: string;
-  /** Optional short date label (e.g. "12/7"). Derived from iso if omitted. */
-  dateLabel?: string;
-  /** Optional full accessible date label (e.g. "Monday, December 7"). */
-  fullDateLabel?: string;
   isToday?: boolean;
   isSelected?: boolean;
   closure?: SessionWeekDayClosure | null;
@@ -184,8 +169,6 @@ export interface ComputeWeekGridOptions {
   schoolStartMin?: number;
   schoolEndMin?: number;
   hourHeightPx?: number;
-  minEventHeightPx?: number;
-  defaultDurationMin?: number;
   /**
    * Optional Week Lens start minute. When set, the same two hours expand across every weekday and
    * the rest of the day compresses to keep the canvas close to its full-week height. Null = uniform.
@@ -210,27 +193,6 @@ function isFiniteMinute(value: number | null | undefined): value is number {
 
 function clampMinute(min: number, max = MINUTES_PER_DAY): number {
   return Math.max(0, Math.min(max, Math.round(min)));
-}
-
-/**
- * Deduplicate events by id and suppress any event superseded by a draft's `replacesEventId`.
- * Guarantees no duplicated draft + saved-log pairs appear on the timeline.
- */
-function deduplicateWeekEvents(events: readonly SessionWeekEvent[]): SessionWeekEvent[] {
-  const replacedIds = new Set<string>();
-  for (const ev of events) {
-    if (ev.replacesEventId && ev.replacesEventId !== ev.id) {
-      replacedIds.add(ev.replacesEventId);
-    }
-  }
-  const seenIds = new Set<string>();
-  const out: SessionWeekEvent[] = [];
-  for (const ev of events) {
-    if (replacedIds.has(ev.id) || seenIds.has(ev.id)) continue;
-    seenIds.add(ev.id);
-    out.push(ev);
-  }
-  return out;
 }
 
 /**
@@ -368,7 +330,6 @@ export function spanToPx(scale: WeekTimeScale, startMin: number, durationMin: nu
 /**
  * Snap a pixel offset to a slot start through the inverse transform. `floor` picks the slot under the
  * pointer (clicks, pointer drops); `round` picks the nearest boundary (card-top drags with a grab offset).
- * Uniform scales give exactly the same minutes as `minuteFromOffsetPx` / card-top snapping.
  */
 export function snapOffsetPxToSlot(
   scale: WeekTimeScale,
@@ -382,26 +343,12 @@ export function snapOffsetPxToSlot(
   return Math.max(scale.startMin, Math.min(maxStart, snapped));
 }
 
-/** True when two scales place every minute at the same pixel. */
-export function sameWeekTimeScale(a: WeekTimeScale | null | undefined, b: WeekTimeScale | null | undefined): boolean {
-  if (!a || !b) return a === b;
-  return (
-    a.startMin === b.startMin &&
-    a.endMin === b.endMin &&
-    a.hourHeightPx === b.hourHeightPx &&
-    a.lensStartMin === b.lensStartMin &&
-    a.lensHourHeightPx === b.lensHourHeightPx &&
-    a.outsideHourHeightPx === b.outsideHourHeightPx
-  );
-}
-
 /** Data attributes mirroring a scale onto the timed canvas, for DOM hit testing outside React. */
 export function weekTimeScaleDataAttributes(scale: WeekTimeScale): Record<`data-${string}`, string | undefined> {
   return {
     'data-range-start-min': String(scale.startMin),
     'data-range-end-min': String(scale.endMin),
     'data-hour-height-px': String(scale.hourHeightPx),
-    'data-total-height-px': String(scale.totalHeightPx),
     'data-lens-start-min': scale.lensStartMin === null ? undefined : String(scale.lensStartMin),
     'data-lens-end-min': scale.lensEndMin === null ? undefined : String(scale.lensEndMin),
     'data-lens-hour-height-px': scale.lensStartMin === null ? undefined : String(scale.lensHourHeightPx),
@@ -470,7 +417,6 @@ interface NormalizedTimedItem {
 function layoutDayTimedEvents(
   items: readonly NormalizedTimedItem[],
   scale: WeekTimeScale,
-  minEventHeightPx: number,
 ): TimedEventPlacement[] {
   if (items.length === 0) return [];
 
@@ -540,7 +486,7 @@ function layoutDayTimedEvents(
 
       const exactTopPx = minuteToOffsetPx(scale, entry.item.startMin);
       const rawHeightPx = spanToPx(scale, entry.item.startMin, entry.item.durationMin);
-      const heightPx = Math.max(minEventHeightPx, rawHeightPx);
+      const heightPx = Math.max(DEFAULT_MIN_EVENT_HEIGHT_PX, rawHeightPx);
 
       const { isDense, inlineNameLimit } = rosterDensity(
         entry.item.event.participants.length,
@@ -621,26 +567,8 @@ function rosterDensity(participantCount: number, effectiveCols: number, heightPx
 }
 
 /**
- * Quantize a vertical pixel offset inside the timed column to the nearest slot boundary
- * (defaults to 15-minute schedule grid).
- */
-export function minuteFromOffsetPx(
-  offsetPx: number,
-  rangeStartMin: number,
-  rangeEndMin: number,
-  hourHeightPx = DEFAULT_HOUR_HEIGHT_PX,
-  slotMinutes = SLOT_MIN,
-): number {
-  const safeOffset = Math.max(0, offsetPx);
-  const rawMin = rangeStartMin + (safeOffset / hourHeightPx) * 60;
-  const snapped = Math.floor(rawMin / slotMinutes) * slotMinutes;
-  const maxStart = Math.max(rangeStartMin, rangeEndMin - slotMinutes);
-  return Math.max(rangeStartMin, Math.min(maxStart, snapped));
-}
-
-/**
- * Full pure projection of five-day week layout: deduplicates drafts, computes auto-expanded
- * hour range, separates untimed records per day, and computes exact-anchor overlap lanes.
+ * Full pure projection of five-day week layout: computes auto-expanded hour range,
+ * separates untimed records per day, and computes exact-anchor overlap lanes.
  */
 export function computeWeekGridLayout(options: ComputeWeekGridOptions): WeekGridLayout {
   const {
@@ -649,12 +577,9 @@ export function computeWeekGridLayout(options: ComputeWeekGridOptions): WeekGrid
     schoolStartMin = DEFAULT_SCHOOL_DAY.start,
     schoolEndMin = DEFAULT_SCHOOL_DAY.end,
     hourHeightPx = DEFAULT_HOUR_HEIGHT_PX,
-    minEventHeightPx = DEFAULT_MIN_EVENT_HEIGHT_PX,
-    defaultDurationMin = DEFAULT_EVENT_DURATION_MIN,
     lensStartMin = null,
   } = options;
 
-  const deduped = deduplicateWeekEvents(events);
   const daySet = new Set(days.map((d) => d.iso));
 
   const timedByDay = new Map<string, NormalizedTimedItem[]>();
@@ -669,13 +594,13 @@ export function computeWeekGridLayout(options: ComputeWeekGridOptions): WeekGrid
   let hasAnyUntimed = false;
   let hasAnyEvents = false;
 
-  deduped.forEach((event, order) => {
+  events.forEach((event, order) => {
     if (!daySet.has(event.date)) return;
     hasAnyEvents = true;
 
     if (isFiniteMinute(event.startMin)) {
       const startMin = clampMinute(event.startMin, MINUTES_PER_DAY - 1);
-      const rawDur = isFiniteMinute(event.durationMin) && event.durationMin > 0 ? event.durationMin : defaultDurationMin;
+      const rawDur = isFiniteMinute(event.durationMin) && event.durationMin > 0 ? event.durationMin : DEFAULT_EVENT_DURATION_MIN;
       const durationMin = Math.max(5, Math.min(MINUTES_PER_DAY - startMin, Math.round(rawDur)));
       const item: NormalizedTimedItem = {
         event,
@@ -705,7 +630,7 @@ export function computeWeekGridLayout(options: ComputeWeekGridOptions): WeekGrid
     if (dayUntimed.length > maxUntimedInDay) maxUntimedInDay = dayUntimed.length;
     dayLayouts[day.iso] = {
       iso: day.iso,
-      timed: layoutDayTimedEvents(timedByDay.get(day.iso) ?? [], scale, minEventHeightPx),
+      timed: layoutDayTimedEvents(timedByDay.get(day.iso) ?? [], scale),
       untimed: dayUntimed,
     };
   }

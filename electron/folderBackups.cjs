@@ -8,6 +8,7 @@ const FOLDER_BACKUP_KEEP = 30;
 const backupPrefix = (id) => `slp-planner-backup-${id}-`;
 const backupName = (id, day) => `${backupPrefix(id)}${day}.json`;
 const DATED_FILENAME = /^\d{4}-\d{2}-\d{2}\.json$/;
+const LEGACY_BACKUP_FILENAME = /^slp-planner-backup-\d{4}-\d{2}-\d{2}\.json$/;
 
 /** True for a backup written with the app lock on (see crypto.cjs sealBackup). */
 function isSealed(text) {
@@ -41,6 +42,13 @@ function plannerBackups(entries, id) {
     .sort();
 }
 
+function legacyBackups(entries) {
+  return entries
+    .filter((entry) => entry.isFile() && LEGACY_BACKUP_FILENAME.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+}
+
 function createFolderBackups(dataDir, seal) {
   // Electron holds the single-instance lock for this data directory before using this ID.
   let storedId;
@@ -67,7 +75,8 @@ function createFolderBackups(dataDir, seal) {
       const sealed = seal(text);
       writeFileAtomic(path.join(folder, name), sealed);
       // With the lock on, older plain backups (e.g. the folder was offline when the lock was turned on) are encrypted too.
-      if (isSealed(sealed)) this.reseal(folder);
+      // Skip scanning unowned legacy files here because routine writes discard reseal counts.
+      if (isSealed(sealed)) this.reseal(folder, () => null, { checkLegacy: false });
       const files = list(folder, id);
       for (const old of files.slice(0, Math.max(0, files.length - FOLDER_BACKUP_KEEP))) {
         fs.rmSync(path.join(folder, old), { force: true });
@@ -78,12 +87,21 @@ function createFolderBackups(dataDir, seal) {
     /**
      * Rewrite this planner's backups in `folder` with the current seal, after the app lock was turned on or its
      * password changed. `open(text)` returns an encrypted backup's plain text, or null when it can't (another
-     * password): those files are left as they are and counted as skipped. Each file keeps its date.
+     * password): those files are left as they are and counted as `skipped`. Per-file I/O failures are counted in
+     * `failedFiles`, and unowned pre-v1.7 dated backups (`slp-planner-backup-YYYY-MM-DD.json`) that appear unsealed
+     * are counted in `legacyUnencrypted` without being modified or deleted. Returns `failed: true` when a configured
+     * folder cannot be reached or read. Each rewritten file keeps its date.
      */
-    reseal(folder, open = () => null) {
-      const result = { resealed: 0, skipped: 0 };
-      if (!folder || !fs.existsSync(folder)) return result;
-      for (const name of list(folder, plannerId())) {
+    reseal(folder, open = () => null, { checkLegacy = true } = {}) {
+      const result = { resealed: 0, skipped: 0, failedFiles: 0, legacyUnencrypted: 0 };
+      if (!folder) return result;
+      let entries;
+      try {
+        entries = fs.readdirSync(folder, { withFileTypes: true });
+      } catch {
+        return { ...result, failed: true };
+      }
+      for (const name of plannerBackups(entries, plannerId())) {
         const file = path.join(folder, name);
         try {
           const text = fs.readFileSync(file, 'utf8');
@@ -94,10 +112,26 @@ function createFolderBackups(dataDir, seal) {
           }
           const { atime, mtime } = fs.statSync(file);
           writeFileAtomic(file, seal(plain));
-          fs.utimesSync(file, atime, mtime);
+          try {
+            fs.utimesSync(file, atime, mtime);
+          } catch {
+            // File is already sealed; timestamp preservation is best-effort.
+          }
           result.resealed++;
         } catch {
-          result.skipped++;
+          result.failedFiles++;
+        }
+      }
+      if (checkLegacy) {
+        for (const name of legacyBackups(entries)) {
+          const file = path.join(folder, name);
+          try {
+            const text = fs.readFileSync(file, 'utf8');
+            if (!isSealed(text)) result.legacyUnencrypted++;
+          } catch {
+            // Cannot verify encryption state; warn conservatively without modifying the file.
+            result.legacyUnencrypted++;
+          }
         }
       }
       return result;

@@ -30,7 +30,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useStore } from '../lib/store';
+import { commitFocusedField, useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
 import { bucket, shouldAskEase, taskEnd, track, useTask, type CancelStage } from '../lib/telemetry';
 import { askEase } from './EaseToast';
@@ -43,7 +43,7 @@ import { canHaveSessions, findPerson, listName, listShortName, parseScore, score
 import { goalCriterion, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
 import { nextUp, stillToSee } from '../lib/sessionNext';
-import { canParticipateInPlans, fromTimeInput, plansOn, toTimeInput } from '../lib/schedule';
+import { fromTimeInput, plansOn, toTimeInput } from '../lib/schedule';
 import {
   activeGoals,
   draftFor,
@@ -83,6 +83,7 @@ import {
   type SessionLog,
 } from '../lib/types';
 import { NumberInput, Select, toOpts } from './cells';
+import { IS_MAC, MOD } from './Page';
 import { StudentPicker } from './StudentPicker';
 import { GoalDrawer } from './GoalDrawer';
 
@@ -96,6 +97,73 @@ import { GoalDrawer } from './GoalDrawer';
  */
 
 type RemovedStudent = SessionDraft['removed'][number];
+
+/** Active goals that an unassigned goal row can be assigned to without colliding with an already-scored row. */
+export function assignableGoalsForRow(data: AppData, entry: Entry, gi: number, date: string): Goal[] {
+  const scoredGoalIds = new Set(
+    entry.goals
+      .filter((row, idx) => idx !== gi && row.goalId && hasData(row))
+      .map((row) => row.goalId),
+  );
+  return activeGoals(data, entry.studentId, date).filter((g) => !scoredGoalIds.has(g.id));
+}
+
+/** Assign `goalId` to row `gi`, dropping any blank duplicate row for that goal and refusing to collide with a scored one. */
+export function assignGoalToRow(goals: readonly GoalScore[], gi: number, goalId: string): GoalScore[] {
+  if (!goalId || gi < 0 || gi >= goals.length) return [...goals];
+  if (goals.some((row, idx) => idx !== gi && row.goalId === goalId && hasData(row))) return [...goals];
+  return goals.flatMap((row, idx) => {
+    if (idx === gi) return [{ ...row, goalId }];
+    if (row.goalId === goalId && !hasData(row)) return [];
+    return [row];
+  });
+}
+
+/** Restore a removed student into the draft (replacing an existing row for that student if one was re-added). */
+export function undoRemovedStudentInDraft(
+  data: AppData,
+  draft: Draft,
+  last: RemovedStudent,
+): { draft: Draft; activeIdx: number } {
+  const restored: Entry = {
+    ...last.entry,
+    goals: syncGoals(data, last.entry.goals, last.entry.studentId, draft.date),
+  };
+  const existingIdx = draft.entries.findIndex((e) => e.studentId === last.entry.studentId);
+  if (existingIdx >= 0) {
+    return {
+      draft: {
+        ...draft,
+        entries: draft.entries.map((e, idx) => (idx === existingIdx ? restored : e)),
+      },
+      activeIdx: existingIdx,
+    };
+  }
+  const pos = Math.min(last.index, draft.entries.length);
+  return {
+    draft: {
+      ...draft,
+      entries: [...draft.entries.slice(0, pos), restored, ...draft.entries.slice(pos)],
+    },
+    activeIdx: pos,
+  };
+}
+
+/** Pop the most recently removed entry for `studentId`, if any, so re-adding restores their scores, notes, and logId/billed state. */
+export function takeRemovedStudent(
+  removedStack: readonly RemovedStudent[],
+  studentId: string,
+): { restored: Entry | null; nextRemoved: RemovedStudent[] } {
+  for (let i = removedStack.length - 1; i >= 0; i--) {
+    if (removedStack[i].entry.studentId === studentId) {
+      return {
+        restored: removedStack[i].entry,
+        nextRemoved: [...removedStack.slice(0, i), ...removedStack.slice(i + 1)],
+      };
+    }
+  }
+  return { restored: null, nextRemoved: [...removedStack] };
+}
 
 /** "Ana R., Leo M. · 12/10" (includes local start time when set). */
 function draftLabel(data: AppData, x: SessionDraft): string {
@@ -276,15 +344,6 @@ function isTyping(t: EventTarget | null): boolean {
   return Boolean(input && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color'].includes(input.type));
 }
 
-/** Parse an "a/b" fraction from a score string, or null if it isn't a fraction. */
-function parseFraction(raw: string): [number, number] | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return [0, 0];
-  const m = /^(\d+)\s*\/\s*(\d+)$/.exec(trimmed);
-  if (!m) return null;
-  return [Number(m[1]), Number(m[2])];
-}
-
 /**
  * Dual-mode score control: live + / - trial tally buttons alongside a direct text input.
  * Tapping + records a correct trial (a+1 / b+1); tapping - records a miss (a / b+1).
@@ -320,8 +379,8 @@ function TallyScore({
   const atTarget = pct !== null && target != null && pct >= target;
 
   const tap = (correct: boolean) => {
-    const frac = parseFraction(value);
-    const [hits, total] = frac ?? [0, 0];
+    const m = /^(\d+)\s*\/\s*(\d+)$/.exec(value.trim());
+    const [hits, total] = m ? [Number(m[1]), Number(m[2])] : [0, 0];
     setHistory((h) => [...h.slice(-19), value]);
     onChange(`${hits + (correct ? 1 : 0)}/${total + 1}`);
   };
@@ -447,10 +506,86 @@ export function LogSessionProvider({ children }: { children: ReactNode }) {
   return <LogCtx.Provider value={value}>{children}</LogCtx.Provider>;
 }
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 const ALT = IS_MAC ? 'Option' : 'Alt';
-const CTRL = IS_MAC ? 'Cmd' : 'Ctrl';
+
+function toggleSet(set: ReadonlySet<string>, key: string): Set<string> {
+  const next = new Set(set);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return next;
+}
+
+/** Level, optional Position, Support, and Rating selects shared by the live goal panel and Finalize dialog. */
+function GoalMetaFields({
+  g,
+  labelFor,
+  describedBy,
+  gapPrefix,
+  blank,
+  onChange,
+}: {
+  g: GoalScore;
+  labelFor: string;
+  describedBy?: string;
+  gapPrefix?: string;
+  blank: { level: boolean; support: boolean; rating: boolean };
+  onChange: (patch: Partial<GoalScore>) => void;
+}) {
+  return (
+    <div className="ls-goal-inputs">
+      <label className={`ls-mini-field${blank.level ? ' is-blank' : ''}`} data-gap={gapPrefix ? `${gapPrefix}:level` : undefined}>
+        <span>Level{blank.level && <BlankTag />}</span>
+        <Select
+          className=""
+          ariaLabel={`Level for ${labelFor}`}
+          describedBy={describedBy}
+          placeholder="Level…"
+          value={g.level}
+          options={toOpts(LEVEL_OPTIONS)}
+          onCommit={(level) => onChange({ level })}
+        />
+      </label>
+      {(POSITION_LEVELS.includes(g.level) || g.position) && (
+        <label className="ls-mini-field">
+          <span>Position</span>
+          <Select
+            className=""
+            ariaLabel={`Sound position for ${labelFor}`}
+            describedBy={describedBy}
+            placeholder="Position…"
+            value={g.position ?? ''}
+            options={toOpts(POSITION_OPTIONS)}
+            onCommit={(position) => onChange({ position: position || undefined })}
+          />
+        </label>
+      )}
+      <label className={`ls-mini-field${blank.support ? ' is-blank' : ''}`} data-gap={gapPrefix ? `${gapPrefix}:support` : undefined}>
+        <span>Support{blank.support && <BlankTag />}</span>
+        <Select
+          className=""
+          ariaLabel={`Support for ${labelFor}`}
+          describedBy={describedBy}
+          placeholder="Support…"
+          value={g.support}
+          options={toOpts(SUPPORT_OPTIONS)}
+          onCommit={(support) => onChange({ support })}
+        />
+      </label>
+      <label className={`ls-mini-field${blank.rating ? ' is-blank' : ''}`} data-gap={gapPrefix ? `${gapPrefix}:rating` : undefined}>
+        <span>Rating{blank.rating && <BlankTag />}</span>
+        <Select
+          className=""
+          ariaLabel={`Rating for ${labelFor}`}
+          describedBy={describedBy}
+          placeholder="Rating…"
+          value={g.rating}
+          options={toOpts(RATING_OPTIONS)}
+          onCommit={(rating) => onChange({ rating })}
+        />
+      </label>
+    </div>
+  );
+}
 
 /** Dedicated full-page Session Logger route (`page: 'logSession'`). */
 export function LogSessionPage() {
@@ -546,6 +681,8 @@ export function LogSessionEditor({
   /** Full goal text disclosures. */
   const [expandedText, setExpandedText] = useState<Set<string>>(() => new Set());
   const [copied, setCopied] = useState('');
+  /** Close after committing any focused field and flushing the draft effect. */
+  const [closing, setClosing] = useState(false);
   const editing = d.originalIds.length > 0;
 
   const safeIdx = d.entries.length ? Math.min(activeIdx, d.entries.length - 1) : 0;
@@ -581,6 +718,9 @@ export function LogSessionEditor({
       };
     });
   }, [content, contentJson, draftId, safeIdx, setData, withoutDraft]);
+  useEffect(() => {
+    if (closing) onClose();
+  }, [closing, onClose]);
   const hasDraft = data.sessionDrafts.some((x) => x.id === draftId);
 
   const stage = useRef<CancelStage>('empty');
@@ -727,6 +867,23 @@ export function LogSessionEditor({
       ),
     }));
 
+  const assignGoal = (i: number, gi: number, goalId: string) => {
+    const targetEntry = d.entries[i];
+    if (!targetEntry || !goalId) return;
+    setD((x) => ({
+      ...x,
+      entries: x.entries.map((e, j) => (j === i ? { ...e, goals: assignGoalToRow(e.goals, gi, goalId) } : e)),
+    }));
+    const targetKey = `${targetEntry.studentId}-${goalId}`;
+    setSkippedGoals((s) => {
+      if (!s.has(targetKey)) return s;
+      const n = new Set(s);
+      n.delete(targetKey);
+      return n;
+    });
+    setGoalOpenState((s) => ({ ...s, [targetKey]: true }));
+  };
+
   const setObjectiveScore = (i: number, gi: number, objectiveId: string, patchObj: Partial<ObjectiveScore>) =>
     setD((x) => ({
       ...x,
@@ -797,17 +954,7 @@ export function LogSessionEditor({
       // Leaving a planned day takes that plan's setting and minutes with it.
       return to || planFor(data, x.entries.map((e) => e.studentId), x.date) ? fill(moved, to) : moved;
     });
-  const setStartMinute = (startMinute: number | null) => {
-    const normalized = normalizeStartMinute(startMinute);
-    setD((x) => {
-      if (normalized === null) {
-        if (x.startMinute === undefined || x.startMinute === null) return x;
-        const { startMinute: _removed, ...rest } = x;
-        return rest;
-      }
-      return { ...x, startMinute: normalized };
-    });
-  };
+  const setStartMinute = (startMinute: number | null) => setD((x) => ({ ...x, startMinute }));
   const setSetting = (setting: string) => {
     setAuto((a) => ({ ...a, setting: false }));
     setD((x) => ({ ...x, setting }));
@@ -818,8 +965,14 @@ export function LogSessionEditor({
   };
   const addStudent = (id: string) => {
     if (!id) return;
+    const { restored, nextRemoved } = takeRemovedStudent(removedStack, id);
+    if (restored) setRemovedStack(nextRemoved);
     setD((x) => {
-      const entries = [...x.entries, newEntry(data, id, x.date)];
+      if (x.entries.some((e) => e.studentId === id)) return x;
+      const entry = restored
+        ? { ...restored, goals: syncGoals(data, restored.goals, id, x.date) }
+        : newEntry(data, id, x.date);
+      const entries = [...x.entries, entry];
       const s = data.students.find((y) => y.id === id);
       const added = {
         ...x,
@@ -832,17 +985,6 @@ export function LogSessionEditor({
       return p ? fill(added, p) : added;
     });
     setActiveIdx(d.entries.length);
-  };
-
-  /** Load an entire scheduled plan (solo or group) in one click, carrying its exact occurrence ref and start time. */
-  const loadPlannedSession = (plan: PlannedSession) => {
-    const targetDate = d.date || todayISO();
-    const validIds = plan.studentIds.filter((id) => {
-      const s = data.students.find((st) => st.id === id);
-      return s && canParticipateInPlans(data, s, targetDate);
-    });
-    if (!validIds.length) return;
-    onOpen(plannedOpenRequest({ ...plan, studentIds: validIds }, targetDate));
   };
 
   /** Deliberate, undoable removal from the active student header; confirms first if scores or notes exist. */
@@ -873,39 +1015,21 @@ export function LogSessionEditor({
   const undoRemoveStudent = () => {
     if (!removedStack.length) return;
     const last = removedStack[removedStack.length - 1];
+    const existingIdx = d.entries.findIndex((e) => e.studentId === last.entry.studentId);
     setRemovedStack((stack) => stack.slice(0, -1));
-    setD((x) => {
-      if (x.entries.some((e) => e.studentId === last.entry.studentId)) return x;
-      const pos = Math.min(last.index, x.entries.length);
-      const next = [...x.entries.slice(0, pos), last.entry, ...x.entries.slice(pos)];
-      return { ...x, entries: next };
-    });
-    setActiveIdx(Math.min(last.index, d.entries.length));
+    setD((x) => undoRemovedStudentInDraft(data, x, last).draft);
+    setActiveIdx(existingIdx >= 0 ? existingIdx : Math.min(last.index, d.entries.length));
   };
 
-  const toggleSkipGoal = (key: string) =>
-    setSkippedGoals((s) => {
-      const n = new Set(s);
-      if (n.has(key)) n.delete(key);
-      else n.add(key);
-      return n;
-    });
+  const toggleSkipGoal = (key: string) => setSkippedGoals((s) => toggleSet(s, key));
 
-  const toggleSkipObjective = (key: string) =>
-    setSkippedObjectives((s) => {
-      const n = new Set(s);
-      if (n.has(key)) n.delete(key);
-      else n.add(key);
-      return n;
-    });
-
-  const buildLogs = (): SessionLog[] => buildSessionLogsFromDraft(data, d, skippedGoals, skippedObjectives);
+  const toggleSkipObjective = (key: string) => setSkippedObjectives((s) => toggleSet(s, key));
 
   const canSave = d.entries.length > 0 && Boolean(d.date);
 
   const commitSave = (andNext: boolean) => {
     if (!canSave || finished.current) return;
-    const logs = buildLogs();
+    const logs = buildSessionLogsFromDraft(data, d, skippedGoals, skippedObjectives);
     const keep = new Set(logs.map((l) => l.id));
     const removed = new Set(d.originalIds.filter((id) => !keep.has(id)));
     finished.current = true;
@@ -968,7 +1092,14 @@ export function LogSessionEditor({
     if (document.querySelector('dialog[open]')) return;
     if (e.key === 'Escape' && !e.defaultPrevented) {
       e.preventDefault();
-      onClose();
+      const minsEl = pageRef.current?.querySelector<HTMLInputElement>('.ls-minutes-input');
+      if (minsEl && document.activeElement === minsEl) {
+        const raw = minsEl.value.trim();
+        const parsed = raw === '' ? null : Number(raw);
+        if ((parsed === null || Number.isFinite(parsed)) && parsed !== d.minutes) setMinutes(parsed);
+      }
+      commitFocusedField();
+      setClosing(true);
     }
     if (submit && canSave) {
       e.preventDefault();
@@ -1013,13 +1144,7 @@ export function LogSessionEditor({
   const toggleOpenGoal = (k: string, currentlyOpen: boolean) =>
     setGoalOpenState((s) => ({ ...s, [k]: !currentlyOpen }));
 
-  const toggleFullText = (k: string) =>
-    setExpandedText((x) => {
-      const n = new Set(x);
-      if (n.has(k)) n.delete(k);
-      else n.add(k);
-      return n;
-    });
+  const toggleFullText = (k: string) => setExpandedText((x) => toggleSet(x, k));
 
   const copyNote = (k: string, text: string) => {
     void navigator.clipboard.writeText(text).then(() => {
@@ -1049,15 +1174,13 @@ export function LogSessionEditor({
   const removable = d.entries.length > 1 || !editing;
 
   const activeEntry = d.entries[safeIdx];
-  const activeEntryStudentId = activeEntry?.studentId ?? null;
-  const activeEntryLogId = activeEntry?.logId ?? null;
   const activeSeen = activeEntry ? WORKED(activeEntry.attendance) : true;
   const activeName = activeEntry ? studentName(activeEntry.studentId) || '(unknown student)' : '';
 
   /** Previous saved session for the active student ("Last time" continuity strip). */
   const lastSession = useMemo(
-    () => findLastSession(sessionLogIndex, activeEntryStudentId, activeEntryLogId, d.date),
-    [sessionLogIndex, activeEntryStudentId, activeEntryLogId, d.date],
+    () => findLastSession(sessionLogIndex, activeStudentId, activeEntry?.logId, d.date),
+    [sessionLogIndex, activeStudentId, activeEntry?.logId, d.date],
   );
 
   /** Generated progress note for only the active student, avoiding full session-log scans on every keystroke. */
@@ -1117,10 +1240,22 @@ export function LogSessionEditor({
     ? Boolean(activeEntry.attendance && !QUICK_ATTENDANCE.some((q) => q.value === activeEntry.attendance))
     : false;
   const lastRemoved = removedStack[removedStack.length - 1];
+  const finalizeButton = (
+    <SaveGate form="log_session" missing={missing}>
+      <button
+        type="button"
+        className="btn btn-primary"
+        disabled={!canSave}
+        aria-describedby={missing ? reasonId : undefined}
+        onClick={() => setFinalizeOpen(true)}
+      >
+        Finalize &amp; save
+      </button>
+    </SaveGate>
+  );
 
   return (
     <div ref={pageRef} className="page ls-page" data-area="log_panel" onFocusCapture={(e) => rememberGap(e.target)}>
-      {/* Clean top bar */}
       <header className="ls-page-head">
         <div className="ls-head-left">
           <button type="button" className="btn btn-quiet btn-small" title="Leave (Esc). Unfinished work is kept as a draft." onClick={onClose}>
@@ -1147,21 +1282,10 @@ export function LogSessionEditor({
               <Trash2 size={15} strokeWidth={2.2} aria-hidden /> {editing ? 'Discard changes' : 'Discard draft'}
             </button>
           )}
-          <SaveGate form="log_session" missing={missing}>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!canSave}
-              aria-describedby={missing ? reasonId : undefined}
-              onClick={() => setFinalizeOpen(true)}
-            >
-              Finalize &amp; save
-            </button>
-          </SaveGate>
+          {finalizeButton}
         </div>
       </header>
 
-      {/* Undo banner for removed students */}
       {lastRemoved && (
         <div className="ls-undo-bar" role="status">
           <span>
@@ -1271,7 +1395,7 @@ export function LogSessionEditor({
       </section>
       {weekend && (
         <p className="ls-warn" role="status">
-          This date is a {WEEKDAYS[weekday]}. Check it&apos;s the day you saw them.
+          This date is a {weekday === 0 ? 'Sunday' : 'Saturday'}. Check it&apos;s the day you saw them.
         </p>
       )}
 
@@ -1345,7 +1469,6 @@ export function LogSessionEditor({
             </div>
           </aside>
 
-          {/* Active student workspace */}
           {activeEntry && (
             <section className="ls-active-pane" aria-label={activeName}>
               <header className="ls-ws-head">
@@ -1583,11 +1706,11 @@ export function LogSessionEditor({
                                     ariaLabel={`Goal for ${activeName}`}
                                     value=""
                                     placeholder="(no goal) — assign…"
-                                    options={activeGoals(data, activeEntry.studentId, d.date).map((x) => ({
+                                    options={assignableGoalsForRow(data, activeEntry, gi, d.date).map((x) => ({
                                       value: x.id,
                                       label: `${x.goal.replace('Goal ', '')} · ${x.nickname || x.goal}`,
                                     }))}
-                                    onCommit={(goalId) => setGoal(safeIdx, gi, { goalId })}
+                                    onCommit={(goalId) => assignGoal(safeIdx, gi, goalId)}
                                   />
                                 )}
 
@@ -1722,58 +1845,18 @@ export function LogSessionEditor({
                                       {metaSummary || 'You can finish these later'}
                                     </span>
                                   </summary>
-                                  <div className="ls-goal-inputs">
-                                    <label className={`ls-mini-field${blankIds.has(`${goalKey}:level`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:level`}>
-                                      <span>Level{blankIds.has(`${goalKey}:level`) && <BlankTag />}</span>
-                                      <Select
-                                        className=""
-                                        ariaLabel={`Level for ${nick}`}
-                                        describedBy={describedBy}
-                                        placeholder="Level…"
-                                        value={g.level}
-                                        options={toOpts(LEVEL_OPTIONS)}
-                                        onCommit={(level) => setGoal(safeIdx, gi, { level })}
-                                      />
-                                    </label>
-                                    {(POSITION_LEVELS.includes(g.level) || g.position) && (
-                                      <label className="ls-mini-field">
-                                        <span>Position</span>
-                                        <Select
-                                          className=""
-                                          ariaLabel={`Sound position for ${nick}`}
-                                          describedBy={describedBy}
-                                          placeholder="Position…"
-                                          value={g.position ?? ''}
-                                          options={toOpts(POSITION_OPTIONS)}
-                                          onCommit={(position) => setGoal(safeIdx, gi, { position: position || undefined })}
-                                        />
-                                      </label>
-                                    )}
-                                    <label className={`ls-mini-field${blankIds.has(`${goalKey}:support`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:support`}>
-                                      <span>Support{blankIds.has(`${goalKey}:support`) && <BlankTag />}</span>
-                                      <Select
-                                        className=""
-                                        ariaLabel={`Support for ${nick}`}
-                                        describedBy={describedBy}
-                                        placeholder="Support…"
-                                        value={g.support}
-                                        options={toOpts(SUPPORT_OPTIONS)}
-                                        onCommit={(support) => setGoal(safeIdx, gi, { support })}
-                                      />
-                                    </label>
-                                    <label className={`ls-mini-field${blankIds.has(`${goalKey}:rating`) ? ' is-blank' : ''}`} data-gap={`${goalKey}:rating`}>
-                                      <span>Rating{blankIds.has(`${goalKey}:rating`) && <BlankTag />}</span>
-                                      <Select
-                                        className=""
-                                        ariaLabel={`Rating for ${nick}`}
-                                        describedBy={describedBy}
-                                        placeholder="Rating…"
-                                        value={g.rating}
-                                        options={toOpts(RATING_OPTIONS)}
-                                        onCommit={(rating) => setGoal(safeIdx, gi, { rating })}
-                                      />
-                                    </label>
-                                  </div>
+                                  <GoalMetaFields
+                                    g={g}
+                                    labelFor={nick}
+                                    describedBy={describedBy}
+                                    gapPrefix={goalKey}
+                                    blank={{
+                                      level: blankIds.has(`${goalKey}:level`),
+                                      support: blankIds.has(`${goalKey}:support`),
+                                      rating: blankIds.has(`${goalKey}:rating`),
+                                    }}
+                                    onChange={(patch) => setGoal(safeIdx, gi, patch)}
+                                  />
                                 </details>
                               </div>
                             )}
@@ -1886,7 +1969,7 @@ export function LogSessionEditor({
                       key={plan.id}
                       type="button"
                       className="btn btn-small"
-                      onClick={() => loadPlannedSession(plan)}
+                      onClick={() => onOpen(plannedOpenRequest(plan, d.date))}
                     >
                       {fmtTime(plan.start)} · {names} ({plan.minutes}m)
                     </button>
@@ -1940,7 +2023,6 @@ export function LogSessionEditor({
         </div>
       )}
 
-      {/* Bottom footer bar */}
       <footer className="ls-page-foot">
         {missing ? (
           <span id={reasonId} className="ls-reason" role="status">
@@ -1948,7 +2030,7 @@ export function LogSessionEditor({
           </span>
         ) : (
           <span className="muted ls-hint">
-            Draft saves automatically · {CTRL}+Enter to finalize
+            Draft saves automatically · {MOD}+Enter to finalize
             {d.entries.length > 1 ? ` · ${ALT}+1–9 switches students` : ''}
           </span>
         )}
@@ -1956,17 +2038,7 @@ export function LogSessionEditor({
         <button type="button" className="btn" onClick={onClose}>
           {hasDraft ? 'Finish later' : 'Back'}
         </button>
-        <SaveGate form="log_session" missing={missing}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!canSave}
-            aria-describedby={missing ? reasonId : undefined}
-            onClick={() => setFinalizeOpen(true)}
-          >
-            Finalize &amp; save
-          </button>
-        </SaveGate>
+        {finalizeButton}
       </footer>
 
       {/* End-of-session Finalize modal: set Level / Support / Rating for all worked-on goals in one pass */}
@@ -2066,54 +2138,12 @@ export function LogSessionEditor({
                                   </span>
                                 )}
                               </div>
-                              <div className="ls-goal-inputs">
-                                <label className={`ls-mini-field${g.level ? '' : ' is-blank'}`}>
-                                  <span>Level{!g.level && <BlankTag />}</span>
-                                  <Select
-                                    className=""
-                                    ariaLabel={`Level for ${name} ${nick}`}
-                                    placeholder="Level…"
-                                    value={g.level}
-                                    options={toOpts(LEVEL_OPTIONS)}
-                                    onCommit={(level) => setGoal(ei, gi, { level })}
-                                  />
-                                </label>
-                                {(POSITION_LEVELS.includes(g.level) || g.position) && (
-                                  <label className="ls-mini-field">
-                                    <span>Position</span>
-                                    <Select
-                                      className=""
-                                      ariaLabel={`Sound position for ${name} ${nick}`}
-                                      placeholder="Position…"
-                                      value={g.position ?? ''}
-                                      options={toOpts(POSITION_OPTIONS)}
-                                      onCommit={(position) => setGoal(ei, gi, { position: position || undefined })}
-                                    />
-                                  </label>
-                                )}
-                                <label className={`ls-mini-field${g.support ? '' : ' is-blank'}`}>
-                                  <span>Support{!g.support && <BlankTag />}</span>
-                                  <Select
-                                    className=""
-                                    ariaLabel={`Support for ${name} ${nick}`}
-                                    placeholder="Support…"
-                                    value={g.support}
-                                    options={toOpts(SUPPORT_OPTIONS)}
-                                    onCommit={(support) => setGoal(ei, gi, { support })}
-                                  />
-                                </label>
-                                <label className={`ls-mini-field${g.rating ? '' : ' is-blank'}`}>
-                                  <span>Rating{!g.rating && <BlankTag />}</span>
-                                  <Select
-                                    className=""
-                                    ariaLabel={`Rating for ${name} ${nick}`}
-                                    placeholder="Rating…"
-                                    value={g.rating}
-                                    options={toOpts(RATING_OPTIONS)}
-                                    onCommit={(rating) => setGoal(ei, gi, { rating })}
-                                  />
-                                </label>
-                              </div>
+                              <GoalMetaFields
+                                g={g}
+                                labelFor={`${name} ${nick}`}
+                                blank={{ level: !g.level, support: !g.support, rating: !g.rating }}
+                                onChange={(patch) => setGoal(ei, gi, patch)}
+                              />
                               <label className="ls-goal-note-field">
                                 <span>Goal notes</span>
                                 <textarea
@@ -2142,7 +2172,7 @@ export function LogSessionEditor({
                 Back to session
               </button>
               <span className="muted ls-hint">
-                {CTRL}+Enter to save{next ? ` · ${CTRL}+Shift+Enter for next` : ''}
+                {MOD}+Enter to save{next ? ` · ${MOD}+Shift+Enter for next` : ''}
               </span>
               <span className="spacer" />
               {next && (

@@ -12,7 +12,7 @@ after(() => loader.close());
 
 const flush = () => new Promise((r) => setImmediate(r));
 
-function setup(over = {}) {
+function setup() {
   const timers = [];
   const clock = { t: 1000 };
   const writes = [];
@@ -35,7 +35,6 @@ function setup(over = {}) {
     clearTimer: (t) => {
       t.live = false;
     },
-    ...over,
   });
   const live = () => timers.filter((t) => t.live);
   const fire = async () => {
@@ -54,15 +53,10 @@ test('idle retry is scheduled after folder unavailable, then succeeds', async ()
   assert.equal(s.live().length, 1);
   assert.equal(s.live()[0].ms, lib.RETRY_MS);
   s.env.ok = true;
-  await fire_(s);
+  await s.fire();
   assert.deepEqual(s.writes, [['/a', 'v1']]);
   assert.equal(s.live().length, 0);
 });
-
-async function fire_(s) {
-  await s.fire();
-  await flush();
-}
 
 test('retry after writeBackup rejection', async () => {
   const s = setup();
@@ -72,7 +66,7 @@ test('retry after writeBackup rejection', async () => {
   await flush();
   assert.equal(s.live().length, 1);
   s.env.fail = false;
-  await fire_(s);
+  await s.fire();
   assert.equal(s.writes.length, 1);
 });
 
@@ -83,7 +77,7 @@ test('retry writes the latest data and skips placeholder data', async () => {
   s.env.ok = true;
   s.env.json = 'v2';
   s.env.loadFailed = true;
-  await fire_(s);
+  await s.fire();
   assert.equal(s.writes.length, 0);
   s.env.loadFailed = false;
   s.runner.poke();

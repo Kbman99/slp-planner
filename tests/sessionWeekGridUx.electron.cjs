@@ -2,76 +2,28 @@
 // top-right status, expandable bounded No-time tray, whole-session pointer trigger,
 // and light/dark rendering at 1000x640 and 1360x820.
 const path = require('node:path');
-const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const { app, BrowserWindow, session } = require('electron');
+const openPage = require('./electronPage.cjs');
 
 const dir = process.env.SLP_WEEK_GRID_UX_DIR;
 if (!dir) throw new Error('SLP_WEEK_GRID_UX_DIR is required');
 
-app.setPath('userData', path.join(dir, 'profile'));
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+const lastPointer = { x: 0, y: 0 };
 
-const run = async () => {
-  const outbound = [];
-  session.defaultSession.webRequest.onBeforeRequest((details, done) => {
-    const web = /^(https?|wss?):/i.test(details.url);
-    if (web) outbound.push(details.url);
-    done({ cancel: web });
-  });
-
-  const win = new BrowserWindow({ enableLargerThanScreen: true,
-    show: false,
-    width: 1000,
-    height: 640,
-    useContentSize: true,
-    skipTaskbar: true,
-    opacity: 0,
-    webPreferences: {
-      contextIsolation: true,
-      sandbox: false,
-      backgroundThrottling: false,
-    },
-  });
-  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-  win.setContentSize(1000, 640);
-
-  win.setIgnoreMouseEvents(true);
-  win.showInactive();
-
-  const wc = win.webContents;
-  const errors = [];
-  wc.on('console-message', (e) => {
-    if (e.level === 'error') errors.push(e.message);
-  });
-
-  const lastPointer = { x: 0, y: 0 };
-  const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const until = async (expr) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(`return Boolean(${expr})`)) return;
-      await sleep(25);
-    }
-    // Say what the pointer is over, what has focus and what is open, so a CI-only failure can be read from the log.
-    const state = await js(`const el = document.elementFromPoint(${lastPointer.x}, ${lastPointer.y});
+openPage({
+  dir,
+  width: 1000,
+  height: 640,
+  useContentSize: true,
+  occlusion: true,
+  keyDelay: 90,
+  // Say what the pointer is over, what has focus and what is open, so a CI-only failure can be read from the log.
+  describe: (js) =>
+    js(`const el = document.elementFromPoint(${lastPointer.x}, ${lastPointer.y});
       const name = (e) => e ? e.tagName.toLowerCase() + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\\s+/).join('.') : '') + (e.dataset?.eventId ? '[' + e.dataset.eventId + ']' : '') : 'none';
-      return JSON.stringify({ size: innerWidth + 'x' + innerHeight, pointer: ${JSON.stringify(lastPointer)}, under: name(el), underCard: name(el?.closest('.swg-event')), focus: name(document.activeElement), bubbles: document.querySelectorAll('.swg-hover-card').length, dialogs: document.querySelectorAll('dialog[open], .swg-detail').length, gridData: Object.fromEntries(Object.entries(document.querySelector('.swg')?.dataset || {})) });`).catch((e) => String(e));
-    throw new Error(`Timed out waiting for ${expr}\n${state}\n${errors.join('\n')}`);
-  };
-  const key = async (keyCode, modifiers = []) => {
-    wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
-    if (keyCode === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r', modifiers });
-    wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
-    await sleep(90);
-  };
-  const shot = async (name) => {
-    if (!process.env.SLP_WEEK_GRID_UX_SHOTS) return;
-    fs.mkdirSync(process.env.SLP_WEEK_GRID_UX_SHOTS, { recursive: true });
-    await sleep(220);
-    const img = await wc.capturePage();
-    fs.writeFileSync(path.join(process.env.SLP_WEEK_GRID_UX_SHOTS, `${name}.png`), img.toPNG());
-  };
+      return JSON.stringify({ size: innerWidth + 'x' + innerHeight, pointer: ${JSON.stringify(lastPointer)}, under: name(el), underCard: name(el?.closest('.swg-event')), focus: name(document.activeElement), bubbles: document.querySelectorAll('.swg-hover-card').length, dialogs: document.querySelectorAll('dialog[open], .swg-detail').length, gridData: Object.fromEntries(Object.entries(document.querySelector('.swg')?.dataset || {})) });`).catch((e) => String(e)),
+  marker: 'all sessionWeekGridUx Electron checks passed',
+}, async ({ win, wc, js, sleep, until, key }) => {
 
   const BUBBLE = '.swg-hover-card';
   const mouse = async (x, y, type = 'mouseMove', extra = {}) => {
@@ -167,8 +119,6 @@ const run = async () => {
   assert.equal(base.grpStatus.isIconOnly, true, 'narrow overlap card uses icon-only status');
   assert.equal(base.grpStatus.statusText, 'Planned', 'narrow overlap status still has accessible full label');
 
-  await shot('light-1000x640-compact');
-
   // 2. Hover cramped Wed 9:30 2-student Group -> hover-expanded interactive roster opens with BOTH drag handles and full status word.
   await js(`
     const grp = document.querySelector('[data-event-id="ev-wed-overlap-group"]');
@@ -198,47 +148,12 @@ const run = async () => {
   assert.equal(hoverCheck.statusText, 'Planned', 'hover-expanded card shows full status word');
   assert.equal(hoverCheck.hasSessionTrigger, true, 'hover-expanded card exposes whole-session pointer trigger');
   assert.equal(hoverCheck.nestedButtons, 0, 'zero nested buttons with hover-expanded roster open');
-
-  await shot('light-1000x640-hover-overlap');
-
-  // 3. Actual drag from hover-expanded roster onto neighboring solo Individual card:
-  //    active drag handle stays mounted, hover card goes pointer-events:none (never blocks drop target), no click-through.
   await js(`
-    const handle = document.querySelector('.swg-hover-card [data-drag-student-id="s-wed-g1"]');
-    const solo = document.querySelector('[data-event-id="ev-wed-overlap-solo"]');
-    const hr = handle.getBoundingClientRect();
-    const sr = solo.getBoundingClientRect();
-    handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: hr.left + 4, clientY: hr.top + 4 }));
-    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, pointerType: 'mouse', clientX: sr.left + sr.width / 2, clientY: sr.top + sr.height / 2 }));
+    const grp = document.querySelector('[data-event-id="ev-wed-overlap-group"]');
+    grp.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
+    grp.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false, pointerType: 'mouse' }));
   `);
-  await until(`document.querySelector('.swg-hover-card.is-drag-passthrough')`);
-
-  const duringDrag = await js(`
-    const hover = document.querySelector('.swg-hover-card');
-    const handleStillMounted = Boolean(document.querySelector('.swg-hover-card [data-drag-student-id="s-wed-g1"]'));
-    const pe = getComputedStyle(hover).pointerEvents;
-    const solo = document.querySelector('[data-event-id="ev-wed-overlap-solo"]');
-    const sr = solo.getBoundingClientRect();
-    const hits = document.elementsFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2);
-    const hitSolo = hits.some((el) => el instanceof HTMLElement && el.closest('[data-event-id]')?.dataset.eventId === 'ev-wed-overlap-solo');
-    return { handleStillMounted, pe, hitSolo };
-  `);
-  assert.equal(duringDrag.handleStillMounted, true, 'active drag handle is NEVER unmounted during drag');
-  assert.equal(duringDrag.pe, 'none', 'hover card is pass-through while dragging');
-  assert.equal(duringDrag.hitSolo, true, 'neighboring overlapping solo card is reachable as a drop target');
-
-  const beforeDropDetailCount = await js(`return window.__UX_STATE__.detailOpenCount`);
-  await js(`
-    const solo = document.querySelector('[data-event-id="ev-wed-overlap-solo"]');
-    const sr = solo.getBoundingClientRect();
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, pointerType: 'mouse', clientX: sr.left + sr.width / 2, clientY: sr.top + sr.height / 2 }));
-    solo.click();
-  `);
-  await until(`!document.querySelector('.swg-hover-card')`);
-  const afterDrop = await js(`return { dragEvents: window.__UX_STATE__.dragEvents, detailOpenCount: window.__UX_STATE__.detailOpenCount }`);
-  assert.equal(afterDrop.dragEvents.at(-1).kind, 'drop');
-  assert.equal(afterDrop.dragEvents.at(-1).dropEventId, 'ev-wed-overlap-solo', 'drop resolved onto overlapping solo card');
-  assert.equal(afterDrop.detailOpenCount, beforeDropDetailCount, 'no trailing click-through opened details');
+  await gone();
 
   // 4. Whole-session pointer trigger fires cleanly without opening details.
   await js(`
@@ -267,8 +182,6 @@ const run = async () => {
   assert.equal(expandedUntimed.chips, 7, 'all 7 untimed chips visible when expanded');
   assert.ok(expandedUntimed.utHeight <= 172, `expanded No-time tray is bounded (got ${expandedUntimed.utHeight}px)`);
   assert.ok(expandedUntimed.timedVisibleHeight >= 180, `timed grid remains usable (got ${expandedUntimed.timedVisibleHeight}px visible)`);
-
-  await shot('light-1000x640-untimed-expanded');
 
   // Collapse back via keyboard Enter, then select an untimed event -> tray auto-opens!
   await js(`document.querySelector('.swg-untimed-toggle').focus()`);
@@ -302,7 +215,6 @@ const run = async () => {
   // 7. Dark theme at 1000x640 and normal desktop width 1360x820.
   await js(`window.__UX_CONTROLS__.setTheme('dark')`);
   await sleep(120);
-  await shot('dark-1000x640');
 
   win.setContentSize(1360, 820);
   await until('window.innerWidth >= 1340');
@@ -318,11 +230,9 @@ const run = async () => {
   assert.ok(wideCheck.innerWidth >= 1340, `resized to normal desktop width (${wideCheck.innerWidth})`);
   assert.ok(wideCheck.overflowX <= 1, `zero horizontal overflow at normal width (${wideCheck.overflowX})`);
   await settled('ev-wed-overlap-group');
-  await shot('dark-1360x820-hover');
 
   await js(`window.__UX_CONTROLS__.setTheme('light')`);
   await sleep(120);
-  await shot('light-1360x820-hover');
 
   // ---- Hover bubble with real mouse input ----
   win.setContentSize(1000, 640);
@@ -404,7 +314,6 @@ const run = async () => {
     near(f0.paint[2], f0.paint[3], 6, `${id} keeps the card's hovered border`);
     assert.equal(f0.radius[0], f0.radius[1], `${id} keeps the card's corners`);
     assert.equal(f0.opacity, '1');
-    await shot(`motion-${id}-0`);
     let last = f0;
     for (const ms of [30, 60, 110, 190]) {
       await js(`window.__seek(${ms})`);
@@ -416,14 +325,12 @@ const run = async () => {
       assert.equal(f.nameOpacity, '1', 'names stay solid');
       assert.equal(f.opacity, '1', 'the bubble never fades');
       last = f;
-      await shot(`motion-${id}-${ms}`);
     }
     await js(`document.querySelector('${BUBBLE}').getAnimations({ subtree: true }).forEach((a) => a.finish())`);
     await settled(id);
     const open = await frame(id);
     assert.notEqual(open.shadow, 'none', 'the open bubble floats');
     assert.equal(open.bg, f0.bg, `${id} tint holds while open`);
-    await shot(`open-${id}`);
 
     // It closes back onto the card, and lets the pointer through while it does.
     await js(`const b = document.querySelector('${BUBBLE}');
@@ -488,11 +395,21 @@ const run = async () => {
   assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 0, 'Escape keeps it closed');
   await mouse(solo.cx, solo.cy);
   await settled('ev-wed-overlap-solo');
-  await shot('open-ev-wed-overlap-solo');
   // Moving straight from one card to the next swaps bubbles.
   await mouse(tue.cx, tue.cy);
   await settled('ev-tue-crowd');
   assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 1);
+
+  // 11b (R15-02). Escape while pointer is on the grown part of the bubble outside the card
+  // does NOT suppress the next hover of that card.
+  const detailsBtn = await rectOf('.swg-hover-open-btn');
+  assert.ok(detailsBtn.cy > tue.bottom, 'Details button sits in the grown part outside the card rect');
+  await mouse(detailsBtn.cx, detailsBtn.cy);
+  await key('Escape');
+  await gone();
+  await mouse(tue.cx, tue.cy);
+  await settled('ev-tue-crowd');
+  assert.equal(await js(`return document.querySelectorAll('${BUBBLE}').length`), 1, 'card reopens on first hover after Escape from grown bubble area');
 
   // 12. Wheel goes back to the grid; scrolling or resizing drops the bubble at once.
   wc.sendInputEvent({ type: 'mouseWheel', x: Math.round(tue.cx), y: Math.round(tue.cy), deltaX: 0, deltaY: -60, canScroll: true });
@@ -532,6 +449,7 @@ const run = async () => {
   await mouse(solo.cx - 20, solo.cy - 4, 'mouseMove', { modifiers: ['leftButtonDown'] });
   await mouse(solo.cx, solo.cy, 'mouseMove', { modifiers: ['leftButtonDown'] });
   await until(`document.querySelector('${BUBBLE}.is-drag-passthrough [data-drag-student-id="ev-tue-crowd-5"]')`);
+  assert.equal(await js(`return getComputedStyle(document.querySelector('${BUBBLE}')).pointerEvents`), 'none', 'hover card is pass-through while dragging');
   await release(solo.cx, solo.cy);
   const drop = await js('return window.__UX_STATE__.dragEvents.at(-1)');
   assert.deepEqual([drop.kind, drop.studentId, drop.dropEventId], ['drop', 'ev-tue-crowd-5', 'ev-wed-overlap-solo']);
@@ -547,7 +465,6 @@ const run = async () => {
   const grown = await rectOf(BUBBLE);
   near([grown.right, grown.bottom], [late.right, late.bottom], 0.6, 'bottom right corner stays on the card');
   assert.ok(grown.top < late.top - 60 && grown.left < late.left - 20, 'grows up and left');
-  await shot('open-up-left');
   await park();
 
   // A card partly under the sticky weekday header starts from the part that shows.
@@ -582,7 +499,6 @@ const run = async () => {
     const b = await rectOf(BUBBLE);
     const size = await js('return [innerWidth, innerHeight]');
     assert.ok(b.left >= 0 && b.top >= 0 && b.right <= size[0] && b.bottom <= size[1], `${name} stays in the window`);
-    await shot(name);
     await park();
   };
   await js(`window.__UX_CONTROLS__.setTheme('dark')`);
@@ -616,15 +532,4 @@ const run = async () => {
   await until(`document.querySelectorAll('${BUBBLE}').length === 0`, 'reduced motion closes at once');
   assert.deepEqual(await js('return window.__reducedClosePhases'), [], 'reduced motion skips the closing transition');
   wc.debugger.detach();
-
-  assert.deepEqual(outbound, [], `no outbound network requests: ${outbound.join(', ')}`);
-  assert.deepEqual(errors, [], `no console errors: ${errors.join('\n')}`);
-  console.log('all sessionWeekGridUx Electron checks passed');
-  win.destroy();
-  app.quit();
-};
-
-app.whenReady().then(run).catch((err) => {
-  console.error(err);
-  app.exit(1);
 });

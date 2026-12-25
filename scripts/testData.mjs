@@ -554,13 +554,13 @@ export function buildTestData({ defaults, dates, schoolDays, schedule, tracker }
 }
 
 /** Load the app's own code and build the data with it, so it always matches the current shape. */
-export async function loadTestData(use = (data) => data, options = {}) {
+export async function loadTestData(options = {}) {
   const { createServer } = await import('vite');
   const server = await createServer({ configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
   try {
     const load = (f) => server.ssrLoadModule(`/src/lib/${f}.ts`);
     const [defaults, dates, schoolDays, schedule, tracker] = await Promise.all(['defaults', 'dates', 'schoolDays', 'schedule', 'tracker'].map(load));
-    return await use(buildTestData({ defaults, dates, schoolDays, schedule, tracker }, options), load);
+    return buildTestData({ defaults, dates, schoolDays, schedule, tracker }, options);
   } finally {
     await server.close();
   }

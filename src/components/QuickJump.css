@@ -1,28 +1,12 @@
 /* Quick jump (QuickJump.tsx): the Ctrl/Cmd+K dialog and its sidebar button. */
 
 .qj-open {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  margin-bottom: 12px;
-  padding: 6px 6px 6px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--surface) 60%, transparent);
   font: inherit;
   font-size: 14px;
   font-weight: 650;
-  color: color-mix(in srgb, var(--muted) 75%, var(--text));
   white-space: nowrap;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s var(--ease-out), border-color 0.15s var(--ease-out), color 0.15s var(--ease-out);
-}
-.qj-open:hover {
-  border-color: var(--accent-line);
-  background: var(--surface);
-  color: var(--text);
 }
 .qj-open svg {
   flex: none;

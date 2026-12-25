@@ -1,7 +1,7 @@
 import { handleAdmin } from "./admin.ts";
 import { sendDigest, sendReportEmail } from "./email.ts";
 import type { Env } from "./env.ts";
-import { deleteAfter, purgeReports, retentionDays } from "./retention.ts";
+import { deleteAfter, purgeReports, retentionDays, SESSION_RETENTION_DAYS } from "./retention.ts";
 import { addDays, INSTALL_DAY_KEY, parseClientHeader, utcDay, validateReport, validateSession, validateUsage } from "./validate.ts";
 
 /** Also the cap for /v1/session: 300 events of the longest possible key stay under it. */
@@ -23,8 +23,6 @@ const INSERT_REPORT = `INSERT INTO reports
   (id, created, kind, status, version, platform, title, message, expected, steps, category, rating, contact, diagnostics, page, delete_after)
   VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 const ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"; // 32 symbols, no i/l/o/u
-/** Raw session rows (sessions + session_events) are deleted once their day is older than this. */
-const SESSION_RETENTION_DAYS = 90;
 /** Longer than the 35-day usage validation window, with room for client dates ahead of UTC. */
 const USAGE_RECEIPT_RETENTION_MS = 45 * 86_400_000;
 
@@ -135,8 +133,13 @@ async function handleUsage(env: Env, body: unknown): Promise<Response> {
   const result = validateUsage(body, new Date());
   if (!result.ok) return json({ error: result.error }, 400);
   const { day, app, counts, partial, uploadId } = result.value;
-  // Partial (in-progress) updates add counts only; the final send for the day also counts one install-day.
-  const rows: [string, number][] = partial ? counts : [...counts, [INSTALL_DAY_KEY, 1]];
+  // Count one install-day on the first upload that carries retention:install_age:* (new clients send it
+  // in their first partial; older clients send it in their final upload), while still counting legacy
+  // final uploads that predate derived buckets (neither retention:install_age:* nor engagement:day_active:*).
+  const hasInstallAge = counts.some(([key]) => key.startsWith("retention:install_age:"));
+  const hasDayActive = counts.some(([key]) => key.startsWith("engagement:day_active:"));
+  const countInstallDay = partial ? hasInstallAge : (hasInstallAge || !hasDayActive);
+  const rows: [string, number][] = countInstallDay ? [...counts, [INSTALL_DAY_KEY, 1]] : counts;
   if (rows.length === 0 && uploadId === undefined) return new Response(null, { status: 204 });
 
   const attemptId = uploadId === undefined ? null : crypto.randomUUID();

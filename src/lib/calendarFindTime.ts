@@ -9,6 +9,7 @@ import { addDaysISO, fmtDowMD, toISO } from './dates';
 import { listName, listShortName } from './people';
 import { effectivePlanStudentIds, fmtRange, suggestSessionStarts } from './schedule';
 import { isSchoolDay } from './schoolDays';
+import { plannedOccurrenceKey } from './sessionDraft';
 import {
   checkSourceOccurrenceReadiness,
   evaluateOccurrenceMove,
@@ -75,19 +76,14 @@ export interface FindTimeResult {
 export interface FindTimeOptions {
   /** Current time; openings before it are skipped. Defaults to new Date(). */
   now?: Date;
-  /** Reference date for dismissal cutoffs. Defaults to `now`'s date. */
-  asOf?: ISODate;
-  /** Openings kept per day, nearest to the current start first. Default 3. */
-  perDay?: number;
 }
 
 const WEEKDAY_COUNT = 5;
+const OPENINGS_PER_DAY = 3;
 
 export function weekDates(monday: ISODate): ISODate[] {
   return Array.from({ length: WEEKDAY_COUNT }, (_, i) => addDaysISO(monday, i));
 }
-
-const occurrenceKey = (planId: string, date: string) => `${planId}|${date}`;
 
 /**
  * Scheduled therapy occurrences in the displayed Mon–Fri week, in time order, one per exact (plan, date).
@@ -109,7 +105,7 @@ export function listFindTimeSources(
   for (const ev of events) {
     if (ev.calendarKind || !ev.inWeekdayGrid || !ev.planId || !ev.planDate) continue;
     if (!days.has(ev.planDate)) continue;
-    const key = occurrenceKey(ev.planId, ev.planDate);
+    const key = plannedOccurrenceKey({ planId: ev.planId, date: ev.planDate });
     if (seen.has(key)) continue;
     seen.add(key);
     const plan = plans.get(ev.planId);
@@ -188,8 +184,6 @@ export function findTimeOpenings(
 ): FindTimeResult {
   const now = opts.now ?? new Date();
   const today = toISO(now);
-  const asOf = opts.asOf ?? today;
-  const perDay = Math.max(1, opts.perDay ?? 3);
   const dates = weekDates(monday);
   const friday = dates[dates.length - 1];
   const blankDays = (): FindTimeDay[] => dates.map((date) => ({ date, label: fmtDowMD(date), isSourceDay: date === src.date, openings: [] }));
@@ -220,7 +214,7 @@ export function findTimeOpenings(
   };
   const suggested = suggestSessionStarts(data, draft, {
     notBefore: now,
-    asOf,
+    asOf: today,
     maxSearchDays: WEEKDAY_COUNT - 1,
     limit: 1000,
     maxPerDay: 1000,
@@ -238,7 +232,7 @@ export function findTimeOpenings(
   for (const s of suggested.suggestions) {
     if (s.date > friday) continue;
     const destination: OccurrenceMoveDestination = { date: s.date, start: s.start, minutes: src.minutes };
-    const evaluation = evaluateOccurrenceMove(data, { ...src.source, destination }, { asOf });
+    const evaluation = evaluateOccurrenceMove(data, { ...src.source, destination }, { asOf: today });
     if (!evaluation.canApply) continue;
     if (!evaluation.overrides.every(tentativeOnly)) continue;
     const list = byDate.get(s.date) ?? [];
@@ -260,7 +254,7 @@ export function findTimeOpenings(
     const openings = all
       .slice()
       .sort((a, b) => Math.abs(a.start - src.start) - Math.abs(b.start - src.start) || a.start - b.start)
-      .slice(0, perDay)
+      .slice(0, OPENINGS_PER_DAY)
       .sort((a, b) => a.start - b.start);
     total += openings.length;
     const day: FindTimeDay = { date, label: fmtDowMD(date), isSourceDay: date === src.date, openings };

@@ -58,17 +58,54 @@ test('saveCalendarIcs surfaces desktop saveFile errors for recovery UI', async (
   );
 });
 
-test('saveCalendarIcs falls back to browser download when desktop bridge is absent', async () => {
-  const downloaded = [];
-  const outcome = await saveCalendarIcs({
-    name: 'slp-planner-calendar-2026-12-10.ics',
-    text: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
-    download(name, text) {
-      downloaded.push({ name, text });
+test('saveCalendarIcs falls back to browser downloadTextFile with text/calendar MIME', async () => {
+  const prevDoc = globalThis.document;
+  const prevCreate = URL.createObjectURL;
+  const prevRevoke = URL.revokeObjectURL;
+  const blobs = [];
+  const revoked = [];
+  let anchor = null;
+
+  URL.createObjectURL = (blob) => {
+    blobs.push(blob);
+    return 'blob:mock-calendar-url';
+  };
+  URL.revokeObjectURL = (url) => {
+    revoked.push(url);
+  };
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'a');
+      anchor = {
+        href: '',
+        download: '',
+        clicked: false,
+        click() {
+          this.clicked = true;
+        },
+      };
+      return anchor;
     },
-  });
+  };
+
+  let outcome;
+  try {
+    outcome = await saveCalendarIcs({
+      name: 'slp-planner-calendar-2026-12-10.ics',
+      text: 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n',
+    });
+  } finally {
+    globalThis.document = prevDoc;
+    URL.createObjectURL = prevCreate;
+    URL.revokeObjectURL = prevRevoke;
+  }
+
   assert.equal(outcome, 'saved');
-  assert.deepEqual(downloaded, [
-    { name: 'slp-planner-calendar-2026-12-10.ics', text: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' },
-  ]);
+  assert.equal(blobs.length, 1);
+  assert.equal(blobs[0].type, 'text/calendar');
+  assert.equal(await blobs[0].text(), 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n');
+  assert.equal(anchor.href, 'blob:mock-calendar-url');
+  assert.equal(anchor.download, 'slp-planner-calendar-2026-12-10.ics');
+  assert.equal(anchor.clicked, true);
+  assert.deepEqual(revoked, ['blob:mock-calendar-url']);
 });

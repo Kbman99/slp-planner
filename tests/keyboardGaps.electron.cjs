@@ -1,69 +1,15 @@
 // Run by keyboardGaps.test.mjs: the Electron side, used both as the main process and as the window's preload.
 const path = require('node:path');
-const fs = require('node:fs');
 const dir = process.env.SLP_KEYBOARD_TEST_DIR;
 
 if (process.type === 'renderer') {
-  const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
-  const none = async () => {};
-  window.desktop = {
-    load: async () => data,
-    apply: none,
-    replaceAll: none,
-    appVersion: async () => '0.0.0',
-    isDev: async () => false,
-    backupStatus: none,
-    lock: { status: async () => ({ enabled: false, unlocked: true }) },
-    updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
-    telemetry: {
-      consent: async () => ({ value: false, changed: false }),
-      setConsent: none,
-      track() {},
-      pending: async () => ({ counts: {}, sessionSteps: [] }),
-    },
-    report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '' },
-  };
+  window.desktop = require('./desktopStub.cjs')(dir);
 } else {
   const assert = require('node:assert/strict');
-  const { app, BrowserWindow, session } = require('electron');
-  app.setPath('userData', path.join(dir, 'profile'));
+  const openPage = require('./electronPage.cjs');
   const CTRL = process.platform === 'darwin' ? 'meta' : 'control';
 
-  const run = async () => {
-    const outbound = [];
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => {
-      const web = /^(https?|wss?):/i.test(d.url);
-      if (web) outbound.push(d.url);
-      done({ cancel: web });
-    });
-    const win = new BrowserWindow({ enableLargerThanScreen: true,
-      show: false,
-      width: 1280,
-      height: 860,
-      skipTaskbar: true,
-      opacity: 0,
-      webPreferences: { preload: __filename, contextIsolation: false, sandbox: false, backgroundThrottling: false },
-    });
-    // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-    win.setSize(1280, 860);
-    // Shown but see-through, and without taking focus: a hidden window draws no frames.
-    win.setIgnoreMouseEvents(true);
-    win.showInactive();
-    const wc = win.webContents;
-    const errors = [];
-    wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
-
-    const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const until = async (expr, what = expr) => {
-      for (let i = 0; i < 200; i++) {
-        if (await js(`return Boolean(${expr})`)) return;
-        await sleep(25);
-      }
-      const at = await js('return document.body.innerText.slice(0, 900)');
-      throw new Error(`Timed out waiting for ${what}\n${errors.join('\n')}\n${at}`);
-    };
-    const eq = async (expr, expected, message) => assert.deepEqual(await js(`return ${expr}`), expected, message ?? expr);
+  openPage({ dir, preload: __filename, shotDir: process.env.SLP_KEYBOARD_SHOT, shotDelay: 400 }, async ({ wc, js, sleep, until, eq, button, step, shot }) => {
     const key = async (keyCode, modifiers = [], held = modifiers.includes('isAutoRepeat')) => {
       wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
       // Electron sends no character for a key on its own; Enter and Space press buttons and boxes through it.
@@ -71,8 +17,6 @@ if (process.type === 'renderer') {
       if (!held) wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
       await sleep(80);
     };
-    const button = (pattern, within = '.page') =>
-      `[...document.querySelectorAll(${JSON.stringify(`${within} button`)})].find((b) => ${pattern}.test(b.innerText.trim()))`;
     const click = async (pattern, within) => {
       await until(button(pattern, within));
       await js(`const b = ${button(pattern, within)}; b.focus(); b.click();`);
@@ -89,12 +33,6 @@ if (process.type === 'renderer') {
     const FOCUS = `(document.activeElement.getAttribute('aria-label') || document.activeElement.innerText || document.activeElement.tagName).trim().replace(/\\s+/g, ' ')`;
     const TAB = `document.querySelector('.snap-tab.active').innerText.replace(/\\s+.*/s, '')`;
     const DIALOGS = `document.querySelectorAll('dialog[open]').length`;
-    const step = (name) => console.log(`- ${name}`);
-    const shot = async (name) => {
-      if (!process.env.SLP_KEYBOARD_SHOT) return;
-      await sleep(400);
-      fs.writeFileSync(path.join(process.env.SLP_KEYBOARD_SHOT, `${name}.png`), (await wc.capturePage()).toPNG());
-    };
 
     await wc.loadFile(path.join(dir, 'dist', 'index.html'));
     wc.focus();
@@ -300,27 +238,5 @@ if (process.type === 'renderer') {
     await js(`document.querySelector('.page input.search').select()`);
     await wc.insertText('sample');
     await shot('sessions-table');
-    if (process.env.SLP_KEYBOARD_SHOT) {
-      await js(`document.querySelector('.app').dataset.theme = 'dark'`);
-      await shot('sessions-table-dark');
-      await sidebar('Goals');
-      await js(`document.querySelector('.goal-row-open').click()`);
-      await shot('goal-drawer-edit-dark');
-      await js(`document.querySelector('.app').dataset.theme = 'light'`);
-      win.setContentSize(500, 700);
-      await shot('goal-drawer-narrow');
-    }
-
-    assert.deepEqual(outbound, [], 'nothing tried to reach the web');
-    assert.deepEqual(errors, []);
-    console.log('all checks passed');
-  };
-
-  app.whenReady().then(run).then(
-    () => app.exit(0),
-    (e) => {
-      console.log(e.stack);
-      app.exit(1);
-    },
-  );
+  });
 }

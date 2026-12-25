@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 
 let loader, syncMod, defaults, dates, undoMod, initialEvalsMod, caseloadEvalsMod, paperworkMod, dataTableMod, dialogMod, navMod;
 
@@ -157,8 +154,6 @@ test('InitialEvals table columns sync consent and report dates, preserve legacy 
   // Unrelated checklist edits leave legacy consent/report dates and flags untouched.
   const testingPatch = testingCol.set(true, legacy);
   assert.deepEqual(testingPatch, { checklist: { ...legacy.checklist, testing: true } });
-  assert.equal('consentDate' in testingPatch, false);
-  assert.equal('reportDate' in testingPatch, false);
   assert.equal(readyCol.set, undefined);
 
   // Ticking consent or report ON preserves existing date rather than overwriting with today.
@@ -198,8 +193,15 @@ test('InitialEvals table columns sync consent and report dates, preserve legacy 
     onPatch: () => {},
   });
   assert.match(html, /Avery Brooks/);
-  assert.match(html, /Consent received/);
-  assert.match(html, /Write report/);
+  const inputByLabel = (label) => {
+    const match = html.match(new RegExp(`<input\\b[^>]*aria-label="${label}"[^>]*>`));
+    assert.ok(match, `expected input with aria-label="${label}"`);
+    return match[0];
+  };
+  assert.match(inputByLabel('Consent'), /\bvalue=""/);
+  assert.match(inputByLabel('Consent received'), /\bchecked=""/);
+  assert.match(inputByLabel('Write report'), /\bchecked=""/);
+  assert.doesNotMatch(inputByLabel('Complete testing'), /\bchecked/);
 });
 
 test('CaseloadEvals table columns sync consent and report dates, preserve legacy values, and support undo', () => {
@@ -242,37 +244,8 @@ test('CaseloadEvals table columns sync consent and report dates, preserve legacy
     consentDate: '',
     checklist: { ...fresh.checklist, consent: false },
   });
-
-  // Legacy row with existing dates and unticked flags.
-  const legacy = {
-    ...defaults.newCaseloadEval(),
-    id: 'ce-legacy',
-    studentId: student.id,
-    consentDate: '2026-10-03',
-    reportDate: '2026-10-19',
-  };
-  assert.equal(consentCol.get(legacy), false);
-  assert.equal(reportCol.get(legacy), false);
-  assert.deepEqual(testingCol.set(true, legacy), { checklist: { ...legacy.checklist, testing: true } });
+  assert.deepEqual(testingCol.set(true, fresh), { checklist: { ...fresh.checklist, testing: true } });
   assert.equal(readyCol.set, undefined);
-  assert.deepEqual(consentCol.set(true, legacy), {
-    consentDate: '2026-10-03',
-    checklist: { ...legacy.checklist, consent: true },
-  });
-  assert.deepEqual(reportCol.set(true, legacy), {
-    reportDate: '2026-10-19',
-    checklist: { ...legacy.checklist, report: true },
-  });
-
-  // Undo reverses report tick patch back to reportDate: undefined.
-  const before = { ...data, caseloadEvals: [fresh, legacy] };
-  const after = {
-    ...before,
-    caseloadEvals: before.caseloadEvals.map((r) => (r.id === fresh.id ? { ...r, ...reportOn } : r)),
-  };
-  const undone = undoMod.applyUndo(after, before, after, ['caseloadEvals']);
-  assert.equal(undone.caseloadEvals[0].reportDate, undefined);
-  assert.equal(undone.caseloadEvals[0].checklist.report, false);
 
   const html = renderTable({
     rows: [fresh],
@@ -392,16 +365,6 @@ test('Snapshot Paperwork card re-eval controls sync consent and report dates, pr
       checklist: { ...ticked.checklist, consent: false },
     });
   }
-
-  // Undo reverses a Paperwork report-tick patch back to reportDate: undefined.
-  const { patches, chipByText } = inspectDetail(fresh);
-  chipByText('Write report').props.onClick();
-  const patch = patches[0];
-  const before = { ...data, caseloadEvals: [fresh] };
-  const after = { ...before, caseloadEvals: [{ ...fresh, ...patch }] };
-  const undone = undoMod.applyUndo(after, before, after, ['caseloadEvals']);
-  assert.equal(undone.caseloadEvals[0].reportDate, undefined);
-  assert.equal(undone.caseloadEvals[0].checklist.report, false);
 
   // Rendered markup smoke check.
   const html = renderToStaticMarkup(

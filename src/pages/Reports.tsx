@@ -6,7 +6,7 @@ import { Page } from '../components/Page';
 import { Select, toOpts } from '../components/cells';
 import { addDaysISO, fmtDate, parseISO, toISO, today } from '../lib/dates';
 import { downloadTextFile } from '../lib/download';
-import { useNav } from '../lib/nav';
+import { useNav, useVisitState } from '../lib/nav';
 import { activeStudents, nameMatches, personOptions, studentOptions } from '../lib/people';
 import {
   REPORT_GROUPS,
@@ -50,6 +50,13 @@ const SWITCH_LABEL: Record<ReportSwitch, string> = {
 };
 const NO_PICKED_PEOPLE: string[] = [];
 
+export interface ReportSaveFeedback {
+  status: string;
+  problem: Problem | null;
+}
+
+export const EMPTY_SAVE_FEEDBACK: ReportSaveFeedback = { status: '', problem: null };
+
 /** Print, save as PDF, or export to a spreadsheet: one preview that is exactly what comes out. */
 export default function Reports() {
   const { data, setSettings } = useStore();
@@ -58,19 +65,18 @@ export default function Reports() {
   const now = today();
   const todayKey = toISO(now);
 
-  const [id, setId] = useState<ReportId>(() => reportDef(params.report).id);
+  const [id, setId] = useVisitState<ReportId>('reports.id', () => reportDef(params.report).id);
   const def = reportDef(id);
   // Kept per kind of report: student reports share their picks, and a caseload-wide one starts with everyone.
-  const [who, setWho] = useState<Record<string, string[]>>(() => ({ [def.who]: params.who ? [params.who] : [] }));
+  const [who, setWho] = useVisitState<Record<string, string[]>>('reports.who', () => ({ [def.who]: params.who ? [params.who] : [] }));
   const picked = who[def.who] ?? NO_PICKED_PEOPLE;
-  const [preset, setPreset] = useState<Preset>(() => (params.report?.endsWith('Contacts') ? 'year' : currentPeriod(settings, now)));
-  const [custom, setCustom] = useState(() => periodRange(settings, 'year', now));
-  const [initials, setInitials] = useState(false);
-  const [on, setOn] = useState<Record<ReportSwitch, boolean>>({ details: true, summary: true, chart: true, scores: true, groupNotes: false });
-  const [contactType, setContactType] = useState(params.type ?? '');
-  const [rows, setRows] = useState(10);
-  const [status, setStatus] = useState('');
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [preset, setPreset] = useVisitState<Preset>('reports.preset', () => (params.report?.endsWith('Contacts') ? 'year' : currentPeriod(settings, now)));
+  const [custom, setCustom] = useVisitState('reports.custom', () => periodRange(settings, 'year', now));
+  const [initials, setInitials] = useVisitState('reports.initials', false);
+  const [on, setOn] = useVisitState<Record<ReportSwitch, boolean>>('reports.on', { details: true, summary: true, chart: true, scores: true, groupNotes: false });
+  const [contactType, setContactType] = useVisitState('reports.contactType', params.type ?? '');
+  const [rows, setRows] = useVisitState('reports.rows', 10);
+  const [feedback, setFeedback] = useState<ReportSaveFeedback>(EMPTY_SAVE_FEEDBACK);
 
   const { from, to } = preset === 'custom' ? custom : presetRange(settings, preset, now);
   const effectiveContactType = def.contactType ? contactType : '';
@@ -84,14 +90,13 @@ export default function Reports() {
   // No student's name in the file name: it shows in folders, print queues and synced drives.
   const fileName = `${report.title} ${todayKey}`;
 
-  useEffect(() => setStatus(''), [id, options]);
+  useEffect(() => setFeedback(EMPTY_SAVE_FEEDBACK), [id, options]);
 
   const { print, preparing, preview } = usePrintPreview(fileName, id, ready && !def.sheetOnly);
   const { confirm } = useDialogs();
   const save = async (kind: 'pdf' | 'csv') => {
     if (!(await confirmExport(confirm, kind))) return;
-    setStatus('');
-    setProblem(null);
+    setFeedback(EMPTY_SAVE_FEEDBACK);
     const name = `${fileName}.${kind}`;
     try {
       let saved = true;
@@ -99,13 +104,15 @@ export default function Reports() {
       else if (window.desktop) saved = await window.desktop.saveFile(name, toCsv(report.csv!));
       else downloadTextFile(name, toCsv(report.csv!), 'text/csv');
       if (saved) {
-        setStatus(kind === 'pdf' ? 'PDF saved.' : 'Spreadsheet saved.');
+        setFeedback({ status: kind === 'pdf' ? 'PDF saved.' : 'Spreadsheet saved.', problem: null });
         track('feature', 'reports', kind, id);
       }
     } catch (e) {
       logProblem('Report file not saved', e);
-      setProblem({ title: 'A report file could not be saved', error: e });
-      setStatus('That file couldn’t be saved. If it is open in another program, close it and try again.');
+      setFeedback({
+        status: 'That file couldn’t be saved. If it is open in another program, close it and try again.',
+        problem: { title: 'A report file could not be saved', error: e },
+      });
     }
   };
 
@@ -115,8 +122,8 @@ export default function Reports() {
       subtitle="Print, save a PDF, or export to a spreadsheet."
       actions={
         <>
-          {status && <span className="rp-status" role="status">{status}</span>}
-          {problem && <ReportProblem problem={problem} />}
+          {feedback.status && <span className="rp-status" role="status">{feedback.status}</span>}
+          {feedback.problem && <ReportProblem problem={feedback.problem} />}
           {report.csv && (
             <button type="button" className={`btn${def.sheetOnly ? ' btn-primary' : ''}`} disabled={!ready} onClick={() => void save('csv')}>
               <Sheet size={16} strokeWidth={2.2} aria-hidden /> Save spreadsheet

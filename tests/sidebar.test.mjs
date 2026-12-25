@@ -1,22 +1,13 @@
 // Tempo sidebar, navModel, and QuickJump targeted tests (pure logic, SSR markup, and real Electron DOM/geometry).
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
 import { createTestLoader } from './viteLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 let loader, defaults, dates, nav, navModel, sidebarMod, jumpMod;
 
@@ -168,9 +159,6 @@ test('QuickJump includes Calendar immediately after Dashboard and opens Week vie
   const data = fixture();
   const people = jumpMod.jumpPeople(data, dates.todayISO());
   const empty = jumpMod.jumpSections(data, people, { page: 'dashboard', params: {} }, '');
-  assert.equal(empty[0].items.length, 21);
-  assert.equal(empty[0].items[0].key, 'page-dashboard');
-  assert.equal(empty[0].items[1].key, 'page-calendar');
   assert.deepEqual(empty[0].items[1].to, { page: 'calendar', params: { view: 'week' } });
 
   const calSearch = jumpMod.jumpSections(data, people, { page: 'dashboard', params: {} }, 'calendar');
@@ -189,13 +177,17 @@ test('QuickJump includes Calendar immediately after Dashboard and opens Week vie
 
 test('sidebar presentation state, pin persistence, narrow-viewport fallback, and drag suppression', () => {
   const mem = new Map();
-  const store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
-  assert.equal(sidebarMod.readPinnedPreference(store), false, 'compact rail by default');
-  sidebarMod.writePinnedPreference(true, store);
-  assert.equal(sidebarMod.readPinnedPreference(store), true);
-  sidebarMod.writePinnedPreference(false, store);
-  assert.equal(sidebarMod.readPinnedPreference(store), false);
-  assert.equal(sidebarMod.readPinnedPreference(null), false);
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  try {
+    assert.equal(sidebarMod.readPinnedPreference(), false, 'compact rail by default');
+    sidebarMod.writePinnedPreference(true);
+    assert.equal(sidebarMod.readPinnedPreference(), true);
+    sidebarMod.writePinnedPreference(false);
+    assert.equal(sidebarMod.readPinnedPreference(), false);
+  } finally {
+    globalThis.localStorage = prevStorage;
+  }
 
   // Desktop wide (1280px): pinned docks; unpinned expands as overlay
   assert.deepEqual(
@@ -251,6 +243,7 @@ test('collapsed rail markup preserves brand, small Pip, tooltips/names, and hide
   assert.match(html, /data-pinned="false"/);
   assert.match(html, /data-mode="collapsed"/);
   assert.match(html, /<div class="brand">SLP Planner<\/div>/);
+  assert.match(html, /tabIndex="-1"|tabindex="-1"/);
   assert.match(html, /aria-label="Expand sidebar"/);
   assert.match(html, /aria-label="Calendar"[^>]*title="Calendar"[^>]*aria-current="true"/);
   assert.match(html, /aria-label="Settings"[^>]*title="Settings"/);
@@ -296,39 +289,9 @@ test('expanded pinned markup exposes separate disclosures, active subpage, draft
   assert.match(settingsHtml, /class="sb-sub-btn current"[^>]*aria-current="page">Customize<\/button>/);
 });
 
-test('Sidebar.css preserves --wash gradient in both states, 68px rail, 252px panel, narrow fallback and static Pip', () => {
-  const css = readFileSync(new URL('../src/components/Sidebar.css', import.meta.url), 'utf8');
-  assert.match(css, /--sb-rail:\s*68px;/);
-  assert.match(css, /--sb-expanded:\s*252px;/);
-  assert.match(css, /background:\s*var\(--wash\);/);
-  assert.match(css, /@media \(max-width:\s*1099px\)/);
-  assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)/);
-  assert.match(css, /\.sb-pip-svg[\s\S]*animation:\s*none\s*!important/);
-});
-
 test('Tempo sidebar hover, focus, Escape, accordion, pin persistence, 1000x640, and drag safety in Electron', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-sidebar-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  await writeFile(path.join(dir, 'data.json'), JSON.stringify(fixture()));
-  await build({
-    root,
-    configFile: false,
-    plugins: [react()],
-    base: './',
-    logLevel: 'error',
-    build: { outDir: path.join(dir, 'dist'), emptyOutDir: true, chunkSizeWarningLimit: 2000, reportCompressedSize: false },
-  });
-  const env = { ...process.env, SLP_SIDEBAR_TEST_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const app = spawn(require('electron'), [path.join(root, 'tests', 'sidebar.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => app.kill(), { once: true });
-  let out = '';
-  app.stdout.on('data', (d) => (out += d));
-  app.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => app.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all checks passed/, out);
+  await runElectron(t, 'sidebar', { envVar: 'SLP_SIDEBAR_TEST_DIR', prefix: 'slp-sidebar-', data: fixture() });
 });

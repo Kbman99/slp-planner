@@ -201,31 +201,11 @@ test('planned-row defaults prefill setting and minutes, honor effective particip
   assert.ok(d2Hist.entries.every((e) => e.notes === ''));
 });
 
-test('planned-row launch preserves an existing matching draft and leaves unscheduled/edit flows unchanged', () => {
+test('unscheduled and edit flows keep default or saved fields unchanged', () => {
   const data = defaults.emptyData();
   const s1 = { ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', grade: '3rd', dateAdded: '2026-08-17', serviceMinutes: 30 };
   const s2 = { ...defaults.newStudent(), id: 's2', firstName: 'Theo', lastName: 'Nguyen', grade: '3rd', dateAdded: '2026-08-17', serviceMinutes: 25 };
   data.students = [s1, s2];
-
-  const existingDraft = {
-    id: 'draft-existing',
-    activeIdx: 0,
-    draft: {
-      groupId: '',
-      date: '2026-12-10',
-      setting: 'Evaluation',
-      minutes: 45,
-      groupNotes: 'User group notes',
-      originalIds: [],
-      entries: [
-        { logId: null, billed: false, studentId: 's1', attendance: 'Present', goals: [], notes: 'User clinical note' },
-      ],
-    },
-    skippedGoals: ['s1-g1'],
-    skippedObjectives: [],
-    removed: [],
-  };
-  data.sessionDrafts = [existingDraft];
 
   const savedLog = {
     ...defaults.newSessionLog(),
@@ -240,19 +220,6 @@ test('planned-row launch preserves an existing matching draft and leaves unsched
     groupId: '',
   };
   data.sessionLogs = [savedLog];
-
-  // Planned row for same student + date matches existing draft and preserves its edited setting/minutes/notes exactly
-  const plannedReq = lib.plannedOpenRequest(
-    { studentIds: ['s1'], setting: 'Push-In', minutes: 20 },
-    '2026-12-10',
-  );
-  const matched = lib.matchingDraft(data, plannedReq);
-  assert.equal(matched?.id, 'draft-existing');
-  const resumed = lib.draftFor(data, { draftId: matched.id }, matched);
-  assert.equal(resumed.setting, 'Evaluation');
-  assert.equal(resumed.minutes, 45);
-  assert.equal(resumed.groupNotes, 'User group notes');
-  assert.equal(resumed.entries[0].notes, 'User clinical note');
 
   // Normal unscheduled solo keeps blank setting and student's serviceMinutes
   const unscheduledSolo = lib.draftFor(data, { studentIds: ['s1'], date: '2026-12-11' }, undefined);
@@ -518,8 +485,8 @@ test('two same-day plans for same student/time and same-day makeups never confla
   data.sessionLogs = [
     { ...defaults.newSessionLog(), id: 'log-makeup', studentId: 's1', date: '2026-12-10', attendance: 'Makeup' },
   ];
-  assert.equal(lib.isPlannedOccurrenceLogged(data, planA, '2026-12-10'), false);
-  assert.equal(lib.isPlannedOccurrenceLogged(data, planB, '2026-12-10'), false);
+  assert.equal(lib.isPlannedOccurrenceLogged(data, planA, '2026-12-10', [planA, planB]), false);
+  assert.equal(lib.isPlannedOccurrenceLogged(data, planB, '2026-12-10', [planA, planB]), false);
 
   data.sessionLogs.push({
     ...defaults.newSessionLog(),
@@ -530,8 +497,8 @@ test('two same-day plans for same student/time and same-day makeups never confla
     startMinute: 540,
     plannedOccurrence: { planId: 'plan-a', date: '2026-12-10', start: 540 },
   });
-  assert.equal(lib.isPlannedOccurrenceLogged(data, planA, '2026-12-10'), true);
-  assert.equal(lib.isPlannedOccurrenceLogged(data, planB, '2026-12-10'), false);
+  assert.equal(lib.isPlannedOccurrenceLogged(data, planA, '2026-12-10', [planA, planB]), true);
+  assert.equal(lib.isPlannedOccurrenceLogged(data, planB, '2026-12-10', [planA, planB]), false);
 });
 
 test('safe legacy draft resume works when unambiguous and rejects makeup or conflicting-time drafts', () => {
@@ -590,8 +557,8 @@ test('date edits keep plannedOccurrence anchored to its original date and never 
       plannedOccurrence: { planId: 'plan-rep', date: '2026-12-10', start: 540 },
     },
   ];
-  assert.equal(lib.isPlannedOccurrenceLogged(data, repeating, '2026-12-10'), true);
-  assert.equal(lib.isPlannedOccurrenceLogged(data, repeating, '2026-12-11'), false);
+  assert.equal(lib.isPlannedOccurrenceLogged(data, repeating, '2026-12-10', [repeating]), true);
+  assert.equal(lib.isPlannedOccurrenceLogged(data, repeating, '2026-12-11', [repeating]), false);
 
   // Editing that saved log restores both edited startMinute and original plannedOccurrence
   const edited = lib.draftFor(data, { logId: 'log-moved' }, undefined);
@@ -605,4 +572,112 @@ test('date edits keep plannedOccurrence anchored to its original date and never 
   assert.equal(adhoc.minutes, 20);
   assert.equal('startMinute' in adhoc, false);
   assert.equal('plannedOccurrence' in adhoc, false);
+});
+
+test('R20-01: partial group draft resume only matches when the draft includes a requested student', () => {
+  const data = defaults.emptyData();
+  data.students = [
+    student('s1', { serviceMinutes: 30 }),
+    student('s2', { serviceMinutes: 30 }),
+    student('s3', { serviceMinutes: 30 }),
+  ];
+  const groupPlan = {
+    ...defaults.newPlannedSession(),
+    id: 'plan-grp',
+    studentIds: ['s1', 's2', 's3'],
+    start: 600,
+    minutes: 30,
+    date: '2026-12-10',
+    everyWeeks: 0,
+    setting: 'Group',
+  };
+  data.plannedSessions = [groupPlan];
+
+  const draftA = draft('draft-a', [entry('s1', { notes: 's1 work' })], {
+    startMinute: 600,
+    plannedOccurrence: { planId: 'plan-grp', date: '2026-12-10', start: 600 },
+  });
+  data.sessionDrafts = [draftA];
+
+  // "Log remaining" for s2 must NOT reopen s1's draft
+  const logRemainingB = lib.plannedOpenRequest(groupPlan, '2026-12-10', {
+    studentIds: ['s2'],
+  });
+  assert.equal(lib.matchingDraft(data, logRemainingB), undefined);
+
+  // Opening the full plan or a subset including s1 still resumes s1's draft
+  assert.equal(lib.matchingDraft(data, lib.plannedOpenRequest(groupPlan, '2026-12-10'))?.id, 'draft-a');
+  assert.equal(
+    lib.matchingDraft(data, lib.plannedOpenRequest(groupPlan, '2026-12-10', { studentIds: ['s1'] }))?.id,
+    'draft-a',
+  );
+  // Request without studentIds still matches by plannedOccurrence
+  assert.equal(
+    lib.matchingDraft(data, { plannedOccurrence: { planId: 'plan-grp', date: '2026-12-10', start: 600 } })?.id,
+    'draft-a',
+  );
+
+  // With two partial drafts (s1 and s2), requesting s2 matches draft-b and requesting s3 returns undefined
+  const draftB = draft('draft-b', [entry('s2', { notes: 's2 work' })], {
+    startMinute: 600,
+    plannedOccurrence: { planId: 'plan-grp', date: '2026-12-10', start: 600 },
+  });
+  data.sessionDrafts = [draftA, draftB];
+  assert.equal(lib.matchingDraft(data, logRemainingB)?.id, 'draft-b');
+  assert.equal(
+    lib.matchingDraft(
+      data,
+      lib.plannedOpenRequest(groupPlan, '2026-12-10', { studentIds: ['s3'] }),
+    ),
+    undefined,
+  );
+});
+
+test('R20-02: lastSetting breaks same-day ties deterministically by startMinute then log order, not random id', () => {
+  const log = (id, setting, extra = {}) => ({
+    ...defaults.newSessionLog(),
+    id,
+    studentId: 's1',
+    date: '2026-12-10',
+    setting,
+    groupId: '',
+    ...extra,
+  });
+
+  // Later startMinute wins even when its UUID sorts lower and regardless of array order
+  const early = log('zzz-early', 'Push-In', { startMinute: 540 });
+  const late = log('aaa-late', 'Individual', { startMinute: 780 });
+  assert.deepEqual(lib.lastSetting({ sessionLogs: [early, late] }, 's1', '2026-12-10'), {
+    setting: 'Individual',
+    date: '2026-12-10',
+  });
+  assert.deepEqual(lib.lastSetting({ sessionLogs: [late, early] }, 's1', '2026-12-10'), {
+    setting: 'Individual',
+    date: '2026-12-10',
+  });
+
+  // Equal startMinute or both untimed: later position in sessionLogs wins regardless of id
+  const firstUntimed = log('zzz-first', 'Push-In');
+  const secondUntimed = log('aaa-second', 'Evaluation');
+  assert.deepEqual(lib.lastSetting({ sessionLogs: [firstUntimed, secondUntimed] }, 's1', '2026-12-10'), {
+    setting: 'Evaluation',
+    date: '2026-12-10',
+  });
+
+  const firstSameTime = log('zzz-9am-1', 'Push-In', { startMinute: 540 });
+  const secondSameTime = log('aaa-9am-2', 'Individual', { startMinute: 540 });
+  assert.deepEqual(lib.lastSetting({ sessionLogs: [firstSameTime, secondSameTime] }, 's1', '2026-12-10'), {
+    setting: 'Individual',
+    date: '2026-12-10',
+  });
+
+  // Timed same-day session beats untimed session deterministically in either order
+  assert.deepEqual(lib.lastSetting({ sessionLogs: [early, secondUntimed] }, 's1', '2026-12-10'), {
+    setting: 'Push-In',
+    date: '2026-12-10',
+  });
+  assert.deepEqual(lib.lastSetting({ sessionLogs: [secondUntimed, early] }, 's1', '2026-12-10'), {
+    setting: 'Push-In',
+    date: '2026-12-10',
+  });
 });

@@ -1,6 +1,6 @@
 import { DueDate } from './DueDate';
 import { dueText } from '../lib/dueMarks';
-﻿import { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { CalendarActions, CalendarDate, CalendarPopup } from './CalendarTools';
 import { AudioLines, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import type { CalendarEvent } from '../lib/calendarEvents';

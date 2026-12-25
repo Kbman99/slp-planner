@@ -74,13 +74,12 @@ test('no progress report is expected for a quarter that was due before they enro
   assert.equal(evals.reportExpected({ ...s, enrolled: false }, '2026-12-18'), false);
 });
 
-test('the dashboard leaves them out of minutes and family contact, but keeps their IEP dates', () => {
+test('the dashboard leaves them out of minutes, but keeps their IEP dates', () => {
   const d = sample({ enrolledDate: '2027-01-05', annualDue: '2026-12-15' });
   d.settings.progressDue = { q1: '2026-10-16', q2: '2026-12-18', q3: '2027-03-12', q4: '2027-05-27' };
   const s = dashboard.computeDashboard(d, day(12, 10));
   assert.equal(s.minutesWeek, 30);
   assert.equal(s.scheduledCount, 1);
-  assert.deepEqual(s.noContact.map((x) => x.studentId), ['old']);
   assert.ok([...s.attention, ...s.comingUp].some((x) => x.text === 'Annual IEP due – new Z'));
   assert.equal(people.pendingEnrollment(d.students[1], '2026-12-10'), 'Enrolls 1/5/2027');
 });

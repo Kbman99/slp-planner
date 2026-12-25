@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { Bug, ChevronRight, Lock, MessageCircleHeart, NotebookPen, Pin, Settings, X } from 'lucide-react';
+import { Bug, ChevronRight, Lock, MessageCircleHeart, NotebookPen, Pin, X } from 'lucide-react';
 import { useNav, type PageId } from '../lib/nav';
 import {
   NAV_SECTIONS,
@@ -25,7 +25,7 @@ import { useAppLock } from './AppLock';
 import { useReports } from './Feedback';
 import { useSessionDrafts } from './LogSession';
 import { Mascot } from './Mascot';
-import { QuickJumpButton } from './QuickJump';
+import { BLOCKING, QuickJumpButton } from './QuickJump';
 import './Sidebar.css';
 
 export const PINNED_STORAGE_KEY = 'slp-sidebar-pinned';
@@ -34,27 +34,11 @@ export const PIN_MIN_VIEWPORT_WIDTH = 1100;
 export const HOVER_OPEN_DELAY_MS = 110;
 export const HOVER_CLOSE_DELAY_MS = 160;
 
-const BLOCKING_OVERLAY = 'dialog[open], [aria-modal="true"], .welcome-tour';
-
 /** Read saved sidebar pin preference; defaults to false (compact 68px icon rail). */
-export function readPinnedPreference(storage?: Pick<Storage, 'getItem'> | null): boolean {
-  try {
-    const store = storage === undefined ? (typeof localStorage !== 'undefined' ? localStorage : null) : storage;
-    return store?.getItem(PINNED_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
+export const readPinnedPreference = (): boolean => localStorage.getItem(PINNED_STORAGE_KEY) === '1';
 
 /** Persist sidebar pin preference locally. */
-export function writePinnedPreference(pinned: boolean, storage?: Pick<Storage, 'setItem'> | null): void {
-  try {
-    const store = storage === undefined ? (typeof localStorage !== 'undefined' ? localStorage : null) : storage;
-    store?.setItem(PINNED_STORAGE_KEY, pinned ? '1' : '0');
-  } catch {
-    // Ignore storage errors (private mode / restricted environments).
-  }
-}
+export const writePinnedPreference = (pinned: boolean): void => localStorage.setItem(PINNED_STORAGE_KEY, pinned ? '1' : '0');
 
 /** Whether the current viewport width has room to reserve a pinned sidebar without crowding page content. */
 export const canDockPinned = (viewportWidth: number): boolean => viewportWidth >= PIN_MIN_VIEWPORT_WIDTH;
@@ -118,20 +102,11 @@ export function formatSidebarDate(now: Date): { weekday: string; monthDay: strin
 }
 
 function hasBlockingOverlayInDom(): boolean {
-  return typeof document !== 'undefined' && Boolean(document.querySelector(BLOCKING_OVERLAY));
+  return typeof document !== 'undefined' && Boolean(document.querySelector(BLOCKING));
 }
 
 function hasDragPreviewInDom(): boolean {
   return typeof document !== 'undefined' && Boolean(document.querySelector('.ssm-drag-preview'));
-}
-
-function matchesFocusVisible(el: EventTarget | null): boolean {
-  if (!(el instanceof HTMLElement)) return false;
-  try {
-    return el.matches(':focus-visible');
-  } catch {
-    return false;
-  }
 }
 
 function useTodayDateLabel() {
@@ -158,6 +133,7 @@ function useTodayDateLabel() {
 
 function SectionRow({
   section,
+  footer = false,
   expandedSidebar,
   accordionOpen,
   onOpenSection,
@@ -165,6 +141,7 @@ function SectionRow({
   onNavigateChild,
 }: {
   section: NavSection;
+  footer?: boolean;
   expandedSidebar: boolean;
   accordionOpen: boolean;
   onOpenSection: () => void;
@@ -181,25 +158,26 @@ function SectionRow({
 
   // Keep the active section or child scrolled into view when navigating from elsewhere (e.g. Dashboard links).
   useEffect(() => {
+    if (footer) return;
     if (showChildren && active && activeChildRef.current) {
       activeChildRef.current.scrollIntoView({ block: 'nearest' });
     } else if (active && rowRef.current) {
       rowRef.current.scrollIntoView({ block: 'nearest' });
     }
-  }, [active, showChildren, nav.page, nav.params, nav.activeView]);
+  }, [footer, active, showChildren, nav.page, nav.params, nav.activeView]);
 
   return (
-    <div ref={rowRef} className="sb-section">
-      <div className={`sb-row${active ? ' is-active' : ''}`}>
+    <div ref={rowRef} className={footer ? 'sb-foot-section' : 'sb-section'}>
+      <div className={`sb-row${footer ? ' sb-foot-row' : ''}${active ? ' is-active' : ''}`}>
         <button
           type="button"
-          className={`nav-item sb-btn${active ? ' active' : ''}`}
+          className={`${footer ? 'footer-btn sb-foot-btn' : 'nav-item sb-btn'}${active ? ' active' : ''}`}
           aria-label={section.label}
           title={section.label}
           aria-current={active ? (hasChildren ? 'true' : 'page') : undefined}
           onClick={onOpenSection}
         >
-          <section.icon className="nav-icon" size={19} strokeWidth={2.1} aria-hidden />
+          <section.icon className={footer ? undefined : 'nav-icon'} size={footer ? 17 : 19} strokeWidth={footer ? 2.2 : 2.1} aria-hidden />
           <span className="sb-label">{section.label}</span>
         </button>
         {active && hasChildren && expandedSidebar && !accordionOpen && (
@@ -220,7 +198,7 @@ function SectionRow({
         )}
       </div>
       {showChildren && (
-        <div id={subId} className="sb-subtree" role="group" aria-label={`${section.label} pages`}>
+        <div id={subId} className={`sb-subtree${footer ? ' sb-foot-subtree' : ''}`} role="group" aria-label={`${section.label} pages`}>
           {section.children.map((child) => {
             const childCurrent = isChildActive(child, nav.page, nav.activeView
               ? { ...nav.params, view: nav.activeView } : nav.params);
@@ -389,10 +367,11 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
       const inside = Boolean(target && navRef.current?.contains(target));
       if (!inside) {
         pointerDownOutsideRef.current = true;
-        if (manualOpen && !hasBlockingOverlayInDom()) {
+        if ((manualOpen || focusOpen) && !hasBlockingOverlayInDom()) {
           clearHoverTimers();
           setManualOpen(false);
           setHoverOpen(false);
+          setFocusOpen(false);
         }
       }
     };
@@ -444,7 +423,7 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
       window.removeEventListener('drop', onDragEnd, true);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [clearHoverTimers, closeTemporary, effectivePinned, isExpanded, manualOpen]);
+  }, [clearHoverTimers, closeTemporary, effectivePinned, focusOpen, isExpanded, manualOpen]);
 
   useEffect(() => clearHoverTimers, [clearHoverTimers]);
 
@@ -496,7 +475,7 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
 
   const onFocusIn = (e: ReactFocusEvent<HTMLElement>) => {
     if (effectivePinned) return;
-    if (lastInputWasKeyboardRef.current || matchesFocusVisible(e.target)) {
+    if (lastInputWasKeyboardRef.current || e.target.matches(':focus-visible')) {
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
@@ -576,6 +555,7 @@ export function Sidebar({ brand }: { brand: ReactNode }) {
               <button
                 type="button"
                 className="sb-brand-toggle"
+                tabIndex={-1}
                 aria-label="Expand sidebar"
                 aria-expanded={false}
                 title="Expand sidebar"
@@ -677,62 +657,20 @@ function SidebarFooter({
   onNavigateChild: (child: NavChild) => void;
   onAction: () => void;
 }) {
-  const nav = useNav();
   const { enabled, lockNow } = useAppLock();
   const reports = useReports();
-  const inSettings = isSectionActive(SETTINGS_SECTION, nav.page);
-  const subId = `sb-sub-${SETTINGS_SECTION.id}`;
-  const showSettingsChildren = expandedSidebar && settingsOpen;
 
   return (
     <div className="nav-footer" data-area="sidebar_footer">
-      <div className="sb-foot-section">
-        <div className={`sb-row sb-foot-row${inSettings ? ' is-active' : ''}`}>
-          <button
-            type="button"
-            className={`footer-btn sb-foot-btn${inSettings ? ' active' : ''}`}
-            aria-label="Settings"
-            title="Settings"
-            aria-current={inSettings ? 'true' : undefined}
-            onClick={onOpenSettings}
-          >
-            <Settings size={17} strokeWidth={2.2} aria-hidden />
-            <span className="sb-label">Settings</span>
-          </button>
-          {inSettings && expandedSidebar && !settingsOpen && <span className="sb-active-dot" aria-hidden />}
-          {expandedSidebar && (
-            <button
-              type="button"
-              className="sb-disclosure"
-              aria-expanded={settingsOpen}
-              aria-controls={subId}
-              aria-label={`${settingsOpen ? 'Collapse' : 'Expand'} Settings pages`}
-              title={`${settingsOpen ? 'Collapse' : 'Expand'} Settings pages`}
-              onClick={onToggleSettingsAccordion}
-            >
-              <ChevronRight className="sb-chev" size={15} strokeWidth={2.4} aria-hidden />
-            </button>
-          )}
-        </div>
-        {showSettingsChildren && (
-          <div id={subId} className="sb-subtree sb-foot-subtree" role="group" aria-label="Settings pages">
-            {SETTINGS_SECTION.children.map((child) => {
-              const childCurrent = isChildActive(child, nav.page, nav.params);
-              return (
-                <button
-                  key={child.id}
-                  type="button"
-                  className={`sb-sub-btn${childCurrent ? ' current' : ''}`}
-                  aria-current={childCurrent ? 'page' : undefined}
-                  onClick={() => onNavigateChild(child)}
-                >
-                  {child.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      <SectionRow
+        section={SETTINGS_SECTION}
+        footer
+        expandedSidebar={expandedSidebar}
+        accordionOpen={settingsOpen}
+        onOpenSection={onOpenSettings}
+        onToggleAccordion={onToggleSettingsAccordion}
+        onNavigateChild={onNavigateChild}
+      />
 
       <button
         type="button"

@@ -52,7 +52,7 @@
 }
 
 @media (max-width: 680px) {
-  .setup-guide-steps {
+  .app .setup-guide-steps {
     grid-template-columns: 1fr;
   }
 }

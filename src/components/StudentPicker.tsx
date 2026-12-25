@@ -60,6 +60,7 @@ export function StudentPicker({
       e.preventDefault();
       move(safeActive - 1);
     } else if (e.key === 'Enter') {
+      if (query) e.preventDefault();
       if (!showList || !matches.length) return;
       e.preventDefault();
       pick(matches[safeActive].value);

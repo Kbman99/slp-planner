@@ -62,7 +62,8 @@ test('ordinary descriptions, roles and placeholders are not personal', () => {
 
 test('details split over two fields are judged per field, so the warning can always be cleared', () => {
   const fields = ['My DOB', '5/6/2018 is wrong'];
-  assert.deepEqual(pii.findPii(fields, names), pii.findPii(fields.map((f) => pii.redactPii(f, names)), names));
+  assert.deepEqual(pii.findPii(fields, names), []);
+  assert.deepEqual(pii.findPii(fields.map((f) => pii.redactPii(f, names)), names), []);
 });
 
 test('the server finds nothing left to remove in text the app has cleaned', () => {
@@ -77,9 +78,40 @@ test('a reply address is one email, and not a family’s', () => {
   assert.match(feedback.contactProblem('Quill.Family@example.com', d), /family/);
 });
 
-test('a report never carries a screenshot', () => {
-  const payload = feedback.buildReportPayload({ kind: 'bug', page: 'goals', title: 'T', message: 'M', expected: '', steps: '', contact: '', withDiag: false, diag: null, withShot: true, screenshot: 'data:image/jpeg;base64,/9j/' });
-  assert.ok(!('screenshot' in payload));
+test('R17-01: Vietnamese and other accented or stroke-letter names are found and redacted in either spelling', () => {
+  const data = defaults.emptyData();
+  data.students = [
+    { ...defaults.newStudent(), id: 'v1', firstName: 'Linh', lastName: 'Nguyễn' },
+    { ...defaults.newStudent(), id: 'v2', firstName: 'Minh', lastName: 'Trần' },
+    { ...defaults.newStudent(), id: 'v3', firstName: 'An', lastName: 'Đặng' },
+    { ...defaults.newStudent(), id: 'v4', firstName: 'Łukasz', lastName: 'Dvořák' },
+    { ...defaults.newStudent(), id: 'v5', firstName: 'Søren', lastName: 'Erdoğan' },
+    { ...defaults.newStudent(), id: 'v6', firstName: 'Győző', lastName: 'Nguyen' },
+  ];
+  const terms = pii.collectPiiTerms(data);
+  // Folded forms for stroke letters should also be collected (for telemetry.cjs setNames).
+  assert.ok(terms.includes('dang'));
+  assert.ok(terms.includes('lukasz'));
+  assert.ok(terms.includes('soren'));
+
+  const pat = pii.piiPattern(terms, 'giu');
+  for (const variant of [
+    'Nguyễn', 'Nguyen', 'Linh Nguyễn', 'Linh Nguyen',
+    'Trần', 'Tran',
+    'Đặng', 'Dang', 'đặng',
+    'Łukasz', 'Lukasz', 'Dvořák', 'Dvorak',
+    'Søren', 'Soren', 'Erdoğan', 'Erdogan',
+    'Győző', 'Gyozo',
+  ]) {
+    const line = `Row for ${variant} broke`;
+    assert.ok(pii.findPii([line], pat).length > 0, `expected to find ${variant}`);
+    const redacted = pii.redactPii(line, pat);
+    assert.equal(redacted, 'Row for [private] broke', `expected full redaction for ${variant}`);
+    assert.deepEqual(pii.findPii([redacted], pat), [], `expected nothing left after redacting ${variant}`);
+  }
+
+  // Whole-word boundaries still hold next to accented letters.
+  assert.deepEqual(pii.findPii(['The caféanomalous word is unrelated'], pat), []);
 });
 
 test('the dialog promises the retention the server is set to', () => {

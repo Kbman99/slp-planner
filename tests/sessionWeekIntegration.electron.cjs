@@ -4,78 +4,15 @@ const fs = require('node:fs');
 const dir = process.env.SLP_WEEK_INT_DIR;
 
 if (process.type === 'renderer') {
-  const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
-  const none = async () => {};
-  window.desktop = {
-    load: async () => data,
-    apply: none,
-    replaceAll: none,
-    appVersion: async () => '0.0.0',
-    isDev: async () => false,
-    backupStatus: none,
-    lock: { status: async () => ({ enabled: false, unlocked: true }) },
-    updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
-    telemetry: {
-      consent: async () => ({ value: false, changed: false }),
-      setConsent: none,
-      track(key) { (window.usage ??= []).push(key); },
-      pending: async () => ({ counts: {}, sessionSteps: [] }),
-    },
-    report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '' },
-  };
+  window.desktop = require('./desktopStub.cjs')(dir, {
+    telemetry: { track(key) { (window.usage ??= []).push(key); } },
+  });
 } else {
   const assert = require('node:assert/strict');
-  const { app, BrowserWindow, session } = require('electron');
+  const openPage = require('./electronPage.cjs');
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
-  app.setPath('userData', path.join(dir, 'profile'));
 
-  const run = async () => {
-    const outbound = [];
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => {
-      const web = /^(https?|wss?):/i.test(d.url);
-      if (web) outbound.push(d.url);
-      done({ cancel: web });
-    });
-
-    const win = new BrowserWindow({ enableLargerThanScreen: true,
-      show: false,
-      width: 1000,
-      height: 640,
-      skipTaskbar: true,
-      opacity: 0,
-      webPreferences: { preload: __filename, contextIsolation: false, sandbox: false, backgroundThrottling: false },
-    });
-    // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-    win.setSize(1000, 640);
-    win.setIgnoreMouseEvents(true);
-    win.showInactive();
-    const wc = win.webContents;
-    const errors = [];
-    wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
-
-    const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-    const until = async (expr, what = expr) => {
-      for (let i = 0; i < 200; i++) {
-        if (await js(`return Boolean(${expr})`)) return;
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      const at = await js('return document.body.innerText.slice(0, 900)');
-      throw new Error(`Timed out waiting for ${what}\n${errors.join('\n')}\n${at}`);
-    };
-    const button = (pattern, within = '.page') =>
-      `[...document.querySelectorAll(${JSON.stringify(`${within} button`)})].find((b) => ${pattern}.test(b.innerText.trim()))`;
-    const click = async (pattern, within = '.page') => {
-      await until(button(pattern, within), `${pattern} in ${within}`);
-      await js(`${button(pattern, within)}.click()`);
-    };
-    const sidebar = async (name) => {
-      if (name === 'Progress Reports') {
-        await js(`document.querySelector('.sidebar [aria-label="Expand sidebar"]')?.click()`);
-        await js(`document.querySelector('.sidebar [aria-label="Expand Paperwork pages"]')?.click()`);
-      }
-      await click(`/^${name}$/`, '.sidebar');
-    };
-    const step = (name) => console.log(`- ${name}`);
+  openPage({ dir, width: 1000, height: 640, preload: __filename }, async ({ wc, js, until, click, sidebar, step }) => {
 
     await wc.loadFile(path.join(dir, 'dist', 'index.html'));
     await until(`document.querySelector('.main .page')`);
@@ -197,6 +134,8 @@ if (process.type === 'renderer') {
     await click('/^Back to this week$/');
 
     step('Plan session drawer creates a new plan and displays it on the grid');
+    const countNoahPlans = `(() => [...document.querySelectorAll('.swg-event[data-event-id^="plan:"], [data-area="week_extras"] button')].filter((el) => /Noah Patel|Noah P\\./.test(el.innerText + ' ' + (el.getAttribute('aria-label') || ''))).length)()`;
+    const noahPlansBefore = await js(`return ${countNoahPlans}`);
     await click('/^Plan session$/');
     await until(`document.querySelector('.form-drawer[open]')`, 'PlanSessionDrawer opened');
     await js(`const s = document.querySelector('#plan-student'); s.focus(); s.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
@@ -204,6 +143,7 @@ if (process.type === 'renderer') {
     await js(`document.querySelector('.sp-option[data-value="s4"]').click()`);
     await click('/^Plan session$/', '.form-drawer');
     await until(`!document.querySelector('.form-drawer[open]')`, 'PlanSessionDrawer closed');
+    await until(`${countNoahPlans} === ${noahPlansBefore + 1}`, 'newly planned Noah Patel session appears on grid or weekend strip');
 
     step('Workbench jump buttons focus Still to see, Makeups owed, and Recently logged below grid');
     await click('/^Still to see/', '[data-area="workbench_jumps"]');
@@ -364,16 +304,70 @@ if (process.type === 'renderer') {
     await until(`!document.querySelector('dialog[open]')`, 'saved meeting');
     await click('/^Back to calendar$/', '.main');
     await until(`document.querySelector('[data-day-col="${meta.thu}"] [data-calendar-kind="meeting"][data-start-min="675"]')`, 'new meeting on correct day and time');
-    assert.deepEqual(outbound, [], 'no outbound network calls');
-    assert.deepEqual(errors, [], `no console errors: ${errors.join('; ')}`);
-    console.log('all checks passed');
-  };
 
-  app.whenReady().then(run).then(
-    () => app.exit(0),
-    (e) => {
-      console.error(e.stack || e);
-      app.exit(1);
-    },
-  );
+    step('R15-01: clicking the active card after Next session closes details instead of reopening');
+    await sidebar('Sessions');
+    await click('/^This week$/');
+    await until(`document.querySelector('[data-event-id="plan:p-tue:${meta.tue}"]')`, 'Tuesday card visible');
+    await js(`document.querySelector('[data-event-id="plan:p-tue:${meta.tue}"]').click()`);
+    await until(`document.querySelector('.swg-detail')?.dataset.detailEventId === 'plan:p-tue:${meta.tue}'`, 'Tuesday detail opened');
+    await js(`document.querySelector('.swg-detail [aria-label="Next session"]').click()`);
+    await until(`document.querySelector('.swg-detail')?.dataset.detailEventId !== 'plan:p-tue:${meta.tue}'`, 'navigated to next session detail');
+    const nextEventId = await js(`return document.querySelector('.swg-detail')?.dataset.detailEventId`);
+    await until(`document.querySelector('button[data-event-id="' + CSS.escape(${JSON.stringify(nextEventId)}) + '"]')`, 'next card visible');
+    await js(`
+      const cardB = document.querySelector('button[data-event-id="' + CSS.escape(${JSON.stringify(nextEventId)}) + '"]');
+      cardB.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0 }));
+      cardB.click();
+    `);
+    await until(`!document.querySelector('.swg-detail')`, 'clicking active card B toggled detail closed');
+
+    step('R14-02: Edit plan from list peek restores keyboard focus to the opener row on Cancel');
+    await js(`
+      const rowBtn = [...document.querySelectorAll('.tf-recent')].find((b) => /Maya/.test(b.innerText) && !/Makeup/.test(b.innerText));
+      window.__r14Opener = rowBtn;
+      rowBtn.focus();
+      rowBtn.click();
+    `);
+    await until(`document.querySelector('dialog.peek-dialog[open]')`, 'list peek opened');
+    await click('/^Edit plan$/', 'dialog.peek-dialog[open]');
+    await until(`document.querySelector('dialog.form-drawer[open]')`, 'PlanSessionDrawer opened from list peek');
+    await click('/^Cancel$/', 'dialog.form-drawer[open]');
+    await until(`!document.querySelector('dialog[open]')`, 'PlanSessionDrawer closed');
+    assert.equal(
+      await js(`return document.activeElement === window.__r14Opener`),
+      true,
+      'focus returned to the list peek opener row after Edit plan -> Cancel',
+    );
+
+    step('R11-04 & R11-01: Enter on unmatched picker text does not submit; off-hours and non-5-min length save');
+    await click('/^Plan session$/');
+    await until(`document.querySelector('dialog.form-drawer[open] #plan-student')`, 'Plan session drawer opened');
+    await js(`
+      const input = document.querySelector('#plan-student');
+      input.focus();
+      input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    `);
+    await until(`document.querySelector('.sp-option')`, 'student picker options shown');
+    await js(`document.querySelector('.sp-option').click()`);
+    await until(`document.querySelectorAll('.ls-chip').length === 1`, 'first student added');
+    await change('#plan-student', 'ZzzNoMatch');
+    await until(`document.querySelector('.sp-empty')`, 'no match message shown');
+    await js(`
+      const input = document.querySelector('#plan-student');
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    `);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(
+      await js(`return Boolean(document.querySelector('dialog.form-drawer[open]'))`),
+      true,
+      'Enter on unmatched student query must not submit the plan drawer',
+    );
+    await change('#plan-student', '');
+    await change('dialog.form-drawer[open] input[type="time"]', '07:30');
+    await change('dialog.form-drawer[open] input[type="number"]', '22');
+    await until(`document.querySelector('dialog.form-drawer[open] .field-hint.tone-warning')?.innerText.includes('Outside school hours')`, 'soft out-of-hours note shown');
+    await js(`document.querySelector('dialog.form-drawer[open] button[type="submit"]').click()`);
+    await until(`!document.querySelector('dialog[open]')`, 'plan outside school hours with 22-min length saved cleanly');
+  });
 }

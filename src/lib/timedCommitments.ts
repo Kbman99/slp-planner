@@ -134,13 +134,12 @@ function meetingStudent(
   personId: string,
   studentsById: ReadonlyMap<string, Student>,
   initialEvalsById: ReadonlyMap<string, InitialEval>,
-): { student: Student | null; known: boolean } {
+): Student | null {
   const s = studentsById.get(personId);
-  if (s) return { student: s, known: true };
+  if (s) return s;
   const e = initialEvalsById.get(personId);
-  if (!e) return { student: null, known: false };
-  const added = e.addedStudentId ? studentsById.get(e.addedStudentId) : undefined;
-  return { student: added ?? null, known: true };
+  if (!e || !e.addedStudentId) return null;
+  return studentsById.get(e.addedStudentId) ?? null;
 }
 
 /**
@@ -155,7 +154,7 @@ export function iepMeetingCommitment(
   if (m.done) return null;
   const time = scheduledTime(m.date, m);
   if (!time) return null;
-  const { student } = m.person ? meetingStudent(m.person, studentsById, initialEvalsById) : { student: null };
+  const student = m.person ? meetingStudent(m.person, studentsById, initialEvalsById) : null;
   if (student?.dismissed) return null;
   return {
     uid: `iep-${m.id}`,
@@ -212,7 +211,6 @@ export function initialEvalCommitment(ev: InitialEval): TimedCommitment | null {
 }
 
 interface CommitmentCache {
-  iepMeetings: AppData['iepMeetings'];
   caseloadEvals: AppData['caseloadEvals'];
   initialEvals: AppData['initialEvals'];
   students: AppData['students'];
@@ -249,7 +247,7 @@ function commitmentIndex(data: Pick<AppData, 'iepMeetings' | 'caseloadEvals' | '
   for (const ev of initialEvals) add(initialEvalCommitment(ev));
   for (const list of byDate.values()) list.sort((a, b) => a.start - b.start || a.uid.localeCompare(b.uid));
 
-  cache.set(iepMeetings, { iepMeetings, caseloadEvals, initialEvals, students, byDate });
+  cache.set(iepMeetings, { caseloadEvals, initialEvals, students, byDate });
   return byDate;
 }
 

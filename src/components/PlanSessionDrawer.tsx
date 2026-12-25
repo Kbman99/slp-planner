@@ -8,6 +8,7 @@ import { activeStudents, listName } from '../lib/people';
 import {
   conflictLines,
   DEFAULT_SCHOOL_DAY,
+  fmtClock,
   fmtRange,
   fromTimeInput,
   planConflicts,
@@ -69,6 +70,10 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
   }, [data, d]);
 
   const valid = d.studentIds.length > 0 && !!d.date && d.minutes > 0 && days.length > 0;
+  const outsideSchoolHours =
+    d.minutes > 0 && (d.start < day.start || d.start + d.minutes > day.end)
+      ? `Outside school hours · ${fmtClock(day.start)}–${fmtClock(day.end)}.`
+      : '';
 
   const suggestionResult = useMemo(() => suggestSessionStarts(data, d, { notBefore: new Date() }), [data, d]);
 
@@ -150,9 +155,7 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
             Start time
             <input
               type="time"
-              step={300}
-              min={toTimeInput(day.start)}
-              max={toTimeInput(day.end)}
+              step={60}
               data-initial-focus={d.studentIds.length ? '' : undefined}
               value={toTimeInput(d.start)}
               onChange={(e) => {
@@ -165,13 +168,15 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
             Length (minutes)
             <input
               type="number"
-              min={5}
-              step={5}
+              min={1}
+              step={1}
+              inputMode="numeric"
               value={d.minutes || ''}
               onChange={(e) => set({ minutes: Math.max(0, Math.round(Number(e.target.value) || 0)) })}
             />
           </label>
         </div>
+        {outsideSchoolHours && <p className="field-hint tone-warning">{outsideSchoolHours}</p>}
         <div className="plan-quick" role="group" aria-label="Quick lengths">
           {QUICK_MINUTES.map((m) => (
             <button key={m} type="button" className="btn btn-small" aria-pressed={d.minutes === m} onClick={() => set({ minutes: m })}>

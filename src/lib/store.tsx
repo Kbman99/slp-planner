@@ -9,9 +9,19 @@ import { track, trackError } from './telemetry';
 import { Splash } from '../components/Splash';
 
 /** Changes sent to the SQLite layer (electron/db.cjs). `data` fields are JSON text. */
-/** Backups in the backup folder re-encrypted after an app lock change; `skipped` ones couldn't be opened. */
+/**
+ * Backups in the backup folder after an app lock change:
+ * `skipped` couldn't be opened with the password, `failedFiles` hit an I/O error,
+ * `legacyUnencrypted` are unowned pre-v1.7 dated files left untouched, and `failed` means the folder was unreachable.
+ */
 export interface LockBackupResult {
-  backups?: { resealed: number; skipped: number; failed?: boolean };
+  backups?: {
+    resealed: number;
+    skipped: number;
+    failedFiles?: number;
+    legacyUnencrypted?: number;
+    failed?: boolean;
+  };
 }
 
 export interface SaveOps {
@@ -35,8 +45,8 @@ export interface DesktopBridge {
   saveFile(defaultName: string, text: string): Promise<boolean>;
   /** Save what the window would print as a PDF. */
   savePdf(defaultName: string): Promise<boolean>;
-  /** The same PDF without saving it, for the print preview. Missing in older desktop builds. */
-  previewPdf?(): Promise<Uint8Array>;
+  /** The same PDF without saving it, for the print preview. */
+  previewPdf(): Promise<Uint8Array>;
   openFile(extensions: string[]): Promise<{ name: string; bytes: ArrayBuffer } | null>;
   openDataFolder(): Promise<void>;
   openLink(url: string): Promise<void>;
@@ -80,9 +90,9 @@ export interface DesktopBridge {
   report: {
     diagnostics(): Promise<Record<string, unknown>>;
     /** What to strip from the error log: the planner's names, IDs and contacts (kept in memory only). */
-    names?(terms: string[]): void;
-    /** Why the window crashed just before this one opened; '' when it didn't. Missing in older desktop builds. */
-    lastCrash?(): Promise<string>;
+    names(terms: string[]): void;
+    /** Why the window crashed just before this one opened; '' when it didn't. */
+    lastCrash(): Promise<string>;
     send(report: ReportPayload): Promise<{ id: string }>;
   };
 }

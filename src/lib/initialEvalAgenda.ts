@@ -1,7 +1,7 @@
 import { initialMark, dueText, type DueMark } from './dueMarks';
 // The Initial Evals agenda: every open referral in the section that says what it needs next.
-import { diffDays, fmtDowMD, fmtMD, parseISO, schoolYearStart, toISO } from './dates';
-import { dueTone, initialEvalStage, pastInitialTarget, reportFinished, type DueTone, type EvalStage } from './evals';
+import { diffDays, fmtMD, parseISO, schoolYearStart, toISO } from './dates';
+import { dueTone, initialEvalStage, reportFinished, type DueTone, type EvalStage } from './evals';
 import type { AppData, InitialEval, Settings } from './types';
 
 export const MY_CASELOAD = 'Yes - my caseload';
@@ -18,17 +18,14 @@ export const qualifiesLabel = (value: string) => QUALIFIES_CHOICES.find((c) => c
 /** Ready to add: qualified for this caseload and not on it yet. */
 export const awaitingCaseload = (ev: InitialEval) => ev.qualifies === MY_CASELOAD && !ev.addedStudentId;
 
-export type { DueTone };
-
-/** How a due date reads: "Overdue · Sun 11/29" + "10 days late", "Due Sat 12/19" + "in 10 days", or plain. */
-export function dueWords(date: string, todayISO: string, tone: DueTone): { label: string; sub: string } {
+/** Relative countdown shown next to soon due dates ("today", "tomorrow", "in N days"), else blank. */
+export function dueWords(date: string, todayISO: string, tone: DueTone): string {
+  if (tone !== 'soon') return '';
   const d = parseISO(date);
   const t = parseISO(todayISO);
-  if (!d || !t) return { label: '', sub: '' };
+  if (!d || !t) return '';
   const days = diffDays(t, d);
-  if (tone === 'overdue') return { label: `Overdue · ${fmtDowMD(d)}`, sub: -days === 1 ? '1 day late' : `${-days} days late` };
-  if (tone === 'soon') return { label: `Due ${fmtDowMD(d)}`, sub: days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days` };
-  return { label: `Due ${fmtDowMD(d)}`, sub: '' };
+  return days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
 }
 
 export interface AgendaItem {
@@ -39,8 +36,6 @@ export interface AgendaItem {
   due: string;
   /** Urgency of the eval due date; '' once the work is in (decision or done). */
   tone: DueTone;
-  /** The district target has passed and `due` is now the legal limit. */
-  pastTarget: boolean;
   /** Active date and its basis for search and text views. */
   basis: string;
 }
@@ -60,7 +55,6 @@ export function agendaItem(ev: InitialEval, settings: Settings, todayISO: string
     stage,
     due,
     tone: working && (!mark.passed || mark.overdue) ? dueTone(due, todayISO) : '',
-    pastTarget: working && pastInitialTarget(ev, settings, todayISO),
     basis: working ? dueText(mark, fmtMD) : '',
   };
 }

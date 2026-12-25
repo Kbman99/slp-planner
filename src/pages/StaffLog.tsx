@@ -12,10 +12,23 @@ import { useStore } from '../lib/store';
 import type { AppData, StaffContact } from '../lib/types';
 
 function columns(data: AppData, staff: Opt[]): Column<StaffContact>[] {
-  const name = (r: StaffContact) => data.staff.find((s) => s.id === r.staffId)?.name ?? '';
+  const staffIds = new Set(staff.map((o) => o.value));
+  const name = (r: StaffContact) => {
+    const st = data.staff.find((s) => s.id === r.staffId);
+    return st?.name || (r.staffId ? 'Unknown staff' : '');
+  };
   return [
     { key: 'date', header: 'Date', kind: 'date' },
-    { key: 'staffId', header: 'Name', kind: 'select', width: 325, narrowWidth: 170, options: staff, sortValue: name, searchText: name },
+    {
+      key: 'staffId',
+      header: 'Name',
+      kind: 'select',
+      width: 325,
+      narrowWidth: 170,
+      options: (r) => (r.staffId && !staffIds.has(r.staffId) ? [{ value: r.staffId, label: 'Unknown staff' }, ...staff] : staff),
+      sortValue: name,
+      searchText: name,
+    },
     { key: 'contactType', header: 'Contact type', kind: 'select', options: toOpts(data.settings.lists.contactType) },
     { key: 'notes', header: 'Notes', kind: 'longtext', width: 400, narrowWidth: 200 },
   ];
@@ -63,6 +76,13 @@ export default function StaffLog() {
       .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   }, [data.staffContacts, who, typeFilter, query, view, staffById]);
 
+  const filters = (
+    <>
+      <Select value={who} options={staff} onCommit={setWho} className="filter" placeholder="All staff" ariaLabel="Filter by staff member" />
+      <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" ariaLabel="Filter by contact type" />
+    </>
+  );
+
   return (
     <Page
       title="Staff Contact Log"
@@ -103,6 +123,7 @@ export default function StaffLog() {
           onCancel={() => setLogging(false)}
           onSave={(draft, staffId) => {
             add('staffContacts', { id: uid(), ...draft, staffId });
+            if (who) setWho(staffId);
             setLogging(false);
           }}
         />
@@ -114,28 +135,24 @@ export default function StaffLog() {
           columns={columns(data, staff)}
           onPatch={(id, p) => patch('staffContacts', id, p)}
           onDelete={(r) => remove('staffContacts', r.id, 'Deleted staff contact')}
+          rowLabel={(r) => staffById.get(r.staffId)?.name || 'Unknown staff'}
+          rowNoun="staff contact"
           defaultSort={{ key: 'date', dir: -1 }}
           fitNarrow
-          toolbar={
-            <>
-              <Select value={who} options={staff} onCommit={setWho} className="filter" placeholder="All staff" />
-              <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" />
-            </>
-          }
+          toolbar={filters}
           emptyText="No staff contacts yet. Use Log contact after you talk with a teacher."
         />
       ) : (
         <ContactFeed
           query={query}
           onQueryChange={setQuery}
-          filters={
-            <>
-              <Select value={who} options={staff} onCommit={setWho} className="filter" placeholder="All staff" />
-              <Select value={typeFilter} options={types} onCommit={setTypeFilter} className="filter" placeholder="All types" />
-            </>
-          }
+          filters={filters}
           empty={!rows.length}
-          emptyText="No staff contacts match your filters."
+          emptyText={
+            data.staffContacts.length
+              ? 'No staff contacts match your filters.'
+              : 'No staff contacts yet. Use Log contact after you talk with a teacher.'
+          }
         >
           {rows.map((c) => {
             const st = staffById.get(c.staffId);

@@ -1,77 +1,14 @@
 // Run by visitState.test.mjs: the Electron side, used both as the main process and as the window's preload.
 const path = require('node:path');
-const fs = require('node:fs');
 const dir = process.env.SLP_VISIT_TEST_DIR;
 
 if (process.type === 'renderer') {
-  const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
-  const none = async () => {};
-  window.desktop = {
-    load: async () => data,
-    apply: none,
-    replaceAll: none,
-    appVersion: async () => '0.0.0',
-    isDev: async () => false,
-    backupStatus: none,
-    lock: { status: async () => ({ enabled: false, unlocked: true }) },
-    updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
-    telemetry: {
-      consent: async () => ({ value: false, changed: false }),
-      setConsent: none,
-      track() {},
-      pending: async () => ({ counts: {}, sessionSteps: [] }),
-    },
-    report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '' },
-  };
+  window.desktop = require('./desktopStub.cjs')(dir);
 } else {
   const assert = require('node:assert/strict');
-  const { app, BrowserWindow, session } = require('electron');
-  app.setPath('userData', path.join(dir, 'profile'));
+  const openPage = require('./electronPage.cjs');
 
-  const run = async () => {
-    const outbound = [];
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => {
-      const web = /^(https?|wss?):/i.test(d.url);
-      if (web) outbound.push(d.url);
-      done({ cancel: web });
-    });
-    const win = new BrowserWindow({ enableLargerThanScreen: true,
-      show: false,
-      width: 1280,
-      height: 860,
-      skipTaskbar: true,
-      opacity: 0,
-      webPreferences: { preload: __filename, contextIsolation: false, sandbox: false, backgroundThrottling: false },
-    });
-    // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-    win.setSize(1280, 860);
-    // Shown but see-through, and without taking focus: a hidden window draws no frames.
-    win.setIgnoreMouseEvents(true);
-    win.showInactive();
-    const wc = win.webContents;
-    const errors = [];
-    wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
-
-    const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-    const until = async (expr, what = expr) => {
-      for (let i = 0; i < 200; i++) {
-        if (await js(`return Boolean(${expr})`)) return;
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      const at = await js('return document.body.innerText.slice(0, 900)');
-      throw new Error(`Timed out waiting for ${what}\n${errors.join('\n')}\n${at}`);
-    };
-    const button = (pattern, within = '.page') =>
-      `[...document.querySelectorAll(${JSON.stringify(`${within} button`)})].find((b) => ${pattern}.test(b.innerText.trim()))`;
-    const click = async (pattern, within) => {
-      await until(button(pattern, within));
-      await js(`${button(pattern, within)}.click()`);
-    };
-    const set = (selector, text) =>
-      js(`const i = document.querySelector(${JSON.stringify(selector)});
-        const proto = i.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement;
-        Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(i, ${JSON.stringify(text)});
-        i.dispatchEvent(new Event(i.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));`);
+  openPage({ dir, preload: __filename }, async ({ wc, js, until, click, setInput: set, sidebar, step }) => {
     const press = (key) => js(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
     const title = (text) => until(`document.querySelector('.page h1')?.innerText.includes(${JSON.stringify(text)})`, `the page ${text}`);
     const value = (selector) => js(`return document.querySelector(${JSON.stringify(selector)}).value`);
@@ -87,20 +24,7 @@ if (process.type === 'renderer') {
       await js(`const e = document.querySelector(${JSON.stringify(selector)}); e.focus({ preventScroll: true }); e.click();`);
     };
     const opener = (id) => `.main [data-return-id="${id}"]`;
-    const sidebar = async (name) => {
-      if (name === 'Progress Reports') {
-        await js(`document.querySelector('.sidebar [aria-label="Expand sidebar"]')?.click()`);
-        await js(`document.querySelector('.sidebar [aria-label="Expand Paperwork pages"]')?.click()`);
-      }
-      await click(`/^${name}$/`, '.sidebar');
-    };
     const backLabel = () => text('.snap-back');
-    const step = (name) => console.log(`- ${name}`);
-    const shot = async (name) => {
-      if (!process.env.SLP_VISIT_SHOT) return;
-      await new Promise((r) => setTimeout(r, 400));
-      fs.writeFileSync(path.join(process.env.SLP_VISIT_SHOT, `${name}.png`), (await wc.capturePage()).toPNG());
-    };
 
     await wc.loadFile(path.join(dir, 'dist', 'index.html'));
     await until(`document.querySelector('.main .page')`);
@@ -127,12 +51,6 @@ if (process.type === 'renderer') {
     await use(opener('s31'));
     await title('Kid31');
     assert.equal(await text('.snap-browse > span'), '16 of 30 filtered');
-    await shot('student-filtered');
-    if (process.env.SLP_VISIT_SHOT) {
-      win.setSize(820, 860);
-      await shot('student-filtered-820');
-      win.setSize(1280, 860);
-    }
     await use('[aria-label="Next student"]');
     await title('Kid33');
     await press('ArrowRight');
@@ -251,7 +169,6 @@ if (process.type === 'renderer') {
     await use(opener('s44'));
     await title('Kid44');
     assert.equal(await backLabel(), 'Progress Reports');
-    await shot('student-from-reports');
     await use('.snap-back');
     await title('Progress Reports');
     assert.equal(await js(`return [...document.querySelectorAll('.pr-qtile-main')].findIndex((b) => b.getAttribute('aria-pressed') === 'true')`), 2);
@@ -285,7 +202,6 @@ if (process.type === 'renderer') {
     await until(`document.querySelector('.ls-page')`);
     await click('/^(Back|Close|Cancel)/', '.ls-page');
     await returned('after closing');
-    await shot('sessions-table');
     await use(opener(row));
     await until(`document.querySelector('.ls-page textarea')`);
     await js(`const i = [...document.querySelectorAll('.ls-page textarea')].at(-1);
@@ -313,17 +229,5 @@ if (process.type === 'renderer') {
     await title('Caseload');
     assert.equal(await value('.ro-search'), '');
     assert.equal(await js(`return JSON.stringify({ ...localStorage, ...sessionStorage }).toLowerCase().includes('kid')`), false);
-
-    assert.deepEqual(outbound, [], 'nothing tried to reach the web');
-    assert.deepEqual(errors, []);
-    console.log('all checks passed');
-  };
-
-  app.whenReady().then(run).then(
-    () => app.exit(0),
-    (e) => {
-      console.log(e.stack);
-      app.exit(1);
-    },
-  );
+  });
 }

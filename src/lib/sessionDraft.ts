@@ -107,7 +107,7 @@ export function isPlannedOccurrenceLogged(
   data: AppData,
   plan: Pick<PlannedSession, 'id' | 'studentIds'>,
   date: string,
-  plansOnDate?: readonly PlannedSession[],
+  plansOnDate: readonly PlannedSession[],
 ): boolean {
   if (!date || !plan.id) return false;
   const target = normalizePlannedOccurrence({ planId: plan.id, date });
@@ -116,14 +116,11 @@ export function isPlannedOccurrenceLogged(
   }
   const unlinked = unlinkedNonMakeupLoggedOn(data, date);
   if (!unlinked.size) return false;
-  const plans = plansOnDate ?? plansOn(data, date);
   const counts = new Map<string, number>();
-  for (const p of plans) {
+  for (const p of plansOnDate) {
     for (const id of p.studentIds) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
-  const hasSelf = plans.some((p) => p.id === plan.id);
-  const uniqueCount = hasSelf ? 1 : 0;
-  return plan.studentIds.some((id) => (counts.get(id) ?? 0) === uniqueCount && unlinked.has(id));
+  return plan.studentIds.some((id) => (counts.get(id) ?? 0) === 1 && unlinked.has(id));
 }
 
 /**
@@ -158,9 +155,14 @@ export function lastSetting(
   date: string,
 ): { setting: string; date: string } | null {
   let last: SessionLog | null = null;
+  let lastStart = -1;
   for (const l of data.sessionLogs) {
     if (l.studentId !== studentId || l.groupId || !l.setting || !l.date || l.date > date) continue;
-    if (!last || l.date > last.date || (l.date === last.date && l.id > last.id)) last = l;
+    const start = normalizeStartMinute(l.startMinute) ?? -1;
+    if (!last || l.date > last.date || (l.date === last.date && start >= lastStart)) {
+      last = l;
+      lastStart = start;
+    }
   }
   return last && { setting: last.setting, date: last.date };
 }
@@ -168,13 +170,11 @@ export function lastSetting(
 export interface PlannedOpenRequestOptions {
   /** Subset of students to open in the logger (e.g., remaining unlogged students in a partial group). Defaults to `plan.studentIds`. */
   studentIds?: readonly string[];
-  /** Effective full occurrence participant count used for the prefilled setting. Defaults to `plan.studentIds.length`. */
-  occurrenceParticipantCount?: number;
 }
 
 /**
  * Build an OpenRequest for starting a session from a specific dated planned row.
- * Uses the effective full occurrence roster count for setting defaults even when `options.studentIds`
+ * Uses `plan.studentIds.length` for setting defaults even when `options.studentIds`
  * opens only a partial remaining subset (so a student logging later from a group stays Group).
  */
 export function plannedOpenRequest(
@@ -183,8 +183,7 @@ export function plannedOpenRequest(
   options?: PlannedOpenRequestOptions,
 ): OpenRequest {
   const openStudentIds = options?.studentIds ? [...options.studentIds] : [...plan.studentIds];
-  const settingParticipantCount = options?.occurrenceParticipantCount ?? plan.studentIds.length;
-  const { setting, minutes } = plannedSessionDefaults(plan, settingParticipantCount, null);
+  const { setting, minutes } = plannedSessionDefaults(plan, plan.studentIds.length, null);
   const startMinute = normalizeStartMinute(plan.start);
   const plannedOccurrence = plan.id ? plannedOccurrenceRef({ id: plan.id, start: plan.start }, date) : null;
   return {
@@ -223,25 +222,35 @@ export function matchingDraft(data: AppData, r: OpenRequest): SessionDraft | und
   const reqRef = normalizePlannedOccurrence(r.plannedOccurrence);
   const reqStart = normalizeStartMinute(r.startMinute ?? reqRef?.start);
 
+  const unlinkedDraftsFor = (studentIds: readonly string[], date: string) => {
+    const key = [...studentIds].sort().join();
+    return drafts.filter(
+      (x) =>
+        !x.draft.originalIds.length &&
+        !normalizePlannedOccurrence(x.draft.plannedOccurrence) &&
+        x.draft.date === date &&
+        x.draft.entries.map((e) => e.studentId).sort().join() === key,
+    );
+  };
+
   if (reqRef) {
+    const reqIds = r.studentIds?.length ? new Set(r.studentIds) : null;
     const exact = drafts.find(
-      (x) => !x.draft.originalIds.length && samePlannedOccurrence(x.draft.plannedOccurrence, reqRef),
+      (x) =>
+        !x.draft.originalIds.length &&
+        samePlannedOccurrence(x.draft.plannedOccurrence, reqRef) &&
+        (!reqIds || x.draft.entries.some((e) => reqIds.has(e.studentId))),
     );
     if (exact) return exact;
 
     // Safe legacy draft resume: only when provably unambiguous on that occurrence date.
     if (!r.studentIds?.length || r.attendance === 'Makeup') return undefined;
-    const reqIds = new Set(r.studentIds);
-    const overlappingPlans = plansOn(data, reqRef.date).filter((p) => p.studentIds.some((id) => reqIds.has(id)));
+    const overlappingPlans = plansOn(data, reqRef.date).filter((p) => p.studentIds.some((id) => reqIds!.has(id)));
     if (overlappingPlans.length > 1) return undefined;
 
-    const key = [...r.studentIds].sort().join();
-    const legacyMatches = drafts.filter((x) => {
-      if (x.draft.originalIds.length || normalizePlannedOccurrence(x.draft.plannedOccurrence)) return false;
-      if (x.draft.date !== reqRef.date) return false;
+    const legacyMatches = unlinkedDraftsFor(r.studentIds, reqRef.date).filter((x) => {
       if (x.draft.entries.some((e) => e.attendance === 'Makeup')) return false;
       if (r.attendance && !x.draft.entries.every((e) => e.attendance === r.attendance)) return false;
-      if (x.draft.entries.map((e) => e.studentId).sort().join() !== key) return false;
       const draftStart = normalizeStartMinute(x.draft.startMinute);
       if (draftStart !== null && reqStart !== null && draftStart !== reqStart) return false;
       return true;
@@ -251,12 +260,8 @@ export function matchingDraft(data: AppData, r: OpenRequest): SessionDraft | und
 
   if (!r.studentIds?.length) return undefined;
   const targetDate = r.date ?? todayISO();
-  const key = [...r.studentIds].sort().join();
   const wantMakeup = r.attendance === 'Makeup';
-  const matches = drafts.filter((x) => {
-    if (x.draft.originalIds.length || normalizePlannedOccurrence(x.draft.plannedOccurrence)) return false;
-    if (x.draft.date !== targetDate) return false;
-    if (x.draft.entries.map((e) => e.studentId).sort().join() !== key) return false;
+  const matches = unlinkedDraftsFor(r.studentIds, targetDate).filter((x) => {
     if (wantMakeup) {
       if (!x.draft.entries.every((e) => e.attendance === 'Makeup')) return false;
     } else if (r.attendance) {

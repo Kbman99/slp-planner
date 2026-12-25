@@ -17,7 +17,7 @@ export interface UsagePayload {
   app: AppInfo;
   /** Entries in request order; keys are validated and unique. */
   counts: [key: string, count: number][];
-  /** true for an hourly in-progress update of today; the final send for a day is not partial and counts the install-day. */
+  /** true for an in-progress update of today; the upload carrying retention:install_age:* (or a legacy final send) counts the install-day. */
   partial: boolean;
   /** Random per upload, reused only to retry that upload. */
   uploadId?: string;
@@ -292,12 +292,9 @@ export function validateReport(body: unknown): Result<ReportPayload> {
     }
 
     const rawPage = obj.page ?? null;
-    let page: string | null = null;
-    if (rawPage !== null) {
-      if (typeof rawPage !== "string") fail("page must match ^[a-z][a-z0-9_]{0,39}$");
-      const canonical = Object.hasOwn(LEGACY_PAGES, rawPage) ? LEGACY_PAGES[rawPage] : rawPage;
-      if (!PAGE_RE.test(canonical)) fail("page must match ^[a-z][a-z0-9_]{0,39}$");
-      page = canonical;
+    const page = typeof rawPage === "string" && Object.hasOwn(LEGACY_PAGES, rawPage) ? LEGACY_PAGES[rawPage] : rawPage;
+    if (page !== null && (typeof page !== "string" || !PAGE_RE.test(page))) {
+      fail("page must match ^[a-z][a-z0-9_]{0,39}$");
     }
 
     return {
@@ -311,7 +308,7 @@ export function validateReport(body: unknown): Result<ReportPayload> {
       rating: rating as number | null,
       contact: optionalString(obj, "contact", 200),
       diagnostics,
-      page,
+      page: page as string | null,
     };
   });
 }

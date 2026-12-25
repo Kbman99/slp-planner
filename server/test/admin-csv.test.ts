@@ -1,44 +1,40 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { handleAdmin } from "../src/admin.ts";
 import { toCsv } from "../src/csv.ts";
 import type { Env } from "../src/env.ts";
-import { newToken, SESSION_COOKIE } from "../src/session.ts";
+import { createSession, SESSION_COOKIE } from "../src/session.ts";
 import { addDays, utcDay } from "../src/validate.ts";
+import { d1, migrate } from "./d1.ts";
 
 const HEADER = ["day", "session_id", "version", "platform", "seq", "key", "t"];
 
-function setup(t: TestContext) {
+async function setup(t: TestContext) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  db.exec(readFileSync(new URL("../migrations/0003_sessions.sql", import.meta.url), "utf8"));
-  const now = Date.now();
+  migrate(db);
+  const base = d1(db);
   const pageLengths: number[] = [];
-  const env = {
-    DB: {
-      prepare: (sql: string) => ({
-        bind: (...params: (string | number)[]) => ({
-          first: async () => ({ created: now, last_seen: now, expires: now + 60_000 }),
-          raw: async () => {
-            const statement = db.prepare(sql);
-            statement.setReturnArrays(true);
-            const rows = statement.all(...params);
-            pageLengths.push(rows.length);
-            return rows;
-          },
-        }),
-      }),
+  const wrap = (stmt: any): any => ({
+    ...stmt,
+    bind: (...values: any[]) => wrap(stmt.bind(...values)),
+    raw: async () => {
+      const rows = await stmt.raw();
+      pageLengths.push(rows.length);
+      return rows;
     },
-  } as unknown as Env;
+  });
+  const DB = { ...base, prepare: (sql: string) => wrap(base.prepare(sql)) };
+  const token = await createSession(DB, Date.now());
+  const env = { DB } as unknown as Env;
   const url = new URL("https://example.test/admin/sessions.csv?days=7");
-  const request = new Request(url, { headers: { Cookie: `${SESSION_COOKIE}=${newToken()}` } });
+  const request = new Request(url, { headers: { Cookie: `${SESSION_COOKIE}=${token}` } });
   return { db, pageLengths, exportCsv: () => handleAdmin(request, env, url) };
 }
 
 test("sessions CSV streams ordered pages with byte-for-byte CSV formatting", async (t) => {
-  const { db, pageLengths, exportCsv } = setup(t);
+  const { db, pageLengths, exportCsv } = await setup(t);
   const today = utcDay(new Date());
   const yesterday = addDays(today, -1);
   const insertSession = db.prepare("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)");
@@ -68,7 +64,7 @@ test("sessions CSV streams ordered pages with byte-for-byte CSV formatting", asy
 });
 
 test("empty sessions CSV contains the BOM and header only", async (t) => {
-  const { pageLengths, exportCsv } = setup(t);
+  const { pageLengths, exportCsv } = await setup(t);
   const response = await exportCsv();
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from(toCsv(HEADER, [])));
   assert.deepEqual(pageLengths, [0]);

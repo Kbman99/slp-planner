@@ -1,37 +1,17 @@
 // Regression and parity tests for src/pages/SessionTracker.tsx view derivations and rendering.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
+import fs from 'node:fs';
 import { after, before, test } from 'node:test';
-import { createTestLoader } from './viteLoader.mjs';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createTestLoader, storeStub } from './viteLoader.mjs';
 import { buildTestData } from '../scripts/testData.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 
 let loader, tracker, defaults, dates, schoolDays, schedule, navMod, dialogMod, pageMod;
 
 before(async () => {
-  globalThis.__TEST_TRACKER_STORE__ = { data: null, setSettings: () => {} };
-  loader = await createTestLoader({
-    react: true,
-    plugins: [
-      {
-        name: 'test-mock-store',
-        enforce: 'pre',
-        resolveId(source, importer) {
-          if (source === '../lib/store' && importer?.includes('SessionTracker')) return '\0test-tracker-store';
-          return null;
-        },
-        load(id) {
-          if (id === '\0test-tracker-store') {
-            return `export function useStore() { return globalThis.__TEST_TRACKER_STORE__; }\nexport function openLink() {}\n`;
-          }
-          return null;
-        },
-      },
-    ],
-  });
+  globalThis.__TEST_STORE__ = { data: null, setSettings: () => {} };
+  loader = await createTestLoader({ react: true, plugins: [storeStub('SessionTracker')] });
   [tracker, defaults, dates, schoolDays, schedule, navMod, dialogMod, pageMod] = await Promise.all([
     loader.loadLib('tracker'),
     loader.loadLib('defaults'),
@@ -45,7 +25,7 @@ before(async () => {
 });
 
 after(async () => {
-  delete globalThis.__TEST_TRACKER_STORE__;
+  delete globalThis.__TEST_STORE__;
   await loader.close();
 });
 
@@ -71,29 +51,31 @@ test('deriveTrackerRows preserves caseload order, filter semantics, and totalOwe
   assert.strictEqual(derived.behind[0], derived.all[2]);
 });
 
-test('deriveTrackerRows and summarizeWeeks match reference calculations on synthetic test data', () => {
-  const data = buildTestData({ defaults, dates, schoolDays, schedule, tracker });
-  const td = dates.today();
-  const cm = dates.toISO(dates.mondayOf(td));
-  const res = tracker.computeTracker(data, td);
+test('summarizeWeeks counts week types and detects the current week', () => {
+  const weeks = [
+    { monday: '2026-10-05', type: 'Direct' },
+    { monday: '2026-10-12', type: 'Indirect' },
+    { monday: '2026-10-19', type: 'Direct' },
+    { monday: '2026-10-26', type: 'No School' },
+  ];
 
-  const derived = pageMod.deriveTrackerRows(res.rows);
-  const refAll = res.rows.map((r) => ({ ...r, id: r.studentId }));
-  assert.deepEqual(derived.all, refAll);
-  assert.deepEqual(derived.owed, refAll.filter((r) => r.owed > 0));
-  assert.deepEqual(derived.behind, refAll.filter((r) => r.pctDone !== null && r.pctDone < 0.8));
-  assert.equal(derived.totalOwed, res.rows.reduce((a, r) => a + r.owed, 0));
-
-  const summary = pageMod.summarizeWeeks(res.weeks, cm);
-  assert.deepEqual(summary, {
-    total: res.weeks.length,
-    direct: res.weeks.filter((w) => w.type === 'Direct').length,
-    indirect: res.weeks.filter((w) => w.type === 'Indirect').length,
-    noSchool: res.weeks.filter((w) => w.type === 'No School').length,
-    hasCurrentWeek: res.weeks.some((w) => w.monday === cm),
+  assert.deepEqual(pageMod.summarizeWeeks(weeks, '2026-10-19'), {
+    total: 4,
+    direct: 2,
+    indirect: 1,
+    noSchool: 1,
+    hasCurrentWeek: true,
   });
 
-  assert.deepEqual(pageMod.summarizeWeeks([], cm), {
+  assert.deepEqual(pageMod.summarizeWeeks(weeks, '2026-11-02'), {
+    total: 4,
+    direct: 2,
+    indirect: 1,
+    noSchool: 1,
+    hasCurrentWeek: false,
+  });
+
+  assert.deepEqual(pageMod.summarizeWeeks([], '2026-10-19'), {
     total: 0,
     direct: 0,
     indirect: 0,
@@ -129,18 +111,22 @@ test('SessionTracker renders stats, filter toolbar, week summary, and students i
   const res = tracker.computeTracker(data, td);
   const summary = pageMod.summarizeWeeks(res.weeks, dates.toISO(dates.mondayOf(td)));
 
-  globalThis.__TEST_TRACKER_STORE__.data = data;
-  const html = renderToStaticMarkup(
-    React.createElement(
-      dialogMod.DialogProvider,
-      null,
+  const renderPage = (d) => {
+    globalThis.__TEST_STORE__.data = d;
+    return renderToStaticMarkup(
       React.createElement(
-        navMod.NavCtx.Provider,
-        { value: { page: 'tracker', params: {}, go: () => {} } },
-        React.createElement(pageMod.default),
+        dialogMod.DialogProvider,
+        null,
+        React.createElement(
+          navMod.NavCtx.Provider,
+          { value: { page: 'tracker', params: {}, go: () => {} } },
+          React.createElement(pageMod.default),
+        ),
       ),
-    ),
-  );
+    );
+  };
+
+  const html = renderPage(data);
 
   assert.match(html, new RegExp(`All \\(${res.rows.length}\\)`));
   assert.match(html, /Makeups owed/);
@@ -164,17 +150,105 @@ test('SessionTracker renders stats, filter toolbar, week summary, and students i
   assert.match(html, /No school every week on/);
 
   // Empty caseload renders empty state without error
-  globalThis.__TEST_TRACKER_STORE__.data = defaults.emptyData();
-  const emptyHtml = renderToStaticMarkup(
-    React.createElement(
-      dialogMod.DialogProvider,
-      null,
-      React.createElement(
-        navMod.NavCtx.Provider,
-        { value: { page: 'tracker', params: {}, go: () => {} } },
-        React.createElement(pageMod.default),
-      ),
-    ),
-  );
+  const emptyHtml = renderPage(defaults.emptyData());
   assert.match(emptyHtml, /No active students yet/);
+});
+
+test('R07-02: commitTimeDraft resets display to stored time even when onCommit clamps back to the same value', () => {
+  const committed = [];
+  // Clamped value (6:00 when 7:00 is stored): onCommit is invoked, and draft snaps back to 07:00.
+  assert.equal(pageMod.commitTimeDraft('06:00', 420, (v) => committed.push(v)), '07:00');
+  assert.deepEqual(committed, [360]);
+
+  // Unchanged 15-min snap (8:05 when 8:00 is stored): onCommit receives 485, draft returns to 08:00.
+  assert.equal(pageMod.commitTimeDraft('08:05', 480, (v) => committed.push(v)), '08:00');
+  assert.deepEqual(committed, [360, 485]);
+
+  // Invalid or identical text does not call onCommit and restores stored time.
+  assert.equal(pageMod.commitTimeDraft('', 480, (v) => committed.push(v)), '08:00');
+  assert.equal(pageMod.commitTimeDraft('08:00', 480, (v) => committed.push(v)), '08:00');
+  assert.deepEqual(committed, [360, 485]);
+});
+
+test('R07-01: SessionTracker reflects added single days off and planned sessions in excused/owed counts', () => {
+  const td = dates.today();
+  const thisMon = dates.mondayOf(td);
+  const prevMon = dates.addDays(thisMon, -7);
+  const prevTueIso = dates.toISO(dates.addDays(prevMon, 1));
+  const student = {
+    ...defaults.newStudent(),
+    id: 's-dayoff',
+    firstName: 'Maya',
+    lastName: 'Lopez',
+    serviceMinutes: 30,
+    perPeriod: 'Weekly',
+    sessionsPerPeriod: 1,
+    dateAdded: dates.toISO(prevMon),
+  };
+  const baseData = {
+    ...defaults.emptyData(),
+    students: [student],
+    plannedSessions: [
+      {
+        id: 'p1',
+        studentIds: [student.id],
+        start: 540,
+        minutes: 30,
+        date: prevTueIso,
+        everyWeeks: 1,
+        weekdays: ['tue'],
+        until: '',
+        setting: 'Individual',
+        notes: '',
+      },
+    ],
+    settings: {
+      ...defaults.defaultSettings(),
+      tracker: {
+        ...defaults.defaultSettings().tracker,
+        firstMonday: dates.toISO(prevMon),
+        lastDay: dates.toISO(dates.addDays(thisMon, 30)),
+        noSchoolDays: [],
+      },
+    },
+  };
+
+  const renderTracker = (d) => {
+    globalThis.__TEST_STORE__.data = d;
+    return renderToStaticMarkup(
+      React.createElement(
+        dialogMod.DialogProvider,
+        null,
+        React.createElement(
+          navMod.NavCtx.Provider,
+          { value: { page: 'tracker', params: {}, go: () => {} } },
+          React.createElement(pageMod.default),
+        ),
+      ),
+    );
+  };
+
+  // Before adding prevTueIso as a single day off: 0 excused misses.
+  const beforeTracker = tracker.computeTracker(baseData, td);
+  const beforeOwed = beforeTracker.rows[0].owed;
+  assert.equal(beforeTracker.rows[0].excused, 0);
+  assert.ok(beforeOwed >= 1);
+  assert.match(renderTracker(baseData), new RegExp(`class="stat-value[^"]*">${beforeOwed}<\\/span><span class="stat-label">makeups owed`));
+
+  // After adding prevTueIso to noSchoolDays (without changing students/logs/weeks): 1 excused miss, 1 fewer owed.
+  const withDayOff = {
+    ...baseData,
+    settings: {
+      ...baseData.settings,
+      tracker: { ...baseData.settings.tracker, noSchoolDays: [prevTueIso] },
+    },
+  };
+  const afterTracker = tracker.computeTracker(withDayOff, td);
+  assert.equal(afterTracker.rows[0].excused, 1);
+  assert.equal(afterTracker.rows[0].owed, beforeOwed - 1);
+  assert.match(renderTracker(withDayOff), new RegExp(`class="stat-value[^"]*">${beforeOwed - 1}<\\/span><span class="stat-label">makeups owed`));
+
+  // Ensure SessionTracker memoizes computeTracker on [data, todayKey] rather than an incomplete subset.
+  const src = fs.readFileSync(new URL('../src/pages/SessionTracker.tsx', import.meta.url), 'utf8');
+  assert.match(src, /useMemo\(\(\) => computeTracker\(data, td\), \[data, todayKey\]\)/);
 });

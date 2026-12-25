@@ -127,17 +127,12 @@ export interface PersonOption {
  * (the sheet's 🔒HELPER L column).
  */
 export function personOptions(data: AppData): PersonOption[] {
-  const studs: PersonOption[] = sortStudents(data.students).map((s) => ({
-    value: s.id,
-    label: listName(data, s, s.dismissed ? 'dismissed' : ''),
-    kind: 'student',
-  }));
   const evals: PersonOption[] = sortStudents(data.initialEvals.filter((e) => !e.addedStudentId)).map((e) => ({
     value: e.id,
     label: listName(data, e, 'initial eval'),
     kind: 'initialEval',
   }));
-  return [...studs, ...evals];
+  return [...studentOptions(data), ...evals];
 }
 
 export function studentOptions(data: AppData, includeDismissed = true): PersonOption[] {
@@ -316,9 +311,11 @@ export function deleteStudentData(data: AppData, studentId: string): AppData {
         const remove = ex.remove?.filter((id) => id !== studentId);
         const hasAdd = !!add?.length;
         const hasRemove = !!remove?.length;
-        if (!hasAdd && !hasRemove) continue;
-        if (hasAdd) hasAddedExceptions = true;
+        const vacated = !!ex.vacated;
+        if (!hasAdd && !hasRemove && !vacated) continue;
+        if (hasAdd && !vacated) hasAddedExceptions = true;
         cleaned[iso] = {
+          ...(vacated ? { vacated: true } : {}),
           ...(hasAdd ? { add } : {}),
           ...(hasRemove ? { remove } : {}),
         };

@@ -11,16 +11,24 @@ const MIN_PASSWORD = 6;
 
 const LOCAL_COPIES_NOTE = 'One new local copy replaces the planner’s earlier copies.';
 
-/** What happened to the backup folder's backups after a lock change, as a sentence after the main message. */
-function backupNote(result: LockBackupResult | void | false): string {
+/** What happened to the backup folder's backups after a lock change, as sentences after the main message. */
+export function backupNote(result: LockBackupResult | void | false): string {
   const b = result ? result.backups : undefined;
   if (!b) return '';
-  if (b.failed) return ' The backups in your backup folder couldn’t be updated. Check that the folder is reachable. Unprotected ones are encrypted at the next automatic backup.';
+  if (b.failed) {
+    return ' The backups in your backup folder couldn’t be updated. Check that the folder is reachable. Only this planner’s unencrypted backups will be retried at the next automatic backup; backups already encrypted with an earlier password may still need that password.';
+  }
   const done = b.resealed ? ` ${b.resealed === 1 ? '1 backup' : `${b.resealed} backups`} in your backup folder now use${b.resealed === 1 ? 's' : ''} this password.` : '';
   const left = b.skipped
     ? ` ${b.skipped === 1 ? '1 older backup' : `${b.skipped} older backups`} still need${b.skipped === 1 ? 's' : ''} the password ${b.skipped === 1 ? 'it was' : 'they were'} made with.`
     : '';
-  return done + left;
+  const ioFailed = b.failedFiles
+    ? ` ${b.failedFiles === 1 ? '1 backup' : `${b.failedFiles} backups`} in your backup folder couldn’t be updated and may still be unprotected. Only this planner’s unencrypted backups will be retried at the next automatic backup; files already encrypted with an earlier password may still need that password.`
+    : '';
+  const legacy = b.legacyUnencrypted
+    ? ` ${b.legacyUnencrypted === 1 ? '1 older backup file' : `${b.legacyUnencrypted} older backup files`} in your backup folder may still be unencrypted and ${b.legacyUnencrypted === 1 ? 'was' : 'were'} left untouched (${b.legacyUnencrypted === 1 ? 'it' : 'they'} may be from an earlier version or another planner). Save and verify a new encrypted backup first, then remove only older copies that belong to this planner if you no longer need them.`
+    : '';
+  return done + left + ioFailed + legacy;
 }
 
 /** App lock: password on start + data encrypted on disk. */
@@ -58,7 +66,7 @@ export function LockCard({ onContinue }: { onContinue?: () => void }) {
       title: 'Turn on the app lock?',
       message:
         'The app will encrypt local data and ask for your password at startup. New backups will use this password.\n\nIf you lose the password, you can’t recover the encrypted data. Store it safely and keep backups.\n\n' +
-        `${LOCAL_COPIES_NOTE} Automatic backups in your backup folder are encrypted too. Backups you exported yourself stay unprotected: delete them, then export a new one.`,
+        `${LOCAL_COPIES_NOTE} This planner’s automatic backups in your backup folder are encrypted too. Older backups from earlier versions and backups you exported yourself stay unprotected: export and verify a new encrypted backup first, then remove only your own older unprotected copies if you no longer need them.`,
       confirmLabel: 'Turn on lock',
     });
     if (!ok) return;

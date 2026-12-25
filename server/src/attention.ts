@@ -180,9 +180,11 @@ export interface VersionRow {
   cells: (Measure | null)[];
 }
 
+const VERSION_COLUMNS = 3;
+
 /** Rows for the version comparison: every compare rule's items (selected range) across the newest versions. */
-export function versionTable(p: Periods, limit = 3): { versions: VersionPeriod[]; rows: VersionRow[] } {
-  const versions = p.versions.slice(0, limit);
+export function versionTable(p: Periods): { versions: VersionPeriod[]; rows: VersionRow[] } {
+  const versions = p.versions.slice(0, VERSION_COLUMNS);
   const rows: VersionRow[] = [];
   for (const rule of RULES.filter((r) => r.compare)) {
     const perVersion = versions.map((v) => new Map(rule.items(v.period).map((i) => [i.id, i.measure])));

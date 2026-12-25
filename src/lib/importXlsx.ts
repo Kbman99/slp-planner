@@ -13,7 +13,7 @@ import type {
   Settings,
   Staff,
 } from './types';
-import { QUALIFIES_OPTIONS } from './types';
+import { MY_CASELOAD } from './initialEvalAgenda';
 import {
   defaultAvailabilityCategories,
   emptyData,
@@ -47,7 +47,6 @@ export interface ImportValidation {
   notes: string[];
   counts: ImportCount[];
   tabsFound: string[];
-  tabsMissing: string[];
 }
 
 type Cell = XLSX.CellObject | undefined;
@@ -63,11 +62,10 @@ function validYMD(y: number, m: number, d: number): string {
   return ymd(y, m, d);
 }
 
-/** JS Date from SheetJS → calendar date. Works whether SheetJS built it as UTC or local midnight. */
+/** JS Date → UTC calendar date (only used if a workbook supplies a Date directly). */
 function isoFromDate(d: Date): string {
   if (Number.isNaN(d.getTime())) return '';
-  const t = new Date(d.getTime() + 12 * 3_600_000);
-  return ymd(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+  return ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
 }
 
 /** Excel serial day number → calendar date in the workbook's date system. */
@@ -239,7 +237,8 @@ export function importFromXlsx(
   bytes: ArrayBuffer,
   settings?: Settings,
 ): { data: AppData; validation: ImportValidation } {
-  const wb = XLSX.read(bytes, { type: 'array', cellDates: true, cellStyles: true });
+  // Keep numeric Excel serials raw (no cellDates) so date-time cells preserve their calendar date via Math.floor.
+  const wb = XLSX.read(bytes, { type: 'array', cellStyles: true });
   const date1904 = Boolean(wb.Workbook?.WBProps?.date1904);
   const dateOf = (c: Cell): string => {
     const v = c?.v;
@@ -254,7 +253,6 @@ export function importFromXlsx(
   const warnings: string[] = [];
   const notes: string[] = [];
   const tabsFound: string[] = [];
-  const tabsMissing: string[] = [];
   const unmatched = new Map<string, Set<string>>(); // name → tabs
   const badDates = new Map<string, { count: number; sample: string }>();
 
@@ -262,7 +260,6 @@ export function importFromXlsx(
   const tab = (name: string): Tab | null => {
     const real = tabNames.get(normHeader(name));
     if (!real) {
-      tabsMissing.push(name);
       warnings.push(`Tab "${name}" was not found and was skipped.`);
       return null;
     }
@@ -468,8 +465,6 @@ export function importFromXlsx(
       cg2e: ['CAREGIVER EMAIL 2', 'AK'],
       notes: ['NOTES', 'AL'],
     });
-    const days = /(\d+)\s*DAYS/.exec(normHeader(textOf(t.at(t.headerRow, c.evalDue))));
-    if (days) data.settings = { ...data.settings, initialEvalDays: +days[1] };
     for (let r = t.headerRow + 1; r <= t.lastRow; r++) {
       const firstName = textOf(t.at(r, c.first));
       const lastName = textOf(t.at(r, c.last));
@@ -477,7 +472,7 @@ export function importFromXlsx(
       const dueCell = t.at(r, c.evalDue);
       let qualifies = textOf(t.at(r, c.qualifies));
       if (/^yes$/i.test(qualifies)) {
-        qualifies = QUALIFIES_OPTIONS[0];
+        qualifies = MY_CASELOAD;
         notes.push(`INITIAL EVALS: "${firstName} ${lastName}" qualifies "Yes" mapped to "${qualifies}".`);
       }
       const ev = newInitialEval();
@@ -486,17 +481,17 @@ export function importFromXlsx(
         firstName,
         lastName,
         reason: textOf(t.at(r, c.reason)),
-        dob: dateOf(t.at(r, c.dob)),
+        dob: readDate(t, r, c.dob, 'DOB'),
         teacher: textOf(t.at(r, c.teacher)),
         grade: textOf(t.at(r, c.grade)),
         referrer: textOf(t.at(r, c.referrer)),
         areasOfConcern: multiOf(t.at(r, c.areas)),
-        referralDate: dateOf(t.at(r, c.referral)),
-        consentDate: dateOf(t.at(r, c.consent)),
-        peerReviewBy: dateOf(t.at(r, c.peer)),
+        referralDate: readDate(t, r, c.referral, 'Referral date'),
+        consentDate: readDate(t, r, c.consent, 'Date consent received'),
+        peerReviewBy: readDate(t, r, c.peer, 'Send for peer review'),
         // A formula here is the sheet's default (consent + N days); only typed overrides are kept.
-        evalDue: dueCell?.f ? '' : dateOf(dueCell),
-        assessmentDate: dateOf(t.at(r, c.assessment)),
+        evalDue: dueCell?.f ? '' : readDate(t, r, c.evalDue, 'Eval due date'),
+        assessmentDate: readDate(t, r, c.assessment, 'Date assessment administered'),
         checklist: {
           consent: boolOf(t.at(r, c.consentCk)),
           sendCaregiverInput: boolOf(t.at(r, c.sendCg)),
@@ -616,7 +611,7 @@ export function importFromXlsx(
     for (let r = t.headerRow + 1; r <= t.lastRow; r++) {
       const name = textOf(t.at(r, c.student));
       const notes = textOf(t.at(r, c.notes));
-      const consentDate = dateOf(t.at(r, c.consent));
+      const consentDate = readDate(t, r, c.consent, 'Date consent received');
       if (!name && !notes && !consentDate) continue;
       const base = newCaseloadEval();
       const checklist = { ...base.checklist };
@@ -627,8 +622,8 @@ export function importFromXlsx(
         reasons: multiOf(t.at(r, c.reasons)),
         areasOfConcern: multiOf(t.at(r, c.areas)),
         consentDate,
-        peerReviewBy: dateOf(t.at(r, c.peer)),
-        assessmentDate: dateOf(t.at(r, c.assessment)),
+        peerReviewBy: readDate(t, r, c.peer, 'Send to peer review by'),
+        assessmentDate: readDate(t, r, c.assessment, 'Date assessment administered'),
         checklist,
         ready: boolOf(t.at(r, c.ready)),
         notes,
@@ -648,7 +643,7 @@ export function importFromXlsx(
     });
     for (let r = t.headerRow + 1; r <= t.lastRow; r++) {
       const name = textOf(t.at(r, c.student));
-      const date = dateOf(t.at(r, c.date));
+      const date = readDate(t, r, c.date, 'Dismissal date');
       const reason = textOf(t.at(r, c.reason));
       const notes = textOf(t.at(r, c.notes));
       if (!name && !date && !reason && !notes) continue;
@@ -705,7 +700,7 @@ export function importFromXlsx(
       notes: ['NOTES', 'F'],
     });
     for (let r = t.headerRow + 1; r <= t.lastRow; r++) {
-      const date = dateOf(t.at(r, c.date));
+      const date = readDate(t, r, c.date, 'Date');
       const name = textOf(t.at(r, c.student));
       const contactType = textOf(t.at(r, c.type));
       const notes = textOf(t.at(r, c.notes));
@@ -753,7 +748,7 @@ export function importFromXlsx(
     });
     const added: string[] = [];
     for (let r = t.headerRow + 1; r <= t.lastRow; r++) {
-      const date = dateOf(t.at(r, c.date));
+      const date = readDate(t, r, c.date, 'Date');
       const name = textOf(t.at(r, c.name));
       const contactType = textOf(t.at(r, c.type));
       const notes = textOf(t.at(r, c.notes));
@@ -793,8 +788,8 @@ export function importFromXlsx(
         createdAt: undefined,
         goal: textOf(t.at(r, c.goal)),
         nickname: textOf(t.at(r, c.nickname)),
-        start: dateOf(t.at(r, c.start)),
-        end: dateOf(t.at(r, c.end)),
+        start: readDate(t, r, c.start, 'Start'),
+        end: readDate(t, r, c.end, 'End'),
         fullGoal: textOf(t.at(r, c.full)),
         sessionWording: textOf(t.at(r, c.wording)),
       };
@@ -896,8 +891,8 @@ export function importFromXlsx(
     const t = age;
     const c = cols(t, { dob: ['DOB', 'B'], evalDate: ['EVALUATION DATE', 'C'] });
     for (let r = t.headerRow + 1; r <= t.lastRow; r++) {
-      const dob = dateOf(t.at(r, c.dob));
-      const evalDate = dateOf(t.at(r, c.evalDate));
+      const dob = readDate(t, r, c.dob, 'DOB');
+      const evalDate = readDate(t, r, c.evalDate, 'Evaluation date');
       if (dob || evalDate) data.ageCalc.push({ id: uid(), dob, evalDate });
     }
   }
@@ -1002,6 +997,6 @@ export function importFromXlsx(
   }
 
   const ok = errors.length === 0;
-  const validation: ImportValidation = { ok, errors, warnings, notes, counts, tabsFound, tabsMissing };
+  const validation: ImportValidation = { ok, errors, warnings, notes, counts, tabsFound };
   return { data, validation };
 }

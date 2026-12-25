@@ -93,10 +93,6 @@ export const pageTimeBucket = (ms: number) =>
 const taskTimeBucket = (ms: number) =>
   pick(ms, [[10 * S, 'lt10s'], [30 * S, '10-30s'], [M, '30s-1m'], [2 * M, '1-2m'], [5 * M, '2-5m']], '5m_plus');
 
-export function trackSessionPeek(action: 'open' | 'next' | 'prev') {
-  track('feature', 'session_peek', action);
-}
-
 // ----- Tasks: open → done / cancel (or a task-specific outcome) -----
 const openTasks = new Map<Task, number>();
 

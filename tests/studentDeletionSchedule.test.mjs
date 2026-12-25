@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
+import { schoolYear } from './fixtures.mjs';
+import { COLLECTIONS } from '../electron/db.cjs';
 
 let loader, defaults, people, schedule, undo;
 before(async () => {
@@ -15,24 +17,6 @@ before(async () => {
 });
 after(() => loader.close());
 
-const ALL_COLLECTIONS = [
-  'students',
-  'iepMeetings',
-  'caseloadEvals',
-  'initialEvals',
-  'dismissals',
-  'caregiverContacts',
-  'staff',
-  'staffContacts',
-  'goals',
-  'sessionLogs',
-  'ageCalc',
-  'availabilityCategories',
-  'availability',
-  'plannedSessions',
-  'sessionDrafts',
-];
-
 const paint = (row, from, to, value) => {
   for (let i = schedule.slotOf(from); i < schedule.slotOf(to); i++) row.slots[i] = value;
 };
@@ -40,14 +24,7 @@ const paint = (row, from, to, value) => {
 function makeFixture() {
   const d = defaults.emptyData();
   d.settings.schoolDay = { start: 8 * 60, end: 12 * 60 };
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-27',
-    sessionDays: 5,
-    indirectWeeks: [],
-    noSchoolWeeks: [],
-    noSchoolDays: [],
-  };
+  d.settings.tracker = schoolYear();
 
   const s1 = { ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', grade: '3rd' };
   const s10 = { ...defaults.newStudent(), id: 's10', firstName: 'Theo', lastName: 'Nguyen', grade: '3rd' };
@@ -228,7 +205,7 @@ test('applyUndo cleanly reverses deleteStudentData for availability, planned ses
     plannedSessions: [after.plannedSessions[0], editedOtherPlan],
   };
 
-  const undone = undo.applyUndo(current, before, after, ALL_COLLECTIONS);
+  const undone = undo.applyUndo(current, before, after, COLLECTIONS);
 
   assert.deepEqual(undone.students.map((s) => s.id), ['s1', 's10', 's2']);
   assert.equal(undone.availability.some((r) => r.id === 'av-s1'), true);

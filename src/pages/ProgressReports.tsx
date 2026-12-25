@@ -186,18 +186,11 @@ export default function ProgressReports() {
 
   const needle = query.trim().toLowerCase();
   const expectedRows = rows.filter((r) => progressReportStep(r.student, activeDue, r.marks[activeQ]) !== 'not_expected');
-  const stepCounts = useMemo(() => {
-    let write = 0;
-    let send = 0;
-    let done = 0;
-    for (const r of expectedRows) {
-      const step = progressReportStep(r.student, activeDue, r.marks[activeQ]);
-      if (step === 'write') write++;
-      else if (step === 'send') send++;
-      else if (step === 'done') done++;
-    }
-    return { write, send, done };
-  }, [expectedRows, activeDue, activeQ]);
+  const stepCounts = { write: 0, send: 0, done: 0 };
+  for (const r of expectedRows) {
+    const step = progressReportStep(r.student, activeDue, r.marks[activeQ]);
+    if (step !== 'not_expected') stepCounts[step]++;
+  }
 
   const overdueOtherQuarters = useMemo(() => {
     return QUARTERS.flatMap((q, i) => {
@@ -209,7 +202,6 @@ export default function ProgressReports() {
         const st = progressReportStep(r.student, due[q], r.marks[q]);
         return st === 'write' || st === 'send';
       }).length;
-      if (remaining === 0) return [];
       return [{ quarter: q, short: QUARTER_INFO[q].short, remaining }];
     });
   }, [activeQ, summaries, due, rows]);
@@ -238,11 +230,7 @@ export default function ProgressReports() {
     if (needle && !fullName(r.student).toLowerCase().includes(needle) && !r.student.grade.toLowerCase().includes(needle)) {
       return false;
     }
-    const step = progressReportStep(r.student, activeDue, r.marks[activeQ]);
-    if (filter === 'write') return step === 'write';
-    if (filter === 'send') return step === 'send';
-    if (filter === 'done') return step === 'done';
-    return true;
+    return filter === 'all' || progressReportStep(r.student, activeDue, r.marks[activeQ]) === filter;
   });
 
   // Marking a report can take its row out of the filtered list, and the focus with it. The same checkbox of the row that
@@ -350,88 +338,97 @@ export default function ProgressReports() {
             </div>
           )}
 
-          {expectedRows.length === 0 ? (
-            <EmptyState title="No progress reports expected yet.">
-              Add students on Caseload and they’ll appear here for each quarter.
-            </EmptyState>
-          ) : (
-            <>
-              <div className="pr-sticky-bar">
-                <div className="pr-context">
-                  <div className="pr-context-info">
-                    <h2 className="pr-context-title">{QUARTER_INFO[activeQ].label}</h2>
-                    <span className={`pr-context-due ${activeDueTone}`}>{activeDueText}</span>
-                  </div>
-                  <div className="pr-context-actions">
-                    {overdueOtherQuarters.map((oq) => (
-                      <button
-                        key={oq.quarter}
-                        type="button"
-                        className="pr-jump-btn"
-                        onClick={() => {
-                          setActiveQ(oq.quarter);
-                          setFilter('all');
-                        }}
-                      >
-                        {oq.short}: {oq.remaining} overdue
-                        <ChevronRight size={13} strokeWidth={2.4} aria-hidden />
-                      </button>
-                    ))}
-                    <label className="pr-context-date">
-                      <span>{QUARTER_INFO[activeQ].short} due date</span>
-                      <DateInput
-                        className="pr-due"
-                        value={due[activeQ]}
-                        onCommit={(v) => setSettings((st) => ({ ...st, progressDue: { ...st.progressDue, [activeQ]: v } }))}
-                      />
-                    </label>
-                  </div>
-                </div>
+          <div className="pr-sticky-bar">
+            <div className="pr-context">
+              <div className="pr-context-info">
+                <h2 className="pr-context-title">{QUARTER_INFO[activeQ].label}</h2>
+                <span className={`pr-context-due ${activeDueTone}`}>{activeDueText}</span>
+              </div>
+              <div className="pr-context-actions">
+                {overdueOtherQuarters.map((oq) => (
+                  <button
+                    key={oq.quarter}
+                    type="button"
+                    className="pr-jump-btn"
+                    onClick={() => {
+                      setActiveQ(oq.quarter);
+                      setFilter('all');
+                    }}
+                  >
+                    {oq.short}: {oq.remaining} overdue
+                    <ChevronRight size={13} strokeWidth={2.4} aria-hidden />
+                  </button>
+                ))}
+                <label className="pr-context-date">
+                  <span>{QUARTER_INFO[activeQ].short} due date</span>
+                  <DateInput
+                    className="pr-due"
+                    value={due[activeQ]}
+                    onCommit={(v) => setSettings((st) => ({ ...st, progressDue: { ...st.progressDue, [activeQ]: v } }))}
+                  />
+                </label>
+              </div>
+            </div>
 
-                <div className="pr-toolbar">
-                  <div className="seg" role="group" aria-label="Filter reports">
-                    <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
-                      All <span className="pr-filter-count">{expectedRows.length}</span>
+            {expectedRows.length > 0 && (
+              <div className="pr-toolbar">
+                <div className="seg" role="group" aria-label="Filter reports">
+                  <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
+                    All <span className="pr-filter-count">{expectedRows.length}</span>
+                  </button>
+                  <button type="button" aria-pressed={filter === 'write'} className={filter === 'write' ? 'on' : ''} onClick={() => setFilter('write')}>
+                    To write <span className="pr-filter-count">{stepCounts.write}</span>
+                  </button>
+                  <button type="button" aria-pressed={filter === 'send'} className={filter === 'send' ? 'on' : ''} onClick={() => setFilter('send')}>
+                    To send <span className="pr-filter-count">{stepCounts.send}</span>
+                  </button>
+                  <button type="button" aria-pressed={filter === 'done'} className={filter === 'done' ? 'on' : ''} onClick={() => setFilter('done')}>
+                    Done <span className="pr-filter-count">{stepCounts.done}</span>
+                  </button>
+                </div>
+                <div className="spacer" />
+                <div className="pr-search-wrap">
+                  <input
+                    type="search"
+                    className="search"
+                    placeholder="Filter student…"
+                    aria-label="Filter student"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && query) {
+                        e.preventDefault();
+                        setQuery('');
+                      }
+                    }}
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      className="pr-search-clear"
+                      aria-label="Clear student filter"
+                      onClick={() => setQuery('')}
+                    >
+                      <X size={14} strokeWidth={2.4} aria-hidden />
                     </button>
-                    <button type="button" aria-pressed={filter === 'write'} className={filter === 'write' ? 'on' : ''} onClick={() => setFilter('write')}>
-                      To write <span className="pr-filter-count">{stepCounts.write}</span>
-                    </button>
-                    <button type="button" aria-pressed={filter === 'send'} className={filter === 'send' ? 'on' : ''} onClick={() => setFilter('send')}>
-                      To send <span className="pr-filter-count">{stepCounts.send}</span>
-                    </button>
-                    <button type="button" aria-pressed={filter === 'done'} className={filter === 'done' ? 'on' : ''} onClick={() => setFilter('done')}>
-                      Done <span className="pr-filter-count">{stepCounts.done}</span>
-                    </button>
-                  </div>
-                  <div className="spacer" />
-                  <div className="pr-search-wrap">
-                    <input
-                      type="search"
-                      className="search"
-                      placeholder="Filter student…"
-                      aria-label="Filter student"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape' && query) {
-                          e.preventDefault();
-                          setQuery('');
-                        }
-                      }}
-                    />
-                    {query && (
-                      <button
-                        type="button"
-                        className="pr-search-clear"
-                        aria-label="Clear student filter"
-                        onClick={() => setQuery('')}
-                      >
-                        <X size={14} strokeWidth={2.4} aria-hidden />
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
               </div>
+            )}
+          </div>
+
+          {expectedRows.length === 0 ? (
+            rows.length === 0 ? (
+              <EmptyState title="No progress reports expected yet.">
+                Add students on Caseload and they’ll appear here for each quarter.
+              </EmptyState>
+            ) : (
+              <EmptyState title={`No progress reports expected for ${QUARTER_INFO[activeQ].short}.`}>
+                Students who joined after this quarter’s due date or aren’t enrolled yet aren’t expected for {QUARTER_INFO[activeQ].short}. Adjust the due date above if needed.
+              </EmptyState>
+            )
+          ) : (
+            <>
 
               {filteredRows.length === 0 ? (
                 <p className="muted pr-empty">

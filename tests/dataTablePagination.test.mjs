@@ -1,12 +1,9 @@
 // Unit and rendered smoke tests for opt-in DataTable pagination and Sessions table scaling.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 
 let loader, dataTableMod, dialogMod, navMod, defaults, peopleMod, cellsMod, typesMod;
 

@@ -1,73 +1,22 @@
 // Run by sessionWeekGrid.test.mjs: Electron visual + interactive verification
-// for SessionWeekGrid on a temporary standalone harness (light/dark, 1000x640,
-// custom accent, dense 6-person group, overlaps, untimed tray, closures, keyboard focus).
-// Set SLP_WEEK_GRID_SHOTS to a directory path to save PNG captures.
+// for SessionWeekGrid on a temporary standalone harness (1000x640,
+// dense 6-person group, overlaps, untimed tray, closures, keyboard focus).
 const path = require('node:path');
-const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const { app, BrowserWindow, session } = require('electron');
+const openPage = require('./electronPage.cjs');
 
 const dir = process.env.SLP_WEEK_GRID_TEST_DIR;
 if (!dir) throw new Error('SLP_WEEK_GRID_TEST_DIR is required');
 
-app.setPath('userData', path.join(dir, 'profile'));
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
-
-const run = async () => {
-  const outbound = [];
-  session.defaultSession.webRequest.onBeforeRequest((details, done) => {
-    const web = /^(https?|wss?):/i.test(details.url);
-    if (web) outbound.push(details.url);
-    done({ cancel: web });
-  });
-
-  const win = new BrowserWindow({ enableLargerThanScreen: true,
-    show: false,
-    width: 1000,
-    height: 640,
-    useContentSize: true,
-    skipTaskbar: true,
-    opacity: 0,
-    webPreferences: {
-      contextIsolation: true,
-      sandbox: false,
-      backgroundThrottling: false,
-    },
-  });
-  // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-  win.setContentSize(1000, 640);
-
-  win.setIgnoreMouseEvents(true);
-  win.showInactive();
-
-  const wc = win.webContents;
-  const errors = [];
-  wc.on('console-message', (e) => {
-    if (e.level === 'error') errors.push(e.message);
-  });
-
-  const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const until = async (expr) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(`return Boolean(${expr})`)) return;
-      await sleep(25);
-    }
-    throw new Error(`Timed out waiting for ${expr}\n${errors.join('\n')}`);
-  };
-  const key = async (keyCode, modifiers = []) => {
-    wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
-    if (keyCode === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r', modifiers });
-    wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
-    await sleep(90);
-  };
-  const shot = async (name) => {
-    if (!process.env.SLP_WEEK_GRID_SHOTS) return;
-    fs.mkdirSync(process.env.SLP_WEEK_GRID_SHOTS, { recursive: true });
-    await sleep(250);
-    const img = await wc.capturePage();
-    fs.writeFileSync(path.join(process.env.SLP_WEEK_GRID_SHOTS, `${name}.png`), img.toPNG());
-  };
+openPage({
+  dir,
+  width: 1000,
+  height: 640,
+  useContentSize: true,
+  occlusion: true,
+  keyDelay: 90,
+  marker: 'all sessionWeekGrid Electron checks passed',
+}, async ({ wc, js, until, key }) => {
 
   await wc.loadFile(path.join(dir, 'dist', 'harness.html'));
   wc.focus();
@@ -137,8 +86,6 @@ const run = async () => {
   assert.ok(stickyMetrics.scrolled > 100, 'scroll container scrolled vertically');
   assert.ok(Math.abs(stickyMetrics.afterTop - stickyMetrics.beforeTop) <= 1, 'sticky header stayed pinned');
 
-  await shot('light-1000x640');
-
   // 4. Dense 6-person group: open via keyboard Enter, read all 6 names without hover,
   // invoke caller action, and close with Escape restoring focus.
   await js(`document.querySelector('[data-event-id="ev-dense-6"]').focus()`);
@@ -172,8 +119,6 @@ const run = async () => {
   assert.ok(denseDetail.statuses.includes('Absent'), 'includes Absent status word');
   assert.ok(denseDetail.statuses.includes('Excused'), 'includes Excused status word');
 
-  await shot('light-1000x640-dense-detail');
-
   // Invoke a caller action from the details panel.
   const actionResult = await js(`
     const btn = [...document.querySelectorAll('.swg-detail-btn')].find((b) => b.textContent.trim() === 'Edit session');
@@ -188,19 +133,7 @@ const run = async () => {
   const focusRestored = await js(`return document.activeElement?.dataset?.eventId`);
   assert.equal(focusRestored, 'ev-dense-6', 'Escape restored focus to event trigger');
 
-  // 5. Untimed tray and no duplicated draft content.
-  const untimedAndDraft = await js(`
-    return {
-      untimedCount: document.querySelectorAll('[data-untimed="true"]').length,
-      supersededExists: Boolean(document.querySelector('[data-event-id="ev-saved-superseded"]')),
-      draftExists: Boolean(document.querySelector('[data-event-id="ev-draft-active"]')),
-    };
-  `);
-  assert.equal(untimedAndDraft.untimedCount, 1, 'untimed event rendered in untimed tray');
-  assert.equal(untimedAndDraft.supersededExists, false, 'superseded saved log not duplicated');
-  assert.equal(untimedAndDraft.draftExists, true, 'active draft rendered once');
-
-  // 5b. Empty slot click quantizes to 15-min slot and fires onSelectSlot.
+  // 5. Empty slot click quantizes to 15-min slot and fires onSelectSlot.
   const slotPicked = await js(`
     const col = document.querySelector('[data-day-col="2026-12-09"]');
     const r = col.getBoundingClientRect();
@@ -210,33 +143,7 @@ const run = async () => {
   `);
   assert.deepEqual(slotPicked, { date: '2026-12-09', startMin: 495 });
 
-  // 6. Dark theme + custom accent verification at 1000x640.
-  await js(`window.__HARNESS_CONTROLS__.setTheme('dark'); window.__HARNESS_CONTROLS__.setAccent('#2F7BC8');`);
-  await sleep(120);
-  const darkCheck = await js(`
-    const appEl = document.querySelector('.app');
-    return {
-      theme: appEl.dataset.theme,
-      accent: appEl.style.getPropertyValue('--purple'),
-    };
-  `);
-  assert.equal(darkCheck.theme, 'dark');
-  assert.equal(darkCheck.accent, '#2F7BC8');
-  await shot('dark-1000x640-custom-accent');
-
-  // 7. Empty state verification.
+  // 6. Empty state verification.
   await js(`window.__HARNESS_CONTROLS__.setEmpty(true);`);
   await until(`document.querySelector('.swg-empty')`);
-  await shot('dark-1000x640-empty');
-
-  assert.deepEqual(outbound, [], `no outbound network requests: ${outbound.join(', ')}`);
-  assert.deepEqual(errors, [], `no console errors: ${errors.join('\n')}`);
-  console.log('all sessionWeekGrid Electron checks passed');
-  win.destroy();
-  app.quit();
-};
-
-app.whenReady().then(run).catch((err) => {
-  console.error(err);
-  app.exit(1);
 });

@@ -91,9 +91,8 @@ export function buildInitialEvalColumns({
       render: (r) => {
         const { due, tone, mark, stage } = item(r);
         if (!due) return <span className="ie-faint">Starts at consent</span>;
-        // DueDate already says Overdue; a second "N days late" would repeat it.
-        const words = tone === 'overdue' ? { sub: '' } : dueWords(due, iso, tone);
-        return <><DueDate mark={mark} closed={stage === 'decision' || stage === 'done'} />{words.sub && ' · ' + words.sub}</>;
+        const sub = dueWords(due, iso, tone);
+        return <><DueDate mark={mark} closed={stage === 'decision' || stage === 'done'} />{sub && ' · ' + sub}</>;
       },
       cellClass: (r) => toneClass(item(r).tone) || undefined,
       sortValue: (r) => item(r).due,
@@ -180,16 +179,29 @@ export function buildInitialEvalColumns({
   ];
 }
 
+/** Title for the caregiver contact drawer launched from an initial evaluation. */
+export function contactFormTitle(person: { firstName: string; lastName: string }): string {
+  const name = fullName(person);
+  return name ? `Log contact with ${name}'s family` : 'Log contact with the family';
+}
+
 export default function InitialEvals() {
   const { data, setData, add, patch, remove } = useStore();
   const { confirm } = useDialogs();
   const nav = useNav();
-  const [view, setView] = useState<'agenda' | 'table'>('agenda');
-  // The Calendar's Schedule link opens a new eval once per visit: coming back to it (from the logger) must not open another.
-  const [createUsed, setCreateUsed] = useVisitState('initialEvals.createOn', false);
-  useEffect(() => { if (nav.params.createOn) setCreateUsed(true); }, [nav.params.createOn]);
-  const [editor, setEditor] = useState<{ ev: InitialEval; editing: boolean } | null>(() =>
-    nav.params.createOn && !createUsed ? { ev: { ...newInitialEval(), assessmentDate: nav.params.createOn }, editing: false } : null);
+  const [view, setView] = useVisitState<'agenda' | 'table'>('view', 'agenda');
+  const evalId = nav.params.calendarRecordId || nav.params.evalId;
+  // Links from Calendar or Dashboard open the drawer once per visit: returning (e.g. from Back or the logger) must not reopen it.
+  const [linkUsed, setLinkUsed] = useVisitState('initialEvals.linkOpen', false);
+  useEffect(() => {
+    if (nav.params.createOn || evalId) setLinkUsed(true);
+  }, [nav.params.createOn, evalId]);
+  const [editor, setEditor] = useState<{ ev: InitialEval; editing: boolean } | null>(() => {
+    if (linkUsed) return null;
+    if (nav.params.createOn) return { ev: { ...newInitialEval(), assessmentDate: nav.params.createOn }, editing: false };
+    const ev = evalId ? data.initialEvals.find((e) => e.id === evalId) : undefined;
+    return ev ? { ev, editing: true } : null;
+  });
   const [contactFor, setContactFor] = useState<InitialEval | null>(null);
   const [moment, setMoment] = useState<{ key: number; studentId: string } | null>(null);
   const [confetti, setConfetti] = useState(false);
@@ -208,11 +220,10 @@ export default function InitialEvals() {
     track('feature', 'initial_eval', 'add_start');
   };
 
-  // Dashboard and other pages link straight to one eval.
-  const evalId = nav.params.calendarRecordId || nav.params.evalId;
   useEffect(() => {
-    const ev = evalId && data.initialEvals.find((e) => e.id === evalId);
-    if (ev) open(ev, 'link');
+    if (!linkUsed && evalId && data.initialEvals.some((e) => e.id === evalId)) {
+      track('feature', 'initial_eval', 'open', 'link');
+    }
   }, [evalId]);
 
   const switchView = (v: 'agenda' | 'table') => {
@@ -323,19 +334,13 @@ export default function InitialEvals() {
           <Mascot pose="celebrate" size={72} />
           <p>
             <strong>{momentFirst} is on your caseload</strong>
-            <span>
-              {momentStudent.annualDue
-                ? 'Their record is ready on the Caseload page.'
-                : `Add ${momentFirst}'s annual IEP date so the meeting shows up on time.`}
-            </span>
+            <span>Add {momentFirst}&rsquo;s annual IEP date so the meeting shows up on time.</span>
           </p>
           <div className="ie-moment-actions">
             <button type="button" className="btn btn-small" onClick={() => openStudent(momentStudent.id)}>
               Open {momentFirst}&rsquo;s page
             </button>
-            {!momentStudent.annualDue && (
-              <button type="button" className="link-btn" onClick={() => openStudent(momentStudent.id, true)}>Add IEP dates</button>
-            )}
+            <button type="button" className="link-btn" onClick={() => openStudent(momentStudent.id, true)}>Add IEP dates</button>
           </div>
           <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setMoment(null)}>
             <X size={16} strokeWidth={2.2} aria-hidden />
@@ -391,7 +396,7 @@ export default function InitialEvals() {
       )}
       {contactFor && (
         <ContactForm
-          title={`Log contact with ${fullName(contactFor) || 'the family'}'s family`}
+          title={contactFormTitle(contactFor)}
           onCancel={() => setContactFor(null)}
           onSave={(draft) => {
             add('caregiverContacts', { id: uid(), ...draft, person: contactFor.addedStudentId || contactFor.id });
@@ -411,7 +416,7 @@ function Agenda({ agenda, iso, onOpen, onAddToCaseload }: {
 }) {
   const { urgent, consent, active, decision, decided, overdue, soon } = agenda;
   const row = ({ ev, stage, due, tone, mark }: AgendaItem) => {
-    const words = tone === 'overdue' ? { sub: '' } : dueWords(due, iso, tone);
+    const sub = dueWords(due, iso, tone);
     const detail = stage === 'done'
       ? [qualifiesLabel(ev.qualifies), ev.addedStudentId && 'On caseload'].filter(Boolean).join(' · ')
       : stage === 'consent'
@@ -425,7 +430,7 @@ function Agenda({ agenda, iso, onOpen, onAddToCaseload }: {
         <button type="button" className="ie-row" onClick={() => onOpen(ev)}>
           <span className={`ie-row-due ${toneClass(tone)}`}>
             {due ? <DueDate mark={mark} closed={stage === 'decision' || stage === 'done'} /> : <span className="ie-faint">{stage === 'consent' ? 'No consent yet' : 'No due date'}</span>}
-            {words.sub && <span className="ie-row-sub">{words.sub}</span>}
+            {sub && <span className="ie-row-sub">{sub}</span>}
           </span>
           <span className="ie-row-main">
             <strong>{fullName(ev) || 'No name yet'}</strong>

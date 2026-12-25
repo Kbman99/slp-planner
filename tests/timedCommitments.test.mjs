@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
+import { schoolYear } from './fixtures.mjs';
 
 let loader, defaults, schedule, calendarEvents, ics, timed, backupFile, sessionMove, sessionOccurrenceMove, readiness, dragAvail;
 
@@ -40,14 +41,7 @@ const WEEK = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-1
 function fixture() {
   const d = defaults.emptyData();
   d.settings.schoolDay = { start: 8 * 60, end: 15 * 60 };
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-27',
-    sessionDays: 5,
-    indirectWeeks: [],
-    noSchoolWeeks: [],
-    noSchoolDays: [],
-  };
+  d.settings.tracker = schoolYear();
   d.students = [
     { ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', grade: '3rd' },
     { ...defaults.newStudent(), id: 's2', firstName: 'Theo', lastName: 'Nguyen', grade: '3rd' },
@@ -158,7 +152,7 @@ test('old backups import unchanged; valid pairs survive a backup round trip; bro
 
 test('calendar events expose timed meetings/assessments, keep untimed ones, and carry the source record id', () => {
   const d = fixture();
-  const events = calendarEvents.collectCalendarEvents(d, day(2026, 12, 7), { initialsOnly: false, cutoff: '', includeAssessments: true });
+  const events = calendarEvents.collectCalendarEvents(d, day(2026, 12, 7), { initialsOnly: false, cutoff: '', inApp: true });
   const byUid = new Map(events.map((e) => [e.uid, e]));
 
   const m = byUid.get('iep-m-timed');
@@ -188,10 +182,9 @@ test('calendar events expose timed meetings/assessments, keep untimed ones, and 
   const commitments = WEEK.flatMap((iso) => timed.timedCommitmentsOn(d, iso)).map((c) => `${c.uid}@${c.date}:${c.start}+${c.minutes}`).sort();
   assert.deepEqual(commitments, timedEvents);
 
-  // Week buckets keep timed items with their meetings, untimed first then by start.
-  const week = calendarEvents.buildWeekSchedule(d, '2026-12-07', day(2026, 12, 7));
-  const tue = week.days.find((x) => x.iso === '2026-12-08');
-  assert.deepEqual(tue.meetings.map((e) => e.uid), ['iep-m-untimed', 'celassess-ce-1']);
+  // Within a day, untimed items sort before timed ones, then by start minute.
+  const tue = events.filter((e) => e.date === '2026-12-08' && (e.kind === 'meeting' || e.kind === 'appointment'));
+  assert.deepEqual(tue.map((e) => e.uid), ['iep-m-untimed', 'celassess-ce-1']);
 });
 
 test('ICS writes timed ARDs at local clock time with a stable UID, and stays private', () => {

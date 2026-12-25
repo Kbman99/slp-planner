@@ -136,7 +136,6 @@ export function defaultSettings(): Settings {
       noSchoolWeeks: [],
       noSchoolDays: [],
     },
-    initialEvalDays: 40,
     caseloadEvalDays: 60,
     initialIepDays: 20,
     reevalArdDays: 30,

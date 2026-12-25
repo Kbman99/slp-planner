@@ -7,7 +7,7 @@ import { liveDrafts, plannedOpenRequest } from '../lib/sessionDraft';
 import { opensPlan, sessionDetails } from '../lib/sessionPeek';
 import { projectSessionWeek, type ProjectedWeekEvent } from '../lib/sessionWeekProjection';
 import { useStore } from '../lib/store';
-import { track, trackSessionPeek } from '../lib/telemetry';
+import { track } from '../lib/telemetry';
 import { levelText, type AppData, type SessionLog } from '../lib/types';
 import { useLogSession } from './LogSession';
 import { PlanSessionDrawer } from './PlanSessionDrawer';
@@ -20,7 +20,7 @@ export function peekContent(data: AppData, events: ProjectedWeekEvent[], event: 
   const move = (delta: number) => {
     const next = events[index + delta];
     if (!next) return;
-    trackSessionPeek(delta > 0 ? 'next' : 'prev');
+    track('feature', 'session_peek', delta > 0 ? 'next' : 'prev');
     select(next);
   };
   return {
@@ -79,7 +79,7 @@ export function useListPeek() {
   const [selection, setSelection] = useState<Selection | null>(null);
   const show = useCallback((events: ProjectedWeekEvent[], event: ProjectedWeekEvent) => {
     const editPlan = opensPlan(event, todayISO());
-    if (!editPlan) trackSessionPeek('open');
+    if (!editPlan) track('feature', 'session_peek', 'open');
     setSelection({ events, event, editPlan });
   }, []);
   const open = useCallback((date: string, matches: (e: ProjectedWeekEvent) => boolean) => {
@@ -114,7 +114,10 @@ function ListPeek({ selection, setSelection }: { selection: Selection; setSelect
   useLayoutEffect(() => { dialog.current?.scrollTo(0, 0); }, [event]);
   const act = (id: string) => {
     const target = event.actionTargets[id];
-    if (target.kind === 'edit-plan') return setSelection({ ...selection, editPlan: true });
+    if (target.kind === 'edit-plan') {
+      dialog.current?.close();
+      return setSelection({ ...selection, editPlan: true });
+    }
     close();
     if (target.kind === 'log-plan') log(plannedOpenRequest(target.plan, target.date, { studentIds: target.studentIds }));
     else if (target.kind === 'resume-draft') log({ draftId: target.draftId });

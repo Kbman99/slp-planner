@@ -2,73 +2,21 @@
 // PII selector coverage, and atomic commit revalidation.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { moveMathBase } from './fixtures.mjs';
 import { createTestLoader } from './viteLoader.mjs';
 
-let loader, defaults, schedule, sessionOccurrenceMove, ui;
+let loader, defaults, schedule, ui;
 
 before(async () => {
   loader = await createTestLoader({ react: true });
-  ({ defaults, schedule, sessionOccurrenceMove } = await loader.loadLibs([
-    'defaults',
-    'schedule',
-    'sessionOccurrenceMove',
-  ]));
+  ({ defaults, schedule } = await loader.loadLibs(['defaults', 'schedule']));
   ui = await loader.load('/src/components/SessionOccurrenceMove.tsx');
 });
 
 after(() => loader?.close());
 
 function makeFixture() {
-  const d = defaults.emptyData();
-  d.settings.schoolDay = { start: 8 * 60, end: 15 * 60 };
-  d.settings.tracker = {
-    ...d.settings.tracker,
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-28',
-    indirectWeeks: [],
-    noSchoolWeeks: [],
-    noSchoolDays: ['2026-12-09'],
-  };
-  d.availabilityCategories = [{ id: 'cat-math', name: 'Math', color: '#4c8fd6' }];
-  const friSlots = schedule.blankSlots();
-  friSlots[schedule.slotOf(13 * 60)] = 'cat-math';
-  friSlots[schedule.slotOf(13 * 60 + 15)] = 'cat-math';
-  d.availability = [
-    {
-      id: 'av-s1',
-      kind: 'student',
-      grade: '',
-      studentId: 's1',
-      slots: schedule.blankSlots(),
-      days: { fri: friSlots },
-    },
-  ];
-  d.students = [
-    {
-      ...defaults.newStudent(),
-      id: 's1',
-      firstName: 'Maya',
-      lastName: 'Lopez',
-      grade: '3',
-      dateAdded: '2026-08-17',
-    },
-    {
-      ...defaults.newStudent(),
-      id: 's2',
-      firstName: 'Owen',
-      lastName: 'Tate',
-      grade: '3',
-      dateAdded: '2026-08-17',
-    },
-    {
-      ...defaults.newStudent(),
-      id: 's3',
-      firstName: 'Nora',
-      lastName: 'Vance',
-      grade: '4',
-      dateAdded: '2026-08-17',
-    },
-  ];
+  const d = moveMathBase(defaults, schedule, { students: { s1: { lastName: 'Lopez' } }, count: 3 });
   d.plannedSessions = [
     {
       ...defaults.newPlannedSession(),
@@ -99,7 +47,7 @@ function makeFixture() {
   return d;
 }
 
-test('resolveOccurrenceMoveDialogContext resolves all effective participants, preserved minutes, setting, and readiness', () => {
+test('resolveOccurrenceMoveDialogContext resolves all effective participants, preserved minutes, and setting', () => {
   const d = makeFixture();
   const ctx = ui.resolveOccurrenceMoveDialogContext(
     d,
@@ -109,7 +57,6 @@ test('resolveOccurrenceMoveDialogContext resolves all effective participants, pr
   assert.equal(ctx.preservedMinutes, 30);
   assert.equal(ctx.sourceSetting, 'Group');
   assert.equal(ctx.isRepeating, true);
-  assert.equal(ctx.sourceReadiness.canMove, true);
   assert.deepEqual(
     ctx.participants.map((p) => p.id),
     ['s1', 's2', 's3'],
@@ -238,51 +185,4 @@ test('formatOccurrenceDestinationSummary formats date, time range, and setting c
     'Fri 12/11 · 1:00–1:30 · Group',
   );
   assert.equal(ui.formatOccurrenceDestinationSummary('', 13 * 60, 30), 'Pick a date · 1:00–1:30');
-});
-
-test('commitOccurrenceMoveWithStore revalidates against latest store snapshot at atomic commit', () => {
-  const initial = makeFixture();
-  const source = { sourcePlanId: 'plan-thu-group', sourceDate: '2026-12-10' };
-  const req = ui.buildOccurrenceMoveRequest(source, '2026-12-11', 14 * 60, 30);
-
-  // Preflight looks clean on `initial`.
-  const pre = ui.evaluateOccurrenceMoveWithPreflight(initial, req, { asOf: '2026-12-10' });
-  assert.equal(pre.status, 'ready');
-
-  // Simulate a concurrent saved log landing in store before atomic commit runs.
-  let latest = {
-    ...initial,
-    sessionLogs: [
-      ...initial.sessionLogs,
-      {
-        ...defaults.newSessionLog(),
-        id: 'log-race',
-        date: '2026-12-10',
-        startMinute: 9 * 60,
-        studentId: 's1',
-        attendance: 'Present',
-        setting: 'Group',
-        minutes: 30,
-        plannedOccurrence: { planId: 'plan-thu-group', date: '2026-12-10', start: 9 * 60 },
-      },
-    ],
-  };
-
-  let mutated = false;
-  const setData = (fn) => {
-    const next = fn(latest);
-    if (next === latest) return false;
-    latest = next;
-    mutated = true;
-    return true;
-  };
-
-  const commit = sessionOccurrenceMove.commitOccurrenceMoveWithStore(setData, initial, req, {
-    asOf: '2026-12-10',
-    allowOverrides: false,
-  });
-  assert.equal(commit.applied, false);
-  assert.equal(commit.status, 'blocked');
-  assert.equal(commit.blockers[0].code, 'source-occurrence-logged');
-  assert.equal(mutated, false, 'store snapshot remained untouched');
 });

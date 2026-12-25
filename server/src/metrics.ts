@@ -96,9 +96,15 @@ export function per100(count: number, base: number): Measure {
 
 /** Numeric bucket labels with their weight (e.g. ease 1..7 without "skipped") as a mean, n = numeric samples. */
 export function average(counts: Counts): Measure {
+  let total = 0;
   let n = 0;
-  for (const [label, count] of counts) if (Number.isFinite(Number(label))) n += count;
-  return { value: mean(counts), n };
+  for (const [label, count] of counts) {
+    const value = Number(label);
+    if (!Number.isFinite(value)) continue;
+    total += value * count;
+    n += count;
+  }
+  return { value: n ? total / n : null, n };
 }
 
 /** Semver order, newest first; a prerelease sorts before its release. */
@@ -142,19 +148,6 @@ export function ordered(counts: Counts, order: readonly string[] = []): [string,
   const known = order.map((b): [string, number] => [b, counts.get(b) ?? 0]);
   const rest = [...counts].filter(([b]) => !order.includes(b)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   return [...known, ...rest];
-}
-
-/** Weighted mean of numeric bucket labels (e.g. ratings 1..5), or null without data. */
-export function mean(counts: Counts): number | null {
-  let total = 0;
-  let weight = 0;
-  for (const [label, n] of counts) {
-    const value = Number(label);
-    if (!Number.isFinite(value)) continue;
-    total += value * n;
-    weight += n;
-  }
-  return weight ? total / weight : null;
 }
 
 export function aggregate(rows: Iterable<readonly [key: string, n: number]>): UxMetrics {

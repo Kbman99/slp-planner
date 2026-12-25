@@ -9,7 +9,6 @@ import type {
   IepMeeting,
   InitialEval,
   Quarter,
-  ReedOutcome,
   Settings,
   Student,
 } from './types';
@@ -95,8 +94,6 @@ const allTicked = (checklist: object) => (Object.values(checklist) as boolean[])
 
 /** The REED decided the SLP has no re-evaluation to do: no testing at all, or only other disciplines test. */
 export const noSpeechTesting = (ev: Pick<CaseloadEval, 'reedOutcome'>) => ev.reedOutcome === 'noTesting' || ev.reedOutcome === 'otherTesting';
-
-export const reedOutcomeOf = (ev: Pick<CaseloadEval, 'reedOutcome'>): ReedOutcome => ev.reedOutcome ?? '';
 
 export function caseloadEvalStage(ev: CaseloadEval): EvalStage {
   // Her part ends with the REED when she does no testing.
@@ -242,14 +239,6 @@ export function initialArdDue(ev: InitialEval, settings: Settings, today = today
   if (legal.summerEsy) return '';
   const target = initialArdTarget(ev, settings, today);
   return activeDue(target, activeDue(initialArdPlan(ev, settings, today).date, legal.date, today), today);
-}
-
-/** True when the initial ARD is being held to the statutory legal deadline because a shorter district target passed. */
-export function pastInitialArdTarget(ev: InitialEval, settings: Settings, today = todayISO()): boolean {
-  const legal = initialArdLegal(ev, settings, today);
-  if (legal.summerEsy || !legal.date) return false;
-  const target = initialArdTarget(ev, settings, today);
-  return Boolean(target && target < legal.date && target < today && legal.date >= today);
 }
 
 /** When the parent's copy of an initial report is due; needs the ARD date except in the June 30 case. */
@@ -415,6 +404,17 @@ export function reevalArdOwed(data: AppData, studentId: string, today = todayISO
   return data.iepMeetings.some((m) => m.person === studentId && m.done && m.date >= ard.lock) ? null : ard;
 }
 
+/** A locked initial evaluation's ARD that no completed meeting has answered yet (and that isn't from an older cycle). */
+export function initialArdOwed(data: AppData, ev: InitialEval, today = todayISO()): boolean {
+  const lock = reportFinished(ev);
+  if (!lock) return false;
+  if (ev.qualifies === 'No' || ev.qualifies === 'Yes - not mine') return false;
+  if (ev.addedStudentId && data.students.find((s) => s.id === ev.addedStudentId)?.dismissed) return false;
+  if (today > addDaysISO(lock, EVAL_ARD_WINDOW_DAYS)) return false;
+  const ids = [ev.id, ev.addedStudentId].filter(Boolean);
+  return !data.iepMeetings.some((m) => ids.includes(m.person) && m.done && m.date >= lock);
+}
+
 /** Last day to send a meeting's ARD notice; '' when it is sent, done, or another case manager's job. */
 export function noticeBy(data: AppData, m: IepMeeting): { date: string; rule: string } {
   if (m.done || !m.date || m.checklist.sentNotice || !slpSendsIepNotice(data, m.person)) return { date: '', rule: '' };
@@ -455,22 +455,34 @@ export function evalArdFor(data: AppData, m: IepMeeting, today = todayISO()): Ev
   return found.sort((a, b) => b.lock.localeCompare(a.lock))[0] ?? null;
 }
 
+function earlierISO(a: string, b: string): string {
+  if (!a || !b) return a || b;
+  return a < b ? a : b;
+}
+
 /**
- * MEETINGS due date: the ARD a locked evaluation calls for when this is the meeting after it; otherwise Initial → initialArdDue; Triennial → the
- * student's active triennial date; otherwise the student's active annual date.
- * Works for people added to the caseload from an initial eval (the eval is still found through addedStudentId).
+ * MEETINGS due date: the ARD a locked evaluation calls for when this is the meeting after it (taking the earlier
+ * of that date and the student's cycle date for Annual/Triennial meetings so an earlier legal deadline stays visible);
+ * otherwise Initial → initialArdDue; Triennial → the student's active triennial date; otherwise the student's active
+ * annual date. Works for people added to the caseload from an initial eval (the eval is still found through addedStudentId).
  */
 export function iepMeetingDue(data: AppData, m: IepMeeting, today = todayISO()): string {
   if (!m.person) return '';
   const p = findPerson(data, m.person);
   if (!p) return '';
+  const cycleDue =
+    p.kind === 'student' && (m.meetingType === 'Annual' || m.meetingType === 'Triennial')
+      ? m.meetingType === 'Triennial'
+        ? effectiveTriennialDue(p.rec, today)
+        : effectiveAnnualDue(p.rec, today)
+      : '';
   const fromEval = evalArdFor(data, m, today);
-  if (fromEval) return fromEval.kind === 'initial' ? initialArdDue(initialEvalFor(data, m.person)!, data.settings, today) : fromEval.due;
+  if (fromEval) {
+    const evalDue = fromEval.kind === 'initial' ? initialArdDue(initialEvalFor(data, m.person)!, data.settings, today) : fromEval.due;
+    return earlierISO(evalDue, cycleDue);
+  }
   if (m.meetingType === 'Initial') {
-    const ev =
-      p.kind === 'initialEval'
-        ? p.rec
-        : data.initialEvals.find((e) => e.id === m.person || e.addedStudentId === p.rec.id);
+    const ev = initialEvalFor(data, m.person);
     return ev ? initialArdDue(ev, data.settings, today) : '';
   }
   if (p.kind !== 'student') return '';
@@ -480,18 +492,25 @@ export function iepMeetingDue(data: AppData, m: IepMeeting, today = todayISO()):
 /**
  * Statutory deadline for an IEP meeting (used for late-meeting checks so scheduling on the 365th day
  * or 3-year anniversary is not flagged as past the legal deadline when a 1-day-earlier planner target is stored).
+ * For Annual/Triennial meetings that also answer a locked evaluation's ARD, takes the earlier of the two limits.
  */
 export function iepMeetingStatutoryDue(data: AppData, m: IepMeeting, today = todayISO()): string {
   if (!m.person) return '';
   const p = findPerson(data, m.person);
   if (!p) return '';
+  const cycleLimit =
+    p.kind === 'student' && (m.meetingType === 'Annual' || m.meetingType === 'Triennial')
+      ? m.meetingType === 'Triennial'
+        ? triennialStatutoryLimit(p.rec)
+        : annualStatutoryLimit(p.rec)
+      : '';
   const fromEval = evalArdFor(data, m, today);
-  if (fromEval) return fromEval.kind === 'initial' ? initialArdLegal(initialEvalFor(data, m.person)!, data.settings, today).date : fromEval.due;
+  if (fromEval) {
+    const evalLimit = fromEval.kind === 'initial' ? initialArdLegal(initialEvalFor(data, m.person)!, data.settings, today).date : fromEval.due;
+    return earlierISO(evalLimit, cycleLimit);
+  }
   if (m.meetingType === 'Initial') {
-    const ev =
-      p.kind === 'initialEval'
-        ? p.rec
-        : data.initialEvals.find((e) => e.id === m.person || e.addedStudentId === p.rec.id);
+    const ev = initialEvalFor(data, m.person);
     return ev ? initialArdLegal(ev, data.settings, today).date : '';
   }
   if (p.kind !== 'student') return '';
@@ -503,12 +522,6 @@ export function stageCounts(evals: (CaseloadEval | InitialEval)[]): Record<EvalS
   const out: Record<EvalStage, number> = { consent: 0, active: 0, decision: 0, done: 0 };
   for (const e of evals) out['qualifies' in e ? initialEvalStage(e) : caseloadEvalStage(e)]++;
   return out;
-}
-
-/** Progress-bar value: checked items / total ("ready" never fills the bar). */
-export function checklistProgress(checklist: object): { value: number; max: number } {
-  const { done, total } = checklistCount(checklist);
-  return { value: done, max: total };
 }
 
 /**
@@ -524,9 +537,13 @@ export function slpSendsIepNotice(data: AppData, personId: string): boolean {
 
 /** IEP checklist progress respecting case-manager responsibility (omits `sentNotice` when another staff member is case manager). */
 export function iepChecklistProgress(data: AppData, m: IepMeeting): { value: number; max: number } {
-  if (slpSendsIepNotice(data, m.person)) return checklistProgress(m.checklist);
-  const { sentNotice: _ignored, ...rest } = m.checklist;
-  return checklistProgress(rest);
+  const { done, total } = slpSendsIepNotice(data, m.person)
+    ? checklistCount(m.checklist)
+    : (() => {
+        const { sentNotice: _ignored, ...rest } = m.checklist;
+        return checklistCount(rest);
+      })();
+  return { value: done, max: total };
 }
 
 export function iepMeetingStats(meetings: IepMeeting[], today: Date) {
@@ -562,8 +579,6 @@ export interface QuarterSummary {
   expected: number;
   written: number;
   sent: number;
-  /** 0..1 written / expected (0 when nobody is expected) */
-  pct: number;
 }
 
 export function quarterSummary(data: AppData, q: Quarter): QuarterSummary {
@@ -578,8 +593,7 @@ export function quarterSummary(data: AppData, q: Quarter): QuarterSummary {
     if (mark?.written) written++;
     if (mark?.sent) sent++;
   }
-  const pct = expected ? written / expected : 0;
-  return { due, expected, written, sent, pct };
+  return { due, expected, written, sent };
 }
 
 /** Month name for an ISO date ('' when unset). */

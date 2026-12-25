@@ -71,7 +71,7 @@
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface);
-  color: var(--ink);
+  color: var(--text);
   font: inherit;
   font-size: 12.5px;
   font-weight: 700;
@@ -97,7 +97,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
   font-size: 11px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -109,7 +109,7 @@
 
 .sw-jump-btn.is-warning .sw-jump-count {
   background: color-mix(in srgb, var(--warning, #d97706) 18%, transparent);
-  color: var(--warning-ink, var(--ink));
+  color: var(--warning-ink, var(--text));
 }
 
 .sw-jumps-spacer {
@@ -146,7 +146,7 @@
   min-width: 0;
 }
 
-.sw-move-alert-close {
+.sw-move-alert .sw-move-alert-close {
   flex: none;
   color: var(--danger-ink);
 }
@@ -175,7 +175,7 @@
   margin: 0;
   font-size: 13.5px;
   font-weight: 800;
-  color: var(--ink);
+  color: var(--text);
 }
 
 .sw-extras-list {
@@ -222,7 +222,7 @@
 .sw-extra-who {
   font-size: 14px;
   font-weight: 700;
-  color: var(--ink);
+  color: var(--text);
 }
 
 .sw-extra-meta {

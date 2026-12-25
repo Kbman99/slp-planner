@@ -2,22 +2,14 @@
 // SSR markup, and a Windows Electron pass proving labels, cards, clicks, overlays, drop
 // hit testing and keyboard lens moves all share one forward/inverse transform.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
 import { createTestLoader } from './viteLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 let loader, geom, grid;
 before(async () => {
@@ -41,14 +33,14 @@ const person = (id, name, tone = 'neutral', label = 'Planned') => ({ id, name, s
 
 function lensEvents() {
   return [
-    { id: 'solo-830', date: '2026-12-07', startMin: 510, durationMin: 30, kind: 'planned', statusLabel: 'Planned', participants: [person('a', 'Ava Stone')] },
-    { id: 'solo-900', date: '2026-12-07', startMin: 540, durationMin: 30, kind: 'planned', statusLabel: 'Planned', participants: [person('b', 'Ben Hall')] },
-    { id: 'group-1000', date: '2026-12-08', startMin: 600, durationMin: 30, kind: 'planned', statusLabel: 'Planned', participants: [person('c', 'Cara Lee'), person('d', 'Dev Shah'), person('e', 'Eli Ford')] },
+    { id: 'solo-830', date: '2026-12-07', startMin: 510, durationMin: 30, kind: 'planned', statusLabel: 'Planned', statusTone: 'neutral', participants: [person('a', 'Ava Stone')] },
+    { id: 'solo-900', date: '2026-12-07', startMin: 540, durationMin: 30, kind: 'planned', statusLabel: 'Planned', statusTone: 'neutral', participants: [person('b', 'Ben Hall')] },
+    { id: 'group-1000', date: '2026-12-08', startMin: 600, durationMin: 30, kind: 'planned', statusLabel: 'Planned', statusTone: 'neutral', participants: [person('c', 'Cara Lee'), person('d', 'Dev Shah'), person('e', 'Eli Ford')] },
     { id: 'logged-1030', date: '2026-12-08', startMin: 630, durationMin: 30, kind: 'logged', statusLabel: 'Logged', statusTone: 'done', participants: [person('f', 'Faye Moss', 'done', 'Seen')] },
-    { id: 'ard-1100', date: '2026-12-09', startMin: 660, durationMin: 45, calendarKind: 'meeting', title: 'ARD · Harper', statusLabel: 'Scheduled', participants: [] },
-    { id: 'eval-1300', date: '2026-12-10', startMin: 780, durationMin: 60, calendarKind: 'appointment', title: 'Eval · Zoe', statusLabel: 'Scheduled', participants: [] },
-    { id: 'short-1400', date: '2026-12-11', startMin: 840, durationMin: 15, kind: 'planned', statusLabel: 'Planned', participants: [person('g', 'Gus Park')] },
-    { id: 'short-1415', date: '2026-12-11', startMin: 855, durationMin: 15, kind: 'planned', statusLabel: 'Planned', participants: [person('h', 'Hana Yu'), person('i', 'Ian Cole')] },
+    { id: 'ard-1100', date: '2026-12-09', startMin: 660, durationMin: 45, calendarKind: 'meeting', title: 'ARD · Harper', statusLabel: 'Scheduled', statusTone: 'neutral', participants: [] },
+    { id: 'eval-1300', date: '2026-12-10', startMin: 780, durationMin: 60, calendarKind: 'appointment', title: 'Eval · Zoe', statusLabel: 'Scheduled', statusTone: 'neutral', participants: [] },
+    { id: 'short-1400', date: '2026-12-11', startMin: 840, durationMin: 15, kind: 'planned', statusLabel: 'Planned', statusTone: 'neutral', participants: [person('g', 'Gus Park')] },
+    { id: 'short-1415', date: '2026-12-11', startMin: 855, durationMin: 15, kind: 'planned', statusLabel: 'Planned', statusTone: 'neutral', participants: [person('h', 'Hana Yu'), person('i', 'Ian Cole')] },
   ];
 }
 
@@ -60,7 +52,8 @@ test('uniform scale matches the legacy linear transform and snapping exactly', (
     assert.equal(geom.minuteToOffsetPx(scale, m), ((m - 480) / 60) * 96);
   }
   for (const px of [0, 1, 23.9, 24, 100, 400.5, 9999]) {
-    assert.equal(geom.snapOffsetPxToSlot(scale, px, 15, 'floor'), geom.minuteFromOffsetPx(px, 480, 900, 96, 15), `floor @${px}`);
+    const expected = Math.max(480, Math.min(885, Math.floor((480 + (Math.max(0, px) / 96) * 60) / 15) * 15));
+    assert.equal(geom.snapOffsetPxToSlot(scale, px, 15, 'floor'), expected, `floor @${px}`);
   }
 });
 
@@ -107,7 +100,11 @@ test('scale mirrors onto data attributes and rebuilds identically for DOM hit te
       dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v;
     }
     const rebuilt = geom.readWeekTimeScale(dataset);
-    assert.ok(geom.sameWeekTimeScale(scale, rebuilt), `lens ${lens}`);
+    assert.deepEqual(
+      { ...rebuilt, totalHeightPx: 0 },
+      { ...scale, totalHeightPx: 0 },
+      `lens ${lens}`,
+    );
     assert.ok(Math.abs(rebuilt.totalHeightPx - scale.totalHeightPx) < 1e-6);
   }
   assert.equal(geom.readWeekTimeScale({}), null);
@@ -141,6 +138,8 @@ test('SSR renders Tempo marks, explicit type words, an interactive lens rail and
     React.createElement(grid.SessionWeekGrid, {
       days: DAYS,
       events: lensEvents(),
+      selectedEventId: null,
+      emptyState: { title: 'No sessions scheduled this week' },
       schoolStartMin: 480,
       schoolEndMin: 900,
       lensStartMin: 600,
@@ -174,7 +173,14 @@ test('SSR renders Tempo marks, explicit type words, an interactive lens rail and
 
 test('SSR without a lens keeps the uniform scale and a static rail', () => {
   const html = renderToStaticMarkup(
-    React.createElement(grid.SessionWeekGrid, { days: DAYS, events: lensEvents(), schoolStartMin: 480, schoolEndMin: 900 }),
+    React.createElement(grid.SessionWeekGrid, {
+      days: DAYS,
+      events: lensEvents(),
+      selectedEventId: null,
+      emptyState: { title: 'No sessions scheduled this week' },
+      schoolStartMin: 480,
+      schoolEndMin: 900,
+    }),
   );
   assert.ok(!html.includes('data-lens-start-min'));
   assert.ok(!html.includes('swg-hour-btn'));
@@ -184,13 +190,9 @@ test('SSR without a lens keeps the uniform scale and a static rail', () => {
 
 test('Week Lens aligns labels, cards, clicks, overlays, drops and keyboard in Windows Electron', {
   timeout: 180_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-week-lens-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-
   const fixture = JSON.stringify({ days: DAYS, events: lensEvents() });
-  const harnessEntry = path.join(root, '__session-week-lens-harness__.tsx');
   const harnessCode = `import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './src/styles.css';
@@ -231,6 +233,7 @@ function Harness() {
             onLensStartChange={(start) => { w.__LENS__.lensCalls.push(start); setLens(start); }}
             selectedEventId={selected}
             onSelectedEventChange={setSelected}
+            emptyState={{ title: 'No sessions scheduled this week' }}
             onSelectSlot={(slot) => w.__LENS__.slots.push(slot)}
             renderDayOverlay={(iso, start, hourPx) => (
               <>
@@ -247,49 +250,11 @@ function Harness() {
 
 createRoot(document.getElementById('root')!).render(<Harness />);
 `;
-  const harnessHtmlPath = path.join(root, 'lens-harness.html');
-  const harnessHtml = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>Week Lens Harness</title></head>
-<body><div id="root"></div><script type="module" src="/__session-week-lens-harness__.tsx"></script></body></html>`;
 
-  await build({
-    root,
-    configFile: false,
-    plugins: [
-      {
-        name: 'virtual-week-lens-harness',
-        enforce: 'pre',
-        resolveId(source) {
-          if (source === harnessHtmlPath || source === '/lens-harness.html') return harnessHtmlPath;
-          if (source === '/__session-week-lens-harness__.tsx' || source === harnessEntry) return harnessEntry;
-          return null;
-        },
-        load(id) {
-          if (id === harnessHtmlPath) return harnessHtml;
-          if (id === harnessEntry) return harnessCode;
-          return null;
-        },
-      },
-      react(),
-    ],
-    base: './',
-    logLevel: 'error',
-    build: {
-      outDir: path.join(dir, 'dist'),
-      emptyOutDir: true,
-      rollupOptions: { input: harnessHtmlPath },
-      chunkSizeWarningLimit: 4000,
-      reportCompressedSize: false,
-    },
+  await runElectron(t, 'sessionWeekLens', {
+    envVar: 'SLP_WEEK_LENS_TEST_DIR',
+    prefix: 'slp-week-lens-',
+    harness: { html: 'lens-harness.html', title: 'Week Lens Harness', code: harnessCode },
+    match: /all sessionWeekLens Electron checks passed/,
   });
-
-  const env = { ...process.env, SLP_WEEK_LENS_TEST_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(require('electron'), [path.join(root, 'tests', 'sessionWeekLens.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => child.kill(), { once: true });
-  let out = '';
-  child.stdout.on('data', (d) => (out += d));
-  child.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => child.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all sessionWeekLens Electron checks passed/, out);
 });

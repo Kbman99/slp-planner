@@ -10,7 +10,7 @@ import { downloadTextFile } from '../lib/download';
 import type { ImportValidation } from '../lib/importXlsx';
 import { useStore, type BackupStatus, type PendingUsage, type ReplaceReason, type UpdateState } from '../lib/store';
 import { useAppLock } from '../components/AppLock';
-import type { AppData } from '../lib/types';
+import type { AppData, Settings as SettingsData } from '../lib/types';
 import { logProblem, type Problem } from '../lib/problems';
 import { taskEnd, taskOpen, track } from '../lib/telemetry';
 import { ReportProblem } from '../components/Problems';
@@ -21,17 +21,132 @@ import { useNav } from '../lib/nav';
 /** Browser fallback for window.desktop.openFile. */
 function pickFile(input: HTMLInputElement | null, accept: string): Promise<{ name: string; bytes: ArrayBuffer } | null> {
   // Promise.withResolvers is not in this project's TS lib target.
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     if (!input) return resolve(null);
     input.accept = accept;
     input.value = '';
     input.onchange = () => {
       const f = input.files?.[0];
       if (!f) return resolve(null);
-      void f.arrayBuffer().then((bytes) => resolve({ name: f.name, bytes }));
+      f.arrayBuffer().then((bytes) => resolve({ name: f.name, bytes }), reject);
     };
     input.click();
   });
+}
+
+export const UNREADABLE_XLSX_MSG =
+  "That file couldn't be opened. Check that it's available on this computer and not locked by another app, then try again.";
+
+export interface PendingImportState {
+  name: string;
+  bytes: ArrayBuffer | null;
+  validation: ImportValidation;
+  imported?: boolean;
+}
+
+export type ParseImportResult =
+  | { ok: true; data: AppData; pending: PendingImportState }
+  | { ok: false; outcome: 'error_unreadable' | 'error_invalid'; pending: PendingImportState; error?: unknown };
+
+/** Parse an .xlsx workbook safely and return either validated data or an actionable error review state. */
+export async function parseImportWorkbook(
+  name: string,
+  bytes: ArrayBuffer,
+  settings: SettingsData,
+  parse?: (bytes: ArrayBuffer, settings: SettingsData) => { data: AppData; validation: ImportValidation },
+): Promise<ParseImportResult> {
+  let result: { data: AppData; validation: ImportValidation };
+  try {
+    // Code-split: SheetJS is large and only needed when importing, so keep it out of the startup bundle.
+    const run = parse ?? (await import('../lib/importXlsx')).importFromXlsx;
+    result = run(bytes, settings);
+  } catch (e) {
+    return {
+      ok: false,
+      outcome: 'error_unreadable',
+      error: e,
+      pending: {
+        name,
+        bytes: null,
+        validation: {
+          ok: false,
+          errors: [`Could not open ${name} as an Excel (.xlsx) workbook: ${String(e)}`],
+          warnings: [],
+          notes: [],
+          counts: [],
+          tabsFound: [],
+        },
+      },
+    };
+  }
+  if (!result.validation.ok) {
+    return {
+      ok: false,
+      outcome: 'error_invalid',
+      pending: { name, bytes: null, validation: result.validation },
+    };
+  }
+  return {
+    ok: true,
+    data: result.data,
+    pending: { name, bytes, validation: result.validation },
+  };
+}
+
+/** Re-parse and commit a pending import against current settings; never replaces data if re-parse throws or fails validation. */
+export async function commitPendingImport(opts: {
+  pendingImport: PendingImportState | null;
+  hasExisting: boolean;
+  confirmReplace: () => Promise<boolean>;
+  getSettings: () => SettingsData;
+  parse?: (bytes: ArrayBuffer, settings: SettingsData) => { data: AppData; validation: ImportValidation };
+  replace: (all: AppData, done: string) => Promise<boolean>;
+  onPending: (next: PendingImportState | null) => void;
+  onMessage: (msg: string) => void;
+  onUnreadable?: (error: unknown) => void;
+  onTaskEnd: (outcome: 'done' | 'error_unreadable' | 'error_invalid') => void;
+}): Promise<boolean> {
+  const { pendingImport } = opts;
+  if (!pendingImport?.bytes) return false;
+  if (opts.hasExisting && !(await opts.confirmReplace())) return false;
+  // Re-parse against current settings so changes made while the review was open are not rolled back.
+  const fresh = await parseImportWorkbook(pendingImport.name, pendingImport.bytes, opts.getSettings(), opts.parse);
+  if (!fresh.ok) {
+    opts.onPending(fresh.pending);
+    if (fresh.outcome === 'error_unreadable') {
+      opts.onMessage(`${pendingImport.name} could not be read. Nothing was changed. Dismiss this notice and choose the file again.`);
+      opts.onUnreadable?.(fresh.error);
+    } else {
+      opts.onMessage(`${pendingImport.name} could not be imported. Nothing was changed. Review the errors below or choose another file.`);
+    }
+    opts.onTaskEnd(fresh.outcome);
+    return false;
+  }
+  // A failure leaves the review open, so Import can be pressed again.
+  if (!(await opts.replace(fresh.data, `Imported ${pendingImport.name}. Your caseload is ready.`))) return false;
+  opts.onTaskEnd('done');
+  opts.onPending({ ...fresh.pending, bytes: null, imported: true });
+  return true;
+}
+
+/** Read a picked .xlsx file without leaking unhandled rejections; reports failures through callbacks. */
+export async function readPickedXlsx(
+  open: () => Promise<{ name: string; bytes: ArrayBuffer } | null>,
+  handlers: {
+    onFile: (f: { name: string; bytes: ArrayBuffer }) => Promise<void>;
+    onCancel: () => void;
+    onError: (e: unknown) => void;
+  },
+): Promise<void> {
+  let f: { name: string; bytes: ArrayBuffer } | null;
+  try {
+    f = await open();
+  } catch (e) {
+    handlers.onError(e);
+    return;
+  }
+  if (f) await handlers.onFile(f);
+  else handlers.onCancel();
 }
 
 export default function Settings() {
@@ -39,6 +154,8 @@ export default function Settings() {
   const { go, params } = useNav();
   const { confirm, password } = useDialogs();
   const s = data.settings;
+  const settingsRef = useRef(s);
+  settingsRef.current = s;
   const fileRef = useRef<HTMLInputElement>(null);
   const importButtonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -50,12 +167,7 @@ export default function Settings() {
   const [eraseText, setEraseText] = useState('');
   const [sheetUrl, setSheetUrl] = useState('');
   const [importMsg, setImportMsg] = useState('');
-  const [pendingImport, setPendingImport] = useState<{
-    name: string;
-    data: AppData | null;
-    validation: ImportValidation;
-    imported?: boolean;
-  } | null>(null);
+  const [pendingImport, setPendingImport] = useState<PendingImportState | null>(null);
   const [busy, setBusy] = useState(false);
   // True while a restore, import or erase is being chosen or carried out, so a second one can't start.
   const [replacing, setReplacing] = useState(false);
@@ -159,61 +271,49 @@ export default function Settings() {
   /** Validate a spreadsheet laid out like the original SLP planner Google Sheet and show a review before replacing data. */
   const importSheet = async (name: string, bytes: ArrayBuffer) => {
     setImportMsg('');
-    let result: { data: AppData; validation: ImportValidation };
-    try {
-      // Code-split: SheetJS is large and only needed when importing, so keep it out of the startup bundle.
-      const { importFromXlsx } = await import('../lib/importXlsx');
-      result = importFromXlsx(bytes, s);
-    } catch (e) {
-      setPendingImport({
-        name,
-        data: null,
-        validation: {
-          ok: false,
-          errors: [`Could not open ${name} as an Excel (.xlsx) workbook: ${String(e)}`],
-          warnings: [],
-          notes: [],
-          counts: [],
-          tabsFound: [],
-          tabsMissing: [],
-        },
-      });
-      taskEnd('import', 'error_unreadable');
-      return;
-    }
-    if (!result.validation.ok) {
-      setPendingImport({ name, data: null, validation: result.validation });
-      taskEnd('import', 'error_invalid');
-      return;
-    }
-    setPendingImport({ name, data: result.data, validation: result.validation });
+    setProblem(null);
+    const parsed = await parseImportWorkbook(name, bytes, settingsRef.current);
+    setPendingImport(parsed.pending);
+    if (!parsed.ok) taskEnd('import', parsed.outcome);
   };
 
   const confirmPendingImport = async () => {
-    if (!pendingImport?.data) return;
-    const hasExisting = recordCounts(data).length > 0;
-    if (
-      hasExisting &&
-      !(await confirm({
-        title: `Replace current data with ${pendingImport.name}?`,
-        message: `Importing replaces the entire planner, which currently contains ${currentText}.\n\nThe planner saves a copy on this computer first.`,
-        confirmLabel: 'Replace and import',
-        danger: true,
-      }))
-    ) {
-      return;
-    }
-    // A failure leaves the review open, so Import can be pressed again.
-    if (!(await replaceWith(pendingImport.data, 'import', `Imported ${pendingImport.name}. Your caseload is ready.`, setImportMsg))) return;
-    taskEnd('import', 'done');
-    setPendingImport({ ...pendingImport, data: null, imported: true });
+    await commitPendingImport({
+      pendingImport,
+      hasExisting: recordCounts(data).length > 0,
+      confirmReplace: () =>
+        confirm({
+          title: `Replace current data with ${pendingImport!.name}?`,
+          message: `Importing replaces the entire planner, which currently contains ${currentText}.\n\nThe planner saves a copy on this computer first.`,
+          confirmLabel: 'Replace and import',
+          danger: true,
+        }),
+      getSettings: () => settingsRef.current,
+      replace: (all, done) => replaceWith(all, 'import', done, setImportMsg),
+      onPending: setPendingImport,
+      onMessage: setImportMsg,
+      onUnreadable: (e) => {
+        logProblem('Spreadsheet not readable', e);
+        setProblem({ title: 'A spreadsheet file could not be read', error: e, from: 'import' });
+      },
+      onTaskEnd: (outcome) => taskEnd('import', outcome),
+    });
   };
 
   const importXlsx = async () => {
+    setImportMsg('');
+    setProblem(null);
     taskOpen('import', 'xlsx');
-    const f = await openFile('xlsx');
-    if (f) await importSheet(f.name, f.bytes);
-    else taskEnd('import', 'cancel');
+    await readPickedXlsx(() => openFile('xlsx'), {
+      onFile: (f) => importSheet(f.name, f.bytes),
+      onCancel: () => taskEnd('import', 'cancel'),
+      onError: (e) => {
+        logProblem('Spreadsheet not readable', e);
+        setImportMsg(UNREADABLE_XLSX_MSG);
+        setProblem({ title: 'A spreadsheet file could not be read', error: e, from: 'import' });
+        taskEnd('import', 'error_unreadable');
+      },
+    });
   };
 
   const importLink = async () => {

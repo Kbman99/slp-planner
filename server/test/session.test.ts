@@ -56,7 +56,7 @@ test("session cookie has the __Host- attributes", () => {
 
 test("session state: idle timeout, absolute lifetime and touch interval", () => {
   const created = 1_000_000;
-  const row = (lastSeen: number) => ({ created, expires: created + SESSION_LIFETIME_MS, last_seen: lastSeen });
+  const row = (lastSeen: number) => ({ expires: created + SESSION_LIFETIME_MS, last_seen: lastSeen });
   assert.equal(sessionState(row(created), created + 1000), "valid");
   assert.equal(sessionState(row(created), created + SESSION_TOUCH_MS), "touch");
   assert.equal(sessionState(row(created), created + SESSION_IDLE_MS - 1), "touch");

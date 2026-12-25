@@ -3,11 +3,11 @@
 // onto Monday–Friday while keeping weekend and undated records discoverable with real labels.
 
 import { matchesPersonFilter } from './billing';
+import { schoolClosureReason } from './calendarEvents';
 import { addDaysISO, fmtDowMD, validISO } from './dates';
 import { normalizePlannedOccurrence, normalizeStartMinute } from './defaults';
 import { findPerson, listName, listShortName } from './people';
 import { fmtClock, fmtRange, plansOn } from './schedule';
-import { isWeeklyDayOff, summerEnds } from './schoolDays';
 import { liveDrafts, plannedOccurrenceKey, samePlannedOccurrence } from './sessionDraft';
 import { effectivePlanSetting } from './sessionSetting';
 import type {
@@ -48,7 +48,6 @@ export interface SessionWeekProjection {
   events: ProjectedWeekEvent[];
   weekendEvents: ProjectedWeekEvent[];
   undatedEvents: ProjectedWeekEvent[];
-  hasAnyPlansInApp: boolean;
 }
 
 export interface ProjectSessionWeekOptions {
@@ -74,7 +73,6 @@ interface ClassifiedAttendance {
 
 interface ResolvedPerson {
   id: string;
-  rawId: string;
   name: string;
   shortName: string;
 }
@@ -123,22 +121,21 @@ function classifyAttendance(attendance: string, setting: string): ClassifiedAtte
   return { label: 'No attendance', tone: 'owed', detail: 'Incomplete', category: 'incomplete' };
 }
 
-export function canonicalPersonId(data: AppData, rawId: string): string {
+export function canonicalPersonId(data: Pick<AppData, 'students' | 'initialEvals'>, rawId: string): string {
   if (!rawId) return '';
-  return findPerson(data, rawId)?.rec.id ?? rawId;
+  return findPerson(data as AppData, rawId)?.rec.id ?? rawId;
 }
 
 function resolvePerson(data: AppData, rawId: string): ResolvedPerson {
   if (!rawId) {
-    return { id: '', rawId: '', name: '(no student)', shortName: '(no student)' };
+    return { id: '', name: '(no student)', shortName: '(no student)' };
   }
   const found = findPerson(data, rawId);
   if (!found) {
-    return { id: rawId, rawId, name: 'Unknown student', shortName: 'Unknown' };
+    return { id: rawId, name: 'Unknown student', shortName: 'Unknown' };
   }
   return {
     id: found.rec.id,
-    rawId,
     name: listName(data, found.rec),
     shortName: listShortName(data, found.rec),
   };
@@ -188,21 +185,8 @@ function summarizeSavedGroup(logs: readonly SessionLog[]): {
   kind: SessionWeekEventKind;
 } {
   const classes = logs.map((l) => classifyAttendance(l.attendance, l.setting));
-  if (classes.length === 1) {
-    const c = classes[0];
-    if (c.category === 'seen') {
-      return { statusLabel: c.label === 'Evaluation' ? 'Evaluation' : 'Logged', statusTone: 'done', kind: 'logged' };
-    }
-    if (c.category === 'makeup') {
-      return { statusLabel: 'Makeup', statusTone: 'done', kind: 'logged' };
-    }
-    if (c.category === 'slp_miss') {
-      return { statusLabel: c.label, statusTone: 'owed', kind: 'missed' };
-    }
-    if (c.category === 'excused') {
-      return { statusLabel: c.label, statusTone: 'neutral', kind: 'missed' };
-    }
-    return { statusLabel: c.label, statusTone: 'owed', kind: 'missed' };
+  if (classes.length === 1 && classes[0].label === 'Evaluation') {
+    return { statusLabel: 'Evaluation', statusTone: 'done', kind: 'logged' };
   }
 
   let seen = 0;
@@ -247,12 +231,10 @@ function summarizeSavedGroup(logs: readonly SessionLog[]): {
   return { statusLabel: parts.join(' · '), statusTone: tone, kind: 'mixed' };
 }
 
-function dayClosure(data: AppData, monday: string, iso: string): SessionWeekDayClosure | null {
-  const tracker = data.settings.tracker;
-  if (tracker.noSchoolWeeks.includes(monday)) return { label: 'No school' };
-  if (tracker.noSchoolDays.includes(iso) || isWeeklyDayOff(tracker, iso)) return { label: 'No school' };
-  if (summerEnds(tracker, iso)) return { label: 'No school', note: 'Summer break' };
-  return null;
+function dayClosure(data: AppData, iso: string): SessionWeekDayClosure | null {
+  const reason = schoolClosureReason(data.settings.tracker, iso);
+  if (!reason || reason === 'weekend') return null;
+  return reason === 'summer' ? { label: 'No school', note: 'Summer break' } : { label: 'No school' };
 }
 
 function matchesFilter(data: AppData, personIds: readonly string[], who: string): boolean {
@@ -596,6 +578,7 @@ export function projectSessionWeek(options: ProjectSessionWeekOptions): SessionW
         }
       }
 
+      const plannedIdSet = new Set<string>(plan.studentIds);
       const allParticipantIds = new Set<string>(plan.studentIds);
       for (const g of mergedSaved) {
         for (const l of g.logs) {
@@ -642,7 +625,7 @@ export function projectSessionWeek(options: ProjectSessionWeekOptions): SessionW
             ...(detail ? { detail } : {}),
           };
         } else if (savedHit) {
-          loggedCount++;
+          if (plannedIdSet.has(id)) loggedCount++;
           const classified = classifyAttendance(savedHit.log.attendance, savedHit.log.setting);
           if (classified.tone === 'owed') hasOwed = true;
           const g = savedHit.group;
@@ -779,7 +762,7 @@ export function projectSessionWeek(options: ProjectSessionWeekOptions): SessionW
     let drafts = 0;
     let notLogged = 0;
     for (const ev of dayEvs) {
-      if (ev.isDraft || ev.kind === 'draft') drafts++;
+      if (ev.isDraft || ev.kind === 'draft' || (ev.kind === 'mixed' && ev.logIds.length === 0)) drafts++;
       else if (ev.kind === 'planned') planned++;
       else if (ev.kind === 'missed' && ev.statusLabel === 'Not logged') notLogged++;
       else logged++;
@@ -794,7 +777,7 @@ export function projectSessionWeek(options: ProjectSessionWeekOptions): SessionW
       iso,
       isToday: iso === todayIso,
       isSelected: iso === selectedDay,
-      closure: dayClosure(data, monday, iso),
+      closure: dayClosure(data, iso),
       summaryLabel: parts.join(' · ') || undefined,
     };
   });
@@ -806,7 +789,6 @@ export function projectSessionWeek(options: ProjectSessionWeekOptions): SessionW
     events: weekdayEvents,
     weekendEvents,
     undatedEvents,
-    hasAnyPlansInApp: data.plannedSessions.length > 0,
   };
 }
 
@@ -819,24 +801,23 @@ export function remainingPlanStudents(
   plan: Pick<PlannedSession, 'id' | 'studentIds'>,
   iso: string,
 ): string[] {
-  const target = normalizePlannedOccurrence({ planId: plan.id, date: iso });
-  if (!target) return [...plan.studentIds];
+  const target = { planId: plan.id, date: iso };
   const loggedIds = new Set<string>();
   for (const l of data.sessionLogs) {
     if (samePlannedOccurrence(l.plannedOccurrence, target)) {
-      const cid = findPerson(data as AppData, l.studentId)?.rec.id ?? l.studentId;
+      const cid = canonicalPersonId(data, l.studentId);
       if (cid) loggedIds.add(cid);
     }
   }
   return plan.studentIds.filter((id) => !loggedIds.has(id));
 }
 
-const GROUP_SHARED_FIELDS = ['date', 'startMinute', 'setting', 'minutes', 'plannedOccurrence'] as const;
+const GROUP_SHARED_FIELDS = ['date', 'setting', 'minutes'] as const;
 
 /**
- * Apply a Table-view edit to `sessionLogs`, keeping group-shared fields (`date`, `startMinute`,
- * `setting`, `minutes`, `plannedOccurrence`) consistent across every log in the same `groupId`
- * while preserving each group's exact `plannedOccurrence` and `startMinute` metadata.
+ * Apply a Table-view edit to `sessionLogs`, keeping group-shared fields (`date`, `setting`,
+ * `minutes`) consistent across every log in the same `groupId` while preserving each group's
+ * exact `plannedOccurrence` and `startMinute` metadata.
  */
 export function patchGroupSessionLogs(
   sessionLogs: SessionLog[],
@@ -852,17 +833,13 @@ export function patchGroupSessionLogs(
 
   const siblings = sessionLogs.filter((l) => l.groupId === row.groupId);
   const canonicalStart =
-    'startMinute' in patch
-      ? normalizeStartMinute(patch.startMinute)
-      : normalizeStartMinute(row.startMinute) ??
-        siblings.map((l) => normalizeStartMinute(l.startMinute)).find((m): m is number => m !== null) ??
-        null;
+    normalizeStartMinute(row.startMinute) ??
+    siblings.map((l) => normalizeStartMinute(l.startMinute)).find((m): m is number => m !== null) ??
+    null;
   const canonicalPlanRef =
-    'plannedOccurrence' in patch
-      ? normalizePlannedOccurrence(patch.plannedOccurrence)
-      : normalizePlannedOccurrence(row.plannedOccurrence) ??
-        siblings.map((l) => normalizePlannedOccurrence(l.plannedOccurrence)).find((r): r is PlannedOccurrenceRef => r !== null) ??
-        null;
+    normalizePlannedOccurrence(row.plannedOccurrence) ??
+    siblings.map((l) => normalizePlannedOccurrence(l.plannedOccurrence)).find((r): r is PlannedOccurrenceRef => r !== null) ??
+    null;
 
   const groupPatch: Partial<SessionLog> = {};
   for (const k of shared) {
@@ -872,16 +849,8 @@ export function patchGroupSessionLogs(
   return sessionLogs.map((l) => {
     if (l.id !== id && l.groupId !== row.groupId) return l;
     const next: SessionLog = l.id === id ? { ...l, ...patch } : { ...l, ...groupPatch };
-    if (canonicalStart !== null) {
-      next.startMinute = canonicalStart;
-    } else if ('startMinute' in patch) {
-      delete next.startMinute;
-    }
-    if (canonicalPlanRef) {
-      next.plannedOccurrence = canonicalPlanRef;
-    } else if ('plannedOccurrence' in patch) {
-      delete next.plannedOccurrence;
-    }
+    if (canonicalStart !== null) next.startMinute = canonicalStart;
+    if (canonicalPlanRef) next.plannedOccurrence = canonicalPlanRef;
     return next;
   });
 }

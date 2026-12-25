@@ -137,13 +137,24 @@ const scoreText = (score: string) => {
 };
 
 /** What every report needs: the data, the options, and names written the way the options ask. */
+function groupBy<T>(items: T[], key: (item: T) => string, accept?: (item: T) => boolean): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    if (accept && !accept(item)) continue;
+    const k = key(item);
+    const list = map.get(k);
+    if (list) list.push(item);
+    else map.set(k, [item]);
+  }
+  return map;
+}
+
 class Ctx {
   readonly t: string;
   /** Students with a name, by last name. */
   readonly everyone: Student[];
   readonly students: Student[];
   readonly goalName: Map<string, string>;
-  private logsByStudent?: Map<string, SessionLog[]>;
   private allLogsByStudent?: Map<string, SessionLog[]>;
   private goalsByStudent?: Map<string, Goal[]>;
   private objectiveTexts?: Map<string, Map<string, string>>;
@@ -161,48 +172,22 @@ class Ctx {
   name = (p: { firstName: string; lastName: string }) => (this.o.initials ? initials(p) : fullName(p));
 
   /** In-range logs for a selected student, sorted by date while preserving original order for same-date sessions. */
-  logs = (s: Student): SessionLog[] => {
-    if (!this.logsByStudent) {
-      const byStudent = new Map<string, SessionLog[]>();
-      const wanted = new Set(this.students.map((x) => x.id));
-      for (const l of this.data.sessionLogs) {
-        if (!wanted.has(l.studentId) || !this.inRange(l.date)) continue;
-        const list = byStudent.get(l.studentId);
-        if (list) list.push(l);
-        else byStudent.set(l.studentId, [l]);
-      }
-      for (const list of byStudent.values()) list.sort((a, b) => a.date.localeCompare(b.date));
-      this.logsByStudent = byStudent;
-    }
-    return this.logsByStudent.get(s.id) ?? [];
-  };
+  logs = (s: Student): SessionLog[] =>
+    this.studentLogs(s.id)
+      .filter((l) => this.inRange(l.date))
+      .sort((a, b) => a.date.localeCompare(b.date));
 
   /** All logs for a selected student in original order (used when goals narrow the date range). */
   studentLogs = (studentId: string): SessionLog[] => {
     if (!this.allLogsByStudent) {
-      const byStudent = new Map<string, SessionLog[]>();
       const wanted = new Set(this.students.map((x) => x.id));
-      for (const l of this.data.sessionLogs) {
-        if (!wanted.has(l.studentId)) continue;
-        const list = byStudent.get(l.studentId);
-        if (list) list.push(l);
-        else byStudent.set(l.studentId, [l]);
-      }
-      this.allLogsByStudent = byStudent;
+      this.allLogsByStudent = groupBy(this.data.sessionLogs, (l) => l.studentId, (l) => wanted.has(l.studentId));
     }
     return this.allLogsByStudent.get(studentId) ?? [];
   };
 
   studentGoals = (studentId: string): Goal[] => {
-    if (!this.goalsByStudent) {
-      const byStudent = new Map<string, Goal[]>();
-      for (const g of this.data.goals) {
-        const list = byStudent.get(g.studentId);
-        if (list) list.push(g);
-        else byStudent.set(g.studentId, [g]);
-      }
-      this.goalsByStudent = byStudent;
-    }
+    if (!this.goalsByStudent) this.goalsByStudent = groupBy(this.data.goals, (g) => g.studentId);
     return this.goalsByStudent.get(studentId) ?? [];
   };
 
@@ -346,7 +331,7 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
       const came = logs.filter(attended);
       const missed = new Map<string, number>();
       for (const l of logs) {
-        rows.push([l.date, c.rowName(s), l.attendance, l.setting, num(l.minutes)]);
+        rows.push([l.date, c.rowName(s), l.attendance, l.setting, attended(l) ? num(l.minutes) : '']);
         if (!attended(l)) missed.set(l.attendance, (missed.get(l.attendance) ?? 0) + 1);
       }
       return c.sheet(s, [
@@ -506,9 +491,8 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
     const students = new Map(c.everyone.map((s) => [s.id, s]));
     const goals = new Map(data.goals.map((g) => [g.id, g]));
     // Missed sessions keep their row, but with no minutes or note that could be billed. Same rule as the billing page.
-    const served = isServedLog;
     const groupSize = new Map<string, number>();
-    for (const l of data.sessionLogs) if (l.groupId && served(l)) groupSize.set(l.groupId, (groupSize.get(l.groupId) ?? 0) + 1);
+    for (const l of data.sessionLogs) if (l.groupId && isServedLog(l)) groupSize.set(l.groupId, (groupSize.get(l.groupId) ?? 0) + 1);
     const columns = [...tight('Date', 'Student'), ...cols(
       'ID number', 'Date of birth', 'Grade', 'Attendance', 'Setting', 'Minutes', 'Group size', 'Goal', 'Full goal',
       'Score', 'Percent', 'Level', 'Support', 'Rating', 'Goal notes', 'Session notes', 'Group notes', 'Billed', 'Progress note',
@@ -528,9 +512,9 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
       .sort((a, b) => a.date.localeCompare(b.date) || sortName(a.studentId).localeCompare(sortName(b.studentId)))
       .flatMap((l) => {
         const s = students.get(l.studentId)!;
-        const head = [l.date, c.name(s), o.initials ? '' : s.idNumber, o.initials ? '' : s.dob, s.grade, l.attendance, l.setting, served(l) ? num(l.minutes) : '', served(l) ? String(groupSize.get(l.groupId) ?? 1) : ''];
+        const head = [l.date, c.name(s), o.initials ? '' : s.idNumber, o.initials ? '' : s.dob, s.grade, l.attendance, l.setting, isServedLog(l) ? num(l.minutes) : '', isServedLog(l) ? String(groupSize.get(l.groupId) ?? 1) : ''];
         const groupNotes = o.groupNotes ? l.groupNotes : '';
-        const tail = [l.notes, groupNotes, l.billed ? 'Yes' : 'No', served(l) ? progressNote(data, { ...l, groupNotes }, c.name(s)) : ''];
+        const tail = [l.notes, groupNotes, l.billed ? 'Yes' : 'No', isServedLog(l) ? progressNote(data, { ...l, groupNotes }, c.name(s)) : ''];
         const worked = l.goals.filter((g) => g.goalId || g.score || g.notes);
         if (!worked.length) return [[...head, ...Array<string>(8).fill(''), ...tail]];
         return worked.map((g) => {

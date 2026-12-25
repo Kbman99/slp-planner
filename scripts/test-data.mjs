@@ -14,7 +14,7 @@ const out = path.join(root, '.test-data');
 process.chdir(root);
 
 const edge = process.argv.includes('--edge');
-const data = await loadTestData(undefined, { edge });
+const data = await loadTestData({ edge });
 fs.mkdirSync(out, { recursive: true });
 const json = path.join(out, edge ? 'edge-caseload.json' : 'test-caseload.json');
 fs.writeFileSync(json, JSON.stringify(data, null, 2), 'utf8');

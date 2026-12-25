@@ -1,4 +1,7 @@
 import type { AppData, Caregiver } from './types';
+import { fold, piiPattern, replacePiiTerms } from '../../electron/piiMatch.mjs';
+
+export { piiPattern };
 
 /**
  * Finds personal details in text before it can leave the computer in a bug report or feedback: what the planner
@@ -32,8 +35,6 @@ const NOT_NAMES = new Set(
   teachers principal staff team office school room class grade special education sped speech therapist diagnostician
   district and the van von der den del las los de la`.split(/\s+/),
 );
-
-const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '');
 
 /** The ways a date of birth (YYYY-MM-DD) gets typed. */
 function dateForms(iso: string): string[] {
@@ -119,35 +120,15 @@ export function collectPiiTerms(data: AppData): string[] {
   return [...terms];
 }
 
-/** Letters people type with or without their accent. */
-const ACCENTS: Record<string, string> = {
-  a: 'aàáâãäåā', c: 'cçćč', e: 'eèéêëēę', i: 'iìíîïī', l: 'lł', n: 'nñń', o: 'oòóôõöøō', s: 'sśš', u: 'uùúûüū', y: 'yýÿ', z: 'zźżž',
-};
-
-/** One term as a pattern that forgives accents, curly apostrophes, hyphens for spaces, and extra spaces. */
-const termSource = (term: string) =>
-  fold(term)
-    .replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-    .replace(/[a-z]/g, (c) => (ACCENTS[c] ? `[${ACCENTS[c]}]` : c))
-    .replace(/['’‘]/g, "['’‘]")
-    .replace(/\s+/g, '[\\s-]+');
-
-/** Matches any of the terms as whole words ("Ana" but not "Manage"); null when there are none. */
-export function piiPattern(terms: string[], flags = 'iu'): RegExp | null {
-  if (!terms.length) return null;
-  // Longest first, so a full name is taken whole rather than by its first name.
-  const any = new Set([...terms].sort((a, b) => b.length - a.length).map(termSource));
-  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...any].join('|')})(?![\\p{L}\\p{N}])`, flags);
-}
-
 /**
  * Every distinct personal detail in the texts, as typed. `pattern` (from piiPattern) needs the g flag.
  * Texts are searched one by one, like redactPii does, so whatever is found here can always be replaced.
  */
 export function findPii(texts: string[], pattern: RegExp | null): string[] {
   const found = texts.flatMap((text) => {
-    const clean = text.normalize('NFC');
-    return [...(clean.match(SHAPES) ?? []), ...(pattern ? (clean.match(pattern) ?? []) : [])];
+    const nfc = text.normalize('NFC');
+    const nfd = text.normalize('NFD');
+    return [...(nfc.match(SHAPES) ?? []), ...(pattern ? (nfd.match(pattern) ?? []).map((m) => m.normalize('NFC')) : [])];
   });
   return [...new Map(found.map((f) => [f.toLowerCase(), f])).values()];
 }
@@ -155,5 +136,5 @@ export function findPii(texts: string[], pattern: RegExp | null): string[] {
 /** The text with every one of those replaced by [private]. `pattern` needs the g flag. */
 export function redactPii(text: string, pattern: RegExp | null): string {
   const clean = text.normalize('NFC').replace(SHAPES, PRIVATE);
-  return pattern ? clean.replace(pattern, PRIVATE) : clean;
+  return pattern ? replacePiiTerms(clean, pattern, PRIVATE) : clean;
 }

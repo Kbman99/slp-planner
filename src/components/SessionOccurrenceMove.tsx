@@ -12,7 +12,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type RefObject,
 } from 'react';
 import { fmtDowMD, todayISO } from '../lib/dates';
 import { listName, listShortName } from '../lib/people';
@@ -24,36 +23,20 @@ import {
   toTimeInput,
 } from '../lib/schedule';
 import {
-  applyOccurrenceMove,
   checkSourceOccurrenceReadiness,
   commitOccurrenceMoveWithStore,
   evaluateOccurrenceMove,
-  type OccurrenceMoveBlocker,
-  type OccurrenceMoveCommitResult,
+  type OccurrenceMoveApplyResult,
   type OccurrenceMoveDestination,
   type OccurrenceMovePlanResult,
-  type OccurrenceMoveReadinessGuard,
   type OccurrenceMoveRequest,
   type OccurrenceMoveSource,
-  type SourceOccurrenceReadiness,
 } from '../lib/sessionOccurrenceMove';
 import { restoreFocusElement } from '../lib/sessionMoveShared';
 import { effectivePlannedSetting } from '../lib/sessionSetting';
 import type { AppData, ISODate, PlannedSession } from '../lib/types';
 import { FormDrawer } from './FormDrawer';
 import './SessionOccurrenceMove.css';
-
-export type {
-  OccurrenceMoveApplyResult,
-  OccurrenceMoveBlocker,
-  OccurrenceMoveCommitResult,
-  OccurrenceMoveDestination,
-  OccurrenceMovePlanResult,
-  OccurrenceMoveReadinessGuard,
-  OccurrenceMoveRequest,
-  OccurrenceMoveSource,
-  SourceOccurrenceReadiness,
-} from '../lib/sessionOccurrenceMove';
 
 export interface PendingOccurrenceMoveConfirmation {
   source: OccurrenceMoveSource;
@@ -75,7 +58,6 @@ export interface OccurrenceMoveDialogContext {
   preservedMinutes: number;
   sourceSetting: string;
   isRepeating: boolean;
-  sourceReadiness: SourceOccurrenceReadiness;
 }
 
 export interface OccurrenceMoveDialogControlState {
@@ -90,7 +72,7 @@ export interface OccurrenceMoveDialogControlState {
 
 /**
  * Pure helper: resolve source plan metadata, all effective participants on `source.sourceDate`,
- * preserved duration, effective setting, and exact-occurrence logged/draft preflight readiness.
+ * preserved duration, and effective setting.
  */
 export function resolveOccurrenceMoveDialogContext(
   data: AppData,
@@ -115,7 +97,6 @@ export function resolveOccurrenceMoveDialogContext(
   const preservedMinutes = sourcePlan?.minutes ?? fallbackMinutes;
   const sourceSetting = effectivePlannedSetting(sourcePlan?.setting, participants.length);
   const isRepeating = Boolean(sourcePlan && sourcePlan.everyWeeks > 0);
-  const sourceReadiness = checkSourceOccurrenceReadiness(data, source);
 
   return {
     sourcePlan,
@@ -123,7 +104,6 @@ export function resolveOccurrenceMoveDialogContext(
     preservedMinutes,
     sourceSetting,
     isRepeating,
-    sourceReadiness,
   };
 }
 
@@ -136,19 +116,15 @@ export function buildOccurrenceMoveRequest(
   targetDate: ISODate,
   targetStart: number,
   preservedMinutes: number,
-  overrides?: Pick<OccurrenceMoveDestination, 'setting' | 'notes'>,
 ): OccurrenceMoveRequest {
-  const destination: OccurrenceMoveDestination = {
-    date: targetDate,
-    start: targetStart,
-    minutes: preservedMinutes,
-  };
-  if (overrides?.setting !== undefined) destination.setting = overrides.setting;
-  if (overrides?.notes !== undefined) destination.notes = overrides.notes;
   return {
     sourcePlanId: source.sourcePlanId,
     sourceDate: source.sourceDate,
-    destination,
+    destination: {
+      date: targetDate,
+      start: targetStart,
+      minutes: preservedMinutes,
+    },
   };
 }
 
@@ -159,7 +135,7 @@ export function buildOccurrenceMoveRequest(
 export function evaluateOccurrenceMoveWithPreflight(
   data: AppData,
   request: OccurrenceMoveRequest,
-  opts: { asOf?: ISODate; readinessGuard?: OccurrenceMoveReadinessGuard } = {},
+  opts: { asOf?: ISODate } = {},
 ): OccurrenceMovePlanResult {
   const preflight = checkSourceOccurrenceReadiness(data, {
     sourcePlanId: request.sourcePlanId,
@@ -172,25 +148,15 @@ export function evaluateOccurrenceMoveWithPreflight(
     // opening "Move session…" on a logged/drafted card immediately see why it is read-only.
     const existingCodes = new Set(live.blockers.map((b) => b.code));
     const nonNoOpBlockers = live.blockers.filter((b) => b.code !== 'no-op');
-    const preflightBlockers: OccurrenceMoveBlocker[] = preflight.blockers
-      .filter((b) => !existingCodes.has(b.code))
-      .map((b) => ({
-        code: b.code,
-        message: b.message,
-        recordKind: b.recordKind,
-        recordId: b.recordId,
-      }));
-    const mergedBlockers = [...preflightBlockers, ...nonNoOpBlockers];
-    if (mergedBlockers.length > 0) {
-      return {
-        status: 'blocked',
-        canApply: false,
-        requiresConfirmation: false,
-        blockers: mergedBlockers,
-        overrides: [],
-        target: live.target,
-      };
-    }
+    const preflightBlockers = preflight.blockers.filter((b) => !existingCodes.has(b.code));
+    return {
+      status: 'blocked',
+      canApply: false,
+      requiresConfirmation: false,
+      blockers: [...preflightBlockers, ...nonNoOpBlockers],
+      overrides: [],
+      target: live.target,
+    };
   }
 
   return live;
@@ -251,8 +217,6 @@ export interface MoveSessionActionButtonProps {
   source: OccurrenceMoveSource;
   /** Visible button text; defaults to "Move session…". */
   label?: string;
-  /** Disable button directly when source occurrence is already logged/drafted. Defaults to false so keyboard users can open and read why. */
-  disableWhenBlocked?: boolean;
   className?: string;
   onOpenMove: (source: OccurrenceMoveSource, triggerEl: HTMLButtonElement) => void;
 }
@@ -265,7 +229,6 @@ export function MoveSessionActionButton({
   data,
   source,
   label = 'Move session…',
-  disableWhenBlocked = false,
   className,
   onOpenMove,
 }: MoveSessionActionButtonProps) {
@@ -287,7 +250,6 @@ export function MoveSessionActionButton({
       data-move-occurrence-blocked={!readiness.canMove ? 'true' : 'false'}
       aria-label={`Move session on ${sourceDateText}${sourceTimeText ? ` at ${sourceTimeText}` : ''}…`}
       title={blockedReason ?? `Move whole session on ${sourceDateText}`}
-      disabled={disableWhenBlocked && !readiness.canMove}
       onClick={(e) => {
         e.stopPropagation();
         onOpenMove(source, e.currentTarget);
@@ -299,6 +261,85 @@ export function MoveSessionActionButton({
   );
 }
 
+export interface MoveIssuesProps {
+  evaluation: {
+    status: 'ready' | 'needs-confirmation' | 'blocked';
+    blockers: readonly { code: string; message: string }[];
+    overrides: readonly { kind: string; message: string }[];
+  };
+  classPrefix: 'som' | 'ssm';
+  alertAttr: 'data-occurrence-move-alert' | 'data-move-alert';
+  blockedNoun: string;
+  overrideSubject: string;
+  overrideConfirmed: boolean;
+  onOverrideConfirmedChange: (checked: boolean) => void;
+}
+
+/** Shared blocked and conflict-confirmation alert panels for student and whole-session move dialogs. */
+export function MoveIssues({
+  evaluation,
+  classPrefix,
+  alertAttr,
+  blockedNoun,
+  overrideSubject,
+  overrideConfirmed,
+  onOverrideConfirmedChange,
+}: MoveIssuesProps) {
+  if (evaluation.status === 'blocked') {
+    return (
+      <div className={`${classPrefix}-blocked`} role="alert" {...{ [alertAttr]: 'blocked' }}>
+        <p className={`${classPrefix}-blocked-title`}>
+          <AlertCircle size={16} strokeWidth={2.2} aria-hidden="true" />
+          <span>Cannot move {blockedNoun}</span>
+        </p>
+        <ul>
+          {evaluation.blockers.map((b, idx) => (
+            <li
+              key={`${b.code}-${idx}`}
+              className={classPrefix === 'som' ? 'som-blocked-item' : undefined}
+            >
+              {b.message}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+
+  if (evaluation.status === 'needs-confirmation') {
+    return (
+      <div className={`${classPrefix}-override`} role="status" {...{ [alertAttr]: 'override' }}>
+        <p className={`${classPrefix}-override-title`}>
+          <AlertTriangle size={16} strokeWidth={2.2} aria-hidden="true" />
+          <span>Confirm these conflicts to continue</span>
+        </p>
+        <ul>
+          {evaluation.overrides.map((ov, idx) => (
+            <li
+              key={`${ov.kind}-${idx}`}
+              className={classPrefix === 'som' ? 'som-override-item' : undefined}
+            >
+              {ov.message}
+            </li>
+          ))}
+        </ul>
+        <label className={`${classPrefix}-override-check`}>
+          <input
+            type="checkbox"
+            checked={overrideConfirmed}
+            onChange={(e) => onOverrideConfirmedChange(e.target.checked)}
+          />
+          <span>
+            Move {overrideSubject} despite {evaluation.overrides.length === 1 ? 'this conflict' : 'these conflicts'}
+          </span>
+        </label>
+      </div>
+    );
+  }
+
+  return null;
+}
+
 /* ---------- FormDrawer-based whole-occurrence move & conflict confirmation dialog ---------- */
 
 export interface SessionOccurrenceMoveDialogProps {
@@ -306,21 +347,14 @@ export interface SessionOccurrenceMoveDialogProps {
   source: OccurrenceMoveSource;
   /** Optional pre-populated destination (e.g. from a whole-bubble drag drop onto a conflict slot). */
   initialDestination?: OccurrenceMoveDestination | null;
-  /** Optional element or ref to restore focus to on Esc / Cancel / Commit. */
-  returnFocusTo?: HTMLElement | RefObject<HTMLElement | null> | null;
+  /** Optional element to restore focus to on Esc / Cancel / Commit. */
+  returnFocusTo?: HTMLElement | null;
   /** Reference date for dismissal cutoffs; defaults to todayISO(). */
   asOf?: ISODate;
-  /** Optional extra readiness guard composed after built-in exact-occurrence log/draft checks. */
-  readinessGuard?: OccurrenceMoveReadinessGuard;
   /** Store `setData` to commit atomically inside a fresh AppData transaction with Undo. */
-  setData?: (fn: (d: AppData) => AppData, undoLabel?: string) => boolean;
-  /** Custom commit handler when the parent owns AppData transactions outside `useStore()`. */
-  onCommitMove?: (
-    request: OccurrenceMoveRequest,
-    opts: { allowOverrides: boolean },
-  ) => OccurrenceMoveCommitResult;
+  setData: (fn: (d: AppData) => AppData, undoLabel?: string) => boolean;
   /** Called once a whole-occurrence move commits. */
-  onMoved?: (result: OccurrenceMoveCommitResult, request: OccurrenceMoveRequest) => void;
+  onMoved?: (result: OccurrenceMoveApplyResult, request: OccurrenceMoveRequest) => void;
   /** Called when the user cancels or closes the dialog (Esc / Cancel / backdrop). */
   onClose: () => void;
 }
@@ -337,9 +371,7 @@ export function SessionOccurrenceMoveDialog({
   initialDestination,
   returnFocusTo,
   asOf,
-  readinessGuard,
   setData,
-  onCommitMove,
   onMoved,
   onClose,
 }: SessionOccurrenceMoveDialogProps) {
@@ -365,12 +397,8 @@ export function SessionOccurrenceMoveDialog({
   const [transactionError, setTransactionError] = useState<OccurrenceMovePlanResult | null>(null);
 
   const request = useMemo(
-    () =>
-      buildOccurrenceMoveRequest(source, targetDate, startMin, preservedMinutes, {
-        setting: initialDestination?.setting,
-        notes: initialDestination?.notes,
-      }),
-    [source, targetDate, startMin, preservedMinutes, initialDestination?.setting, initialDestination?.notes],
+    () => buildOccurrenceMoveRequest(source, targetDate, startMin, preservedMinutes),
+    [source, targetDate, startMin, preservedMinutes],
   );
 
   // Reset explicit conflict confirmation and stale commit errors whenever destination changes.
@@ -385,8 +413,8 @@ export function SessionOccurrenceMoveDialog({
   }, [destKey]);
 
   const liveEvaluation = useMemo(
-    () => evaluateOccurrenceMoveWithPreflight(data, request, { asOf, readinessGuard }),
-    [data, request, asOf, readinessGuard],
+    () => evaluateOccurrenceMoveWithPreflight(data, request, { asOf }),
+    [data, request, asOf],
   );
 
   const evaluation = transactionError ?? liveEvaluation;
@@ -396,35 +424,18 @@ export function SessionOccurrenceMoveDialog({
   );
 
   const finishClose = useCallback(() => {
-    const explicit =
-      returnFocusTo && 'current' in returnFocusTo
-        ? returnFocusTo.current
-        : (returnFocusTo ?? null);
     onClose();
-    restoreFocusElement(explicit ?? fallbackOpener);
+    restoreFocusElement(returnFocusTo ?? fallbackOpener);
   }, [onClose, returnFocusTo, fallbackOpener]);
 
   const handleSubmit = useCallback(() => {
     if (!controlState.canSubmit) return;
 
     const allowOverrides = controlState.requiresOverrideCheck && overrideConfirmed;
-    let result: OccurrenceMoveCommitResult;
-
-    if (onCommitMove) {
-      result = onCommitMove(request, { allowOverrides });
-    } else if (setData) {
-      result = commitOccurrenceMoveWithStore(setData, data, request, {
-        asOf,
-        allowOverrides,
-        readinessGuard,
-      });
-    } else {
-      result = applyOccurrenceMove(data, request, {
-        asOf,
-        allowOverrides,
-        readinessGuard,
-      });
-    }
+    const result = commitOccurrenceMoveWithStore(setData, data, request, {
+      asOf,
+      allowOverrides,
+    });
 
     if (!result.applied) {
       // Fresh in-transaction revalidation blocked or discovered new conflicts.
@@ -439,12 +450,10 @@ export function SessionOccurrenceMoveDialog({
     controlState.canSubmit,
     controlState.requiresOverrideCheck,
     overrideConfirmed,
-    onCommitMove,
     setData,
     data,
     request,
     asOf,
-    readinessGuard,
     onMoved,
     finishClose,
   ]);
@@ -567,47 +576,15 @@ export function SessionOccurrenceMoveDialog({
           </p>
         </section>
 
-        {evaluation.status === 'blocked' && (
-          <div className="som-blocked" role="alert" data-occurrence-move-alert="blocked">
-            <p className="som-blocked-title">
-              <AlertCircle size={16} strokeWidth={2.2} aria-hidden="true" />
-              <span>Cannot move session</span>
-            </p>
-            <ul>
-              {evaluation.blockers.map((b, idx) => (
-                <li key={`${b.code}-${idx}`} className="som-blocked-item">
-                  {b.message}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {evaluation.status === 'needs-confirmation' && (
-          <div className="som-override" role="status" data-occurrence-move-alert="override">
-            <p className="som-override-title">
-              <AlertTriangle size={16} strokeWidth={2.2} aria-hidden="true" />
-              <span>Confirm these conflicts to continue</span>
-            </p>
-            <ul>
-              {evaluation.overrides.map((ov, idx) => (
-                <li key={`${ov.kind}-${idx}`} className="som-override-item">
-                  {ov.message}
-                </li>
-              ))}
-            </ul>
-            <label className="som-override-check">
-              <input
-                type="checkbox"
-                checked={overrideConfirmed}
-                onChange={(e) => setOverrideConfirmed(e.target.checked)}
-              />
-              <span>
-                Move session despite {evaluation.overrides.length === 1 ? 'this conflict' : 'these conflicts'}
-              </span>
-            </label>
-          </div>
-        )}
+        <MoveIssues
+          evaluation={evaluation}
+          classPrefix="som"
+          alertAttr="data-occurrence-move-alert"
+          blockedNoun="session"
+          overrideSubject="session"
+          overrideConfirmed={overrideConfirmed}
+          onOverrideConfirmedChange={setOverrideConfirmed}
+        />
       </div>
     </FormDrawer>
   );

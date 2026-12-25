@@ -1,33 +1,17 @@
 // Quick jump (Ctrl/Cmd+K), with invented students: what it lists, its markup, then real keys in an invisible Electron window.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
-import { createTestLoader } from './viteLoader.mjs';
+import { electronSkip, runElectron } from './electronRunner.mjs';
+import { createTestLoader, storeStub } from './viteLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 let loader, defaults, dates, jump, nav, logSession;
 before(async () => {
-  loader = await createTestLoader({
-    react: true,
-    plugins: [{
-      name: 'quick-jump-store',
-      enforce: 'pre',
-      resolveId: (source) => (/\/lib\/store$/.test(source) ? '\0quick-jump-store' : null),
-      load: (id) => (id === '\0quick-jump-store' ? 'export const useStore = () => globalThis.__TEST_QUICK_JUMP_STORE__;' : null),
-    }],
-  });
+  loader = await createTestLoader({ react: true, plugins: [storeStub()] });
   [defaults, dates, nav, logSession, jump] = await Promise.all([
     loader.loadLib('defaults'),
     loader.loadLib('dates'),
@@ -123,12 +107,12 @@ test('long lists are cut short and say so', () => {
 });
 
 test('the dialog is a labelled search field over a list, with the first row selected', () => {
-  globalThis.__TEST_QUICK_JUMP_STORE__ = { data: fixture() };
+  globalThis.__TEST_STORE__ = { data: fixture() };
   const html = renderToStaticMarkup(
     React.createElement(nav.NavCtx.Provider, { value: { ...HOME, go() {} } },
       React.createElement(logSession.LogSessionProvider, null, React.createElement(jump.QuickJumpDialog, { onClose() {} }))),
   );
-  delete globalThis.__TEST_QUICK_JUMP_STORE__;
+  delete globalThis.__TEST_STORE__;
   const controls = /aria-controls="([^"]+)"/.exec(html)[1];
   const active = /aria-activedescendant="([^"]+)"/.exec(html)[1];
   assert.match(html, /<dialog[^>]*aria-label="Quick jump"/);
@@ -141,27 +125,7 @@ test('the dialog is a labelled search field over a list, with the first row sele
 
 test('keys, focus, blocking dialogs and the way back work in the app', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-quick-jump-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  await writeFile(path.join(dir, 'data.json'), JSON.stringify(fixture()));
-  await build({
-    root,
-    configFile: false,
-    plugins: [react()],
-    base: './',
-    logLevel: 'error',
-    build: { outDir: path.join(dir, 'dist'), emptyOutDir: true, chunkSizeWarningLimit: 2000, reportCompressedSize: false },
-  });
-  const env = { ...process.env, SLP_JUMP_TEST_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const app = spawn(require('electron'), [path.join(root, 'tests', 'quickJump.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => app.kill(), { once: true });
-  let out = '';
-  app.stdout.on('data', (d) => (out += d));
-  app.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => app.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all checks passed/, out);
+  await runElectron(t, 'quickJump', { envVar: 'SLP_JUMP_TEST_DIR', prefix: 'slp-quick-jump-', data: fixture() });
 });

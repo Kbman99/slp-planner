@@ -1,15 +1,17 @@
 // Shared calendar events, ICS export privacy/date semantics, and Availability Calendar week schedule.
 import assert from 'node:assert/strict';
-import { after, before, mock, test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
-import { buildTestData } from '../scripts/testData.mjs';
 
-let loader, calendarEvents, ics, defaults, mods;
+let loader, calendarEvents, ics, defaults, schedule;
 before(async () => {
   loader = await createTestLoader();
-  const names = ['defaults', 'dates', 'schoolDays', 'schedule', 'tracker', 'initialEvalAgenda', 'caseloadEvalAgenda', 'iepAgenda', 'goalProgress'];
-  mods = await loader.loadLibs(names);
-  [calendarEvents, ics, defaults] = [await loader.loadLib('calendarEvents'), await loader.loadLib('ics'), mods.defaults];
+  [calendarEvents, ics, defaults, schedule] = await Promise.all([
+    loader.loadLib('calendarEvents'),
+    loader.loadLib('ics'),
+    loader.loadLib('defaults'),
+    loader.loadLib('schedule'),
+  ]);
 });
 after(() => loader.close());
 
@@ -120,9 +122,8 @@ test('manually dated one-off sessions stay visible during a school closure', () 
     everyWeeks: 0,
   });
   const now = day(2026, 12, 10);
-  const week = calendarEvents.buildWeekSchedule(d, '2026-12-22', now);
-  assert.equal(week.isNoSchoolWeek, true);
-  assert.deepEqual(week.schoolDays[1].sessions.map((item) => item.plan.id), ['break-makeup']);
+  assert.equal(calendarEvents.schoolClosureReason(d.settings.tracker, '2026-12-22'), 'no-school-week');
+  assert.deepEqual(schedule.plansOn(d, '2026-12-22', '2026-12-10').map((p) => p.id), ['break-makeup']);
   assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-21', now), '2026-12-22');
 });
 
@@ -131,118 +132,16 @@ test('calendar week and next-item jump agree when a plan has a malformed end dat
   d.plannedSessions = [{ ...d.plannedSessions[0], until: '2026-12-32' }];
   d.students[0].enrolledDate = '2026-12-33';
   const now = day(2026, 12, 10);
-  const index = calendarEvents.createCalendarEventIndex(d, now);
-  const week = calendarEvents.buildWeekSchedule(d, '2026-12-14', now, index);
-  assert.equal(week.schoolDays[0].sessions[0].plan.id, 'p-weekly');
-  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-13', now, index), '2026-12-14');
+  assert.equal(schedule.plansOn(d, '2026-12-14', '2026-12-10')[0].id, 'p-weekly');
+  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-13', now), '2026-12-14');
 });
 
-test('buildWeekSchedule combines recurring sessions, untimed ARDs/milestones, enrollment, closures, and weekend deadlines', () => {
+test('findNextScheduledDate skips a no-school week to the next scheduled session', () => {
   const d = fixture();
-  const wk = calendarEvents.buildWeekSchedule(d, '2026-12-09', day(2026, 12, 10));
-
-  assert.equal(wk.weekStart, '2026-12-07');
-  assert.equal(wk.weekEnd, '2026-12-11');
-  assert.equal(wk.isIndirectWeek, false);
-  assert.equal(wk.isNoSchoolWeek, false);
-
-  const mon = wk.schoolDays[0];
-  const tue = wk.schoolDays[1];
-  const wed = wk.schoolDays[2];
-  const thu = wk.schoolDays[3];
-  const fri = wk.schoolDays[4];
-
-  // Monday: group session occurs, but s2 isn't enrolled until 12/15 -> omittedCount = 1, sourcePlan untouched
-  assert.equal(mon.sessions.length, 1);
-  assert.deepEqual(mon.sessions[0].plan.studentIds, ['s1']);
-  assert.deepEqual(mon.sessions[0].sourcePlan.studentIds, ['s1', 's2']);
-  assert.equal(mon.sessions[0].omittedCount, 1);
-
-  // Tuesday: biweekly session + untimed assessment appointment
-  assert.equal(tue.sessions.length, 1);
-  assert.equal(tue.meetings.length, 1);
-  assert.equal(tue.meetings[0].timed, false);
-  assert.equal(tue.meetings[0].kind, 'appointment');
-  assert.equal(tue.meetings[0].page, 'caseloadEvals');
-
-  // Wednesday: untimed ARD meeting (not a timed appointment)
-  assert.equal(wed.meetings.length, 1);
-  assert.equal(wed.meetings[0].timed, false);
-  assert.equal(wed.meetings[0].kind, 'meeting');
-  assert.equal(wed.meetings[0].page, 'iep');
-
-  // Thursday: peer review milestone
-  assert.ok(thu.milestones.some((m) => m.uid === 'celpeer-ce1' && m.timed === false && m.page === 'caseloadEvals'));
-
-  // Friday 12/11 is a No School day -> recurring session skipped, closure labeled
-  assert.equal(fri.isSchoolDay, false);
-  assert.equal(fri.closure, 'no-school-day');
-  assert.equal(fri.sessions.length, 0);
-
-  // Saturday 12/12 has Annual IEP due -> surfaced in weekendWithEvents
-  assert.equal(wk.weekendWithEvents.length, 1);
-  assert.equal(wk.weekendWithEvents[0].iso, '2026-12-12');
-  assert.ok(wk.weekendWithEvents[0].milestones.some((m) => m.uid === 'annual-s1' && m.params?.studentId === 's1'));
-
-  // Next week (12/14): indirect week, biweekly skips Tue 12/15, Mon 12/14 still omits s2, Fri 12/18 has both enrolled
-  const wk2 = calendarEvents.buildWeekSchedule(d, '2026-12-14', day(2026, 12, 10));
-  assert.equal(wk2.isIndirectWeek, true);
-  assert.equal(wk2.schoolDays[1].sessions.length, 0); // biweekly skips off week
-  assert.equal(wk2.schoolDays[4].sessions.length, 1);
-  assert.deepEqual(wk2.schoolDays[4].sessions[0].plan.studentIds, ['s1', 's2']);
-  assert.equal(wk2.schoolDays[4].sessions[0].omittedCount, 0);
-
-  // Break week (12/21): no-school week skips all recurring sessions
-  const breakWk = calendarEvents.buildWeekSchedule(d, '2026-12-21', day(2026, 12, 10));
-  assert.equal(breakWk.isNoSchoolWeek, true);
-  assert.equal(breakWk.counts.sessions, 0);
-  assert.equal(calendarEvents.findNextScheduledDate(d, breakWk.sundayEnd, day(2026, 12, 10)), '2026-12-28');
+  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-27', day(2026, 12, 10)), '2026-12-28');
 });
 
-test('buildWeekSchedule works on synthetic test data without errors', () => {
-  mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-10T12:00:00') });
-  let data;
-  try {
-    data = buildTestData(mods);
-  } finally {
-    mock.timers.reset();
-  }
-  const wk = calendarEvents.buildWeekSchedule(data, '2026-12-10', day(2026, 12, 10));
-  assert.equal(wk.schoolDays.length, 5);
-  assert.ok(wk.counts.sessions > 0);
-  for (const d of wk.days) {
-    for (const ev of [...d.meetings, ...d.milestones]) assert.equal(ev.timed, false);
-  }
-});
-
-test('createCalendarEventIndex matches unindexed buildWeekSchedule and findNextScheduledDate across weeks', () => {
-  mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-10T12:00:00') });
-  let data;
-  try {
-    data = buildTestData(mods);
-  } finally {
-    mock.timers.reset();
-  }
-  const now = day(2026, 12, 10);
-  const index = calendarEvents.createCalendarEventIndex(data, now);
-
-  for (let w = -4; w < 12; w++) {
-    const anchor = mods.dates.addDaysISO('2026-12-07', w * 7);
-    const unindexed = calendarEvents.buildWeekSchedule(data, anchor, now);
-    const indexed = calendarEvents.buildWeekSchedule(data, anchor, now, index);
-    assert.deepEqual(indexed, unindexed, `week parity mismatch at ${anchor}`);
-  }
-
-  for (const afterISO of ['2026-12-13', '2026-12-20', '2026-12-27', '2027-05-30', '2027-06-06', '2027-07-01']) {
-    assert.equal(
-      calendarEvents.findNextScheduledDate(data, afterISO, now, index),
-      calendarEvents.findNextScheduledDate(data, afterISO, now),
-      `next scheduled date parity mismatch after ${afterISO}`,
-    );
-  }
-});
-
-test('indexed and unindexed next-date search respects pending enrollments and closure one-offs', () => {
+test('findNextScheduledDate respects pending enrollments, closure one-offs, and undated dismissals', () => {
   const d = defaults.emptyData();
   d.settings.progressDue = { q1: '', q2: '', q3: '', q4: '' };
   d.settings.tracker = {
@@ -291,28 +190,15 @@ test('indexed and unindexed next-date search respects pending enrollments and cl
   ];
 
   const now = day(2026, 12, 10);
-  const index = calendarEvents.createCalendarEventIndex(d, now);
 
   // After 2026-12-13: p-pending-only is ineligible, p-future isn't enrolled until 12/29,
   // p-oneoff-unenrolled is ineligible on 12/22, so earliest is p-oneoff-closed-active on 12/23.
   assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-13', now), '2026-12-23');
-  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-13', now, index), '2026-12-23');
 
   // After 2026-12-23: p-future's first eligible Tuesday is 2026-12-29.
   assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-23', now), '2026-12-29');
-  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-23', now, index), '2026-12-29');
-
-  // Closure week still shows the active one-off and omits the unenrolled one-off.
-  const breakUnindexed = calendarEvents.buildWeekSchedule(d, '2026-12-21', now);
-  const breakIndexed = calendarEvents.buildWeekSchedule(d, '2026-12-21', now, index);
-  assert.deepEqual(breakIndexed, breakUnindexed);
-  assert.deepEqual(breakIndexed.schoolDays[1].sessions, []);
-  assert.deepEqual(breakIndexed.schoolDays[2].sessions.map((s) => s.plan.id), ['p-oneoff-closed-active']);
 
   // An undated dismissal suppresses future bookings, including in the empty-week jump.
   active.dismissed = true;
-  const afterDismissal = calendarEvents.createCalendarEventIndex(d, now);
-  const next = calendarEvents.findNextScheduledDate(d, '2026-12-13', now, afterDismissal);
-  assert.equal(next, '2026-12-29');
-  assert.deepEqual(calendarEvents.buildWeekSchedule(d, '2026-12-21', now, afterDismissal).schoolDays[2].sessions, []);
+  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-13', now), '2026-12-29');
 });

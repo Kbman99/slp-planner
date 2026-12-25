@@ -515,3 +515,105 @@ test('remainingPlanStudents removes unsafe same-day suppression for Month view a
   assert.deepEqual(updated[0].plannedOccurrence, { planId: 'p-a', date: '2026-12-09', start: 540 });
   assert.deepEqual(updated[1].plannedOccurrence, { planId: 'p-a', date: '2026-12-09', start: 540 });
 });
+
+test('R21-01: day header counts a draft-only partial planned group as draft, not logged', () => {
+  const data = makeData();
+  const monday = '2026-12-07';
+  const todayIso = '2026-12-09';
+
+  data.plannedSessions = [
+    {
+      ...defaults.newPlannedSession(),
+      id: 'p-partial-draft',
+      studentIds: ['s1', 's2'],
+      start: 9 * 60,
+      minutes: 30,
+      date: '2026-12-09',
+      everyWeeks: 0,
+      setting: 'Group',
+    },
+  ];
+  data.sessionDrafts = [
+    {
+      id: 'd-partial-1',
+      updatedAt: 1000,
+      removed: [],
+      draft: {
+        originalIds: [],
+        groupId: 'grp-draft-1',
+        date: '2026-12-09',
+        startMinute: 9 * 60,
+        plannedOccurrence: { planId: 'p-partial-draft', date: '2026-12-09', start: 9 * 60 },
+        setting: 'Group',
+        minutes: 30,
+        groupNotes: '',
+        entries: [{ studentId: 's1', attendance: 'Present', goals: [], notes: '' }],
+      },
+    },
+  ];
+
+  const out = projection.projectSessionWeek({ data, monday, todayIso });
+  const ev = out.events.find((e) => e.id === 'plan:p-partial-draft:2026-12-09');
+  assert.ok(ev);
+  assert.equal(ev.kind, 'mixed');
+  assert.equal(ev.statusLabel, '1 draft · 1 left');
+  assert.deepEqual(ev.logIds, []);
+
+  const wed = out.days.find((d) => d.iso === '2026-12-09');
+  assert.ok(wed);
+  assert.equal(wed.summaryLabel, '1 draft');
+});
+
+test('R21-02: partial group card counts only planned students toward n/m logged, excluding walk-ins', () => {
+  const data = makeData();
+  const monday = '2026-12-07';
+  const todayIso = '2026-12-10';
+
+  data.plannedSessions = [
+    {
+      ...defaults.newPlannedSession(),
+      id: 'p-walkin',
+      studentIds: ['s1', 's2'],
+      start: 10 * 60,
+      minutes: 30,
+      date: '2026-12-09',
+      everyWeeks: 0,
+      setting: 'Group',
+    },
+  ];
+  // Planned student s1 logged along with unplanned walk-in s3; planned student s2 remains unlogged.
+  data.sessionLogs = [
+    {
+      ...defaults.newSessionLog(),
+      id: 'l-planned-s1',
+      groupId: 'grp-walkin',
+      date: '2026-12-09',
+      startMinute: 10 * 60,
+      studentId: 's1',
+      attendance: 'Present',
+      setting: 'Group',
+      minutes: 30,
+      plannedOccurrence: { planId: 'p-walkin', date: '2026-12-09', start: 10 * 60 },
+    },
+    {
+      ...defaults.newSessionLog(),
+      id: 'l-walkin-s3',
+      groupId: 'grp-walkin',
+      date: '2026-12-09',
+      startMinute: 10 * 60,
+      studentId: 's3',
+      attendance: 'Present',
+      setting: 'Group',
+      minutes: 30,
+      plannedOccurrence: { planId: 'p-walkin', date: '2026-12-09', start: 10 * 60 },
+    },
+  ];
+
+  const out = projection.projectSessionWeek({ data, monday, todayIso });
+  const ev = out.events.find((e) => e.id === 'plan:p-walkin:2026-12-09');
+  assert.ok(ev);
+  assert.equal(ev.statusLabel, '1/2 logged');
+  assert.deepEqual(ev.participants.map((p) => p.id), ['s1', 's2', 's3']);
+  assert.equal(ev.participants[1].status.label, 'Not logged');
+  assert.deepEqual(ev.actionTargets['log-remaining'].studentIds, ['s2']);
+});

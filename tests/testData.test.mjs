@@ -45,7 +45,17 @@ test('every record points at something real across the school year', () => {
     for (const [name, list] of Object.entries(d)) {
       if (Array.isArray(list)) assert.equal(new Set(list.map((x) => x.id)).size, list.length, `${when}: ${name} ids`);
     }
-    assert.equal(JSON.stringify(d).match(/NaN|undefined/), null, when);
+    const assertClean = (val, path) => {
+      assert.notEqual(val, undefined, `${when}: undefined at ${path}`);
+      if (typeof val === 'number') assert.ok(Number.isFinite(val), `${when}: non-finite number ${val} at ${path}`);
+      else if (typeof val === 'string') assert.doesNotMatch(val, /NaN|undefined|Invalid Date/, `${when}: bad string at ${path}`);
+      else if (val instanceof Date) assert.ok(Number.isFinite(val.getTime()), `${when}: invalid Date at ${path}`);
+      else if (Array.isArray(val)) val.forEach((item, i) => assertClean(item, `${path}[${i}]`));
+      else if (val && typeof val === 'object') {
+        for (const [k, v] of Object.entries(val)) assertClean(v, `${path}.${k}`);
+      }
+    };
+    assertClean(d, 'data');
   }
 });
 

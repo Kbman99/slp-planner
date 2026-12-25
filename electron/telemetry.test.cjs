@@ -135,12 +135,13 @@ test('legacy pending and sent counts migrate together and keep only their differ
   const sent = { [today]: { 'env:width:1920_plus': 2 } };
   load(consented, { seed: { 'usage-pending.json': pending, 'usage-sent.json': sent } });
   appEvents['before-quit'][0]();
+  const dailyRetention = { 'retention:install_age:8-30d': 1, 'retention:active_days_7:1': 1 };
   assert.deepEqual(usageState(), {
-    pending: { [today]: { ...pending[today], 'app:open': 1 } }, sent, outgoing: null,
+    pending: { [today]: { ...pending[today], ...dailyRetention, 'app:open': 1 } }, sent, outgoing: null,
   });
   assert.deepEqual(files(), ['telemetry.json', 'usage-state.json']);
   assert.deepEqual((await ipc('telemetry:pending')).counts, {
-    [today]: { 'env:width:1920_plus': 1, 'app:open': 1 },
+    [today]: { 'env:width:1920_plus': 1, ...dailyRetention, 'app:open': 1 },
   });
 });
 
@@ -213,7 +214,11 @@ test('a partial retry keeps its original payload after 429 and 5xx and preserves
   assert.notEqual(next.uploadId, original.uploadId);
   assert.deepEqual(next.counts, { 'app:open': 1 });
   assert.equal(usageState().outgoing, null);
-  assert.deepEqual(usageState().sent[today], { 'app:open': 2 });
+  assert.deepEqual(usageState().sent[today], {
+    'retention:install_age:8-30d': 1,
+    'retention:active_days_7:1': 1,
+    'app:open': 2,
+  });
 });
 
 test('a new launch never reuses the session code', async () => {
@@ -408,11 +413,6 @@ test('session elapsed seconds stay monotonic and bounded across wall clock rollb
 
   const times = allChunks.flatMap((c) => c.events.map(([, sec]) => sec));
   assert.deepEqual(times, [0, 60, 60, 75]);
-  for (let i = 0; i < times.length; i++) {
-    assert.ok(Number.isInteger(times[i]) && times[i] >= 0 && times[i] <= 48 * 3600);
-    assert.equal(times[i] % 5, 0);
-    if (i > 0) assert.ok(times[i] >= times[i - 1]);
-  }
 });
 
 test('session elapsed seconds stay bounded at 48h and rotate to a new session past max duration', async () => {
@@ -504,7 +504,6 @@ test('report:send scrubs diagnostics.reportedError by shape while preserving lab
   assert.equal(reports.length, 3);
   assert.equal('diagnostics' in reports[1], false);
   assert.deepEqual(reports[2].diagnostics, { page: 'caseload', saveError: 'no' });
-  assert.equal('reportedError' in reports[2].diagnostics, false);
 });
 
 test('a report leaves with only the known fields, without names, and never with a picture', async () => {
@@ -559,4 +558,124 @@ test('names that were not known yet when an error was written are taken out of t
   assert.match(read(), /Jordan/);
   ipc('report:names', ['jordan']);
   assert.doesNotMatch(read(), /Jordan/);
+});
+
+test('R03-01: first partial sends install-day retention markers once and final upload only adds day_active', async () => {
+  const t = load({ consent: true, consentVersion: 2, firstSeen: today, activeDays: [] });
+  t.track('page_view:caseload:sidebar');
+  t.track('session_logged:new:single:1');
+  await runTimers(20_000);
+
+  const [firstPartial] = usagePosts();
+  assert.equal(firstPartial.day, today);
+  assert.equal(firstPartial.partial, true);
+  assert.equal(firstPartial.counts['retention:install_age:0d'], 1);
+  assert.equal(firstPartial.counts['retention:active_days_7:1'], 1);
+  assert.equal(firstPartial.counts['reach:page:caseload'], 1);
+  assert.equal(firstPartial.counts['activation:session_logged:0d'], 1);
+  assert.equal(firstPartial.counts['engagement:day_active:0-5m'], undefined);
+
+  // Second partial on the same day does not repeat retention markers.
+  t.track('page_view:goals:sidebar');
+  await runTimers(15 * 60_000);
+  const secondPartial = usagePosts()[1];
+  assert.equal(secondPartial.partial, true);
+  assert.equal(secondPartial.counts['retention:install_age:0d'], undefined);
+  assert.equal(secondPartial.counts['retention:active_days_7:1'], undefined);
+  assert.equal(secondPartial.counts['reach:page:goals'], 1);
+
+  // Advance to the next day: final upload for yesterday sends engagement:day_active without repeating retention:install_age.
+  mock.timers.setTime(new Date('2026-12-10T10:00:00').getTime());
+  await runTimers(15 * 60_000);
+  const finalUpload = usagePosts().find((p) => p.day === today && !p.partial);
+  assert.ok(finalUpload, 'expected final upload for previous day');
+  assert.equal(finalUpload.counts['retention:install_age:0d'], undefined);
+  assert.equal(finalUpload.counts['retention:active_days_7:1'], undefined);
+  assert.equal(finalUpload.counts['engagement:day_active:0-5m'], 1);
+});
+
+test('R04-03: env:* and state:* record at most one sample per setting per install-day across launches and unlocks', async () => {
+  const t = load(consented);
+  for (let i = 0; i < 5; i++) {
+    t.track('env:theme:light');
+    t.track('env:width:1920_plus');
+    t.track('state:auto_lock:15');
+    t.track('state:caseload:6-10');
+  }
+  // Changing values mid-day (e.g. toggling theme or resizing before unlock) still keeps one sample for the day.
+  t.track('env:theme:dark');
+  t.track('state:caseload:11-25');
+
+  const counts = (await ipc('telemetry:pending')).counts[today];
+  assert.equal(counts['env:theme:light'], 1);
+  assert.equal(counts['env:theme:dark'], undefined);
+  assert.equal(counts['env:width:1920_plus'], 1);
+  assert.equal(counts['state:auto_lock:15'], 1);
+  assert.equal(counts['state:caseload:6-10'], 1);
+  assert.equal(counts['state:caseload:11-25'], undefined);
+
+  // After a partial send and restart on the same day, unlocking again still does not re-sample.
+  await runTimers(20_000);
+  const restarted = load(undefined, { restart: true });
+  restarted.track('env:theme:light');
+  restarted.track('env:theme:dark');
+  restarted.track('state:auto_lock:15');
+  const afterRestart = (await ipc('telemetry:pending')).counts[today];
+  assert.equal(afterRestart['env:theme:light'], undefined);
+  assert.equal(afterRestart['env:theme:dark'], undefined);
+  assert.equal(afterRestart['state:auto_lock:15'], undefined);
+
+  // Next day records a fresh sample.
+  mock.timers.setTime(new Date('2026-12-10T10:00:00').getTime());
+  restarted.track('env:theme:dark');
+  assert.equal((await ipc('telemetry:pending')).counts['2026-12-10']['env:theme:dark'], 1);
+});
+
+test('R17-01: setNames masks accented, stroke-letter and decomposed names both ways without altering unrelated text', async () => {
+  const t = load();
+  const calls = {};
+  const ipcStub = { handle: (ch, fn) => (calls[ch] = fn) };
+  t.watchCalls(ipcStub);
+
+  // Log before names are known, including decomposed unrelated text (cafe + combining acute).
+  const unrelatedDecomposed = 'cafe\u0301';
+  const decomposedNguyen = 'Nguye\u0302\u0303n';
+  ipcStub.handle('data:apply', () => Promise.reject(
+    new Error(`Failed for Nguyễn, ${decomposedNguyen}, Đặng, Łukasz, Søren at ${unrelatedDecomposed}`),
+  ));
+  ipcStub.handle('data:plain', () => Promise.reject(
+    new Error(`Unrelated ${unrelatedDecomposed} and caféanomalous stay intact`),
+  ));
+  await assert.rejects(calls['data:apply']());
+  await assert.rejects(calls['data:plain']());
+  await runTimers(2000);
+
+  // Stored plain ASCII spellings mask accented, stroke-letter and decomposed forms retroactively on disk.
+  ipc('report:names', ['nguyen', 'dang', 'lukasz', 'soren', 'ana']);
+  const disk = JSON.parse(fs.readFileSync(path.join(dir, 'error-log.json'), 'utf8'));
+  const applyErr = disk.find((l) => l.message.startsWith('data:apply:'));
+  const plainErr = disk.find((l) => l.message.startsWith('data:plain:'));
+  assert.equal(
+    applyErr.message.split('\n')[0],
+    `data:apply: Error: Failed for [private], [private], [private], [private], [private] at ${unrelatedDecomposed}`,
+  );
+  assert.doesNotMatch(applyErr.message, /Nguy|Đặng|Łukasz|Søren/i);
+  // Unrelated text (including decomposed sequences and words containing "ana") is untouched.
+  assert.equal(
+    plainErr.message.split('\n')[0],
+    `data:plain: Error: Unrelated ${unrelatedDecomposed} and caféanomalous stay intact`,
+  );
+
+  // Stored accented/decomposed/stroke-letter spellings also mask plain ASCII in outgoing reports.
+  ipc('report:names', ['nguyễn', 'đặng', 'josé']);
+  await ipc('report:send', {
+    kind: 'bug',
+    title: `Nguyen and Dang and Jose\u0301 in ${unrelatedDecomposed}`,
+    message: `Could not open ${decomposedNguyen} or Đặng`,
+    diagnostics: { page: 'caseload', reportedError: `Error for Nguyen at ${unrelatedDecomposed}` },
+  });
+  const sentReport = fetches.find((f) => f.url.endsWith('/v1/report')).body;
+  assert.equal(sentReport.title, `[private] and [private] and [private] in ${unrelatedDecomposed}`);
+  assert.equal(sentReport.message, 'Could not open [private] or [private]');
+  assert.equal(sentReport.diagnostics.reportedError, `Error for [private] at ${unrelatedDecomposed}`);
 });

@@ -18,10 +18,10 @@ export function DueDetails({ mark: m, closed = false, id }: { mark: DueMark; clo
 
 let activeAnchor: HTMLElement | null = null;
 
-type Props = { children?: React.ReactNode; mark: DueMark; both?: boolean; closed?: boolean; compact?: boolean; full?: boolean };
+type Props = { children?: React.ReactNode; mark: DueMark; both?: boolean; closed?: boolean; compact?: boolean };
 
 /** Use the row's own focus stop inside a button. Native popovers also work inside modal drawers. */
-export function DueDate({ mark: m, both, closed, compact, full, children }: Props) {
+export function DueDate({ mark: m, both, closed, compact, children }: Props) {
   const anchor = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -114,7 +114,7 @@ export function DueDate({ mark: m, both, closed, compact, full, children }: Prop
   const label = dueLabel(m);
   const other = m.kind === 'target' || m.kind === 'yourDate' ? m.legal : m.target;
   return <span ref={anchor} className={compact ? 'due-mark due-compact' : 'due-mark'} role="group" data-kind={m.kind} aria-label={dueText(m, fmtDate, closed) + (!closed && m.overdue ? ' · Overdue' : '')}>
-    {children ?? <>{label && <em>{label}</em>}{(!compact || !label) && <time dateTime={m.shown}>{full || both || !compact ? fmtDate(m.shown) : fmtMD(m.shown)}</time>}
+    {children ?? <>{label && <em>{label}</em>}{(!compact || !label) && <time dateTime={m.shown}>{both || !compact ? fmtDate(m.shown) : fmtMD(m.shown)}</time>}
     {both && other && <small>{m.kind === 'target' || m.kind === 'yourDate' ? legalLabel(m) : targetLabel(m)} {fmtDate(other)}</small>}
     {!closed && (m.overdue ? <small className="tone-danger">Overdue</small> :
       m.passed && (!compact || m.kind === 'targetPassed') && <small>{passedLabel(m)}</small>)}

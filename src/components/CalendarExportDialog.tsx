@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Modal } from './Page';
 import { useStore } from '../lib/store';
 import { buildCalendar } from '../lib/ics';
 import { today, todayISO } from '../lib/dates';
@@ -15,19 +16,13 @@ export async function saveCalendarIcs({
   name,
   text,
   desktop,
-  download,
 }: {
   name: string;
   text: string;
   desktop?: Pick<NonNullable<Window['desktop']>, 'saveFile'>;
-  download?: (name: string, text: string) => void;
 }): Promise<CalendarExportOutcome> {
   if (desktop) {
     return (await desktop.saveFile(name, text)) ? 'saved' : 'canceled';
-  }
-  if (download) {
-    download(name, text);
-    return 'saved';
   }
   downloadTextFile(name, text, 'text/calendar');
   return 'saved';
@@ -42,7 +37,6 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const box = useRef<HTMLDialogElement>(null);
   const exportRef = useRef<HTMLButtonElement>(null);
   const inFlight = useRef(false);
   const mounted = useRef(true);
@@ -56,26 +50,10 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  useLayoutEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const dialog = box.current!;
-    dialog.showModal();
-    exportRef.current?.focus();
-    return () => {
-      if (dialog.open) dialog.close();
-      if (
-        opener?.isConnected &&
-        (!document.activeElement || document.activeElement === document.body || dialog.contains(document.activeElement))
-      ) {
-        opener.focus();
-      }
-    };
-  }, []);
-
   // Keep focus inside the modal while controls are disabled during save, and restore to Export after cancel/error.
   useEffect(() => {
     if (saving) {
-      box.current?.focus();
+      exportRef.current?.closest('dialog')?.focus();
     } else if (feedback) {
       exportRef.current?.focus();
     }
@@ -121,28 +99,11 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <dialog
-      ref={box}
-      tabIndex={-1}
-      className="dlg-overlay"
-      aria-labelledby={titleId}
-      aria-busy={saving}
-      onMouseDown={(e) => e.target === e.currentTarget && close()}
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          close();
-        }
-      }}
-    >
+    <Modal labelledBy={titleId} onDismiss={saving ? undefined : close}>
       <form
         className="dlg"
         data-area="calendar_dialog"
+        aria-busy={saving}
         onSubmit={(e) => {
           e.preventDefault();
           void exportIcs();
@@ -193,7 +154,7 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
             <ReportProblem
               problem={problem}
               beforeOpen={() => {
-                box.current?.close();
+                exportRef.current?.closest('dialog')?.close();
                 close();
               }}
             />
@@ -202,11 +163,11 @@ export function CalendarExportDialog({ onClose }: { onClose: () => void }) {
           <button type="button" className="btn" disabled={saving} onClick={close}>
             Cancel
           </button>
-          <button ref={exportRef} type="submit" className="btn btn-primary" disabled={saving}>
+          <button ref={exportRef} type="submit" className="btn btn-primary" data-initial-focus disabled={saving}>
             {saving ? 'Exporting…' : feedback?.kind === 'error' ? 'Try again' : 'Export'}
           </button>
         </div>
       </form>
-    </dialog>
+    </Modal>
   );
 }

@@ -2,6 +2,7 @@
 // weekly template accuracy, composable readiness guards, deletion cleanup, and Undo restoration.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { day, moveFixture, reportOpts } from './fixtures.mjs';
 import { createTestLoader } from './viteLoader.mjs';
 
 let loader, defaults, schedule, calendarEvents, sessionMove, people, undo, ics, reports;
@@ -23,85 +24,8 @@ before(async () => {
 
 after(() => loader.close());
 
-const day = (y, m, d) => new Date(y, m - 1, d);
-const reportOpts = () => ({
-  who: [],
-  from: '2026-08-01',
-  to: '2027-06-30',
-  initials: false,
-  details: true,
-  summary: true,
-  chart: true,
-  scores: true,
-  groupNotes: false,
-  contactType: '',
-  rows: 6,
-});
-
-const paint = (row, from, to, value, weekday = null) => {
-  if (weekday) {
-    if (!row.days[weekday]) row.days[weekday] = schedule.blankSlots();
-    for (let i = schedule.slotOf(from); i < schedule.slotOf(to); i++) row.days[weekday][i] = value;
-  } else {
-    for (let i = schedule.slotOf(from); i < schedule.slotOf(to); i++) row.slots[i] = value;
-  }
-};
-
 function makeFixture() {
-  const d = defaults.emptyData();
-  d.settings.schoolDay = { start: 8 * 60, end: 15 * 60 };
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-27',
-    sessionDays: 5,
-    indirectWeeks: [],
-    noSchoolWeeks: ['2026-12-21'],
-    noSchoolDays: ['2026-12-11'],
-  };
-
-  const s1 = { ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', grade: '3rd', teacher: 'Ms. Rivera' };
-  const s2 = { ...defaults.newStudent(), id: 's2', firstName: 'Theo', lastName: 'Nguyen', grade: '3rd', teacher: 'Ms. Rivera' };
-  const s3 = { ...defaults.newStudent(), id: 's3', firstName: 'Aria', lastName: 'Patel', grade: '4th', teacher: 'Mr. Chen' };
-  const sPending = {
-    ...defaults.newStudent(),
-    id: 's-pending',
-    firstName: 'Noah',
-    lastName: 'Kim',
-    grade: '3rd',
-    enrolledDate: '2026-12-15',
-  };
-  const sDismissed = {
-    ...defaults.newStudent(),
-    id: 's-dismissed',
-    firstName: 'Eli',
-    lastName: 'Brooks',
-    grade: '4th',
-    dismissed: true,
-  };
-  d.students = [s1, s2, s3, sPending, sDismissed];
-  d.dismissals = [
-    { id: 'dis-1', studentId: 's-dismissed', date: '2026-12-10', reason: 'Dismissed from Speech', notes: '' },
-  ];
-
-  // Paint availability for 3rd and 4th grades so suggestSessionStarts has full availability info.
-  const g3 = d.availability.find((r) => r.kind === 'grade' && r.grade === '3rd');
-  const g4 = d.availability.find((r) => r.kind === 'grade' && r.grade === '4th');
-  paint(g3, 11 * 60 + 30, 12 * 60, 'lunch');
-  paint(g4, 12 * 60, 12 * 60 + 30, 'lunch');
-
-  d.plannedSessions = [
-    {
-      ...defaults.newPlannedSession(),
-      id: 'p-group-mon',
-      studentIds: ['s1', 's2'],
-      start: 9 * 60,
-      minutes: 30,
-      date: '2026-12-07',
-      everyWeeks: 1,
-      weekdays: ['mon'],
-      setting: 'Group',
-      notes: 'Articulation group',
-    },
+  return moveFixture({ defaults, schedule }, [
     {
       ...defaults.newPlannedSession(),
       id: 'p-solo-tue',
@@ -125,9 +49,7 @@ function makeFixture() {
       weekdays: ['wed'],
       setting: 'Individual',
     },
-  ];
-
-  return d;
+  ]);
 }
 
 test('split repeating group across different weeks creates one-off with inherited duration, preserves template and weekly report', () => {
@@ -145,8 +67,7 @@ test('split repeating group across different weeks creates one-off with inherite
 
   assert.equal(res.applied, true);
   assert.equal(res.status, 'ready');
-  assert.equal(res.createdPlanId, 'oneoff-1');
-  assert.equal(res.removedSourcePlan, false);
+  assert.equal(res.target.planId, 'oneoff-1');
 
   const after = res.data;
   const src = after.plannedSessions.find((p) => p.id === 'p-group-mon');
@@ -220,7 +141,7 @@ test('merge into existing repeating occurrence affects only source and target da
   );
 
   assert.equal(merged.applied, true);
-  assert.equal(merged.targetPlanId, 'p-solo-tue');
+  assert.equal(merged.target.planId, 'p-solo-tue');
   assert.deepEqual(
     schedule.plansOn(merged.data, '2026-12-07', '2026-12-07').map((p) => [p.id, p.studentIds]),
     [['p-group-mon', ['s2']]],
@@ -481,7 +402,7 @@ test('overlap between remaining source group and target requires explicit overri
     allowOverrides: true,
   });
   assert.equal(confirmed.applied, true);
-  assert.equal(confirmed.createdPlanId, 'split-overlap');
+  assert.equal(confirmed.target.planId, 'split-overlap');
 
   // Moving solo s3 (10:00-10:45) to 10:15-11:00 empties p-solo-tue on 2026-12-08 -> NO phantom conflict!
   const soloShift = sessionMove.applyStudentMove(
@@ -593,8 +514,7 @@ test('school-day eligibility rejects new one-offs on closures while preserving m
     { asOf: '2026-12-07' },
   );
   assert.equal(joinWeekend.applied, true);
-  const wk = calendarEvents.buildWeekSchedule(joinWeekend.data, '2026-12-07', day(2026, 12, 7));
-  assert.deepEqual(wk.weekendWithEvents[0].sessions[0].plan.studentIds, ['s3', 's1']);
+  assert.deepEqual(schedule.plansOn(joinWeekend.data, '2026-12-12', '2026-12-07')[0].studentIds, ['s3', 's1']);
 });
 
 test('empty-group cases, calendar parity, next-date jump, conflicts, recommendations, and ICS scope', () => {
@@ -618,17 +538,12 @@ test('empty-group cases, calendar parity, next-date jump, conflicts, recommendat
   assert.equal(moved.applied, true);
   const after = moved.data;
 
-  // 2026-12-08 is now empty on p-solo-tue (omitted from plansOn and buildWeekSchedule).
+  // 2026-12-08 is now empty on p-solo-tue; 2026-12-10 has moved-thu.
   assert.deepEqual(schedule.plansOn(after, '2026-12-08', '2026-12-07'), []);
-  const index = calendarEvents.createCalendarEventIndex(after, day(2026, 12, 7));
-  const wk = calendarEvents.buildWeekSchedule(after, '2026-12-07', day(2026, 12, 7), index);
-  assert.equal(wk.schoolDays[1].sessions.length, 0); // Tue 12/08 empty
-  assert.equal(wk.schoolDays[3].sessions.length, 1); // Thu 12/10 has moved-thu
-  assert.equal(wk.schoolDays[3].sessions[0].omittedCount, 0);
+  assert.deepEqual(schedule.plansOn(after, '2026-12-10', '2026-12-07').map((p) => p.id), ['moved-thu']);
 
-  // findNextScheduledDate (both indexed and unindexed) skips emptied 2026-12-08 and jumps to 2026-12-10.
+  // findNextScheduledDate skips emptied 2026-12-08 and jumps to 2026-12-10.
   assert.equal(calendarEvents.findNextScheduledDate(after, '2026-12-07', day(2026, 12, 7)), '2026-12-10');
-  assert.equal(calendarEvents.findNextScheduledDate(after, '2026-12-07', day(2026, 12, 7), index), '2026-12-10');
 
   // Recommendations treat freed 2026-12-08 10:00 as open for s1, while 2026-12-10 14:00 is now booked.
   const draftTue = {
@@ -661,7 +576,6 @@ test('empty-group cases, calendar parity, next-date jump, conflicts, recommendat
     { asOf: '2026-12-07', newId: () => 'moved-mon' },
   );
   assert.equal(movedAgain.applied, true);
-  assert.equal(movedAgain.removedSourcePlan, true);
   assert.equal(movedAgain.data.plannedSessions.some((p) => p.id === 'moved-thu'), false);
   assert.equal(movedAgain.data.plannedSessions.some((p) => p.id === 'moved-mon'), true);
 });
@@ -682,19 +596,17 @@ test('omittedCount and findNextScheduledDate handle exception-added students on 
     },
   ];
 
-  const index = calendarEvents.createCalendarEventIndex(d, day(2026, 12, 6));
-  const wk = calendarEvents.buildWeekSchedule(d, '2026-12-07', day(2026, 12, 6), index);
-  // On 2026-12-07, occurrence has ['s-pending', 's1'] -> only 's1' is eligible -> omittedCount === 1.
-  assert.equal(wk.schoolDays[0].sessions.length, 1);
-  assert.deepEqual(wk.schoolDays[0].sessions[0].plan.studentIds, ['s1']);
-  assert.equal(wk.schoolDays[0].sessions[0].omittedCount, 1);
+  // On 2026-12-07, occurrence has ['s-pending', 's1'] -> only 's1' is eligible -> 1 omitted.
+  const monPlans = schedule.plansOn(d, '2026-12-07', '2026-12-06');
+  assert.equal(monPlans.length, 1);
+  assert.deepEqual(monPlans[0].studentIds, ['s1']);
+  assert.equal(schedule.occurrenceStudentIds(d.plannedSessions[0], '2026-12-07').length - monPlans[0].studentIds.length, 1);
 
-  // findNextScheduledDate finds 2026-12-07 (before s-pending's enrolledDate 2026-12-15) both indexed and unindexed.
+  // findNextScheduledDate finds 2026-12-07 (before s-pending's enrolledDate 2026-12-15).
   assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-06', day(2026, 12, 6)), '2026-12-07');
-  assert.equal(calendarEvents.findNextScheduledDate(d, '2026-12-06', day(2026, 12, 6), index), '2026-12-07');
 });
 
-test('existing logs and drafts do not trigger false guessing or mutate; composable readinessGuard blocks cleanly', () => {
+test('existing logs and drafts do not trigger false guessing or mutate', () => {
   const d = makeFixture();
   d.sessionLogs = [
     {
@@ -742,29 +654,6 @@ test('existing logs and drafts do not trigger false guessing or mutate; composab
   assert.equal(withoutGuard.applied, true);
   assert.equal(withoutGuard.data.sessionLogs, d.sessionLogs);
   assert.equal(withoutGuard.data.sessionDrafts, d.sessionDrafts);
-
-  // With composed readiness guards, UI/parent lineage checks block cleanly and return data unchanged.
-  const logGuard = (ctx) =>
-    ctx.sourcePlan.id === 'p-group-mon' && ctx.request.sourceDate === '2026-12-07'
-      ? { code: 'occurrence-logged', message: 'This occurrence already has a logged session.' }
-      : null;
-  const draftGuard = () => ({ code: 'occurrence-draft', message: 'This occurrence has an unfinished draft.' });
-
-  const guarded = sessionMove.applyStudentMove(d, req, {
-    asOf: '2026-12-07',
-    readinessGuard: sessionMove.composeReadinessGuards(null, logGuard, draftGuard),
-  });
-  assert.equal(guarded.applied, false);
-  assert.equal(guarded.status, 'blocked');
-  assert.equal(guarded.data, d);
-  assert.equal(guarded.blockers.length, 2);
-  assert.deepEqual(
-    guarded.blockers.map((b) => [b.code, b.fromReadinessGuard]),
-    [
-      ['occurrence-logged', true],
-      ['occurrence-draft', true],
-    ],
-  );
 });
 
 test('Undo restores student move transactions and deleteStudentData cleans participantExceptions cleanly', () => {

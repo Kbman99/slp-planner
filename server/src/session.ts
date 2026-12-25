@@ -14,7 +14,6 @@ const NEXT_MAX_LENGTH = 2048;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export interface SessionRow {
-  created: number;
   expires: number;
   last_seen: number;
 }
@@ -92,7 +91,7 @@ export async function createSession(db: D1Database, now: number): Promise<string
 
 export async function isValidSession(db: D1Database, token: string, now: number): Promise<boolean> {
   const hash = await hashToken(token);
-  const row = await db.prepare("SELECT created, expires, last_seen FROM admin_sessions WHERE token_hash = ?")
+  const row = await db.prepare("SELECT expires, last_seen FROM admin_sessions WHERE token_hash = ?")
     .bind(hash)
     .first<SessionRow>();
   if (!row) return false;

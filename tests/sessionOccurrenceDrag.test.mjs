@@ -2,21 +2,10 @@
 // pointer drag controller, source slot offset preservation, same-source card ignoring,
 // occupied merge blocking, blank-drop overlap confirmation, availability overlay adapter,
 // Undo, Escape/pointercancel/click suppression, and multi-member exact clinical guards.
-import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
+import { moveStudents, schoolYear } from './fixtures.mjs';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 async function buildSyntheticData() {
   const loader = await createTestLoader();
@@ -24,14 +13,7 @@ async function buildSyntheticData() {
     const { defaults, schedule } = await loader.loadLibs(['defaults', 'schedule']);
     const data = defaults.emptyData();
     data.settings.schoolDay = { start: 8 * 60, end: 15 * 60 };
-    data.settings.tracker = {
-      ...data.settings.tracker,
-      firstMonday: '2026-08-17',
-      lastDay: '2027-05-28',
-      indirectWeeks: [],
-      noSchoolWeeks: [],
-      noSchoolDays: ['2026-12-09'],
-    };
+    data.settings.tracker = schoolYear({ lastDay: '2027-05-28', noSchoolDays: ['2026-12-09'] });
     data.availabilityCategories = [{ id: 'cat-math', name: 'Math', color: '#4c8fd6' }];
     const basePainted = schedule.blankSlots();
     basePainted[schedule.slotOf(14 * 60 + 30)] = 'cat-math';
@@ -46,56 +28,7 @@ async function buildSyntheticData() {
       { id: 'av-s3', kind: 'student', grade: '', studentId: 's3', slots: basePainted, days: {} },
       { id: 'av-s4', kind: 'student', grade: '', studentId: 's4', slots: basePainted, days: {} },
     ];
-    data.students = [
-      {
-        ...defaults.newStudent(),
-        id: 's1',
-        firstName: 'Maya',
-        lastName: 'Sample',
-        grade: '3',
-        enrolled: true,
-        dateAdded: '2026-08-17',
-        perPeriod: 'Weekly',
-        sessionsPerPeriod: 2,
-        serviceMinutes: 45,
-      },
-      {
-        ...defaults.newStudent(),
-        id: 's2',
-        firstName: 'Owen',
-        lastName: 'Tate',
-        grade: '3',
-        enrolled: true,
-        dateAdded: '2026-08-17',
-        perPeriod: 'Weekly',
-        sessionsPerPeriod: 2,
-        serviceMinutes: 45,
-      },
-      {
-        ...defaults.newStudent(),
-        id: 's3',
-        firstName: 'Nora',
-        lastName: 'Vance',
-        grade: '4',
-        enrolled: true,
-        dateAdded: '2026-08-17',
-        perPeriod: 'Weekly',
-        sessionsPerPeriod: 1,
-        serviceMinutes: 30,
-      },
-      {
-        ...defaults.newStudent(),
-        id: 's4',
-        firstName: 'Leo',
-        lastName: 'Park',
-        grade: '4',
-        enrolled: true,
-        dateAdded: '2026-08-17',
-        perPeriod: 'Weekly',
-        sessionsPerPeriod: 1,
-        serviceMinutes: 30,
-      },
-    ];
+    data.students = moveStudents(defaults, { s1: { serviceMinutes: 45 }, s2: { serviceMinutes: 45 } });
     data.plannedSessions = [
       // 45-min repeating group on Thu 9:00–9:45 (s1 & s2)
       {
@@ -182,26 +115,30 @@ async function buildSyntheticData() {
     data.sessionDrafts = [
       {
         id: 'draft-partial-s2',
-        kind: 'planned',
-        updatedAt: '2026-12-10T18:00:00.000Z',
+        activeIdx: 0,
         draft: {
-          mode: 'log',
+          groupId: '',
           date: '2026-12-10',
+          startMinute: 13 * 60,
           setting: 'Group',
+          minutes: 30,
+          groupNotes: '',
           originalIds: [],
           plannedOccurrence: { planId: 'plan-partial-draft', date: '2026-12-10', start: 13 * 60 },
           entries: [
             {
+              logId: null,
+              billed: false,
               studentId: 's2',
               attendance: 'Present',
-              minutes: 30,
-              note: '',
-              trials: {},
-              goalIds: [],
-              supports: [],
+              goals: [],
+              notes: '',
             },
           ],
         },
+        skippedGoals: [],
+        skippedObjectives: [],
+        removed: [],
       },
     ];
     return data;
@@ -212,21 +149,19 @@ async function buildSyntheticData() {
 
 test(
   'Unified student + whole-occurrence pointer drag controller works end-to-end in Electron',
-  { skip: needsDisplay ? 'No graphical display in headless Linux environment' : false },
-  async () => {
-    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'slp-occ-drag-'));
-    try {
-      const syntheticData = await buildSyntheticData();
+  { skip: electronSkip },
+  async (t) => {
+    const syntheticData = await buildSyntheticData();
 
-      const harnessEntry = `
+    const harnessEntry = `
 import React, { useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './src/styles.css';
 import './src/components/SessionWeekGrid.css';
 import { effectivePlanStudentIds, plansOn } from './src/lib/schedule';
 import {
+  SessionDragAvailabilityLayer,
   SessionDragAvailabilityLegend,
-  createDragAvailabilityDayOverlayRenderer,
   useDragAvailabilityMap,
 } from './src/components/SessionDragAvailabilityLayer';
 import {
@@ -247,7 +182,7 @@ function Harness() {
   const [data, setDataState] = useState(INITIAL_DATA);
   const [undoStack, setUndoStack] = useState([]);
   const [detailOpens, setDetailOpens] = useState(0);
-  const [occCommits, setOccCommits] = useState([]);
+  const [occCommitsCount, setOccCommitsCount] = useState(0);
   const [studentCommits, setStudentCommits] = useState([]);
   const [occConfirmations, setOccConfirmations] = useState([]);
   const [occBlocked, setOccBlocked] = useState([]);
@@ -314,9 +249,8 @@ function Harness() {
             durationMin: card.plan.minutes,
           };
         },
-        getSourceDurationMin: (src) => data.plannedSessions.find((p) => p.id === src.sourcePlanId)?.minutes ?? 30,
       }),
-    [cardByEventId, data.plannedSessions],
+    [cardByEventId],
   );
 
   const drag = useSessionStudentDrag({
@@ -325,7 +259,7 @@ function Harness() {
     asOf: '2026-12-10',
     setData,
     onMoveCommitted: (res, req) => setStudentCommits((c) => [...c, { res, req }]),
-    onOccurrenceMoveCommitted: (res, req) => setOccCommits((c) => [...c, { res, req }]),
+    onOccurrenceMoveCommitted: () => setOccCommitsCount((count) => count + 1),
     onRequestOccurrenceConfirmation: ({ source, initialDestination, reason, evaluation }) => {
       setOccConfirmations((p) => [...p, { source, initialDestination, reason, evaluation }]);
     },
@@ -359,19 +293,25 @@ function Harness() {
   });
 
   const renderDayOverlay = useMemo(
-    () =>
-      createDragAvailabilityDayOverlayRenderer(availabilityMap, {
-        activeSlot: drag.hoveredSlot,
-        rangeEndMin: RANGE_END,
-        renderForegroundOverlay: (dayIso, rangeStartMin, hourHeightPx) => (
-          <SessionStudentSlotHighlight
-            dragState={drag.dragState}
+    () => (dayIso, rangeStartMin, hourHeightPx) => (
+      <>
+        {availabilityMap && (
+          <SessionDragAvailabilityLayer
+            map={availabilityMap}
             dayIso={dayIso}
             rangeStartMin={rangeStartMin}
             hourHeightPx={hourHeightPx}
+            activeStartMin={drag.hoveredSlot && drag.hoveredSlot.date === dayIso ? drag.hoveredSlot.startMin : null}
           />
-        ),
-      }),
+        )}
+        <SessionStudentSlotHighlight
+          dragState={drag.dragState}
+          dayIso={dayIso}
+          rangeStartMin={rangeStartMin}
+          hourHeightPx={hourHeightPx}
+        />
+      </>
+    ),
     [availabilityMap, drag.hoveredSlot, drag.dragState],
   );
 
@@ -379,21 +319,16 @@ function Harness() {
     undoLast,
     getState: () => ({
       detailOpens,
-      occCommitsCount: occCommits.length,
-      lastOccCommit: occCommits[occCommits.length - 1] ?? null,
+      occCommitsCount,
       studentCommitsCount: studentCommits.length,
       occConfirmationsCount: occConfirmations.length,
       lastOccConfirmation: occConfirmations[occConfirmations.length - 1] ?? null,
       occBlockedCount: occBlocked.length,
       lastOccBlocked: occBlocked[occBlocked.length - 1] ?? null,
       cancels,
-      undoCount: undoStack.length,
       sourceChangesDuringDrag: stabilityRef.current.changesDuringDrag,
-      hasAvailabilityMap: Boolean(availabilityMap),
       dropTargetEventId: drag.dropTargetEventId,
       dropTargetTone: drag.dropTargetTone,
-      dragMode: drag.dragMode,
-      hoveredSlot: drag.hoveredSlot,
       thuGroupParticipants: effectivePlanStudentIds(
         data,
         data.plannedSessions.find((p) => p.id === 'plan-thu-group'),
@@ -478,17 +413,6 @@ function Harness() {
                     {...occBind}
                   >
                     Grip {card.plan.id}
-                    {card.plan.id === 'plan-thu-group' && card.participantIds[0] && (
-                      <SessionStudentDragHandle
-                        source={{ studentId: card.participantIds[0], sourcePlanId: card.plan.id, sourceDate: iso }}
-                        studentName={card.participantIds[0]}
-                        bindProps={drag.getDragHandleProps(
-                          { studentId: card.participantIds[0], sourcePlanId: card.plan.id, sourceDate: iso },
-                          { studentName: 'Nested ' + card.participantIds[0], eventId: card.eventId },
-                        )}
-                        className="nested-participant-grip"
-                      />
-                    )}
                   </span>
                   <span style={{ display: 'inline-flex', gap: 4 }}>
                     {card.participantIds.map((sid) => (
@@ -517,66 +441,11 @@ function Harness() {
 createRoot(document.getElementById('root')).render(<Harness />);
 `;
 
-      const harnessHtml = `<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>SessionOccurrenceDrag Harness</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/virtual-occ-harness.tsx"></script>
-  </body>
-</html>`;
-
-      const virtualEntryPlugin = {
-        name: 'virtual-occ-harness',
-        resolveId(id) {
-          if (id === '/virtual-occ-harness.tsx' || id.endsWith('virtual-occ-harness.tsx')) {
-            return path.join(root, 'virtual-occ-harness.tsx');
-          }
-          if (id.endsWith('occ-harness.html')) {
-            return path.join(root, 'occ-harness.html');
-          }
-          return null;
-        },
-        load(id) {
-          if (id.endsWith('virtual-occ-harness.tsx')) return harnessEntry;
-          if (id.endsWith('occ-harness.html')) return harnessHtml;
-          return null;
-        },
-      };
-
-      await build({
-        root,
-        base: './',
-        logLevel: 'error',
-        plugins: [virtualEntryPlugin, react()],
-        build: {
-          outDir: path.join(tmpDir, 'dist'),
-          emptyOutDir: true,
-          rollupOptions: {
-            input: path.join(root, 'occ-harness.html'),
-          },
-        },
-      });
-
-      const env = { ...process.env, SLP_OCC_DRAG_TEST_DIR: tmpDir };
-      delete env.ELECTRON_RUN_AS_NODE;
-
-      const child = spawn(require('electron'), [path.join(root, 'tests', 'sessionOccurrenceDrag.electron.cjs')], { env });
-      let out = '';
-      child.stdout.on('data', (d) => {
-        out += d.toString();
-      });
-      child.stderr.on('data', (d) => {
-        out += d.toString();
-      });
-      const code = await new Promise((resolve) => child.on('close', resolve));
-      assert.equal(code, 0, `Electron harness failed (exit ${code}):\n${out}`);
-      assert.match(out, /all sessionOccurrenceDrag Electron checks passed/, out);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
+    await runElectron(t, 'sessionOccurrenceDrag', {
+      envVar: 'SLP_OCC_DRAG_TEST_DIR',
+      prefix: 'slp-occ-drag-',
+      harness: { html: 'occ-harness.html', title: 'SessionOccurrenceDrag Harness', code: harnessEntry },
+      match: /all sessionOccurrenceDrag Electron checks passed/,
+    });
   },
 );

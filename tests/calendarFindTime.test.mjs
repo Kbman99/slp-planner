@@ -1,13 +1,11 @@
 // Calendar "Find a time": source selection from the projected week, shared openings built from schedule
 // suggestions and re-checked with whole-occurrence move rules, empty/blocked reasons, and the panel markup.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
 
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 const h = React.createElement;
 
 let loader, defaults, schedule, dates, findTime, projection, ui;

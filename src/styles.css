@@ -23,12 +23,7 @@
 .app {
   --purple: #7c5cfa;
   --pink: #e5679b;
-  --green: #2fa36b;
-  --yellow: #f2c14e;
-  --red: #d9435b;
-  --offwhite: #fbfaff;
   --blue: #4c8fd6;
-  --orange: #e59a1a;
 
   /* Warm ground: a hint of cream under white surfaces, lavender-rose for sunken regions. */
   --bg: #fffcfa;
@@ -114,9 +109,6 @@
     --danger-ink: #ff9aad;
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
   }
-}
-.app {
-  color: var(--text);
 }
 input,
 select,
@@ -331,18 +323,6 @@ a {
 }
 .tone-danger {
   color: var(--danger-ink);
-}
-/* Read by screen readers, not shown. */
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
 }
 .card {
   background: var(--surface);
@@ -666,7 +646,7 @@ table.grid {
   text-align: center;
 }
 .grid td.empty {
-  text-align: center;
+  text-align: left;
   color: var(--muted);
   padding: 40px 24px;
 }
@@ -831,7 +811,6 @@ input.cell-check {
   }
   .main {
     overflow: visible;
-    background: none;
   }
   /* The screen's empty space at the bottom can push out a blank last page. */
   .page {
@@ -868,7 +847,6 @@ input.cell-check {
 .alert .btn { margin-left: auto; }
 .btn svg, .icon-btn svg { flex-shrink: 0; vertical-align: -3px; }
 select.filter { min-width: 180px; }
-.grid td.empty { text-align: left; }
 .grid td.empty .empty-msg { position: sticky; left: 24px; display: inline-block; }
 .list-editor { display: flex; flex-direction: column; gap: 4px; }
 .list-item { display: flex; align-items: center; gap: 4px; }
@@ -1274,9 +1252,6 @@ tr.current-week td { font-weight: 800; background: var(--accent-soft); color: va
 .dash-main { min-width: 0; }
 .dash-main > * + * { margin-top: 32px; }
 .dash-h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 10px; font-size: 18px; font-weight: 800; }
-.dash-h2-note { font-size: 14px; font-weight: 600; color: var(--muted); }
-.dash-h2-note b { font-weight: 800; color: var(--text); }
-.dash-h2-note .tone-danger { font-weight: 800; color: var(--danger-ink); }
 .dash-h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 16px; font-weight: 800; }
 .dash-h3-count { font-size: 14px; font-weight: 800; color: var(--muted); }
 .dash-count { padding: 1px 9px; border-radius: 99px; font-size: 13px; font-weight: 800; background: var(--warning-soft); color: var(--warning-ink); }
@@ -1288,14 +1263,13 @@ tr.current-week td { font-weight: 800; background: var(--accent-soft); color: va
 /* Hairline lists whose rows wash on hover; the negative margin lines text up with the headings. */
 .dash-list, .dash-facts { list-style: none; margin: 0 -12px; padding: 0; }
 .dash-list li + li, .dash-facts li + li { border-top: 1px solid var(--line); }
-.dash-item, .dash-entry, .dash-name, .dash-fact, .dash-block {
+.dash-item, .dash-entry, .dash-name, .dash-fact {
   display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 12px; border: 0; background: none;
   font: inherit; color: var(--text); text-align: left; border-radius: var(--radius-s);
 }
-.dash-item, .dash-entry, .dash-name, .dash-fact.clickable, .dash-block { cursor: pointer; transition: background-color 0.15s var(--ease-out); }
-.dash-item:hover, .dash-entry:hover, .dash-name:hover, .dash-fact.clickable:hover, .dash-block:hover { background: var(--hover); }
+.dash-item, .dash-entry, .dash-name, .dash-fact.clickable { cursor: pointer; transition: background-color 0.15s var(--ease-out); }
+.dash-item:hover, .dash-entry:hover, .dash-name:hover, .dash-fact.clickable:hover { background: var(--hover); }
 .dash-item-date { flex: 0 0 82px; font-weight: 800; color: var(--muted); white-space: nowrap; }
-.dash-item-text { flex: 1; min-width: 0; font-weight: 600; }
 .tone-today > .dash-item-date { color: var(--accent-ink); }
 .tone-soon > .dash-item-date { color: var(--warning-ink); }
 .tone-past > .dash-item-date { color: var(--danger-ink); }
@@ -1309,48 +1283,23 @@ tr.current-week td { font-weight: 800; background: var(--accent-soft); color: va
 .dash-pill { padding: 1px 9px; border-radius: 99px; font-size: 13px; font-weight: 800; background: var(--danger-soft); color: var(--danger-ink); }
 .dash-chev { flex-shrink: 0; color: var(--faint); }
 .dash-chev-space { flex: 0 0 16px; }
-:is(.dash-item, .dash-entry, .dash-name, .dash-fact, .dash-block):hover .dash-chev { color: var(--muted); }
+:is(.dash-item, .dash-entry, .dash-name, .dash-fact):hover .dash-chev { color: var(--muted); }
 .dash-more { margin: 6px 0 0 -11px; }
 .dash-empty { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 0; font-weight: 600; color: var(--muted); }
 .dash-empty.tone-success { font-weight: 700; color: var(--success-ink); }
 
-/* Due soon: urgent rows carry a left-edge mark in their status color; the date says it in words too.
-   The mark's side of the row stays square so the bar reads straight. */
-.dash-due-urgent .dash-item.tone-past,
-.dash-due-urgent .dash-item.tone-soon,
-.dash-due-urgent .dash-item.tone-today { border-radius: 0 var(--radius-s) var(--radius-s) 0; }
-.dash-due-urgent .dash-item.tone-past { box-shadow: inset 3px 0 0 var(--danger); }
-.dash-due-urgent .dash-item.tone-soon { box-shadow: inset 3px 0 0 var(--warning); }
-.dash-due-urgent .dash-item.tone-today { box-shadow: inset 3px 0 0 var(--accent); }
-.dash-due-sub { margin: 14px 0 2px; font-size: 14px; font-weight: 700; color: var(--muted); }
-
 /* Side column: quiet facts under a hairline divider, like the Sessions side column. */
 .dash-side { min-width: 0; border-left: 1px solid var(--line); padding-left: 32px; }
 .dash-side-section + .dash-side-section { margin-top: 32px; }
-.dash-block { display: grid; grid-template-columns: minmax(0, 1fr) 16px; gap: 8px 12px; margin: 0 -12px; width: calc(100% + 24px); }
-.dash-block > .dash-chev { grid-column: 2; grid-row: 1 / span 3; }
 .dash-block-line { grid-column: 1; font-weight: 600; }
 .dash-block-line b { font-weight: 800; color: var(--text); }
 .dash-block-line.muted { font-size: 14px; }
-.dash-block .dash-bar { grid-column: 1; margin: 0; }
 .dash-grades { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 2px 0 8px; font-weight: 600; color: var(--muted); }
 .dash-grade b { font-weight: 800; color: var(--text); }
 .dash-fact { padding: 9px 12px; }
 .dash-fact-label { flex: 1; min-width: 0; font-weight: 600; color: var(--muted); }
 .dash-fact-value { font-weight: 800; }
-/* Year at a glance: closed by default; reference numbers the SLP checks now and then. */
-.dash-glance > summary { cursor: pointer; list-style: none; width: fit-content; border-radius: var(--radius-s); }
-.dash-glance > summary::-webkit-details-marker { display: none; }
-.dash-glance > summary:hover .dash-glance-chev { color: var(--text); }
-.dash-glance-chev { flex: none; color: var(--muted); transition: transform 0.18s var(--ease-out); }
-.dash-glance[open] > summary { margin-bottom: 10px; }
-.dash-glance[open] .dash-glance-chev { transform: rotate(180deg); }
 .dash-glance-h { margin: 16px 0 2px; font-size: 14px; font-weight: 700; color: var(--muted); }
-.dash-more-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-@media (max-width: 1180px) {
-  .dash { grid-template-columns: 1fr; }
-  .dash-side { border-left: 0; padding-left: 0; }
-}
 /* ===== end Dashboard ===== */
 
 /* ===== Getting started ===== */
@@ -2393,8 +2342,6 @@ tr.current-week td { font-weight: 800; background: var(--accent-soft); color: va
 .snap-trend { min-width: 200px; width: 260px; }
 .snap-table td.tone-success, .snap-table td.tone-warning { font-weight: 700; }
 .snap-comment { margin-bottom: 4px; line-height: 1.45; }
-.snap-empty, .snap-goals-foot { padding: 12px 20px; margin: 0; }
-.snap-goals-foot { border-top: 1px solid var(--line); font-size: 13.5px; }
 @media print {
   .snap-goals .table-scroll { overflow: visible; max-height: none; }
   .snap-comment + .btn { display: none; }
@@ -2992,9 +2939,6 @@ td.tone-warning {
   overscroll-behavior-x: contain;
 }
 .av-grid {
-  --av-label: 230px;
-  --av-pick: 56px;
-  --slot: 8px;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
@@ -3367,13 +3311,6 @@ td.tone-warning {
   padding-left: 22px;
   font-size: 13px;
   font-weight: 600;
-}
-@media (max-width: 1400px) {
-  .av-grid {
-    --av-label: 200px;
-    --av-pick: 50px;
-    --slot: 7px;
-  }
 }
 /* ===== end Availability ===== */
 
@@ -4923,7 +4860,6 @@ dialog.dlg-overlay::backdrop {
 .undo-x {
   border: 0;
   background: none;
-  color: inherit;
   font: inherit;
   cursor: pointer;
   border-radius: var(--radius-s);
@@ -4952,15 +4888,6 @@ dialog.dlg-overlay::backdrop {
 /* ===== end Undo toast ===== */
 
 /* ===== Lock, updates, import ===== */
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.brand-icon {
-  width: 28px;
-  height: 28px;
-}
 .dlg-input {
   font: inherit;
   font-weight: 600;
@@ -5295,90 +5222,6 @@ p.small {
   min-height: 180px;
   overflow-y: auto;
   padding: 18px 12px 12px;
-}
-.nav-section {
-  margin-bottom: 4px;
-}
-.brand + .nav-section,
-.nav-section.open {
-  margin-bottom: 14px;
-}
-.nav-group {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  width: 100%;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 750;
-  /* Darker than --muted alone so the label holds 4.5:1 on the sidebar wash in both themes. */
-  color: color-mix(in srgb, var(--muted) 75%, var(--text));
-  padding: 7px 12px;
-  margin-bottom: 2px;
-  border-radius: var(--radius);
-  cursor: pointer;
-  text-align: left;
-  transition: background-color 0.15s var(--ease-out), color 0.15s var(--ease-out);
-}
-.nav-group:hover {
-  color: var(--text);
-  background: color-mix(in srgb, var(--surface) 60%, transparent);
-}
-.nav-group.holds-current {
-  color: var(--accent-ink);
-}
-.nav-item:active,
-.nav-group:active,
-.footer-btn:active {
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-}
-/* 14px drawn, 18px wide like the item icons, so headings and items share one text edge. */
-.nav-chevron {
-  flex: none;
-  margin: 0 2px;
-  transition: transform 0.15s var(--ease-out);
-}
-.nav-chevron.open {
-  transform: rotate(90deg);
-}
-.nav-dot {
-  flex: none;
-  margin-left: auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.nav-group-items {
-  animation: dlg-fade 0.15s var(--ease-out);
-}
-/* Short windows (a school laptop at 1366x768): closer rows, so both open groups fit with little or no scrolling. */
-@media (max-height: 760px) {
-  .nav-scroll {
-    padding-top: 14px;
-  }
-  .nav-scroll .brand {
-    padding-bottom: 12px;
-  }
-  .nav-item {
-    padding-block: 6px;
-    margin-bottom: 1px;
-  }
-  .nav-group {
-    padding-block: 5px;
-  }
-  .brand + .nav-section,
-  .nav-section.open {
-    margin-bottom: 8px;
-  }
-  .nav-footer {
-    padding-block: 6px 8px;
-  }
-  .footer-btn {
-    padding-block: 4px;
-  }
 }
 /* Side padding matches .page less the tabs' own, so the first label sits on the page title's edge. */
 .page-tabs {
@@ -8727,10 +8570,6 @@ select:not([multiple]) option {
     background: #ffffff;
     container-type: normal;
   }
-  html:has(.rp-paper),
-  body:has(.rp-paper) {
-    background: #ffffff;
-  }
   .rp-paper {
     max-width: none;
     padding: 0;
@@ -8769,12 +8608,6 @@ select:not([multiple]) option {
   height: auto;
   margin-bottom: -4px;
 }
-.has-art .page-titles {
-  padding-bottom: 19px;
-}
-.has-art .page-actions {
-  padding-bottom: 16px;
-}
 .has-art .pip-says {
   margin: 10px 0 10px 4px;
   padding: 9px 16px;
@@ -8784,33 +8617,14 @@ select:not([multiple]) option {
   line-height: 1.35;
   text-wrap: pretty;
 }
-.has-art .pip-says.is-celebrate {
-  background: var(--success-soft);
-}
 .has-art .pip-says.is-worried {
-  background: var(--surface);
   color: var(--text);
-}
-/* A second thing Pip says sits close under the first, without its own tail. */
-.has-art .pip-says.pip-also {
-  margin-top: -4px;
-  font-size: 15px;
-}
-.has-art .pip-says.pip-bday {
-  background: var(--surface);
 }
 .pip-also::before {
   content: none;
 }
 .pip-also svg {
   vertical-align: -3px;
-}
-@media print {
-  .page-head.has-art {
-    padding: 0;
-    border: 0;
-    background: none;
-  }
 }
 
 /* ---------- The wash: atmosphere at the edges, never behind lists, tables or forms ---------- */

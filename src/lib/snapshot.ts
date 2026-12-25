@@ -1,9 +1,9 @@
 // STUDENT SNAPSHOT tab calculations (pure functions of AppData + today).
 import type { AppData, CaregiverContact, Goal, Quarter, SessionLog, Settings, Student } from './types';
-import { ATTENDANCE_OPTIONS, LEVEL_OPTIONS, levelText, QUARTERS, RATING_OPTIONS, SUPPORT_OPTIONS } from './types';
+import { ATTENDANCE_OPTIONS, LEVEL_OPTIONS, QUARTERS, RATING_OPTIONS, SUPPORT_OPTIONS } from './types';
 import { computeTracker, type TrackerRow } from './tracker';
-import { addDaysISO, diffDays, fmtDate, fmtShort, parseISO, schoolYearStart, toISO, validISO } from './dates';
-import { caregiverNames, createPersonIndex, fullName, hasDirectServiceFrequency, isConsultOnly, parseScore, pendingEnrollment } from './people';
+import { addDaysISO, diffDays, fmtDate, parseISO, schoolYearStart, toISO, validISO } from './dates';
+import { createPersonIndex, fullName, hasDirectServiceFrequency, isConsultOnly, parseScore, pendingEnrollment } from './people';
 import { goalCriterion, goalTitle, isClosedGoal } from './goalProgress';
 import { nextStudentProgressAction, type StudentProgressAction } from './progressReports';
 
@@ -47,7 +47,6 @@ export interface GoalEntry {
   /** parseScore(score); null when blank or not numeric */
   value: number | null;
   level: string;
-  position?: string;
   rating: string;
   support: string;
 }
@@ -96,7 +95,7 @@ function summarizeGoal(goal: Goal, logs: SessionLog[], range: { from: string; to
     for (const g of l.goals) {
       if (g.goalId !== goal.id) continue;
       hit = true;
-      entries.push({ date: l.date, score: g.score, value: parseScore(g.score), level: g.level, ...(g.position ? { position: g.position } : {}), rating: g.rating, support: g.support });
+      entries.push({ date: l.date, score: g.score, value: parseScore(g.score), level: g.level, rating: g.rating, support: g.support });
     }
     if (hit) sessions++;
   }
@@ -133,15 +132,12 @@ function summarizeGoal(goal: Goal, logs: SessionLog[], range: { from: string; to
 
   let latestRating = '';
   let latestSupport = '';
-  let ratingDate = '';
-  let supportDate = '';
   for (const e of entries) {
-    const d = validISO(e.date);
-    if (!d) continue;
+    if (!validISO(e.date)) continue;
     const rating = supportedOption(e.rating, VALID_RATINGS);
-    if (rating && d >= ratingDate) [latestRating, ratingDate] = [rating, d];
+    if (rating) latestRating = rating;
     const support = supportedOption(e.support, VALID_SUPPORTS);
-    if (support && d >= supportDate) [latestSupport, supportDate] = [support, d];
+    if (support) latestSupport = support;
   }
 
   const making =
@@ -234,22 +230,16 @@ export function studentCaregiverContacts(data: AppData, studentId: string): Care
     .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 }
 
-/** "m/d/yyyy · in N days" / "m/d/yyyy · N days ago" / "—" (the sheet's IEP & DATES lines). */
-export function dueLine(iso: string, today: Date): string {
-  const d = parseISO(iso);
-  if (!d) return '—';
+/** "in 5 days" / "3 days ago" / "today" relative to `today`. */
+function relDaysFrom(d: Date, today: Date): string {
   const n = diffDays(today, d);
-  return `${fmtDate(d)}  ·  ${n >= 0 ? `in ${n} days` : `${-n} days ago`}`;
+  if (n === 0) return 'today';
+  return n > 0 ? `in ${n} day${n === 1 ? '' : 's'}` : `${-n} day${n === -1 ? '' : 's'} ago`;
 }
-
-export type GoalCoverageStatus = 'no_sessions' | 'no_scores' | 'limited_scores' | 'sufficient';
 
 export interface GoalCoverageItem {
   goalId: string;
   label: string;
-  sessions: number;
-  numericScores: number;
-  status: GoalCoverageStatus;
 }
 
 /** Measurement coverage across active goals in the selected report period (missing/limited data, not clinical judgment). */
@@ -301,7 +291,6 @@ export interface Snapshot {
   tracker: TrackerRow | null;
   lastContact: string;
   contactsInRange: number;
-  recentContacts: string[];
   nextProgressDue: string;
   progressAction: StudentProgressAction;
   /** Reporting window of the next outstanding progress report quarter, when applicable. */
@@ -311,7 +300,6 @@ export interface Snapshot {
   goals: GoalSummary[];
   /** last 10 sessions in range, newest first */
   recentSessions: SessionLog[];
-  exportText: string;
 }
 
 function summarizeGoalCoverage(goals: GoalSummary[], from: string, to: string): GoalMeasurementCoverage {
@@ -330,18 +318,10 @@ function summarizeGoalCoverage(goals: GoalSummary[], from: string, to: string): 
     }
     totalObservations += g.entries.length;
     numericObservations += g.cnt;
-    const status: GoalCoverageStatus =
-      g.sessions === 0 ? 'no_sessions' : g.cnt === 0 ? 'no_scores' : g.cnt < 3 ? 'limited_scores' : 'sufficient';
-    const item: GoalCoverageItem = {
-      goalId: g.goal.id,
-      label: goalTitle(g.goal),
-      sessions: g.sessions,
-      numericScores: g.cnt,
-      status,
-    };
-    if (status === 'no_sessions') untargeted.push(item);
-    else if (status === 'no_scores') unscored.push(item);
-    else if (status === 'limited_scores') limited.push(item);
+    const item: GoalCoverageItem = { goalId: g.goal.id, label: goalTitle(g.goal) };
+    if (g.sessions === 0) untargeted.push(item);
+    else if (g.cnt === 0) unscored.push(item);
+    else if (g.cnt < 3) limited.push(item);
     else sufficient.push(item);
   }
 
@@ -372,74 +352,35 @@ function summarizeServiceCoverage(
   const from = firstMonday ? (start && start > firstMonday ? start : firstMonday) : start || '';
   const pendingNote = pendingEnrollment(student, todayStr);
 
-  if (student.dismissed) {
+  const base: ServiceDeliveryReview = {
+    from,
+    to: todayStr,
+    status: 'dismissed',
+    expected: 0,
+    done: 0,
+    excused: 0,
+    makeupsDone: 0,
+    owed: 0,
+    weekExpected: 0,
+    weekLogged: 0,
+    weekLeft: 0,
+    pendingNote: '',
+  };
+  if (student.dismissed) return base;
+  if (pendingNote) return { ...base, status: 'pending_enrollment', pendingNote };
+  if (isConsultOnly(student) || !hasDirectServiceFrequency(student) || !trackerRow) {
     return {
-      from,
-      to: todayStr,
-      status: 'dismissed',
-      expected: 0,
-      done: 0,
-      excused: 0,
-      makeupsDone: 0,
-      owed: 0,
-      weekExpected: 0,
-      weekLogged: 0,
-      weekLeft: 0,
-      pendingNote: '',
-    };
-  }
-  if (pendingNote) {
-    return {
-      from,
-      to: todayStr,
-      status: 'pending_enrollment',
-      expected: 0,
-      done: 0,
-      excused: 0,
-      makeupsDone: 0,
-      owed: 0,
-      weekExpected: 0,
-      weekLogged: 0,
-      weekLeft: 0,
-      pendingNote,
-    };
-  }
-  if (isConsultOnly(student)) {
-    return {
-      from,
-      to: todayStr,
-      status: 'consult',
-      expected: 0,
+      ...base,
+      status: isConsultOnly(student) ? 'consult' : 'unscheduled',
       done: trackerRow?.done ?? 0,
       excused: trackerRow?.excused ?? 0,
       makeupsDone: trackerRow?.makeupsDone ?? 0,
-      owed: 0,
-      weekExpected: 0,
       weekLogged: trackerRow?.weekLogged ?? 0,
-      weekLeft: 0,
-      pendingNote: '',
-    };
-  }
-  if (!hasDirectServiceFrequency(student) || !trackerRow) {
-    return {
-      from,
-      to: todayStr,
-      status: 'unscheduled',
-      expected: 0,
-      done: trackerRow?.done ?? 0,
-      excused: trackerRow?.excused ?? 0,
-      makeupsDone: trackerRow?.makeupsDone ?? 0,
-      owed: 0,
-      weekExpected: 0,
-      weekLogged: trackerRow?.weekLogged ?? 0,
-      weekLeft: 0,
-      pendingNote: '',
     };
   }
   const weekLeft = weekType === 'No School' ? 0 : Math.max(0, trackerRow.weekExpected - trackerRow.weekLogged);
   return {
-    from,
-    to: todayStr,
+    ...base,
     status: 'active',
     expected: trackerRow.expected,
     done: trackerRow.done,
@@ -449,7 +390,6 @@ function summarizeServiceCoverage(
     weekExpected: trackerRow.weekExpected,
     weekLogged: trackerRow.weekLogged,
     weekLeft,
-    pendingNote: '',
   };
 }
 
@@ -481,13 +421,8 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
   const lc = contacts[0];
   const lcDate = lc ? parseISO(lc.date) : null;
   const lastContact = lc && lcDate
-    ? `${fmtDate(lcDate)}  ·  ${diffDays(lcDate, today)} days ago${lc.contactType ? `  ·  ${lc.contactType}` : ''}`
+    ? `${fmtDate(lcDate)}  ·  ${relDaysFrom(lcDate, today)}${lc.contactType ? `  ·  ${lc.contactType}` : ''}`
     : 'No contacts logged yet';
-  const recentContacts = contacts.slice(0, 3).map((c) => {
-    const cg = caregiverNames(data, c.person);
-    const tx = `${fmtShort(c.date)}  ·  ${c.contactType}${cg && cg !== 'No caregiver found' ? ` w/ ${cg}` : ''}${c.notes ? ` — ${c.notes}` : ''}`;
-    return tx.length > 120 ? `${tx.slice(0, 117)}…` : tx;
-  });
 
   const progressAction = nextStudentProgressAction(data, student, today);
   const progressActionRange =
@@ -507,30 +442,6 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
     t,
   );
 
-  const attText = attendance.length ? attendance.map(([a, n]) => `${a} ${n}`).join(', ') : 'none logged';
-  const goalBlocks = goals.map((s) => {
-    const lines = [`${s.goal.goal.toUpperCase()} (${s.goal.nickname})`];
-    if (s.goal.fullGoal) lines.push(`Goal: ${s.goal.fullGoal}`);
-    lines.push(
-      `Sessions targeted: ${s.sessions} | Avg: ${s.avg === null ? '—' : `${s.avg}%`} from ${s.cnt} scores | By level: ${s.byLevel}`,
-    );
-    lines.push(`Latest rating: ${s.latestRating || '—'} | Latest support: ${s.latestSupport || '—'}`);
-    const entryText = s.entries.length
-      ? s.entries
-          .map((e, i) => `#${i + 1} ${[e.score || 'no score', levelText(e), e.rating, e.support].filter(Boolean).join(', ')}`)
-          .join('; ')
-      : 'none logged';
-    lines.push(`Session data in order (score, level, rating, support): ${entryText}`);
-    return lines.join('\n');
-  });
-  const notes = inRange
-    .filter((l) => l.notes || l.groupNotes)
-    .map((l) => [l.groupNotes && `Group: ${l.groupNotes}`, l.notes].filter(Boolean).join(' / '));
-  const exportText =
-    `PROGRESS REPORT DATA: ${first}, ${label}\nAttendance: ${attText}\n\n` +
-    (goalBlocks.length ? goalBlocks.join('\n\n') : 'No goals found') +
-    `\n\nSession notes: ${notes.length ? notes.join('; ') : 'none'}`;
-
   return {
     student,
     first,
@@ -543,7 +454,6 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
     tracker,
     lastContact,
     contactsInRange: contacts.filter((c) => c.date >= from && c.date <= to).length,
-    recentContacts,
     nextProgressDue,
     progressAction,
     progressActionRange,
@@ -551,6 +461,5 @@ export function computeSnapshot(data: AppData, studentId: string, period: SnapPe
     serviceCoverage,
     goals,
     recentSessions: inRange.slice(-10).reverse(),
-    exportText,
   };
 }

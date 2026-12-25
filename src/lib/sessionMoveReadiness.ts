@@ -8,7 +8,6 @@ import { SLOT_MIN, effectivePlanStudentIds, fmtClock, fmtRange, plansOn } from '
 import { liveDrafts, normalizePlannedOccurrence, samePlannedOccurrence } from './sessionDraft';
 import {
   applyStudentMove,
-  composeReadinessGuards,
   evaluateStudentMove,
   type StudentMoveApplyResult,
   type StudentMoveDestination,
@@ -20,14 +19,14 @@ import {
 } from './sessionMove';
 import {
   evaluateOccurrenceMove,
+  participantSummaryLabel,
   type OccurrenceMoveOptions,
   type OccurrenceMovePlanResult,
   type OccurrenceMoveSource,
   type SourceOccurrenceReadiness,
 } from './sessionOccurrenceMove';
 import type { DragMoveCandidateEvaluator } from './sessionDragAvailability';
-import { mapMoveOverride } from './sessionMoveShared';
-import { DEFAULT_HOUR_HEIGHT_PX, minuteFromOffsetPx } from './sessionWeekGridGeometry';
+import { commitMoveWithStore, mapMoveEvaluationForDrag } from './sessionMoveShared';
 import type { AppData, ISODate, PlannedSession } from './types';
 
 export const DRAG_THRESHOLD_PX = 6;
@@ -72,10 +71,6 @@ export interface EligibleJoinTarget {
   evaluation: StudentMovePlanResult;
 }
 
-export interface StudentMoveCommitResult extends StudentMoveApplyResult {
-  undoLabel?: string;
-}
-
 export interface DragPointerPoint {
   clientX: number;
   clientY: number;
@@ -115,11 +110,6 @@ export interface ResolvedGridDropTarget {
     targetPlanId?: string;
   };
 }
-
-export type GridDropDestinationResolver = (
-  point: DragPointerPoint,
-  source: StudentMoveSource,
-) => ResolvedGridDropTarget | null;
 
 export type UnifiedGridDropDestinationResolver = (
   point: DragPointerPoint,
@@ -240,45 +230,39 @@ export function checkTargetOccurrenceReadiness(
 }
 
 /**
- * Create a reusable `StudentMoveReadinessGuard` enforcing exact normalized `plannedOccurrence`
+ * `StudentMoveReadinessGuard` enforcing exact normalized `plannedOccurrence`
  * checks for source participant only and read-only target occurrence once any logging started.
  */
-export function createExactOccurrenceReadinessGuard(
-  extraGuard?: StudentMoveReadinessGuard | null,
-): StudentMoveReadinessGuard {
-  const baseGuard: StudentMoveReadinessGuard = (ctx) => {
-    const out: SessionMoveReadinessBlocker[] = [];
-    const sourceCheck = checkSourceParticipantReadiness(ctx.data, {
-      studentId: ctx.request.studentId,
-      sourcePlanId: ctx.request.sourcePlanId,
-      sourceDate: ctx.request.sourceDate,
-    });
-    out.push(...sourceCheck.blockers);
+export const exactOccurrenceReadinessGuard: StudentMoveReadinessGuard = (ctx) => {
+  const out: SessionMoveReadinessBlocker[] = [];
+  const sourceCheck = checkSourceParticipantReadiness(ctx.data, {
+    studentId: ctx.request.studentId,
+    sourcePlanId: ctx.request.sourcePlanId,
+    sourceDate: ctx.request.sourceDate,
+  });
+  out.push(...sourceCheck.blockers);
 
-    if (ctx.request.destination.kind === 'existing-occurrence') {
-      const targetCheck = checkTargetOccurrenceReadiness(
-        ctx.data,
-        ctx.request.destination.targetPlanId,
-        ctx.request.destination.targetDate,
-      );
-      out.push(...targetCheck.blockers);
-    }
+  if (ctx.request.destination.kind === 'existing-occurrence') {
+    const targetCheck = checkTargetOccurrenceReadiness(
+      ctx.data,
+      ctx.request.destination.targetPlanId,
+      ctx.request.destination.targetDate,
+    );
+    out.push(...targetCheck.blockers);
+  }
 
-    return out;
-  };
-
-  return extraGuard ? composeReadinessGuards(baseGuard, extraGuard) : baseGuard;
-}
+  return out;
+};
 
 /** Evaluate a student move with the exact-occurrence readiness guard always enforced. */
 export function evaluateStudentMoveWithReadiness(
   data: AppData,
   request: StudentMoveRequest,
-  opts: StudentMoveOptions = {},
+  opts: Omit<StudentMoveOptions, 'readinessGuard'> = {},
 ): StudentMovePlanResult {
   return evaluateStudentMove(data, request, {
     ...opts,
-    readinessGuard: createExactOccurrenceReadinessGuard(opts.readinessGuard),
+    readinessGuard: exactOccurrenceReadinessGuard,
   });
 }
 
@@ -304,16 +288,12 @@ function buildMoveUndoLabel(
 export function applyStudentMoveWithReadiness(
   data: AppData,
   request: StudentMoveRequest,
-  opts: StudentMoveOptions = {},
-): StudentMoveCommitResult {
-  const result = applyStudentMove(data, request, {
+  opts: Omit<StudentMoveOptions, 'readinessGuard'> = {},
+): StudentMoveApplyResult {
+  return applyStudentMove(data, request, {
     ...opts,
-    readinessGuard: createExactOccurrenceReadinessGuard(opts.readinessGuard),
+    readinessGuard: exactOccurrenceReadinessGuard,
   });
-  return {
-    ...result,
-    undoLabel: result.applied ? buildMoveUndoLabel(data, request, result) : undefined,
-  };
 }
 
 /**
@@ -325,25 +305,14 @@ export function commitStudentMoveWithStore(
   setData: (fn: (d: AppData) => AppData, undoLabel?: string) => boolean,
   currentData: AppData,
   request: StudentMoveRequest,
-  opts: StudentMoveOptions = {},
-): StudentMoveCommitResult {
-  const preview = evaluateStudentMoveWithReadiness(currentData, request, opts);
-  const undoLabel = buildMoveUndoLabel(currentData, request, preview);
-  let committed: StudentMoveCommitResult | null = null;
-
-  setData((latestData) => {
-    const res = applyStudentMoveWithReadiness(latestData, request, opts);
-    committed = res;
-    return res.applied ? res.data : latestData;
-  }, undoLabel);
-
-  return (
-    committed ?? {
-      ...preview,
-      applied: false,
-      data: currentData,
-      undoLabel: undefined,
-    }
+  opts: Omit<StudentMoveOptions, 'readinessGuard'> = {},
+): StudentMoveApplyResult {
+  return commitMoveWithStore(
+    setData,
+    currentData,
+    (d) => evaluateStudentMoveWithReadiness(d, request, opts),
+    (d) => applyStudentMoveWithReadiness(d, request, opts),
+    (d, preview) => buildMoveUndoLabel(d, request, preview),
   );
 }
 
@@ -356,7 +325,7 @@ export function listEligibleJoinTargets(
   data: AppData,
   source: StudentMoveSource,
   targetDate: ISODate,
-  opts: Omit<StudentMoveOptions, 'allowOverrides'> & { includeBlocked?: boolean } = {},
+  opts: Omit<StudentMoveOptions, 'allowOverrides' | 'readinessGuard'> = {},
 ): EligibleJoinTarget[] {
   if (!parseISO(targetDate)) return [];
   const asOf = opts.asOf ?? todayISO();
@@ -382,8 +351,6 @@ export function listEligibleJoinTargets(
       },
       opts,
     );
-
-    if (!opts.includeBlocked && evaluation.status === 'blocked') continue;
 
     const participantNames = participantIds.map((id) => {
       const s = byId.get(id);
@@ -418,36 +385,6 @@ export function hasExceededDragThreshold(
   return dx * dx + dy * dy >= thresholdPx * thresholdPx;
 }
 
-/** Snap a vertical pixel offset inside a day column to the 15-minute schedule grid. */
-export function snapOffsetToSlot(
-  offsetPx: number,
-  rangeStartMin: number,
-  rangeEndMin: number,
-  hourHeightPx = DEFAULT_HOUR_HEIGHT_PX,
-  slotMinutes = DRAG_SNAP_MINUTES,
-): number {
-  return minuteFromOffsetPx(offsetPx, rangeStartMin, rangeEndMin, hourHeightPx, slotMinutes);
-}
-
-/**
- * Snap a card-top vertical pixel offset inside a day column to the nearest 15-minute grid slot.
- * Used when `grabOffsetY` preserves the source card's top edge so dropping at the same position
- * (even with subpixel rounding or minor horizontal-drag jitter) never accidentally shifts slots.
- */
-export function snapCardOffsetToSlot(
-  offsetPx: number,
-  rangeStartMin: number,
-  rangeEndMin: number,
-  hourHeightPx = DEFAULT_HOUR_HEIGHT_PX,
-  slotMinutes = DRAG_SNAP_MINUTES,
-): number {
-  const safeOffset = Math.max(0, offsetPx);
-  const rawMin = rangeStartMin + (safeOffset / hourHeightPx) * 60;
-  const snapped = Math.round(rawMin / slotMinutes) * slotMinutes;
-  const maxStart = Math.max(rangeStartMin, rangeEndMin - slotMinutes);
-  return Math.max(rangeStartMin, Math.min(maxStart, snapped));
-}
-
 /**
  * Build a clear blocked evaluation when a whole-occurrence drag targets another occupied session card.
  * Whole-occurrence moves never merge into existing sessions.
@@ -473,22 +410,13 @@ export function buildOccupiedOccurrenceBlockResult(
 }
 
 /**
- * Determine the required drop action for a whole-occurrence pointer drag.
- * - Dropping onto another scheduled session card ALWAYS blocks merge with a clear reason.
+ * Determine the required drop action for a whole-occurrence pointer drag onto an open time slot.
  * - Dropping onto an open time slot with allowed overlap/availability conflicts requires explicit confirmation.
  * - Only commits directly on a clean, ready empty-slot drop.
  */
 export function decideOccurrencePointerDropOutcome(
-  destination: StudentMoveDestination,
   evaluation: OccurrenceMovePlanResult,
-  sourceReadiness?: SourceOccurrenceReadiness | null,
 ): OccurrencePointerDropDecision {
-  if (destination.kind === 'existing-occurrence') {
-    return {
-      action: 'block',
-      evaluation: buildOccupiedOccurrenceBlockResult(sourceReadiness),
-    };
-  }
   if (evaluation.status === 'blocked') {
     return { action: 'block', evaluation };
   }
@@ -506,7 +434,7 @@ export function decideOccurrencePointerDropOutcome(
 export function createOccurrenceMoveCandidateEvaluator(
   data: AppData,
   source: OccurrenceMoveSource,
-  opts: Pick<OccurrenceMoveOptions, 'asOf' | 'readinessGuard'> = {},
+  opts: Pick<OccurrenceMoveOptions, 'asOf'> = {},
 ): DragMoveCandidateEvaluator {
   return (candidate) => {
     const result = evaluateOccurrenceMove(
@@ -522,13 +450,7 @@ export function createOccurrenceMoveCandidateEvaluator(
       },
       opts,
     );
-    return {
-      status: result.status,
-      canApply: result.canApply,
-      requiresConfirmation: result.requiresConfirmation,
-      blockers: result.blockers.map((b) => ({ code: b.code })),
-      overrides: result.overrides.map(mapMoveOverride),
-    };
+    return mapMoveEvaluationForDrag(result);
   };
 }
 
@@ -542,14 +464,7 @@ export function formatOccurrenceParticipantsSummary(
   if (!plan) return { label: 'Session', participantIds: [] };
   const participantIds = effectivePlanStudentIds(data, plan, source.sourceDate, asOf ?? todayISO());
   if (participantIds.length === 0) return { label: 'Session', participantIds };
-  const names = participantIds.map((id) => studentShortLabel(data, id));
-  const label =
-    names.length === 1
-      ? names[0]
-      : names.length === 2
-        ? `${names[0]} & ${names[1]}`
-        : `${names[0]}, ${names[1]} +${names.length - 2}`;
-  return { label, participantIds };
+  return { label: participantSummaryLabel(data, participantIds), participantIds };
 }
 
 /**

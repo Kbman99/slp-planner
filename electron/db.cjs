@@ -5,7 +5,6 @@
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
-const localBackups = require('./localBackups.cjs');
 
 const COLLECTIONS = [
   'students',
@@ -179,11 +178,6 @@ function open(file) {
 
     finishLockCleanup() {
       db.exec('UPDATE app_lock SET cleanup_pending = 0 WHERE id = 1');
-    },
-
-    /** First write of each day snapshots the database into backupDir (keeps the newest 30). */
-    backupDaily(backupDir) {
-      localBackups.backupDaily(this, backupDir);
     },
 
     /** Write a compact copy of the whole database, encrypted rows as they are, to a file that doesn't exist yet. */

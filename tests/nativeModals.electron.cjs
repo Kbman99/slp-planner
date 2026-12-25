@@ -1,12 +1,9 @@
 // Run by nativeModals.test.mjs: the Electron side, used both as the main process and as the window's preload.
 const path = require('node:path');
-const fs = require('node:fs');
 const dir = process.env.SLP_MODAL_TEST_DIR;
 
 if (process.type === 'renderer') {
   const { ipcRenderer } = require('electron');
-  const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
-  const none = async () => {};
   const t = (window.__t = {
     consent: new URLSearchParams(location.search).has('ask') ? null : false,
     answers: [],
@@ -29,10 +26,7 @@ if (process.type === 'renderer') {
     t.urls.delete(url);
     revokeObjectURL.call(URL, url);
   };
-  window.desktop = {
-    load: async () => data,
-    apply: none,
-    replaceAll: none,
+  window.desktop = require('./desktopStub.cjs')(dir, {
     saveFile: async () => false,
     savePdf: async () => {
       throw new Error('EBUSY: synthetic');
@@ -41,24 +35,14 @@ if (process.type === 'renderer') {
       if (t.holdPdf) await new Promise((finish, fail) => t.pdfs.push({ finish, fail: () => fail(new Error('synthetic')) }));
       return ipcRenderer.invoke('pdf');
     },
-    appVersion: async () => '0.0.0',
-    isDev: async () => false,
-    backupStatus: none,
-    lock: { status: async () => ({ enabled: false, unlocked: true }) },
-    updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
     telemetry: {
       consent: async () => ({ value: t.consent, changed: false }),
       setConsent: async (yes) => {
         t.answers.push(yes);
         return true;
       },
-      track() {},
-      pending: async () => ({ counts: {}, sessionSteps: [] }),
     },
     report: {
-      diagnostics: async () => ({}),
-      names() {},
-      lastCrash: async () => '',
       send: async (report) => {
         await new Promise((r) => setTimeout(r, 50));
         if (t.failSend) throw new Error('Synthetic failure');
@@ -66,49 +50,20 @@ if (process.type === 'renderer') {
         return { id: 'TEST-1' };
       },
     },
-  };
+  });
 } else {
   const assert = require('node:assert/strict');
-  const { app, BrowserWindow, ipcMain, session } = require('electron');
-  app.setPath('userData', path.join(dir, 'profile'));
-  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  const { ipcMain } = require('electron');
+  const openPage = require('./electronPage.cjs');
 
-  const run = async () => {
-    const outbound = [];
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => {
-      const web = /^(https?|wss?):/i.test(d.url);
-      if (web) outbound.push(d.url);
-      done({ cancel: web });
-    });
-    const win = new BrowserWindow({ enableLargerThanScreen: true,
-      show: false,
-      width: 1280,
-      height: 860,
-      skipTaskbar: true,
-      opacity: 0,
-      webPreferences: { preload: __filename, contextIsolation: false, sandbox: false, plugins: true, backgroundThrottling: false },
-    });
-    // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-    win.setSize(1280, 860);
-    // Shown but see-through, and without taking focus: a hidden window draws no frames, and dialogs close on a frame.
-    win.setIgnoreMouseEvents(true);
-    win.showInactive();
-    const wc = win.webContents;
-    const errors = [];
-    wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
+  openPage({
+    dir,
+    preload: __filename,
+    plugins: true,
+    occlusion: true,
+    ignoreErrors: /Print preview failed|PDF not saved from preview/,
+  }, async ({ wc, js, sleep, until, eq, step }) => {
     ipcMain.handle('pdf', () => wc.printToPDF({ pageSize: 'Letter', printBackground: true }));
-
-    const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const until = async (expr, what = expr) => {
-      for (let i = 0; i < 200; i++) {
-        if (await js(`return Boolean(${expr})`)) return;
-        await sleep(25);
-      }
-      const at = await js('return document.body.innerText.slice(0, 600)');
-      throw new Error(`Timed out waiting for ${what}\n${errors.join('\n')}\n${at}`);
-    };
-    const eq = async (expr, expected, message) => assert.deepEqual(await js(`return ${expr}`), expected, message ?? expr);
     const key = async (keyCode, modifiers = []) => {
       wc.focus();
       wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
@@ -122,7 +77,6 @@ if (process.type === 'renderer') {
     const clickText = (text, within = 'document') =>
       js(`const b = [...${within}.querySelectorAll('button')].find((b) => b.innerText.trim() === ${JSON.stringify(text)}); if (!b) throw new Error('No button ' + ${JSON.stringify(text)}); b.focus(); b.click();`);
     const TITLE = `document.querySelector('.snap-bar') && document.querySelector('.page h1')?.innerText`;
-    const step = (name) => console.log(`- ${name}`);
 
     const start = async (search = '') => {
       await wc.loadFile(path.join(dir, 'dist', 'index.html'), { search });
@@ -306,18 +260,5 @@ if (process.type === 'renderer') {
     await until(`!document.querySelector('dialog')`);
     await key('Z', ['control']);
     await eq(`Boolean(${undoButton})`, false, 'Ctrl+Z still works when the modal is closed');
-
-    assert.deepEqual(outbound, [], 'nothing tried to reach the web');
-    const unexpected = errors.filter((m) => !/Print preview failed|PDF not saved from preview/.test(m));
-    assert.deepEqual(unexpected, []);
-    console.log('all checks passed');
-  };
-
-  app.whenReady().then(run).then(
-    () => app.exit(0),
-    (e) => {
-      console.log(e.stack);
-      app.exit(1);
-    },
-  );
+  });
 }

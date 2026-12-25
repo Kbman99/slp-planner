@@ -1,12 +1,9 @@
 // Short Week grid cards end on a whole line: the roster gets only the name rows that fit under the time row.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 
 let loader, grid;
 before(async () => {
@@ -46,6 +43,8 @@ test('a short group card keeps its names on one row; taller cards clamp the rost
   const html = renderToStaticMarkup(
     React.createElement(grid.SessionWeekGrid, {
       days,
+      selectedEventId: null,
+      emptyState: { title: 'No sessions scheduled this week' },
       schoolStartMin: 8 * 60,
       schoolEndMin: 13 * 60,
       events: [event('short', 8 * 60, 30, 3, { note: 'Bring cards' }), event('tall', 10 * 60, 60, 6)],

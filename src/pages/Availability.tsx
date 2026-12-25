@@ -7,7 +7,7 @@ import { useDialogs } from '../components/Dialog';
 import { EmptyState } from '../components/Mascot';
 import { useNav } from '../lib/nav';
 import { CalendarViews } from '../components/CalendarOverview';
-import { Page, useFindShortcut } from '../components/Page';
+import { ARIA_MOD, MOD, Page, useFindShortcut } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
 import {
   applyPaint,
@@ -760,8 +760,9 @@ export default function Availability() {
             ref={searchRef}
             type="search"
             className="search"
-            placeholder="Find a student… (Ctrl+F)"
+            placeholder={`Find a student… (${MOD}+F)`}
             aria-label="Find a student by name, grade or teacher"
+            aria-keyshortcuts={`${ARIA_MOD}+F`}
             title="Enter goes to the first match"
             value={query}
             onChange={(e) => filterBy({ query: e.target.value })}

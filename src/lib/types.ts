@@ -187,8 +187,6 @@ export interface InitialEvalChecklist extends CaseloadEvalChecklist {
   caseHistory: boolean;
 }
 
-export const QUALIFIES_OPTIONS = ['Yes - my caseload', 'Yes - not mine', 'No'] as const;
-
 /** INITIAL EVALS tab (students not yet on caseload). */
 export interface InitialEval {
   id: string;
@@ -203,7 +201,7 @@ export interface InitialEval {
   referralDate: ISODate;
   consentDate: ISODate;
   peerReviewBy: ISODate;
-  /** Eval due date; when '' the app shows consentDate + settings.initialEvalDays. */
+  /** Eval due date; when '' the app uses the Texas school-day rule target. */
   evalDue: ISODate;
   assessmentDate: ISODate;
   /**
@@ -459,6 +457,8 @@ export interface PlannedSessionParticipantException {
   add?: string[];
   /** Student IDs removed from this single occurrence date only (does not alter the recurring template). */
   remove?: string[];
+  /** True when the entire repeating occurrence on this date was moved/vacated, so later roster additions stay absent. */
+  vacated?: boolean;
 }
 
 /** A session planned ahead: one date, or repeating every N weeks on the given weekdays. */
@@ -536,8 +536,6 @@ export interface Settings {
   lists: DropdownLists;
   progressDue: Record<Quarter, ISODate>;
   tracker: TrackerSettings;
-  /** Days from consent to initial eval due date (sheet header: 40). */
-  initialEvalDays: number;
   /** Days from consent to caseload-eval IEP due date (sheet: 60). */
   caseloadEvalDays: number;
   /** District target: days from a locked initial eval to the initial ARD (AISD: 20; the legal limit is 30). */

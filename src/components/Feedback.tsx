@@ -27,7 +27,7 @@ export function ReportProvider({ children }: { children: ReactNode }) {
   // The error log is written by the desktop side, which can't tell a name from any other word.
   const { students, initialEvals, staff, ageCalc } = data;
   const { userName } = data.settings;
-  useEffect(() => window.desktop?.report.names?.(collectPiiTerms(data)), [students, initialEvals, staff, ageCalc, userName]);
+  useEffect(() => window.desktop?.report.names(collectPiiTerms(data)), [students, initialEvals, staff, ageCalc, userName]);
   const api = useMemo<Reports>(() => ({ open: (kind, about) => setState({ kind, about }) }), []);
   return (
     <Ctx.Provider value={api}>

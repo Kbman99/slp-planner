@@ -1,19 +1,8 @@
 // End-to-end synthetic Electron check for LogSession foundation: optional Start time, explicit plannedOccurrence,
 // Load plan, draft save/resume, date edit preserving original occurrence, and Save & next across same-day plans.
-import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
+import { electronSkip, runElectron } from './electronRunner.mjs';
 import { createTestLoader } from './viteLoader.mjs';
-
-const root = fileURLToPath(new URL('..', import.meta.url));
-const needsDisplay = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 
 async function fixture() {
   const loader = await createTestLoader();
@@ -87,28 +76,7 @@ async function fixture() {
 
 test('LogSession carries optional Start time and plannedOccurrence through Load plan, draft resume, date edit, and Save & next', {
   timeout: 120_000,
-  skip: needsDisplay ? 'Electron integration requires a graphical session' : false,
+  skip: electronSkip,
 }, async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'slp-log-foundation-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  await writeFile(path.join(dir, 'data.json'), JSON.stringify(await fixture()));
-  await build({
-    root,
-    configFile: false,
-    plugins: [react()],
-    base: './',
-    logLevel: 'error',
-    build: { outDir: path.join(dir, 'dist'), emptyOutDir: true, chunkSizeWarningLimit: 2000, reportCompressedSize: false },
-  });
-  const electron = createRequire(import.meta.url)('electron');
-  const env = { ...process.env, SLP_LOG_FOUNDATION_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const app = spawn(electron, [path.join(root, 'tests', 'logSessionFoundation.electron.cjs')], { env });
-  t.signal.addEventListener('abort', () => app.kill(), { once: true });
-  let out = '';
-  app.stdout.on('data', (d) => (out += d));
-  app.stderr.on('data', (d) => (out += d));
-  const code = await new Promise((resolve, reject) => app.on('error', reject).on('close', resolve));
-  assert.equal(code, 0, out);
-  assert.match(out, /all checks passed/, out);
+  await runElectron(t, 'logSessionFoundation', { envVar: 'SLP_LOG_FOUNDATION_DIR', prefix: 'slp-log-foundation-', data: await fixture() });
 });

@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createTestLoader } from './viteLoader.mjs';
 
-let loader, rules, days, evals, agenda, iepAgenda, dashboard, dates, defaults;
+let loader, rules, days, evals, dueMarks, agenda, iepAgenda, dashboard, dates, defaults;
 before(async () => {
   loader = await createTestLoader();
-  [rules, days, evals, agenda, iepAgenda, dashboard, dates, defaults] = await Promise.all([
-    loader.loadLib('texasRules'), loader.loadLib('schoolDays'), loader.loadLib('evals'), loader.loadLib('caseloadEvalAgenda'),
+  [rules, days, evals, dueMarks, agenda, iepAgenda, dashboard, dates, defaults] = await Promise.all([
+    loader.loadLib('texasRules'), loader.loadLib('schoolDays'), loader.loadLib('evals'), loader.loadLib('dueMarks'), loader.loadLib('caseloadEvalAgenda'),
     loader.loadLib('iepAgenda'), loader.loadLib('dashboard'), loader.loadLib('dates'), loader.loadLib('defaults'),
   ]);
 });
@@ -191,7 +191,7 @@ test('shorter district ARD target never triggers the summer 15th-school-day fall
   assert.equal(evals.initialArdDue(summerReport, d.settings, '2027-07-26'), '2027-08-14');
   // Once the 20-day district target passes, fall back to the legal 30th day (8/24), never 9/03.
   assert.equal(evals.initialArdDue(summerReport, d.settings, '2027-08-15'), '2027-08-24');
-  assert.equal(evals.pastInitialArdTarget(summerReport, d.settings, '2027-08-15'), true);
+  assert.equal(dueMarks.ardMark(summerReport, d.settings, '2027-08-15').passed, true);
 
   // Report written 5/05 (not June 30 case): legal 30th day 6/04 IS in summer -> 9/03; 20-day target 5/25 falls back to 9/03 after 5/25.
   const mayReport = {
@@ -203,7 +203,7 @@ test('shorter district ARD target never triggers the summer 15th-school-day fall
   assert.equal(evals.initialArdLegal(mayReport, d.settings, '2027-05-10').date, '2027-09-03');
   assert.equal(evals.initialArdDue(mayReport, d.settings, '2027-05-10'), '2027-05-25');
   assert.equal(evals.initialArdDue(mayReport, d.settings, '2027-05-26'), '2027-09-03');
-  assert.equal(evals.pastInitialArdTarget(mayReport, d.settings, '2027-05-26'), true);
+  assert.equal(dueMarks.ardMark(mayReport, d.settings, '2027-05-26').passed, true);
 });
 
 test('summer ESY exception surfaces as urgent without inventing a deadline', () => {

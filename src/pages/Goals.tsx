@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Award, ChevronRight, Clock, Minus, Plus, Search, Target, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Award, ChevronRight, Clock, Minus, Plus, Target, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { Confetti } from '../components/Confetti';
 import { DataTable, type Column } from '../components/DataTable';
 import { useDialogs } from '../components/Dialog';
@@ -7,12 +7,12 @@ import { GoalDrawer } from '../components/GoalDrawer';
 import { MasteredSticker } from '../components/MasteredSticker';
 import { Mascot } from '../components/Mascot';
 import { useLogSession } from '../components/LogSession';
-import { IconChip, Page, Stat, useFindShortcut } from '../components/Page';
+import { IconChip, Page, Stat, StudentSearch, useFindShortcut } from '../components/Page';
 import { GoalSpark } from '../components/charts';
 import { Select, toOpts } from '../components/cells';
 import { fmtMD, todayISO } from '../lib/dates';
 import { newGoal } from '../lib/defaults';
-import { goalProgress, goalTitle, isClosedGoal, stampMastered, type GoalProgress } from '../lib/goalProgress';
+import { deleteGoalConfirm, goalProgress, goalTitle, isClosedGoal, nextGoalNumber, stampMastered, type GoalProgress } from '../lib/goalProgress';
 import { useNav, useVisitState } from '../lib/nav';
 import { activeStudents, canHaveSessions, firstNameOf, fullName, listName, nameMatches, personName, studentOptions } from '../lib/people';
 import { useStore } from '../lib/store';
@@ -91,14 +91,10 @@ export default function Goals() {
     track('feature', 'goal_mastered');
   };
 
-  const nextNumber = (studentId: string) => {
-    const used = new Set(data.goals.filter((g) => g.studentId === studentId && !isClosedGoal(g)).map((g) => g.goal));
-    return GOAL_NUMBERS.find((n) => !used.has(n)) ?? '';
-  };
   const matched = query ? activeStudents(data).filter((s) => nameMatches(fullName(s), query)) : [];
   const keep = (studentId: string) => nameMatches(personName(data, studentId), query);
   const create = (studentId = view === 'table' ? who : matched.length === 1 ? matched[0].id : '') =>
-    setEditor({ goal: { ...newGoal(), studentId, goal: studentId ? nextNumber(studentId) : '', status: 'Active' }, isNew: true });
+    setEditor({ goal: { ...newGoal(), studentId, goal: studentId ? nextGoalNumber(data, studentId) : '', status: 'Active' }, isNew: true });
 
   // Ctrl+F (Cmd+F on a Mac) jumps to the page's search box instead of the browser's find, unless a panel is open.
   useFindShortcut();
@@ -129,16 +125,7 @@ export default function Goals() {
   };
 
   const deleteGoal = async (g: Goal) => {
-    const used = data.sessionLogs.filter((l) => l.goals.some((x) => x.goalId === g.id)).length;
-    const ok = await confirm({
-      title: `Delete "${g.nickname || g.goal || 'this goal'}"?`,
-      message: used
-        ? `Scores in ${used} logged ${used === 1 ? 'session' : 'sessions'} will stay. Their notes will show “IEP goal targets” in place of the goal name.`
-        : undefined,
-      confirmLabel: 'Delete goal',
-      danger: true,
-    });
-    if (!ok) return;
+    if (!(await confirm(deleteGoalConfirm(data, g)))) return;
     remove('goals', g.id, deletedLabel('goal', personName(data, g.studentId)));
     setEditor(null);
   };
@@ -154,25 +141,7 @@ export default function Goals() {
       actions={
         <>
           {view === 'progress' ? (
-            <label className="goal-search">
-              <Search size={16} strokeWidth={2.4} aria-hidden />
-              <input
-                type="search"
-                className="search"
-                placeholder="Find a student  (Ctrl+F)"
-                aria-label="Find a student"
-                aria-keyshortcuts="Control+F"
-                value={query}
-                onChange={(e) => find(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape' && query) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setQuery('');
-                  }
-                }}
-              />
-            </label>
+            <StudentSearch value={query} onChange={find} onClear={() => setQuery('')} />
           ) : (
             <Select value={who} options={studentOptions(data)} onCommit={setWho} className="filter" placeholder="All students" />
           )}
@@ -281,7 +250,7 @@ interface Group {
 const byNumber = (a: Goal, b: Goal) => a.goal.localeCompare(b.goal) || a.nickname.localeCompare(b.nickname);
 
 /** Students on the caseload with their goals; goals whose student is gone or dismissed still show under their name. */
-function groupGoals(data: AppData, keep: (studentId: string) => boolean): { groups: Group[]; noGoals: { id: string; name: string }[] } {
+function groupGoals(data: AppData, keep: (studentId: string) => boolean): { groups: Group[]; noGoals: { id: string; name: string; closed: number }[] } {
   const groups = new Map<string, Group>();
   for (const s of activeStudents(data)) groups.set(s.id, { id: s.id, name: listName(data, s), active: [], closed: [] });
   for (const g of data.goals) {
@@ -297,7 +266,7 @@ function groupGoals(data: AppData, keep: (studentId: string) => boolean): { grou
   for (const g of all) g.active.sort(byNumber), g.closed.sort(byNumber);
   return {
     groups: all.filter((g) => g.active.length),
-    noGoals: all.filter((g) => !g.active.length && g.id).map(({ id, name }) => ({ id, name })),
+    noGoals: all.filter((g) => !g.active.length && g.id).map(({ id, name, closed }) => ({ id, name, closed: closed.length })),
   };
 }
 
@@ -413,20 +382,17 @@ function GoalBoard({ data, keep, query, progress, fresh, onEdit, onAdd, onMaster
         <section className="goal-student goal-none" aria-labelledby="goal-none-title" data-area="no_goals">
           <header className="goal-student-head"><h2 id="goal-none-title">No active goals</h2></header>
           <ul className="goal-list">
-            {noGoals.map((s) => {
-              const closed = groupClosedCount(data, s.id);
-              return (
-                <li key={s.id} className="goal-none-row">
-                  <span>
-                    <strong>{s.name}</strong>
-                    {closed > 0 && <span className="goal-row-detail">{closed} {closed === 1 ? 'goal' : 'goals'} mastered or discontinued</span>}
-                  </span>
-                  <button type="button" className="btn btn-quiet btn-small" onClick={() => onAdd(s.id)}>
-                    <Plus size={15} strokeWidth={2.4} aria-hidden /> Add goal
-                  </button>
-                </li>
-              );
-            })}
+            {noGoals.map((s) => (
+              <li key={s.id} className="goal-none-row">
+                <span>
+                  <strong>{s.name}</strong>
+                  {s.closed > 0 && <span className="goal-row-detail">{s.closed} {s.closed === 1 ? 'goal' : 'goals'} mastered or discontinued</span>}
+                </span>
+                <button type="button" className="btn btn-quiet btn-small" onClick={() => onAdd(s.id)}>
+                  <Plus size={15} strokeWidth={2.4} aria-hidden /> Add goal
+                </button>
+              </li>
+            ))}
           </ul>
         </section>
       )}
@@ -449,8 +415,8 @@ function GoalSide({ data, keep, progress, fresh, onEdit, onMastered }: {
   const logSession = useLogSession();
   const mine = [...progress.values()].filter((p) => keep(p.goal.studentId));
   const ready = mine.filter((p) => p.trend === 'atTarget');
-  // Goals can't be worked on before the student enrolls, so those waiting aren't overdue for a look.
-  const waiting = new Set(data.students.filter((s) => !canHaveSessions(s, todayISO())).map((s) => s.id));
+  // Goals can't be worked on before the student enrolls or after dismissal, so those students aren't overdue for a look.
+  const waiting = new Set(data.students.filter((s) => s.dismissed || !canHaveSessions(s, todayISO())).map((s) => s.id));
   const look = mine
     .filter((p) => (p.trend === 'stale' || p.trend === 'dipping') && !waiting.has(p.goal.studentId))
     .sort((a, b) => (a.trend === b.trend ? a.lastWorked.localeCompare(b.lastWorked) : a.trend === 'stale' ? -1 : 1));
@@ -526,6 +492,3 @@ function GoalSide({ data, keep, progress, fresh, onEdit, onMastered }: {
     </aside>
   );
 }
-
-const groupClosedCount = (data: AppData, studentId: string) =>
-  data.goals.filter((g) => g.studentId === studentId && isClosedGoal(g)).length;

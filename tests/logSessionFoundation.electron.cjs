@@ -1,80 +1,20 @@
 // Run by logSessionFoundation.test.mjs: drives the built app in an invisible Electron window with synthetic data.
 const path = require('node:path');
-const fs = require('node:fs');
 const dir = process.env.SLP_LOG_FOUNDATION_DIR;
 
 if (process.type === 'renderer') {
-  const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
   const applied = [];
   window.__TEST_APPLIED__ = applied;
-  const none = async () => {};
-  window.desktop = {
-    load: async () => data,
+  window.desktop = require('./desktopStub.cjs')(dir, {
     apply: async (ops) => {
       applied.push(ops);
     },
-    replaceAll: none,
-    appVersion: async () => '0.0.0',
-    isDev: async () => false,
-    backupStatus: none,
-    lock: { status: async () => ({ enabled: false, unlocked: true }) },
-    updates: { state: async () => ({ status: 'idle' }), check: none, install: none, onState: () => () => {} },
-    telemetry: {
-      consent: async () => ({ value: false, changed: false }),
-      setConsent: none,
-      track() {},
-      pending: async () => ({ counts: {}, sessionSteps: [] }),
-    },
-    report: { diagnostics: async () => ({}), names() {}, lastCrash: async () => '' },
-  };
+  });
 } else {
   const assert = require('node:assert/strict');
-  const { app, BrowserWindow, session } = require('electron');
-  app.setPath('userData', path.join(dir, 'profile'));
+  const openPage = require('./electronPage.cjs');
 
-  const run = async () => {
-    const outbound = [];
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => {
-      const web = /^(https?|wss?):/i.test(d.url);
-      if (web) outbound.push(d.url);
-      done({ cancel: web });
-    });
-    const win = new BrowserWindow({ enableLargerThanScreen: true,
-      show: false,
-      width: 1280,
-      height: 860,
-      skipTaskbar: true,
-      opacity: 0,
-      webPreferences: { preload: __filename, contextIsolation: false, sandbox: false, backgroundThrottling: false },
-    });
-    // Windows and macOS clamp a new window to the screen (CI runners have small ones); resizing afterwards isn't clamped.
-    win.setSize(1280, 860);
-    win.setIgnoreMouseEvents(true);
-    win.showInactive();
-    const wc = win.webContents;
-    const errors = [];
-    wc.on('console-message', (e) => e.level === 'error' && errors.push(e.message));
-
-    const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`);
-    const until = async (expr, what = expr) => {
-      for (let i = 0; i < 200; i++) {
-        if (await js(`return Boolean(${expr})`)) return;
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      const at = await js('return document.body.innerText.slice(0, 900)');
-      throw new Error(`Timed out waiting for ${what}\n${errors.join('\n')}\n${at}`);
-    };
-    const button = (pattern, within = '.page') =>
-      `[...document.querySelectorAll(${JSON.stringify(`${within} button`)})].find((b) => ${pattern}.test(b.innerText.trim()))`;
-    const click = async (pattern, within) => {
-      await until(button(pattern, within), String(pattern));
-      await js(`${button(pattern, within)}.click()`);
-    };
-    const setInput = (selector, text) =>
-      js(`const i = document.querySelector(${JSON.stringify(selector)});
-        const proto = i.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement;
-        Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(i, ${JSON.stringify(text)});
-        i.dispatchEvent(new Event(i.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));`);
+  openPage({ dir, preload: __filename }, async ({ wc, js, until, button, click, setInput }) => {
     const value = (selector) => js(`return document.querySelector(${JSON.stringify(selector)})?.value ?? null`);
     const text = (selector) => js(`return document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`);
 
@@ -166,15 +106,14 @@ if (process.type === 'renderer') {
     await until(`[...document.querySelectorAll('.ls-roster-name')].some((n) => /Maya/.test(n.innerText))`, 'Enter adds the match');
     assert.equal(await js(`return document.querySelectorAll('.ls-roster-name').length`), 1, 'exactly one student added');
 
-    assert.deepEqual(outbound, [], 'no network requests');
-    assert.deepEqual(errors, [], `console errors: ${errors.join('\n')}`);
-    console.log('all checks passed');
-    win.destroy();
-    app.quit();
-  };
-
-  app.whenReady().then(run).catch((e) => {
-    console.error(e);
-    app.exit(1);
+    // 7. R10-03: Typing minutes and pressing Escape while still focused commits and persists the minutes in the draft.
+    await js(`const m = document.querySelector('.ls-minutes-input'); m.focus();`);
+    await setInput('.ls-minutes-input', '45');
+    await pressKey('.ls-minutes-input', 'Escape');
+    await until(`document.querySelector('.page h1')?.innerText.includes('Sessions')`, 'Esc closes logger to Sessions');
+    await new Promise((r) => setTimeout(r, 450));
+    const escDrafts = await js(`return window.__TEST_APPLIED__.flatMap((o) => o.upserts).filter((u) => u.c === 'sessionDrafts').map((u) => JSON.parse(u.data))`);
+    const latestEscDraft = escDrafts[escDrafts.length - 1];
+    assert.equal(latestEscDraft?.draft?.minutes, 45, 'Esc while focused in Minutes must persist 45 in the draft');
   });
 }

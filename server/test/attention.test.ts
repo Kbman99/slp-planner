@@ -79,12 +79,14 @@ test("worsening against the previous range is flagged only when both ranges have
 });
 
 test("flags are sorted by miss size × n", () => {
-  const cur = period([
-    ["_install_day", 100],
-    ["task:add_goal:open", 100], ["task:add_goal:done", 70], // miss 12.5% × 100
-    ["task:log_session:open", 10], ["task:log_session:done", 1], // miss 89% × 10
-  ]);
-  const flags = evaluate(cur, period([]), [rule("task_success")]).filter((f) => f.status === "flag").sort((a, b) => b.severity - a.severity);
+  const p = buildPeriods([
+    { key: "_install_day", version: "1.4.0", cur: 1, n: 100 },
+    { key: "task:log_session:open", version: "1.4.0", cur: 1, n: 10 },
+    { key: "task:log_session:done", version: "1.4.0", cur: 1, n: 1 }, // miss 89% × 10 = 8.9
+    { key: "task:add_goal:open", version: "1.4.0", cur: 1, n: 100 },
+    { key: "task:add_goal:done", version: "1.4.0", cur: 1, n: 70 }, // miss 12.5% × 100 = 12.5
+  ], []);
+  const flags = needsAttention(p).filter((f) => f.status === "flag");
   assert.deepEqual(flags.map((f) => f.item.id), ["add_goal", "log_session"]);
 });
 

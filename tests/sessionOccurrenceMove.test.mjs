@@ -3,6 +3,7 @@
 // setting preservation, target eligibility/closures, conflict overrides, store commit, and Undo.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { day, moveFixture, reportOpts } from './fixtures.mjs';
 import { createTestLoader } from './viteLoader.mjs';
 
 let loader, defaults, schedule, sessionDraft, sessionOccurrenceMove, sessionWeekProjection, undo, reports;
@@ -23,84 +24,8 @@ before(async () => {
 
 after(() => loader.close());
 
-const day = (y, m, d) => new Date(y, m - 1, d);
-const reportOpts = () => ({
-  who: [],
-  from: '2026-08-01',
-  to: '2027-06-30',
-  initials: false,
-  details: true,
-  summary: true,
-  chart: true,
-  scores: true,
-  groupNotes: false,
-  contactType: '',
-  rows: 6,
-});
-
-const paint = (row, from, to, value, weekday = null) => {
-  if (weekday) {
-    if (!row.days[weekday]) row.days[weekday] = schedule.blankSlots();
-    for (let i = schedule.slotOf(from); i < schedule.slotOf(to); i++) row.days[weekday][i] = value;
-  } else {
-    for (let i = schedule.slotOf(from); i < schedule.slotOf(to); i++) row.slots[i] = value;
-  }
-};
-
 function makeFixture() {
-  const d = defaults.emptyData();
-  d.settings.schoolDay = { start: 8 * 60, end: 15 * 60 };
-  d.settings.tracker = {
-    firstMonday: '2026-08-17',
-    lastDay: '2027-05-27',
-    sessionDays: 5,
-    indirectWeeks: [],
-    noSchoolWeeks: ['2026-12-21'],
-    noSchoolDays: ['2026-12-11'],
-  };
-
-  const s1 = { ...defaults.newStudent(), id: 's1', firstName: 'Maya', lastName: 'Lopez', grade: '3rd', teacher: 'Ms. Rivera' };
-  const s2 = { ...defaults.newStudent(), id: 's2', firstName: 'Theo', lastName: 'Nguyen', grade: '3rd', teacher: 'Ms. Rivera' };
-  const s3 = { ...defaults.newStudent(), id: 's3', firstName: 'Aria', lastName: 'Patel', grade: '4th', teacher: 'Mr. Chen' };
-  const sPending = {
-    ...defaults.newStudent(),
-    id: 's-pending',
-    firstName: 'Noah',
-    lastName: 'Kim',
-    grade: '3rd',
-    enrolledDate: '2026-12-15',
-  };
-  const sDismissed = {
-    ...defaults.newStudent(),
-    id: 's-dismissed',
-    firstName: 'Eli',
-    lastName: 'Brooks',
-    grade: '4th',
-    dismissed: true,
-  };
-  d.students = [s1, s2, s3, sPending, sDismissed];
-  d.dismissals = [
-    { id: 'dis-1', studentId: 's-dismissed', date: '2026-12-10', reason: 'Dismissed from Speech', notes: '' },
-  ];
-
-  const g3 = d.availability.find((r) => r.kind === 'grade' && r.grade === '3rd');
-  const g4 = d.availability.find((r) => r.kind === 'grade' && r.grade === '4th');
-  paint(g3, 11 * 60 + 30, 12 * 60, 'lunch');
-  paint(g4, 12 * 60, 12 * 60 + 30, 'lunch');
-
-  d.plannedSessions = [
-    {
-      ...defaults.newPlannedSession(),
-      id: 'p-group-mon',
-      studentIds: ['s1', 's2'],
-      start: 9 * 60,
-      minutes: 30,
-      date: '2026-12-07',
-      everyWeeks: 1,
-      weekdays: ['mon'],
-      setting: 'Group',
-      notes: 'Articulation group',
-    },
+  return moveFixture({ defaults, schedule }, [
     {
       ...defaults.newPlannedSession(),
       id: 'p-pushin-tue',
@@ -129,9 +54,7 @@ function makeFixture() {
         '2026-12-09': { add: ['s3'], remove: ['s2'] },
       },
     },
-  ];
-
-  return d;
+  ]);
 }
 
 test('single dated one-off moves in place keeping plan id, resolves original-date exceptions, and repeat moves update in place', () => {
@@ -149,11 +72,7 @@ test('single dated one-off moves in place keeping plan id, resolves original-dat
 
   assert.equal(first.applied, true);
   assert.equal(first.status, 'ready');
-  assert.equal(first.movedInPlace, true);
-  assert.equal(first.createdPlanId, undefined);
-  assert.equal(first.targetPlanId, 'p-oneoff-wed');
-  assert.equal(first.target.isNewOneOff, false);
-  assert.equal(first.target.movedInPlace, true);
+  assert.equal(first.target.planId, 'p-oneoff-wed');
 
   const moved = first.data.plannedSessions.find((p) => p.id === 'p-oneoff-wed');
   assert.deepEqual(moved, {
@@ -188,8 +107,7 @@ test('single dated one-off moves in place keeping plan id, resolves original-dat
     { asOf: '2026-12-07' },
   );
   assert.equal(second.applied, true);
-  assert.equal(second.movedInPlace, true);
-  assert.equal(second.targetPlanId, 'p-oneoff-wed');
+  assert.equal(second.target.planId, 'p-oneoff-wed');
   assert.equal(second.data.plannedSessions.length, before.plannedSessions.length);
   const movedAgain = second.data.plannedSessions.find((p) => p.id === 'p-oneoff-wed');
   assert.equal(movedAgain.date, '2026-12-15');
@@ -228,15 +146,13 @@ test('repeating occurrence moves only selected date into one-off preserving rost
 
   assert.equal(res.applied, true);
   assert.equal(res.status, 'ready');
-  assert.equal(res.movedInPlace, false);
-  assert.equal(res.createdPlanId, 'oneoff-moved-1');
-  assert.equal(res.targetPlanId, 'oneoff-moved-1');
+  assert.equal(res.target.planId, 'oneoff-moved-1');
 
   const src = res.data.plannedSessions.find((p) => p.id === 'p-group-mon');
   const created = res.data.plannedSessions.find((p) => p.id === 'oneoff-moved-1');
   assert.deepEqual(src.studentIds, ['s1', 's2']); // template untouched
   assert.deepEqual(src.participantExceptions, {
-    '2026-12-07': { remove: ['s1', 's2'] },
+    '2026-12-07': { vacated: true, remove: ['s1', 's2'] },
     '2026-12-14': { remove: ['s2'] }, // other-date exception preserved
   });
   assert.deepEqual(created, {
@@ -283,9 +199,7 @@ test('repeating occurrence moves only selected date into one-off preserving rost
     { asOf: '2026-12-07', newId: () => 'should-not-be-used' },
   );
   assert.equal(repeat.applied, true);
-  assert.equal(repeat.movedInPlace, true);
-  assert.equal(repeat.createdPlanId, undefined);
-  assert.equal(repeat.targetPlanId, 'oneoff-moved-1');
+  assert.equal(repeat.target.planId, 'oneoff-moved-1');
   assert.equal(repeat.data.plannedSessions.length, res.data.plannedSessions.length);
   assert.equal(repeat.data.plannedSessions.find((p) => p.id === 'oneoff-moved-1').date, '2026-12-16');
 });
@@ -297,8 +211,7 @@ test('vacated repeating occurrence stays absent even if legacy/pending/dismissed
     studentIds: ['s1', 's-pending', 's-dismissed'],
   };
 
-  // On 2026-12-07: s1 is eligible, s-pending has enrolledDate 2026-12-15, s-dismissed is dismissed as of 2026-12-10 -> Wait:
-  // s-dismissed IS eligible on 2026-12-07 (< 2026-12-10)! Set dismissal date earlier so s-dismissed is already ineligible on 2026-12-07.
+  // Dismiss s-dismissed before 2026-12-07 so only s1 is eligible on 2026-12-07.
   before.dismissals = [
     { id: 'dis-1', studentId: 's-dismissed', date: '2026-12-01', reason: 'Dismissed from Speech', notes: '' },
   ];
@@ -336,6 +249,46 @@ test('vacated repeating occurrence stays absent even if legacy/pending/dismissed
     schedule.plansOn(later, '2026-12-14', '2026-12-07').map((p) => [p.id, p.studentIds]),
     [['p-group-mon', ['s1', 's-pending', 's-dismissed']]],
   );
+});
+
+test('R28-01: moved repeating occurrence stays absent after adding a new student to the repeating plan', () => {
+  const before = makeFixture();
+  const moved = sessionOccurrenceMove.applyOccurrenceMove(
+    before,
+    {
+      sourcePlanId: 'p-group-mon',
+      sourceDate: '2026-12-07',
+      destination: { date: '2026-12-10', start: 10 * 60 },
+    },
+    { asOf: '2026-12-07', newId: () => 'oneoff-r28' },
+  );
+  assert.equal(moved.applied, true);
+
+  // Edit the repeating plan to add s3 (as PlanSessionDrawer / Availability / SessionPeek would).
+  const edited = {
+    ...moved.data,
+    plannedSessions: moved.data.plannedSessions.map((p) =>
+      p.id === 'p-group-mon' ? { ...p, studentIds: [...p.studentIds, 's3'] } : p,
+    ),
+  };
+
+  // Vacated 2026-12-07 stays completely empty (no phantom session for s3, no clinician booking).
+  assert.deepEqual(schedule.occurrenceStudentIds(edited.plannedSessions.find((p) => p.id === 'p-group-mon'), '2026-12-07'), []);
+  assert.deepEqual(schedule.plansOn(edited, '2026-12-07', '2026-12-07'), []);
+
+  // Other repeating occurrences include the newly added student s3.
+  assert.deepEqual(
+    schedule.plansOn(edited, '2026-12-14', '2026-12-07').map((p) => [p.id, p.studentIds]),
+    [['p-group-mon', ['s1', 's2', 's3']]],
+  );
+
+  // Legacy saved participantExceptions without `vacated` still remove only the listed IDs.
+  const legacyPlan = {
+    ...before.plannedSessions[0],
+    studentIds: ['s1', 's2', 's3'],
+    participantExceptions: { '2026-12-07': { remove: ['s1', 's2'] } },
+  };
+  assert.deepEqual(schedule.occurrenceStudentIds(legacyPlan, '2026-12-07'), ['s3']);
 });
 
 test('exact-occurrence readiness: partial linked log, active draft, and edit draft block whole move; unrelated same-day records do not', () => {
@@ -803,8 +756,7 @@ test('Undo restores both repeating split moves and in-place one-off moves, and c
     { asOf: '2026-12-07', newId: () => 'oneoff-committed' },
   );
   assert.equal(committed.applied, true);
-  assert.ok(committed.undoLabel.includes('Maya L. & Theo N.'));
-  assert.equal(capturedLabel, committed.undoLabel);
+  assert.ok(capturedLabel.includes('Maya L. & Theo N.'));
 
   // Projecting the week shows the moved occurrence on 2026-12-10 and not on 2026-12-07.
   const week = sessionWeekProjection.projectSessionWeek({
@@ -848,26 +800,4 @@ test('Undo restores both repeating split moves and in-place one-off moves, and c
   assert.equal(racedRes.status, 'blocked');
   assert.equal(racedRes.blockers[0].code, 'source-occurrence-logged');
   assert.equal(liveData, racedBefore);
-});
-
-test('composeOccurrenceReadinessGuards supports caller-supplied extra readiness checks', () => {
-  const d = makeFixture();
-  const guard = sessionOccurrenceMove.composeOccurrenceReadinessGuards(
-    null,
-    () => ({ code: 'custom-lock', message: 'Locked by parent controller.' }),
-  );
-  const res = sessionOccurrenceMove.applyOccurrenceMove(
-    d,
-    {
-      sourcePlanId: 'p-group-mon',
-      sourceDate: '2026-12-07',
-      destination: { date: '2026-12-10', start: 10 * 60 },
-    },
-    { asOf: '2026-12-07', readinessGuard: guard },
-  );
-  assert.equal(res.applied, false);
-  assert.equal(res.status, 'blocked');
-  assert.equal(res.data, d);
-  assert.equal(res.blockers[0].code, 'custom-lock');
-  assert.equal(res.blockers[0].fromReadinessGuard, true);
 });

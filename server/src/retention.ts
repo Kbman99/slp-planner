@@ -1,4 +1,7 @@
-// How long reports are kept, and deleting them.
+// How long sessions and reports are kept, and deleting reports.
+
+/** Raw session rows (sessions + session_events) are deleted once their day is older than this. */
+export const SESSION_RETENTION_DAYS = 90;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAYS = 3650;

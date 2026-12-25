@@ -1,44 +1,23 @@
 // Regression tests for second-neon audit F7 (Billing July gap, billable predicate, score phrasing)
 // and F9 (initial-eval & promoted student resolution, Billing navigation, SessionLogs views/filters).
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { createTestLoader } from './viteLoader.mjs';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createTestLoader, storeStub } from './viteLoader.mjs';
 
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
-
-let loader, billing, dashboard, defaults, dates, navMod, dialogMod, logSessionMod, billingPageMod, sessionLogsPageMod;
+let loader, billing, dashboard, defaults, dates, navMod, dialogMod, logSessionMod, billingPageMod, sessionLogsPageMod, unfinishedSessionsMod;
 
 before(async () => {
-  globalThis.__TEST_BS_STORE__ = {
+  globalThis.__TEST_STORE__ = {
     data: null,
     setData: () => {},
     add: () => {},
     patch: () => {},
     remove: () => {},
   };
-  loader = await createTestLoader({
-    react: true,
-    plugins: [
-      {
-        name: 'test-mock-store-bs',
-        enforce: 'pre',
-        resolveId(source, importer) {
-          if (source === '../lib/store' && importer) return '\0test-bs-store';
-          return null;
-        },
-        load(id) {
-          if (id === '\0test-bs-store') {
-            return `export function useStore() { return globalThis.__TEST_BS_STORE__; }\nexport function openLink() {}\n`;
-          }
-          return null;
-        },
-      },
-    ],
-  });
-  [billing, dashboard, defaults, dates, navMod, dialogMod, logSessionMod, billingPageMod, sessionLogsPageMod] =
+  loader = await createTestLoader({ react: true, plugins: [storeStub()] });
+  [billing, dashboard, defaults, dates, navMod, dialogMod, logSessionMod, billingPageMod, sessionLogsPageMod, unfinishedSessionsMod] =
     await Promise.all([
       loader.loadLib('billing'),
       loader.loadLib('dashboard'),
@@ -49,13 +28,29 @@ before(async () => {
       loader.load('/src/components/LogSession.tsx'),
       loader.load('/src/pages/Billing.tsx'),
       loader.load('/src/pages/SessionLogs.tsx'),
+      loader.load('/src/components/UnfinishedSessions.tsx'),
     ]);
 });
 
 after(async () => {
-  delete globalThis.__TEST_BS_STORE__;
+  delete globalThis.__TEST_STORE__;
   await loader.close();
 });
+
+function renderPage(page, data, Page, logSessionProps = null) {
+  globalThis.__TEST_STORE__ = { data, setData: () => {}, add: () => {}, patch: () => {}, remove: () => {} };
+  return renderToStaticMarkup(
+    React.createElement(
+      navMod.NavCtx.Provider,
+      { value: { page, params: {}, go: () => {} } },
+      React.createElement(
+        dialogMod.DialogProvider,
+        null,
+        React.createElement(logSessionMod.LogSessionProvider, logSessionProps, React.createElement(Page)),
+      ),
+    ),
+  );
+}
 
 function buildFixture(todayIso = '2026-07-15') {
   const data = defaults.emptyData();
@@ -327,60 +322,25 @@ test('F9: SessionLogs options, labels, and rendered views resolve pending/promot
   assert.equal(values.includes('orphan-deleted-id'), false);
 
   // Labels resolve pending & promoted evals in full and short forms, and leave orphans empty
-  assert.equal(sessionLogsPageMod.sessionPersonLabel(data, 'ie-pending', false), 'Noah Patel');
-  assert.equal(sessionLogsPageMod.sessionPersonLabel(data, 'ie-pending', true), 'Noah P.');
-  assert.equal(sessionLogsPageMod.sessionPersonLabel(data, 'ie-promoted', false), 'Elena Cruz');
-  assert.equal(sessionLogsPageMod.sessionPersonLabel(data, 'ie-promoted', true), 'Elena C.');
-  assert.equal(sessionLogsPageMod.sessionPersonLabel(data, 'orphan-deleted-id', false), '');
+  assert.equal(unfinishedSessionsMod.sessionPersonLabel(data, 'ie-pending', false), 'Noah Patel');
+  assert.equal(unfinishedSessionsMod.sessionPersonLabel(data, 'ie-pending', true), 'Noah P.');
+  assert.equal(unfinishedSessionsMod.sessionPersonLabel(data, 'ie-promoted', false), 'Elena Cruz');
+  assert.equal(unfinishedSessionsMod.sessionPersonLabel(data, 'ie-promoted', true), 'Elena C.');
+  assert.equal(unfinishedSessionsMod.sessionPersonLabel(data, 'orphan-deleted-id', false), '');
 
   // Render Billing and SessionLogs with mocked store/nav/dialog/logSession contexts
-  globalThis.__TEST_BS_STORE__ = {
-    data,
-    setData: () => {},
-    add: () => {},
-    patch: () => {},
-    remove: () => {},
-  };
-
-  const navValue = { page: 'billing', params: {}, go: () => {} };
-  const billingHtml = renderToStaticMarkup(
-    React.createElement(
-      navMod.NavCtx.Provider,
-      { value: navValue },
-      React.createElement(
-        dialogMod.DialogProvider,
-        null,
-        React.createElement(
-          logSessionMod.LogSessionProvider,
-          { onOpen: () => {} },
-          React.createElement(billingPageMod.default),
-        ),
-      ),
-    ),
-  );
-  assert.ok(billingHtml.includes('Noah Patel'));
-  assert.ok(billingHtml.includes('Elena Cruz'));
+  const billingHtml = renderPage('billing', data, billingPageMod.default, { onOpen: () => {} });
+  const billingBody = billingHtml.slice(billingHtml.indexOf('<tbody'));
+  assert.match(billingBody, /<tr\b[\s\S]*?Noah Patel[\s\S]*?<\/tr>/);
+  assert.match(billingBody, /<tr\b[\s\S]*?Elena Cruz[\s\S]*?<\/tr>/);
   assert.ok(billingHtml.includes('Noah Patel (initial eval)'));
   assert.ok(billingHtml.includes('Owen Brooks (dismissed)'));
   assert.equal(billingHtml.includes('orphan-deleted-id'), false);
 
-  const sessionsHtml = renderToStaticMarkup(
-    React.createElement(
-      navMod.NavCtx.Provider,
-      { value: { page: 'sessionLogs', params: {}, go: () => {} } },
-      React.createElement(
-        dialogMod.DialogProvider,
-        null,
-        React.createElement(
-          logSessionMod.LogSessionProvider,
-          { onOpen: () => {} },
-          React.createElement(sessionLogsPageMod.default),
-        ),
-      ),
-    ),
-  );
-  assert.ok(sessionsHtml.includes('Noah Patel'));
-  assert.ok(sessionsHtml.includes('Elena Cruz'));
+  const sessionsHtml = renderPage('sessionLogs', data, sessionLogsPageMod.default, { onOpen: () => {} });
+  const sessionsWithoutSelect = sessionsHtml.replace(/<select\b[\s\S]*?<\/select>/g, '');
+  assert.ok(sessionsWithoutSelect.includes('Noah Patel'));
+  assert.ok(sessionsWithoutSelect.includes('Elena Cruz'));
   assert.ok(sessionsHtml.includes('Noah Patel (initial eval)'));
   assert.ok(sessionsHtml.includes('Owen Brooks (dismissed)'));
   assert.equal(sessionsHtml.includes('orphan-deleted-id'), false);
@@ -389,20 +349,7 @@ test('F9: SessionLogs options, labels, and rendered views resolve pending/promot
 test('Sessions lists unfinished sessions that can be resumed, without their notes, and nothing when there are none', () => {
   const todayIso = dates.todayISO();
   const data = buildFixture(todayIso);
-  const render = () => {
-    globalThis.__TEST_BS_STORE__ = { data, setData: () => {}, add: () => {}, patch: () => {}, remove: () => {} };
-    return renderToStaticMarkup(
-      React.createElement(
-        navMod.NavCtx.Provider,
-        { value: { page: 'sessionLogs', params: {}, go: () => {} } },
-        React.createElement(
-          dialogMod.DialogProvider,
-          null,
-          React.createElement(logSessionMod.LogSessionProvider, null, React.createElement(sessionLogsPageMod.default)),
-        ),
-      ),
-    );
-  };
+  const render = () => renderPage('sessionLogs', data, sessionLogsPageMod.default);
   const draft = (id, studentIds, over = {}, attendance = 'Present') => ({
     id, activeIdx: 0, skippedGoals: [], skippedObjectives: [], removed: [],
     draft: {

@@ -1,12 +1,6 @@
 // Pure exact-date drag availability projection for the Sessions week grid.
 // Computes 15-minute candidate start cells, merged contiguous runs, and PII-free reason labels
 // once per drag/source/week/data (never on pointer motion).
-//
-// Authoritative move-readiness parity:
-// - Single-student moves reuse `evaluateStudentMoveWithReadiness` directly.
-// - Whole-occurrence moves require a caller-supplied evaluator callback (adapter for future
-//   `evaluateOccurrenceMove`) so there is never a second authoritative whole-move engine
-//   and never a chance to show 'free' when the actual move is not ready.
 
 import { schoolClosureLabel, schoolClosureReason } from './calendarEvents';
 import { parseISO, todayISO } from './dates';
@@ -16,22 +10,18 @@ import {
   SCHEDULE_SLOTS,
   SCHEDULE_START,
   SLOT_MIN,
-  canParticipateInPlans,
-  dismissalCutoff,
   effectivePlanStudentIds,
   fmtRange,
   hasAvailabilityInfo,
-  slotOf,
-  studentDay,
   weekdayOf,
 } from './schedule';
 import { isSchoolDay } from './schoolDays';
-import { timedCommitmentLabel, type TimedCommitmentKind } from './timedCommitments';
-import { mapMoveOverride } from './sessionMoveShared';
-import type { StudentMoveOptions, StudentMovePlanResult, StudentMoveReadinessGuard } from './sessionMove';
+import { timedCommitmentLabel } from './timedCommitments';
+import { mapMoveEvaluationForDrag, type MoveOverrideSummary } from './sessionMoveShared';
+import type { StudentMoveOptions } from './sessionMove';
 import { evaluateStudentMoveWithReadiness } from './sessionMoveReadiness';
 import { DEFAULT_EVENT_DURATION_MIN } from './sessionWeekGridGeometry';
-import type { AppData, ISODate, PlannedSession, Student, Weekday } from './types';
+import type { AppData, ISODate, PlannedSession, Student } from './types';
 
 export const PAINTED_GRID_START_MIN = SCHEDULE_START;
 export const PAINTED_GRID_END_MIN = SCHEDULE_START + SCHEDULE_SLOTS * GRID_MIN;
@@ -68,28 +58,15 @@ export interface DragMoveEvaluationBlocker {
   message?: string;
 }
 
-export interface DragMoveEvaluationOverride {
-  kind: 'availability' | 'student-booking' | 'clinician-booking' | 'timed-commitment' | (string & {});
-  categoryId?: string;
-  message?: string;
-  /** For 'timed-commitment': which kind of record holds the time (PII-free). */
-  commitmentKind?: TimedCommitmentKind;
-  /** For 'timed-commitment': a Tentative ARD (reported as tentative, never as settled). */
-  tentative?: boolean;
-}
-
 /**
  * Minimal authoritative move decision shape compatible with `StudentMovePlanResult`
- * and future `evaluateOccurrenceMove` adapters.
- * A candidate cell can ONLY be marked 'free' when `status === 'ready'`, `canApply !== false`,
- * `requiresConfirmation !== true`, and both `blockers` and `overrides` are empty.
+ * and `evaluateOccurrenceMove` adapters.
+ * A candidate cell can ONLY be marked 'free' when `status === 'ready'`.
  */
 export interface DragMoveCandidateEvaluation {
   status: 'ready' | 'needs-confirmation' | 'blocked';
-  canApply?: boolean;
-  requiresConfirmation?: boolean;
   blockers?: readonly DragMoveEvaluationBlocker[];
-  overrides?: readonly DragMoveEvaluationOverride[];
+  overrides?: readonly MoveOverrideSummary[];
 }
 
 export type DragMoveCandidateEvaluator = (
@@ -103,20 +80,16 @@ export interface StudentDragAvailabilitySource {
   sourceDate: ISODate;
   /** Optional explicit duration in minutes; defaults to the source plan's duration. */
   durationMin?: number;
-  /** Optional evaluator override; defaults to `createStudentMoveCandidateEvaluator`. */
-  evaluateCandidate?: DragMoveCandidateEvaluator;
 }
 
 export interface OccurrenceDragAvailabilitySource {
   mode: 'occurrence';
   sourcePlanId: string;
   sourceDate: ISODate;
-  /** Optional explicit participant IDs; defaults to effective eligible participants on `sourceDate`. */
-  studentIds?: readonly string[];
   /** Optional explicit duration in minutes; defaults to the source plan's duration. */
   durationMin?: number;
   /**
-   * Authoritative whole-occurrence move evaluator (adapter around future `evaluateOccurrenceMove`).
+   * Authoritative whole-occurrence move evaluator (adapter around `evaluateOccurrenceMove`).
    * Required so whole-move previews never diverge from the real move engine or show 'free' when not ready.
    */
   evaluateCandidate: DragMoveCandidateEvaluator;
@@ -152,10 +125,6 @@ export interface DragAvailabilityRun {
   reasonCode: DragAvailabilityReasonCode;
   /** Primary concise, PII-free reason label for this run. */
   reasonLabel: string;
-  /** All distinct PII-free reason labels for this run. */
-  reasons: readonly string[];
-  /** Number of 15-minute candidate start cells merged into this run. */
-  cellCount: number;
 }
 
 export interface DragAvailabilityDay {
@@ -169,20 +138,13 @@ export interface DragAvailabilityDay {
 
 export interface DragAvailabilityMap {
   mode: DragMoveMode;
-  sourcePlanId: string;
-  sourceDate: ISODate;
-  durationMin: number;
   rangeStartMin: number;
   rangeEndMin: number;
   slotMinutes: number;
-  schoolStartMin: number;
-  schoolEndMin: number;
   /** Number of selected students evaluated (counts only, never PII). */
   selectedStudentCount: number;
   /** Number of selected students lacking painted availability info. */
   missingAvailabilityCount: number;
-  /** Ordered day ISOs included in this map. */
-  dayIsos: readonly ISODate[];
   days: Readonly<Record<ISODate, DragAvailabilityDay>>;
   counts: Record<DragAvailabilityStatus, number>;
 }
@@ -190,19 +152,13 @@ export interface DragAvailabilityMap {
 export interface ComputeDragAvailabilityOptions {
   /** Ordered ISO dates for the visible week (typically Mon–Fri). */
   dayIsos: readonly ISODate[];
-  /** Visible timeline start minute (e.g. `layout.range.startMin`). Defaults to hour-floored school start. */
-  rangeStartMin?: number;
-  /** Visible timeline end minute (e.g. `layout.range.endMin`). Defaults to hour-ceiled school end. */
-  rangeEndMin?: number;
-  /** Candidate start increment in minutes. Defaults to `SLOT_MIN` (15). */
-  slotMinutes?: number;
+  /** Visible timeline start minute (e.g. `layout.range.startMin`). */
+  rangeStartMin: number;
+  /** Visible timeline end minute (e.g. `layout.range.endMin`). */
+  rangeEndMin: number;
   /** Reference date ('YYYY-MM-DD') for undated dismissal cutoffs. Defaults to `todayISO()`. */
   asOf?: ISODate;
-  /** Optional extra readiness guard composed into `evaluateStudentMoveWithReadiness` for student moves. */
-  readinessGuard?: StudentMoveReadinessGuard;
 }
-
-const MINUTES_PER_DAY = 24 * 60;
 
 export const DRAG_AVAILABILITY_STATUS_LABELS: Readonly<Record<DragAvailabilityStatus, string>> = {
   free: 'Free',
@@ -227,16 +183,6 @@ function uniqueNonEmpty(items: readonly string[]): string[] {
   return out;
 }
 
-function mapStudentMoveResult(result: StudentMovePlanResult): DragMoveCandidateEvaluation {
-  return {
-    status: result.status,
-    canApply: result.canApply,
-    requiresConfirmation: result.requiresConfirmation,
-    blockers: result.blockers.map((b) => ({ code: b.code })),
-    overrides: result.overrides.map(mapMoveOverride),
-  };
-}
-
 /**
  * Create the authoritative candidate evaluator for a single-student exact-date move,
  * delegating directly to `evaluateStudentMoveWithReadiness` (never duplicating move rules).
@@ -244,7 +190,7 @@ function mapStudentMoveResult(result: StudentMovePlanResult): DragMoveCandidateE
 export function createStudentMoveCandidateEvaluator(
   data: AppData,
   source: Pick<StudentDragAvailabilitySource, 'studentId' | 'sourcePlanId' | 'sourceDate'>,
-  opts: Pick<StudentMoveOptions, 'asOf' | 'readinessGuard'> = {},
+  opts: Pick<StudentMoveOptions, 'asOf'> = {},
 ): DragMoveCandidateEvaluator {
   return (candidate) => {
     const result = evaluateStudentMoveWithReadiness(
@@ -262,30 +208,14 @@ export function createStudentMoveCandidateEvaluator(
       },
       opts,
     );
-    return mapStudentMoveResult(result);
+    return mapMoveEvaluationForDrag(result);
   };
-}
-
-function isEvaluationReady(evaluation: DragMoveCandidateEvaluation | null | undefined): boolean {
-  if (!evaluation || evaluation.status !== 'ready') return false;
-  if (evaluation.canApply === false) return false;
-  if (evaluation.requiresConfirmation === true) return false;
-  if (evaluation.blockers && evaluation.blockers.length > 0) return false;
-  if (evaluation.overrides && evaluation.overrides.length > 0) return false;
-  return true;
 }
 
 function classifyBlockerCode(
   code: string,
-  closureLabel: string,
-): { reasonCode: DragAvailabilityReasonCode; label: string; isClosed?: boolean } {
+): { reasonCode: DragAvailabilityReasonCode; label: string } {
   switch (code) {
-    case 'target-not-school-day':
-      return {
-        reasonCode: 'school-closed',
-        label: closureLabel || 'School closed',
-        isClosed: true,
-      };
     case 'no-op':
     case 'same-occurrence':
       return { reasonCode: 'current-slot', label: 'Current slot' };
@@ -299,41 +229,9 @@ function classifyBlockerCode(
     case 'source-participant-draft':
     case 'source-occurrence-draft':
       return { reasonCode: 'readiness-blocked', label: 'Draft in progress' };
-    case 'target-occurrence-logged':
-      return { reasonCode: 'readiness-blocked', label: 'Target already logged' };
-    case 'target-occurrence-draft':
-      return { reasonCode: 'readiness-blocked', label: 'Target has active draft' };
-    case 'readiness-blocked':
-      return { reasonCode: 'readiness-blocked', label: 'Already logged or drafted' };
-    case 'invalid-time':
-      return { reasonCode: 'outside-school-hours', label: 'Outside day bounds' };
     default:
       return { reasonCode: 'move-blocked', label: 'Move blocked' };
   }
-}
-
-function collectPaintedBusyCategories(
-  students: readonly Student[],
-  wd: Weekday,
-  startMin: number,
-  endMin: number,
-  getStudentSlots: (student: Student, day: Weekday) => readonly string[],
-  categoryNames: ReadonlyMap<string, string>,
-): string[] {
-  const fromSlot = Math.max(0, slotOf(startMin));
-  const toSlot = Math.min(SCHEDULE_SLOTS - 1, slotOf(endMin - 1));
-  if (fromSlot > toSlot) return [];
-
-  const names: string[] = [];
-  for (const student of students) {
-    const slots = getStudentSlots(student, wd);
-    for (let i = fromSlot; i <= toSlot; i++) {
-      const catId = slots[i];
-      if (!catId) continue;
-      names.push(categoryNames.get(catId) || 'Class schedule conflict');
-    }
-  }
-  return uniqueNonEmpty(names);
 }
 
 function resolveSelectedStudentIds(
@@ -344,9 +242,6 @@ function resolveSelectedStudentIds(
 ): string[] {
   if (source.mode === 'student') {
     return source.studentId ? [source.studentId] : [];
-  }
-  if (source.studentIds) {
-    return uniqueNonEmpty(source.studentIds);
   }
   if (sourcePlan) {
     return effectivePlanStudentIds(data, sourcePlan, source.sourceDate, asOf);
@@ -379,7 +274,6 @@ function mergeCellsIntoRuns(cells: readonly DragAvailabilityCell[]): DragAvailab
       prev.reasonLabel === cell.reasonLabel
     ) {
       prev.endMin = cell.cellEndMin;
-      prev.cellCount += 1;
     } else {
       runs.push({
         date: cell.date,
@@ -388,8 +282,6 @@ function mergeCellsIntoRuns(cells: readonly DragAvailabilityCell[]): DragAvailab
         status: cell.status,
         reasonCode: cell.reasonCode,
         reasonLabel: cell.reasonLabel,
-        reasons: cell.reasons,
-        cellCount: 1,
       });
     }
   }
@@ -406,59 +298,29 @@ export function computeDragAvailabilityMap(
   options: ComputeDragAvailabilityOptions,
 ): DragAvailabilityMap {
   const asOf = options.asOf ?? todayISO();
-  const slotMinutes = Math.max(1, Math.round(options.slotMinutes ?? SLOT_MIN));
+  const slotMinutes = SLOT_MIN;
   const schoolDay = data.settings.schoolDay ?? DEFAULT_SCHOOL_DAY;
   const schoolStartMin = schoolDay.start;
   const schoolEndMin = schoolDay.end;
-
-  const defaultRangeStart = Math.max(0, Math.floor(schoolStartMin / 60) * 60);
-  const defaultRangeEnd = Math.min(MINUTES_PER_DAY, Math.max(defaultRangeStart + 60, Math.ceil(schoolEndMin / 60) * 60));
-
-  const rangeStartMin =
-    typeof options.rangeStartMin === 'number' && Number.isFinite(options.rangeStartMin)
-      ? Math.max(0, Math.min(MINUTES_PER_DAY - slotMinutes, Math.round(options.rangeStartMin)))
-      : defaultRangeStart;
-  const rangeEndMin =
-    typeof options.rangeEndMin === 'number' && Number.isFinite(options.rangeEndMin)
-      ? Math.max(rangeStartMin + slotMinutes, Math.min(MINUTES_PER_DAY, Math.round(options.rangeEndMin)))
-      : defaultRangeEnd;
+  const { rangeStartMin, rangeEndMin } = options;
 
   const sourcePlan = data.plannedSessions.find((p) => p.id === source.sourcePlanId);
   const durationMin = resolveDurationMin(source, sourcePlan);
   const selectedStudentIds = resolveSelectedStudentIds(data, source, sourcePlan, asOf);
   const studentsById = new Map<string, Student>(data.students.map((s) => [s.id, s]));
   const selectedStudents: Student[] = [];
-  let hasMissingStudentRecord = false;
   for (const id of selectedStudentIds) {
     const s = studentsById.get(id);
     if (s) selectedStudents.push(s);
-    else hasMissingStudentRecord = true;
   }
 
   const missingAvailabilityCount = selectedStudents.filter((s) => !hasAvailabilityInfo(data, s)).length;
   const categoryNames = new Map<string, string>(data.availabilityCategories.map((c) => [c.id, c.name]));
 
-  // Cache per-(student, weekday) availability slots once per map build.
-  const studentSlotCache = new Map<string, string[]>();
-  const getStudentSlots = (student: Student, wd: Weekday): readonly string[] => {
-    const key = `${student.id}:${wd}`;
-    let cached = studentSlotCache.get(key);
-    if (!cached) {
-      cached = studentDay(data, student, wd).slots;
-      studentSlotCache.set(key, cached);
-    }
-    return cached;
-  };
-
-  const evaluator: DragMoveCandidateEvaluator | null =
-    typeof source.evaluateCandidate === 'function'
+  const evaluator: DragMoveCandidateEvaluator =
+    source.mode === 'occurrence'
       ? source.evaluateCandidate
-      : source.mode === 'student'
-        ? createStudentMoveCandidateEvaluator(data, source, {
-            asOf,
-            readinessGuard: options.readinessGuard,
-          })
-        : null;
+      : createStudentMoveCandidateEvaluator(data, source, { asOf });
 
   const tracker = data.settings.tracker;
   const days: Record<ISODate, DragAvailabilityDay> = {};
@@ -469,24 +331,6 @@ export function computeDragAvailabilityMap(
     const schoolOpen = !!parsed && isSchoolDay(tracker, date);
     const closureLabel = parsed ? schoolClosureLabel(schoolClosureReason(tracker, date)) : 'Invalid date';
     const wd = weekdayOf(date);
-
-    // Precompute student eligibility on this exact date once per day.
-    let dayIneligibleReason: string | null = null;
-    if (selectedStudentIds.length === 0 || hasMissingStudentRecord) {
-      dayIneligibleReason = 'No eligible students';
-    } else if (parsed) {
-      for (const student of selectedStudents) {
-        const cutoff = dismissalCutoff(data, student, asOf);
-        if (cutoff && date >= cutoff) {
-          dayIneligibleReason = 'Student dismissed';
-          break;
-        }
-        if (!canParticipateInPlans(data, student, date, asOf)) {
-          dayIneligibleReason = 'Not enrolled';
-          break;
-        }
-      }
-    }
 
     const cells: DragAvailabilityCell[] = [];
     const dayCounts = emptyStatusCounts();
@@ -507,122 +351,64 @@ export function computeDragAvailabilityMap(
         status = 'closed';
         reasonCode = 'outside-school-hours';
         reasons = ['Outside school hours'];
-      } else if (!evaluator) {
-        status = 'busy';
-        reasonCode = 'move-blocked';
-        reasons = ['Move evaluator unavailable'];
       } else {
         const evaluation = evaluator({ date, startMin, durationMin });
 
-        if (!isEvaluationReady(evaluation)) {
-          if (evaluation?.status === 'blocked') {
-            const blockerList = evaluation.blockers ?? [];
-            const mapped = blockerList.map((b) => classifyBlockerCode(b.code, closureLabel));
-            const closedBlocker = mapped.find((m) => m.isClosed);
-            if (closedBlocker) {
-              status = 'closed';
-              reasonCode = 'school-closed';
-              reasons = [closedBlocker.label];
+        if (evaluation.status === 'blocked') {
+          const mapped = (evaluation.blockers ?? []).map((b) => classifyBlockerCode(b.code));
+          status = 'busy';
+          reasonCode = mapped[0]?.reasonCode ?? 'move-blocked';
+          reasons = uniqueNonEmpty(mapped.map((m) => m.label));
+        } else if (evaluation.status !== 'ready') {
+          status = 'busy';
+          const overrideReasons: string[] = [];
+          let firstCode: DragAvailabilityReasonCode | null = null;
+
+          for (const ov of evaluation.overrides ?? []) {
+            if (ov.kind === 'clinician-booking') {
+              firstCode ??= 'clinician-booked';
+              overrideReasons.push('Clinician booked');
+            } else if (ov.kind === 'timed-commitment') {
+              firstCode ??= 'commitment-booked';
+              overrideReasons.push(timedCommitmentLabel({ kind: ov.commitmentKind ?? 'meeting', tentative: !!ov.tentative }));
+            } else if (ov.kind === 'student-booking') {
+              firstCode ??= 'student-booked';
+              overrideReasons.push('Already booked');
+            } else if (ov.kind === 'availability') {
+              firstCode ??= 'availability-conflict';
+              overrideReasons.push(categoryNames.get(ov.categoryId!) || 'Class schedule conflict');
             } else {
-              status = 'busy';
-              reasonCode = mapped[0]?.reasonCode ?? 'move-blocked';
-              reasons = uniqueNonEmpty(mapped.map((m) => m.label));
-              if (reasons.length === 0) reasons = ['Move blocked'];
+              firstCode ??= 'move-blocked';
+              overrideReasons.push('Schedule conflict');
             }
-          } else {
-            // 'needs-confirmation' or any non-ready result -> never show 'free'.
-            status = 'busy';
-            const overrides = evaluation?.overrides ?? [];
-            const paintedCategories = collectPaintedBusyCategories(
-              selectedStudents,
-              wd,
-              startMin,
-              sessionEndMin,
-              getStudentSlots,
-              categoryNames,
-            );
-            const overrideReasons: string[] = [];
-            let firstCode: DragAvailabilityReasonCode | null = null;
+          }
 
-            for (const ov of overrides) {
-              if (ov.kind === 'clinician-booking') {
-                firstCode ??= 'clinician-booked';
-                overrideReasons.push('Clinician booked');
-              } else if (ov.kind === 'timed-commitment') {
-                firstCode ??= 'commitment-booked';
-                overrideReasons.push(timedCommitmentLabel({ kind: ov.commitmentKind ?? 'meeting', tentative: !!ov.tentative }));
-              } else if (ov.kind === 'student-booking') {
-                firstCode ??= 'student-booked';
-                overrideReasons.push('Already booked');
-              } else if (ov.kind === 'availability') {
-                firstCode ??= 'availability-conflict';
-                if (ov.categoryId) {
-                  overrideReasons.push(categoryNames.get(ov.categoryId) || 'Class schedule conflict');
-                } else if (paintedCategories.length > 0) {
-                  overrideReasons.push(...paintedCategories);
-                } else {
-                  overrideReasons.push('Class schedule conflict');
-                }
-              } else {
-                firstCode ??= 'move-blocked';
-                overrideReasons.push('Schedule conflict');
-              }
-            }
-
-            reasonCode = firstCode ?? (paintedCategories.length > 0 ? 'availability-conflict' : 'move-blocked');
-            reasons = uniqueNonEmpty(
-              overrideReasons.length > 0
-                ? overrideReasons
-                : paintedCategories.length > 0
-                  ? paintedCategories
-                  : ['Schedule conflict'],
+          reasonCode = firstCode ?? 'move-blocked';
+          reasons = uniqueNonEmpty(overrideReasons);
+        } else {
+          const outsidePaintedGrid =
+            startMin < PAINTED_GRID_START_MIN || sessionEndMin > PAINTED_GRID_END_MIN;
+          const unknownReasons: string[] = [];
+          if (missingAvailabilityCount > 0) {
+            unknownReasons.push(
+              selectedStudents.length <= 1 || missingAvailabilityCount === selectedStudents.length
+                ? 'Availability not painted'
+                : `Availability not painted (${missingAvailabilityCount} of ${selectedStudents.length})`,
             );
           }
-        } else if (dayIneligibleReason) {
-          // Defensive parity: never mark 'free' if any selected student is ineligible on this date.
-          status = 'busy';
-          reasonCode = 'student-ineligible';
-          reasons = [dayIneligibleReason];
-        } else {
-          // Evaluator returned 'ready': verify painted availability across all selected students
-          // and check whether any part of [startMin, sessionEndMin) is unverified/unknown.
-          const paintedCategories = collectPaintedBusyCategories(
-            selectedStudents,
-            wd,
-            startMin,
-            sessionEndMin,
-            getStudentSlots,
-            categoryNames,
-          );
-          if (paintedCategories.length > 0) {
-            status = 'busy';
-            reasonCode = 'availability-conflict';
-            reasons = paintedCategories;
-          } else {
-            const outsidePaintedGrid =
-              startMin < PAINTED_GRID_START_MIN || sessionEndMin > PAINTED_GRID_END_MIN;
-            const unknownReasons: string[] = [];
-            if (missingAvailabilityCount > 0) {
-              unknownReasons.push(
-                selectedStudents.length <= 1 || missingAvailabilityCount === selectedStudents.length
-                  ? 'Availability not painted'
-                  : `Availability not painted (${missingAvailabilityCount} of ${selectedStudents.length})`,
-              );
-            }
-            if (outsidePaintedGrid) {
-              unknownReasons.push('Outside painted availability grid');
-            }
+          if (outsidePaintedGrid) {
+            unknownReasons.push('Outside painted availability grid');
+          }
 
-            if (unknownReasons.length > 0) {
-              status = 'unknown';
-              reasonCode =
-                missingAvailabilityCount > 0 ? 'missing-availability' : 'outside-painted-grid';
-              reasons = unknownReasons;
-            } else {
-              status = 'free';
-              reasonCode = 'free';
-              reasons = ['Free'];
-            }
+          if (unknownReasons.length > 0) {
+            status = 'unknown';
+            reasonCode =
+              missingAvailabilityCount > 0 ? 'missing-availability' : 'outside-painted-grid';
+            reasons = unknownReasons;
+          } else {
+            status = 'free';
+            reasonCode = 'free';
+            reasons = ['Free'];
           }
         }
       }
@@ -654,17 +440,11 @@ export function computeDragAvailabilityMap(
 
   return {
     mode: source.mode,
-    sourcePlanId: source.sourcePlanId,
-    sourceDate: source.sourceDate,
-    durationMin,
     rangeStartMin,
     rangeEndMin,
     slotMinutes,
-    schoolStartMin,
-    schoolEndMin,
     selectedStudentCount: selectedStudentIds.length,
     missingAvailabilityCount,
-    dayIsos: [...options.dayIsos],
     days,
     counts: weekCounts,
   };

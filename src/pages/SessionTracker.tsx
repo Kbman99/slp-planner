@@ -92,15 +92,18 @@ export function pickDaysOff(
   return picked;
 }
 
+/** Commit a time field draft and always return the stored time string so clamped/no-op edits don't linger. */
+export function commitTimeDraft(draft: string, value: number, onCommit: (min: number) => void): string {
+  const v = fromTimeInput(draft);
+  if (v !== null && v !== value) onCommit(v);
+  return toTimeInput(value);
+}
+
 /** A 15-minute time input that saves on blur or Enter, so typing an hour digit by digit isn't clamped midway. */
 function TimeField({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit: (min: number) => void }) {
   const [draft, setDraft] = useState(toTimeInput(value));
   useEffect(() => setDraft(toTimeInput(value)), [value]);
-  const commit = () => {
-    const v = fromTimeInput(draft);
-    if (v === null || v === value) setDraft(toTimeInput(value));
-    else onCommit(v);
-  };
+  const commit = () => setDraft(commitTimeDraft(draft, value, onCommit));
   return (
     <label className="field">
       {label}
@@ -486,20 +489,7 @@ export default function SessionTracker() {
   const cm = useMemo(() => toISO(mondayOf(td)), [todayKey]);
   const todayLabel = useMemo(() => fmtMD(td), [todayKey]);
   const cfg = data.settings.tracker;
-  const t = useMemo(
-    () => computeTracker(data, td),
-    [
-      data.students,
-      data.initialEvals,
-      data.sessionLogs,
-      cfg.firstMonday,
-      cfg.lastDay,
-      cfg.sessionDays,
-      cfg.indirectWeeks,
-      cfg.noSchoolWeeks,
-      todayKey,
-    ],
-  );
+  const t = useMemo(() => computeTracker(data, td), [data, todayKey]);
   const reviewingCalendar = params.setup === 'calendar';
   const finishCalendar = useCallback(() => {
     setSettings((s) => ({ ...s, gettingStarted: { calendarReviewed: true, hidden: false } }));

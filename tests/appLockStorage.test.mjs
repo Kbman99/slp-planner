@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { open } from '../electron/db.cjs';
 import { createLock, openLock } from '../electron/crypto.cjs';
-import { isCompleteDatabase } from '../electron/localBackups.cjs';
+import { backupDaily, isCompleteDatabase } from '../electron/localBackups.cjs';
 import { finishLockMaintenance, readLockRecord } from '../electron/lockState.cjs';
 
 function storage(t) {
@@ -69,7 +69,7 @@ test('a failed lock rewrite rolls back rows and keeps the old password and backu
   db.setCodec(old.codec);
   db.replaceAll(fixture);
   fs.writeFileSync(legacy, JSON.stringify(old.record));
-  db.backupDaily(backups);
+  backupDaily(db, backups);
   const savedBackups = fs.readdirSync(backups);
   const next = createLock('synthetic new password');
   let writes = 0;
@@ -92,7 +92,7 @@ test('a committed lock change reopens with the matching password before maintena
   const { reopen, file, legacy, backups } = storage(t);
   let db = reopen();
   db.replaceAll(fixture);
-  db.backupDaily(backups);
+  backupDaily(db, backups);
   const next = createLock('synthetic password');
   db.rewriteLock(db.load(), next.record, next.codec);
   db = reopen();
@@ -119,7 +119,7 @@ test('a replacement backup failure leaves lock maintenance pending across startu
   const { reopen, legacy, backups } = storage(t);
   let db = reopen();
   db.replaceAll(fixture);
-  db.backupDaily(backups);
+  backupDaily(db, backups);
   const { record, codec } = createLock('synthetic password');
   db.rewriteLock(db.load(), record, codec);
   db.vacuumInto = () => {

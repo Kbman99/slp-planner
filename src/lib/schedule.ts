@@ -15,7 +15,7 @@ export const SCHEDULE_SLOTS = 108;
 export const SLOT_MIN = 15;
 /** Grids saved before 5-minute slots: 36 slots of 15 minutes. */
 const LEGACY_GRID_MIN = 15;
-const LEGACY_SLOTS = 36;
+export const LEGACY_SLOTS = 36;
 /** The furthest a repeating plan's preview checks bookings and availability. */
 export const PLAN_CHECK_DAYS = 56;
 /** A slot marked free on purpose, over a busy layer below. */
@@ -202,6 +202,7 @@ export function canParticipateInPlans(
 export function occurrenceStudentIds(plan: PlannedSession, iso: string): string[] {
   const ex = iso ? plan.participantExceptions?.[iso] : undefined;
   if (!ex) return plan.studentIds;
+  if (ex.vacated) return [];
   const remove = ex.remove?.length ? new Set(ex.remove) : null;
   const seen = new Set<string>();
   const out: string[] = [];
@@ -313,16 +314,12 @@ export function commitmentConflicts(
  * IEP meeting / eval assessment on `day`. Other plans are matched by the exact date, single-date participant exceptions,
  * and enrollment; commitments by their own date and local time. Warnings only: nothing here blocks saving.
  */
-export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday, iso: string, asOf = todayISO()): Conflict[] {
+export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday | null, iso: string, asOf = todayISO()): Conflict[] {
   const out: Conflict[] = [];
-  const seen = new Set<string>();
-  const participants: Student[] = [];
-  for (const id of occurrenceStudentIds(plan, iso)) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const s = data.students.find((x) => x.id === id);
-    if (s && canParticipateInPlans(data, s, iso, asOf)) participants.push(s);
-  }
+  const studentsById = new Map(data.students.map((x) => [x.id, x]));
+  const participants = effectivePlanStudentIds(data, plan, iso, asOf)
+    .map((id) => studentsById.get(id))
+    .filter((s): s is Student => !!s);
   if (!participants.length) return out;
   const from = slotOf(plan.start);
   const to = slotOf(plan.start + plan.minutes - 1) + 1;
@@ -335,13 +332,15 @@ export function planConflicts(data: AppData, plan: PlannedSession, day: Weekday,
   const planSet = new Set(participants.map((s) => s.id));
   for (const s of participants) {
     const id = s.id;
-    const { slots } = studentDay(data, s, day);
-    let run: Conflict | null = null;
-    for (let i = from; i < to; i++) {
-      const cat = i >= 0 && i < SCHEDULE_SLOTS ? slots[i] : '';
-      if (cat && run && run.categoryId === cat) run.end = minOf(i + 1);
-      else if (cat) out.push((run = { studentId: id, categoryId: cat, start: minOf(i), end: minOf(i + 1) }));
-      else run = null;
+    if (day) {
+      const { slots } = studentDay(data, s, day);
+      let run: Conflict | null = null;
+      for (let i = from; i < to; i++) {
+        const cat = i >= 0 && i < SCHEDULE_SLOTS ? slots[i] : '';
+        if (cat && run && run.categoryId === cat) run.end = minOf(i + 1);
+        else if (cat) out.push((run = { studentId: id, categoryId: cat, start: minOf(i), end: minOf(i + 1) }));
+        else run = null;
+      }
     }
     for (const o of others) {
       if (o.studentIds.includes(id))
@@ -401,17 +400,11 @@ export function conflictLines(data: AppData, conflicts: Conflict[]): string[] {
 export function recurringPlanWarnings(data: AppData, plan: PlannedSession, from: string, asOf = todayISO()): string[] {
   const start = plan.date > from ? plan.date : from;
   const end = addDaysISO(start, PLAN_CHECK_DAYS);
-  const studentsById = new Map(data.students.map((s) => [s.id, s]));
   const firstOccurrence = new Map<string, string>();
   for (const date of occurrences(data, plan, start, end)) {
     const weekday = weekdayOf(date);
     if (!weekday || !isSchoolDay(data.settings.tracker, date)) continue;
-    const studentIds = occurrenceStudentIds(plan, date).filter((id) => {
-      const s = studentsById.get(id);
-      return !!s && canParticipateInPlans(data, s, date, asOf);
-    });
-    if (!studentIds.length) continue;
-    for (const line of conflictLines(data, planConflicts(data, { ...plan, studentIds }, weekday, date, asOf))) {
+    for (const line of conflictLines(data, planConflicts(data, plan, weekday, date, asOf))) {
       if (!firstOccurrence.has(line)) firstOccurrence.set(line, date);
     }
   }
@@ -452,10 +445,6 @@ export interface SuggestionOptions {
   limit?: number;
   /** Calendar days on/after draft.date to search for candidate starts (default 14). */
   maxSearchDays?: number;
-  /** Max occurrences to verify for a repeating plan within a finite 56-day window (default 4). */
-  repeatOccurrences?: number;
-  /** Minute increment between candidate starts (default 15). */
-  stepMinutes?: number;
   /** Max suggestions taken from any single day so multiple days can appear (default 3). */
   maxPerDay?: number;
 }
@@ -464,9 +453,10 @@ export interface SuggestionResult {
   suggestions: SessionSuggestion[];
   scope: string;
   missingAvailability: { studentId: string; name: string }[];
-  unenrolled: { studentId: string; name: string; enrolledDate?: string }[];
   blockedReason?: string;
 }
+
+const SUGGEST_REPEAT_OCCURRENCES = 4;
 
 /**
  * Suggest a small list of actionable start dates & times on/after `draft.date` using exact-date clinician-wide
@@ -478,15 +468,12 @@ export interface SuggestionResult {
 export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts: SuggestionOptions = {}): SuggestionResult {
   const limit = opts.limit ?? 5;
   const maxSearchDays = opts.maxSearchDays ?? 14;
-  const repeatOccurrences = opts.repeatOccurrences ?? 4;
-  const stepMinutes = opts.stepMinutes ?? SLOT_MIN;
   const maxPerDay = opts.maxPerDay ?? 3;
 
   const empty = (scope: string, blockedReason?: string, extra?: Partial<SuggestionResult>): SuggestionResult => ({
     suggestions: [],
     scope,
     missingAvailability: [],
-    unenrolled: [],
     blockedReason,
     ...extra,
   });
@@ -572,13 +559,12 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
     return empty(
       `Checked school days ${fmtMD(searchStart)}–${fmtMD(searchEnd)}.`,
       `Not enrolled during ${fmtMD(searchStart)}–${fmtMD(searchEnd)}: ${who}.`,
-      { unenrolled },
     );
   }
 
   const repeatLabel = draft.everyWeeks === 1 ? 'weekly' : `every-${draft.everyWeeks}-week`;
   const scope = repeating
-    ? `Start times checked for ${fmtMD(searchStart)}–${fmtMD(searchEnd)}, ${fmtClock(earliestStart)}–${fmtClock(latestEnd)}. We checked availability, enrollment, sessions and meetings for up to ${repeatOccurrences} ${draft.everyWeeks === 1 ? 'weeks' : `${repeatLabel} dates`}.`
+    ? `Start times checked for ${fmtMD(searchStart)}–${fmtMD(searchEnd)}, ${fmtClock(earliestStart)}–${fmtClock(latestEnd)}. We checked availability, enrollment, sessions and meetings for up to ${SUGGEST_REPEAT_OCCURRENCES} ${draft.everyWeeks === 1 ? 'weeks' : `${repeatLabel} dates`}.`
     : `Checked open school days ${fmtMD(searchStart)}–${fmtMD(searchEnd)} (${fmtClock(earliestStart)}–${fmtClock(latestEnd)}) against student availability, enrollment, your booked sessions, and timed meetings.`;
 
   const activeOn = (iso: string): Student[] =>
@@ -616,16 +602,11 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
   };
 
   const fitsOnDate = (iso: string, start: number): boolean => {
-    const wd = weekdayOf(iso);
-    if (!wd || !isSchoolDay(tracker, iso)) return false;
-    const active = activeOn(iso);
-    if (!active.length) return false;
+    const wd = weekdayOf(iso)!;
     const end = start + draft.minutes;
     const fromSlot = slotOf(start);
     const toSlot = slotOf(end - 1);
-    if (fromSlot < 0 || toSlot >= SCHEDULE_SLOTS) return false;
-    for (const s of active) {
-      if (!canHaveSessions(s, iso)) return false;
+    for (const s of activeOn(iso)) {
       const slots = studentSlotsOn(s, wd);
       for (let i = fromSlot; i <= toSlot; i++) {
         if (slots[i]) return false;
@@ -664,7 +645,7 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
       for (const occ of occurrences(data, candPlan, iso, occEnd)) {
         if (!isSchoolDay(tracker, occ)) continue;
         checkedDates.push(occ);
-        if (checkedDates.length >= repeatOccurrences) break;
+        if (checkedDates.length >= SUGGEST_REPEAT_OCCURRENCES) break;
       }
       if (
         !checkedDates.length ||
@@ -676,7 +657,7 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
     }
 
     let dayCount = 0;
-    for (let start = earliestStart; start + draft.minutes <= latestEnd && suggestions.length < limit && dayCount < maxPerDay; start += stepMinutes) {
+    for (let start = earliestStart; start + draft.minutes <= latestEnd && suggestions.length < limit && dayCount < maxPerDay; start += SLOT_MIN) {
       if (iso === earliestDate && start < earliestMinute) continue;
       if (checkedDates.every((occ) => fitsOnDate(occ, start))) {
         const warnings: string[] = [];
@@ -698,7 +679,6 @@ export function suggestSessionStarts(data: AppData, draft: PlannedSession, opts:
     suggestions,
     scope,
     missingAvailability,
-    unenrolled,
   };
 }
 

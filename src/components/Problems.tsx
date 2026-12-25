@@ -103,7 +103,7 @@ export function ProblemToast() {
     window.addEventListener('error', onError);
     window.addEventListener('unhandledrejection', onRejection);
     // The window crashed and was reopened: say so, and offer to send what was kept about it.
-    void window.desktop?.report.lastCrash?.().then((reason) => {
+    void window.desktop?.report.lastCrash().then((reason) => {
       if (reason) setProblem({ title: 'The app stopped and had to reopen', error: `Window crashed (${reason})` });
     });
     return () => {

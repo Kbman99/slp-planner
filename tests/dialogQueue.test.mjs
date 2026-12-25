@@ -1,13 +1,9 @@
-// Checks src/components/Dialog.tsx: each queued dialog gets its own stable id (so a concurrent enqueue
-// doesn't remount the open box), and the rendered <dialog> is the labelled alertdialog.
+// Checks src/components/Dialog.tsx: the rendered <dialog> is the labelled alertdialog.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createTestLoader } from './viteLoader.mjs';
-
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
 
 let loader, dialogMod;
 
@@ -21,31 +17,6 @@ after(async () => {
 });
 
 const item = (title, extra = {}) => ({ title, kind: 'confirm', resolve: () => {}, ...extra });
-
-test('concurrent enqueues keep the open dialog id and give each dialog a distinct id', () => {
-  let queue = dialogMod.enqueueDialog([], item('First'), 1);
-  const openId = queue[0].id;
-  queue = dialogMod.enqueueDialog(queue, item('Second'), 2);
-  queue = dialogMod.enqueueDialog(queue, item('Third'), 3);
-  assert.equal(queue[0].id, openId, 'enqueueing behind the open dialog must not change its key');
-  assert.deepEqual(
-    queue.map((p) => p.id),
-    [1, 2, 3],
-  );
-  assert.equal(new Set(queue.map((p) => p.id)).size, queue.length);
-
-  // Once the open dialog finishes, the next one gets its own key rather than reusing the old one.
-  queue = queue.slice(1);
-  assert.equal(queue[0].id, 2);
-  assert.notEqual(queue[0].id, openId);
-});
-
-test('enqueueDialog does not mutate the previous queue', () => {
-  const before = [dialogMod.enqueueDialog([], item('A'), 1)];
-  const after = dialogMod.enqueueDialog(before, item('B'), 2);
-  assert.equal(before.length, 1);
-  assert.equal(after.length, 2);
-});
 
 test('the dialog is the labelled alertdialog and the message describes it', () => {
   const html = renderToStaticMarkup(

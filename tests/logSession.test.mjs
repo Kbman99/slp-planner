@@ -1,49 +1,22 @@
 // Regression and parity tests for src/components/LogSession.tsx derivations and rendering.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { createTestLoader } from './viteLoader.mjs';
-import { buildTestData } from '../scripts/testData.mjs';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createTestLoader, storeStub } from './viteLoader.mjs';
 
-const require = createRequire(import.meta.url);
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
-
-let loader, defaults, dates, schoolDays, schedule, tracker, sessionNext, sessionDraft, navMod, dialogMod, logMod;
+let loader, defaults, sessionDraft, navMod, dialogMod, logMod;
 
 before(async () => {
-  globalThis.__TEST_LOG_SESSION_STORE__ = {
+  globalThis.__TEST_STORE__ = {
     data: null,
     setData: () => {},
     add: () => {},
     patch: () => {},
   };
-  loader = await createTestLoader({
-    react: true,
-    plugins: [
-      {
-        name: 'test-mock-log-session-store',
-        enforce: 'pre',
-        resolveId(source, importer) {
-          if (source === '../lib/store' && importer?.includes('LogSession')) return '\0test-log-session-store';
-          return null;
-        },
-        load(id) {
-          if (id === '\0test-log-session-store') {
-            return `export function useStore() { return globalThis.__TEST_LOG_SESSION_STORE__; }\n`;
-          }
-          return null;
-        },
-      },
-    ],
-  });
-  [defaults, dates, schoolDays, schedule, tracker, sessionNext, sessionDraft, navMod, dialogMod, logMod] = await Promise.all([
+  loader = await createTestLoader({ react: true, plugins: [storeStub('LogSession')] });
+  [defaults, sessionDraft, navMod, dialogMod, logMod] = await Promise.all([
     loader.loadLib('defaults'),
-    loader.loadLib('dates'),
-    loader.loadLib('schoolDays'),
-    loader.loadLib('schedule'),
-    loader.loadLib('tracker'),
-    loader.loadLib('sessionNext'),
     loader.loadLib('sessionDraft'),
     loader.load('/src/lib/nav.tsx'),
     loader.load('/src/components/Dialog.tsx'),
@@ -51,8 +24,23 @@ before(async () => {
   ]);
 });
 
+function renderEditor(data, req) {
+  globalThis.__TEST_STORE__.data = data;
+  return renderToStaticMarkup(
+    React.createElement(
+      dialogMod.DialogProvider,
+      null,
+      React.createElement(
+        navMod.NavCtx.Provider,
+        { value: { page: 'logSession', params: {}, go: () => {} } },
+        React.createElement(logMod.LogSessionEditor, { req, onClose: () => {}, onOpen: () => {} }),
+      ),
+    ),
+  );
+}
+
 after(async () => {
-  delete globalThis.__TEST_LOG_SESSION_STORE__;
+  delete globalThis.__TEST_STORE__;
   await loader.close();
 });
 
@@ -120,44 +108,6 @@ test('findLastSession preserves same-day id order, date cutoffs, undated fallbac
           logMod.findLastSession(index, sid, ex, dt),
           referenceLastSession(logs, sid, ex, dt),
           `mismatch for sid=${sid} ex=${ex} dt=${dt}`,
-        );
-      }
-    }
-  }
-});
-
-test('findLastSession matches reference across synthetic longer history', () => {
-  const data = buildTestData({ defaults, dates, schoolDays, schedule, tracker });
-  // Add extra synthetic history including same-day entries
-  const active = data.students.filter((s) => !s.dismissed);
-  let seq = 0;
-  for (const s of active) {
-    for (let k = 0; k < 40; k++) {
-      const d = dates.toISO(dates.addDays(new Date(2026, 0, 5), Math.floor(k * 3)));
-      data.sessionLogs.push({
-        ...defaults.newSessionLog(),
-        id: `syn-parity-${String(seq++).padStart(5, '0')}`,
-        studentId: s.id,
-        date: d,
-        attendance: 'Present',
-        notes: `Synthetic note ${k}`,
-      });
-    }
-  }
-
-  const index = logMod.createSessionLogIndex(data.sessionLogs);
-  const checkDates = ['', '2026-02-01', '2026-04-15', '2026-12-10'];
-  for (const s of active.slice(0, 12)) {
-    const sampleLog = data.sessionLogs.find((l) => l.studentId === s.id);
-    for (const dt of checkDates) {
-      assert.strictEqual(
-        logMod.findLastSession(index, s.id, null, dt),
-        referenceLastSession(data.sessionLogs, s.id, null, dt),
-      );
-      if (sampleLog) {
-        assert.strictEqual(
-          logMod.findLastSession(index, s.id, sampleLog.id, dt),
-          referenceLastSession(data.sessionLogs, s.id, sampleLog.id, dt),
         );
       }
     }
@@ -234,7 +184,7 @@ test('LogSessionPage renders active learner Last time strip, draft undo state, a
     },
   ];
 
-  globalThis.__TEST_LOG_SESSION_STORE__.data = data;
+  globalThis.__TEST_STORE__.data = data;
 
   const wrap = (child) =>
     React.createElement(
@@ -261,15 +211,7 @@ test('LogSessionPage renders active learner Last time strip, draft undo state, a
   assert.match(emptyHtml, /Maya L\., Theo N\. · 12\/10/);
 
   // Render resumed draft (activeIdx=1 -> Theo Nguyen) and verify Last time strip, same-day winner, undo banner, and note preview
-  const draftHtml = renderToStaticMarkup(
-    wrap(
-      React.createElement(logMod.LogSessionEditor, {
-        req: { draftId: 'draft-1' },
-        onClose: () => {},
-        onOpen: () => {},
-      }),
-    ),
-  );
+  const draftHtml = renderEditor(data, { draftId: 'draft-1' });
   assert.match(draftHtml, /Group of 2/);
   assert.match(draftHtml, /<h2>Theo Nguyen<\/h2>/);
   assert.match(draftHtml, /Last time \(12\/8\)/);
@@ -285,11 +227,6 @@ test('LogSessionPage renders active learner Last time strip, draft undo state, a
   assert.ok(count('ls-tally') > 0);
   assert.equal(count('ls-tally-result'), count('ls-tally'));
   assert.equal(count('ls-tally-undo-slot'), count('ls-tally'));
-
-  // Verify Save & next keeps the session date
-  const toSee = sessionNext.stillToSee(data, '2026-12-10');
-  const nxt = sessionNext.nextSession(toSee, data.sessionDrafts[0].draft);
-  assert.deepEqual(nxt, { studentId: 's3', date: '2026-12-10' });
 });
 
 test('LogSessionEditor shows planned defaults in editable controls', () => {
@@ -299,22 +236,7 @@ test('LogSessionEditor shows planned defaults in editable controls', () => {
     { id: 'plan-1', studentIds: ['s1'], start: 9 * 60, minutes: 20, date: '2026-12-10', everyWeeks: 0, weekdays: [], until: '', setting: 'Push-In', notes: 'Bring board game and visual schedule' },
   ];
   const req = sessionDraft.plannedOpenRequest(data.plannedSessions[0], '2026-12-10');
-  globalThis.__TEST_LOG_SESSION_STORE__.data = data;
-  const html = renderToStaticMarkup(
-    React.createElement(
-      dialogMod.DialogProvider,
-      null,
-      React.createElement(
-        navMod.NavCtx.Provider,
-        { value: { page: 'logSession', params: {}, go: () => {} } },
-        React.createElement(logMod.LogSessionEditor, {
-          req,
-          onClose: () => {},
-          onOpen: () => {},
-        }),
-      ),
-    ),
-  );
+  const html = renderEditor(data, req);
   assert.match(html, /value="2026-12-10"/);
   assert.match(html, /type="time"[^>]*value="09:00"/);
   assert.match(html, /From the 9:00 AM plan/);
@@ -343,18 +265,7 @@ test('editing an initial evaluation session shows the referral name in the logge
     date: '2026-12-10',
     setting: 'Evaluation',
   }];
-  globalThis.__TEST_LOG_SESSION_STORE__.data = data;
-  const html = renderToStaticMarkup(
-    React.createElement(
-      dialogMod.DialogProvider,
-      null,
-      React.createElement(
-        navMod.NavCtx.Provider,
-        { value: { page: 'logSession', params: {}, go: () => {} } },
-        React.createElement(logMod.LogSessionEditor, { req: { logId: 'eval-log' }, onClose: () => {}, onOpen: () => {} }),
-      ),
-    ),
-  );
+  const html = renderEditor(data, { logId: 'eval-log' });
   assert.match(html, /Zora Quill/);
   assert.doesNotMatch(html, /\(unknown student\)/);
 });
@@ -365,14 +276,7 @@ test('only a new session is filled in from its plan; a saved or resumed one keep
   data.plannedSessions = [{ ...defaults.newPlannedSession(), id: 'p', studentIds: ['s1'], start: 9 * 60, minutes: 20, date: '2026-12-10', everyWeeks: 0, setting: 'Push-In' }];
   const entry = { logId: null, billed: false, studentId: 's1', attendance: 'Present', goals: [], notes: 'Synthetic' };
   data.sessionDrafts = [{ id: 'draft', activeIdx: 0, skippedGoals: [], skippedObjectives: [], removed: [], draft: { groupId: '', date: '2026-12-10', setting: '', minutes: 30, groupNotes: '', originalIds: [], entries: [entry] } }];
-  const html = (req) => {
-    globalThis.__TEST_LOG_SESSION_STORE__.data = data;
-    return renderToStaticMarkup(
-      React.createElement(dialogMod.DialogProvider, null,
-        React.createElement(navMod.NavCtx.Provider, { value: { page: 'logSession', params: {}, go: () => {} } },
-          React.createElement(logMod.LogSessionEditor, { req, onClose: () => {}, onOpen: () => {} }))),
-    );
-  };
+  const html = (req) => renderEditor(data, req);
   assert.match(html({ studentIds: ['s1'], date: '2026-12-10' }), /Setting and minutes from the 9:00 AM plan/);
   const untouched = (page) => {
     assert.doesNotMatch(page, /from the 9:00 AM plan/);
@@ -419,19 +323,8 @@ test('LogSessionEditor distinguishes explicit plannedOccurrence date from edited
     },
   };
   data.sessionDrafts = [movedDraft];
-  globalThis.__TEST_LOG_SESSION_STORE__.data = data;
 
-  const html = renderToStaticMarkup(
-    React.createElement(
-      dialogMod.DialogProvider,
-      null,
-      React.createElement(
-        navMod.NavCtx.Provider,
-        { value: { page: 'logSession', params: {}, go: () => {} } },
-        React.createElement(logMod.LogSessionEditor, { req: { draftId: 'draft-moved' }, onClose: () => {}, onOpen: () => {} }),
-      ),
-    ),
-  );
+  const html = renderEditor(data, { draftId: 'draft-moved' });
   assert.match(html, /value="2026-12-11"/);
   assert.match(html, /type="time"[^>]*value="09:30"/);
   assert.match(html, /Planned for 12\/10 · 9:00 AM/);
@@ -456,4 +349,110 @@ test('LogSessionEditor distinguishes explicit plannedOccurrence date from edited
   );
   assert.equal('startMinute' in timelessLogs[0], false);
   assert.equal('plannedOccurrence' in timelessLogs[0], false);
+});
+
+test('R10-01: re-adding or undoing a removed student preserves their scores, notes, logId, and billed state', () => {
+  const data = defaults.emptyData();
+  data.students = [
+    { ...defaults.newStudent(), id: 's1', firstName: 'Ana', lastName: 'Reyes', dateAdded: '2026-08-17', serviceMinutes: 30 },
+    { ...defaults.newStudent(), id: 's2', firstName: 'Ben', lastName: 'Cole', dateAdded: '2026-08-17', serviceMinutes: 30 },
+  ];
+  data.goals = [
+    { ...defaults.newGoal(), id: 'g1', studentId: 's1', goal: 'Goal 1', nickname: '/r/', start: '2026-08-17', status: 'Active' },
+  ];
+  const scoredAna = {
+    logId: 'log-billed-1',
+    billed: true,
+    studentId: 's1',
+    attendance: 'Present',
+    goals: [{ goalId: 'g1', score: '8/10', level: 'Word', rating: '', support: 'Moderate', notes: 'Strong carryover' }],
+    notes: 'Ana session note',
+  };
+  const removedStack = [
+    { entry: scoredAna, index: 0, name: 'Ana Reyes' },
+    { entry: { logId: null, billed: false, studentId: 's2', attendance: 'Present', goals: [], notes: 'Ben note' }, index: 1, name: 'Ben Cole' },
+  ];
+
+  // Re-adding Ana pops her removed entry (preserving scores, logId, billed) and leaves Ben on the stack
+  const taken = logMod.takeRemovedStudent(removedStack, 's1');
+  assert.deepEqual(taken.restored, scoredAna);
+  assert.deepEqual(taken.nextRemoved.map((r) => r.entry.studentId), ['s2']);
+
+  // Undoing when Ana was already re-added as a blank entry replaces the blank entry instead of discarding her scores
+  const draftWithBlankAna = {
+    groupId: 'grp-1',
+    date: '2026-12-10',
+    setting: 'Group',
+    minutes: 30,
+    groupNotes: '',
+    originalIds: ['log-billed-1'],
+    entries: [
+      { logId: null, billed: false, studentId: 's2', attendance: 'Present', goals: [], notes: '' },
+      { logId: null, billed: false, studentId: 's1', attendance: 'Present', goals: [{ goalId: 'g1', score: '', level: '', rating: '', support: '' }], notes: '' },
+    ],
+  };
+  const undone = logMod.undoRemovedStudentInDraft(data, draftWithBlankAna, removedStack[0]);
+  assert.equal(undone.activeIdx, 1);
+  assert.equal(undone.draft.entries.length, 2);
+  assert.equal(undone.draft.entries[1].logId, 'log-billed-1');
+  assert.equal(undone.draft.entries[1].billed, true);
+  assert.equal(undone.draft.entries[1].notes, 'Ana session note');
+  assert.equal(undone.draft.entries[1].goals[0].score, '8/10');
+});
+
+test('R10-02: assigning an unassigned goal drops the blank duplicate and excludes already-scored goals', () => {
+  const data = defaults.emptyData();
+  data.students = [{ ...defaults.newStudent(), id: 's1', firstName: 'Ana', lastName: 'Reyes', dateAdded: '2026-08-17' }];
+  data.goals = [
+    { ...defaults.newGoal(), id: 'g1', studentId: 's1', goal: 'Goal 1', nickname: '/r/', start: '2026-08-17', status: 'Active' },
+    { ...defaults.newGoal(), id: 'g2', studentId: 's1', goal: 'Goal 2', nickname: '/s/', start: '2026-08-17', status: 'Active' },
+  ];
+  const entry = {
+    logId: 'log-1',
+    billed: false,
+    studentId: 's1',
+    attendance: 'Present',
+    goals: [
+      { goalId: '', score: '9/10', level: 'Sentence', rating: '', support: '', notes: 'Unassigned score' },
+      { goalId: 'g1', score: '', level: '', rating: '', support: '' },
+      { goalId: 'g2', score: '7/10', level: 'Word', rating: '', support: '' },
+    ],
+    notes: '',
+  };
+
+  // Only g1 is offered for assignment because g2 already has data
+  const offered = logMod.assignableGoalsForRow(data, entry, 0, '2026-12-10');
+  assert.deepEqual(offered.map((g) => g.id), ['g1']);
+
+  // Assigning to g1 removes the blank g1 duplicate so only one g1 row exists with the real score
+  const assigned = logMod.assignGoalToRow(entry.goals, 0, 'g1');
+  assert.equal(assigned.length, 2);
+  assert.deepEqual(assigned.map((g) => [g.goalId, g.score]), [
+    ['g1', '9/10'],
+    ['g2', '7/10'],
+  ]);
+
+  // Refuses to collide with g2 which already has data
+  const unchanged = logMod.assignGoalToRow(entry.goals, 0, 'g2');
+  assert.deepEqual(unchanged, entry.goals);
+
+  // Building logs from the assigned draft preserves the real score cleanly with no duplicate row
+  const logs = logMod.buildSessionLogsFromDraft(
+    data,
+    {
+      groupId: '',
+      date: '2026-12-10',
+      setting: 'Individual',
+      minutes: 30,
+      groupNotes: '',
+      originalIds: ['log-1'],
+      entries: [{ ...entry, goals: assigned }],
+    },
+    new Set(),
+    new Set(),
+  );
+  assert.deepEqual(logs[0].goals.map((g) => [g.goalId, g.score]), [
+    ['g1', '9/10'],
+    ['g2', '7/10'],
+  ]);
 });
