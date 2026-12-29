@@ -253,7 +253,12 @@ export function effectivePlanStudentIds(
  */
 export function plansOn(data: AppData, iso: string, asOf = todayISO()): PlannedSession[] {
   const t = data.settings.tracker;
+  const d = parseISO(iso);
+  const indirectWeek = Boolean(d && t.indirectWeeks.includes(toISO(mondayOf(d))));
   const eligible = new Set(data.students.filter((s) => canParticipateInPlans(data, s, iso, asOf)).map((s) => s.id));
+  const threeToOne = indirectWeek
+    ? new Set(data.students.filter((s) => s.perPeriod === '3:1 Model').map((s) => s.id))
+    : null;
   const schoolOpen = isSchoolDay(t, iso);
   return data.plannedSessions
     .filter((p) => (schoolOpen || p.everyWeeks === 0) && occursOn(p, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays))
@@ -262,6 +267,8 @@ export function plansOn(data: AppData, iso: string, asOf = todayISO()): PlannedS
       const studentIds: string[] = [];
       for (const id of occurrenceStudentIds(p, iso)) {
         if (seen.has(id) || !eligible.has(id)) continue;
+        // On indirect weeks, repeating sessions for 3:1 Model students do not run.
+        if (p.everyWeeks > 0 && threeToOne?.has(id)) continue;
         seen.add(id);
         studentIds.push(id);
       }
@@ -687,8 +694,13 @@ export function occurrences(data: AppData, p: PlannedSession, from: string, to: 
   const t = data.settings.tracker;
   const out: string[] = [];
   const end = parseISO(to);
+  const allThreeToOne =
+    p.everyWeeks > 0 &&
+    p.studentIds.length > 0 &&
+    p.studentIds.every((id) => data.students.find((s) => s.id === id)?.perPeriod === '3:1 Model');
   for (let d = parseISO(from); d && end && d <= end; d = addDays(d, 1)) {
     const iso = toISO(d);
+    if (allThreeToOne && t.indirectWeeks.includes(toISO(mondayOf(d)))) continue;
     if (occursOn(p, iso, t.noSchoolWeeks, t.lastDay, t.noSchoolDays)) out.push(iso);
   }
   return out;

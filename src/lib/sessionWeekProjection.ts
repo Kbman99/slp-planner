@@ -455,9 +455,61 @@ export function projectSessionWeek(options: ProjectSessionWeekOptions): SessionW
   const consumedDraftIds = new Set<string>();
   const weekdayEvents: ProjectedWeekEvent[] = [];
 
-  // 4. Project eligible current plans for Mon–Fri.
+  // 4. Project eligible current plans for Mon–Fri (and excused misses on single no-school days, not full break weeks).
+  const tracker = data.settings.tracker;
+  const isBreakWeek = tracker.noSchoolWeeks.includes(monday);
+  const loggedOnDate = new Set<string>();
+  for (const g of savedGroups) {
+    if (!g.date) continue;
+    for (const l of g.logs) {
+      const cid = canonicalPersonId(data, l.studentId);
+      if (cid) loggedOnDate.add(`${cid}|${g.date}`);
+    }
+  }
   for (const iso of weekDays) {
     const plans = plansOn(data, iso, todayIso);
+    if (!isBreakWeek && tracker.noSchoolDays.includes(iso)) {
+      const openData: AppData = {
+        ...data,
+        settings: {
+          ...data.settings,
+          tracker: { ...tracker, noSchoolDays: tracker.noSchoolDays.filter((d) => d !== iso) },
+        },
+      };
+      const heldIds = new Set(plans.map((p) => p.id));
+      for (const plan of plansOn(openData, iso, todayIso)) {
+        if (heldIds.has(plan.id) || plan.everyWeeks === 0) continue;
+        const missedIds = plan.studentIds.filter((id) => !loggedOnDate.has(`${id}|${iso}`));
+        if (!missedIds.length || !matchesFilter(data, missedIds, who)) continue;
+        const participants: SessionWeekParticipant[] = missedIds.map((id) => {
+          const person = resolvePerson(data, id);
+          return {
+            id: person.id,
+            name: person.name,
+            shortName: person.shortName,
+            status: { label: 'No school · Excused', tone: 'neutral' },
+          };
+        });
+        weekdayEvents.push({
+          id: `dayoff:${plan.id}:${iso}`,
+          date: iso,
+          startMin: plan.start,
+          durationMin: plan.minutes,
+          title: deriveGroupTitle(participants),
+          kind: 'missed',
+          statusLabel: 'No school · Excused',
+          statusTone: 'neutral',
+          settingLabel: effectivePlanSetting(plan) || undefined,
+          participants,
+          actions: [{ id: 'edit-plan', label: 'Edit plan' }],
+          actionTargets: { 'edit-plan': { kind: 'edit-plan', planId: plan.id } },
+          planId: plan.id,
+          planDate: iso,
+          logIds: [],
+          inWeekdayGrid: true,
+        });
+      }
+    }
     for (const plan of plans) {
       const occKey = plannedOccurrenceKey({ planId: plan.id, date: iso });
       const linkedSaved = savedByOccKey.get(occKey) ?? [];

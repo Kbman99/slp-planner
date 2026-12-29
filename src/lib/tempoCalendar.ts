@@ -13,10 +13,11 @@ export function plannerRecords(data: AppData, now: Date, who = '') {
   if (!who) return records;
   const people = new Map(data.iepMeetings.map(m => [m.id, m.person]));
   const students = new Map(data.caseloadEvals.map(e => [e.id, e.studentId]));
+  const customPeople = new Map((data.calendarEvents ?? []).map(c => [c.id, c.personId ?? '']));
   return records.filter(({ params, page }) => {
     const id = params?.calendarRecordId || params?.evalId || '';
     const person = params?.studentId || (page === 'iep' ? people.get(id) :
-      page === 'caseloadEvals' ? students.get(id) : page === 'initialEvals' ? id : '');
+      page === 'caseloadEvals' ? students.get(id) : page === 'initialEvals' ? id : page === 'calendar' ? customPeople.get(id) : '');
     return !!person && matchesPersonFilter(data, person, who);
   });
 }
@@ -70,7 +71,11 @@ export function composeWeek(
       id, date, title: calendarTitle(record), startMin: startMinute, durationMin: durationMinutes,
       calendarKind: kind, participants: [], statusTone: 'neutral',
       statusLabel: record.tentative ? 'Tentative' : kind === 'meeting' ? 'Meeting' : 'Assessment',
-      actions: [{ id: 'record', label: kind === 'meeting' ? 'Open meeting' : 'Open evaluation', primary: true }],
+      actions: [{
+        id: 'record',
+        label: record.page === 'calendar' ? 'Edit event' : kind === 'meeting' ? 'Open meeting' : 'Open evaluation',
+        primary: true,
+      }],
     });
   }
 

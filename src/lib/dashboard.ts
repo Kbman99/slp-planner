@@ -120,6 +120,8 @@ export interface DashboardSummary {
     daysLeft: number;
     expected: number;
     written: number;
+    entered: number;
+    sendExpected: number;
     sent: number;
   } | null;
   /** Logged sessions this school year not marked billed (what the Billing Log shows by default). */
@@ -311,6 +313,8 @@ export function computeDashboard(data: AppData, today: Date): DashboardSummary {
       daysLeft: diffDays(today, parseISO(qs.due) ?? today),
       expected: qs.expected,
       written: qs.written,
+      entered: qs.entered,
+      sendExpected: qs.sendExpected,
       sent: qs.sent,
     };
   }

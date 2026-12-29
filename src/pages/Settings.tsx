@@ -558,6 +558,17 @@ export default function Settings() {
 
         {window.desktop && <FolderBackupCard />}
 
+        <Card title="School calendar & days off">
+          <p className="muted">
+            Set your school year start/end dates, indirect weeks, break weeks, and single days off (holidays and staff days) used for legal deadlines and planned sessions.
+          </p>
+          <div className="row">
+            <button type="button" className="btn" onClick={() => go('tracker', {}, 'link')}>
+              Open school calendar &amp; days off
+            </button>
+          </div>
+        </Card>
+
         <Card title="Start over">
           <p className="muted">
             This erases all students, logs and settings. <b>Existing backups remain.</b>

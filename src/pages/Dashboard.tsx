@@ -505,15 +505,17 @@ export default function Dashboard() {
                       : `in ${d.progress.daysLeft} ${plural(d.progress.daysLeft, 'day')}`}
                   </span>
                 </span>
-                <Bar value={d.progress.written} max={d.progress.expected} sent={d.progress.sent} />
+                <Bar value={d.progress.written} max={d.progress.expected} sent={d.progress.entered} />
                 <span className="dash-block-line muted">
                   {d.progress.expected > 0 && d.progress.written >= d.progress.expected ? (
                     <span className="tone-success">
-                      All <b>{d.progress.expected}</b> written · <b>{d.progress.sent}</b> sent
+                      All <b>{d.progress.expected}</b> written · <b>{d.progress.entered}</b> entered
+                      {d.progress.sendExpected > 0 && <> · <b>{d.progress.sent}/{d.progress.sendExpected}</b> sent</>}
                     </span>
                   ) : (
                     <>
-                      <b>{d.progress.written}</b> of <b>{d.progress.expected}</b> written · <b>{d.progress.sent}</b> sent
+                      <b>{d.progress.written}</b> of <b>{d.progress.expected}</b> written · <b>{d.progress.entered}</b> entered
+                      {d.progress.sendExpected > 0 && <> · <b>{d.progress.sent}/{d.progress.sendExpected}</b> sent</>}
                     </>
                   )}
                 </span>

@@ -535,14 +535,17 @@ export function slpSendsIepNotice(data: AppData, personId: string): boolean {
   return student.speechOnly;
 }
 
-/** IEP checklist progress respecting case-manager responsibility (omits `sentNotice` when another staff member is case manager). */
+/** IEP checklist progress respecting case-manager responsibility and items marked "Not needed". */
 export function iepChecklistProgress(data: AppData, m: IepMeeting): { value: number; max: number } {
-  const { done, total } = slpSendsIepNotice(data, m.person)
-    ? checklistCount(m.checklist)
-    : (() => {
-        const { sentNotice: _ignored, ...rest } = m.checklist;
-        return checklistCount(rest);
-      })();
+  const skipped = new Set<string>(m.checklistSkipped ?? []);
+  if (!slpSendsIepNotice(data, m.person)) skipped.add('sentNotice');
+  let done = 0;
+  let total = 0;
+  for (const [k, v] of Object.entries(m.checklist)) {
+    if (skipped.has(k)) continue;
+    total++;
+    if (v) done++;
+  }
   return { value: done, max: total };
 }
 
@@ -578,6 +581,9 @@ export interface QuarterSummary {
   due: string;
   expected: number;
   written: number;
+  entered: number;
+  /** Expected students the SLP case-manages (speech-only), who also need the report sent to caregivers. */
+  sendExpected: number;
   sent: number;
 }
 
@@ -585,15 +591,21 @@ export function quarterSummary(data: AppData, q: Quarter): QuarterSummary {
   const due = data.settings.progressDue[q];
   let expected = 0;
   let written = 0;
+  let entered = 0;
+  let sendExpected = 0;
   let sent = 0;
   for (const s of data.students) {
     if (!(s.firstName || s.lastName) || !reportExpected(s, due)) continue;
     expected++;
     const mark = data.progressReports[s.id]?.[q];
     if (mark?.written) written++;
-    if (mark?.sent) sent++;
+    if (mark?.entered ?? mark?.sent) entered++;
+    if (s.speechOnly) {
+      sendExpected++;
+      if (mark?.sent) sent++;
+    }
   }
-  return { due, expected, written, sent };
+  return { due, expected, written, entered, sendExpected, sent };
 }
 
 /** Month name for an ISO date ('' when unset). */

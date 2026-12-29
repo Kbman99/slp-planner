@@ -40,7 +40,7 @@ import { useDialogs } from './Dialog';
 import { newGoal, newSessionLog, uid } from '../lib/defaults';
 import { fmtDate, fmtMD, mondayOf, parseISO, toISO, todayISO, today } from '../lib/dates';
 import { canHaveSessions, findPerson, listName, listShortName, parseScore, scoreLabel, sortStudents } from '../lib/people';
-import { goalCriterion, stampMastered } from '../lib/goalProgress';
+import { goalCriterion, goalDataNudge, goalProgress, isArticulationGoal, stampMastered } from '../lib/goalProgress';
 import { progressNote } from '../lib/billing';
 import { nextUp, stillToSee } from '../lib/sessionNext';
 import { fromTimeInput, plansOn, toTimeInput } from '../lib/schedule';
@@ -518,6 +518,7 @@ function toggleSet(set: ReadonlySet<string>, key: string): Set<string> {
 /** Level, optional Position, Support, and Rating selects shared by the live goal panel and Finalize dialog. */
 function GoalMetaFields({
   g,
+  articulation,
   labelFor,
   describedBy,
   gapPrefix,
@@ -525,27 +526,17 @@ function GoalMetaFields({
   onChange,
 }: {
   g: GoalScore;
+  articulation?: boolean;
   labelFor: string;
   describedBy?: string;
   gapPrefix?: string;
   blank: { level: boolean; support: boolean; rating: boolean };
   onChange: (patch: Partial<GoalScore>) => void;
 }) {
+  const showPosition = Boolean(g.position) || (Boolean(articulation) && (!g.level || POSITION_LEVELS.includes(g.level)));
   return (
     <div className="ls-goal-inputs">
-      <label className={`ls-mini-field${blank.level ? ' is-blank' : ''}`} data-gap={gapPrefix ? `${gapPrefix}:level` : undefined}>
-        <span>Level{blank.level && <BlankTag />}</span>
-        <Select
-          className=""
-          ariaLabel={`Level for ${labelFor}`}
-          describedBy={describedBy}
-          placeholder="Level…"
-          value={g.level}
-          options={toOpts(LEVEL_OPTIONS)}
-          onCommit={(level) => onChange({ level })}
-        />
-      </label>
-      {(POSITION_LEVELS.includes(g.level) || g.position) && (
+      {showPosition && (
         <label className="ls-mini-field">
           <span>Position</span>
           <Select
@@ -559,6 +550,18 @@ function GoalMetaFields({
           />
         </label>
       )}
+      <label className={`ls-mini-field${blank.level ? ' is-blank' : ''}`} data-gap={gapPrefix ? `${gapPrefix}:level` : undefined}>
+        <span>Level{blank.level && <BlankTag />}</span>
+        <Select
+          className=""
+          ariaLabel={`Level for ${labelFor}`}
+          describedBy={describedBy}
+          placeholder="Level…"
+          value={g.level}
+          options={toOpts(LEVEL_OPTIONS)}
+          onCommit={(level) => onChange({ level })}
+        />
+      </label>
       <label className={`ls-mini-field${blank.support ? ' is-blank' : ''}`} data-gap={gapPrefix ? `${gapPrefix}:support` : undefined}>
         <span>Support{blank.support && <BlankTag />}</span>
         <Select
@@ -864,6 +867,32 @@ export function LogSessionEditor({
       ...x,
       entries: x.entries.map((e, j) =>
         j === i ? { ...e, goals: e.goals.map((g, k) => (k === gi ? { ...g, ...p } : g)) } : e,
+      ),
+    }));
+
+  const addGoalEntry = (i: number, gi: number, goalId: string) => {
+    setD((x) => ({
+      ...x,
+      entries: x.entries.map((e, j) => {
+        if (j !== i) return e;
+        const next = [...e.goals];
+        next.splice(gi + 1, 0, { goalId, score: '', level: '', rating: '', support: '' });
+        return { ...e, goals: next };
+      }),
+    }));
+    const entry = d.entries[i];
+    if (entry) {
+      const nextKey = `${entry.studentId}-${goalId}#${gi + 1}`;
+      setGoalOpenState((s) => ({ ...s, [nextKey]: true }));
+      setMetaOpen((s) => ({ ...s, [nextKey]: true }));
+    }
+  };
+
+  const removeGoalEntry = (i: number, gi: number) =>
+    setD((x) => ({
+      ...x,
+      entries: x.entries.map((e, j) =>
+        j === i ? { ...e, goals: e.goals.filter((_, k) => k !== gi) } : e,
       ),
     }));
 
@@ -1602,13 +1631,22 @@ export function LogSessionEditor({
                     <div className="ls-goals-list">
                       {activeEntry.goals.map((g, gi) => {
                         const goal = goalById.get(g.goalId);
-                        const goalKey = `${activeEntry.studentId}-${g.goalId || gi}`;
+                        const firstIdx = g.goalId ? activeEntry.goals.findIndex((x) => x.goalId === g.goalId) : gi;
+                        const isDuplicateRow = Boolean(g.goalId && firstIdx !== gi);
+                        const goalKey = isDuplicateRow
+                          ? `${activeEntry.studentId}-${g.goalId}#${gi}`
+                          : `${activeEntry.studentId}-${g.goalId || gi}`;
                         const skipped = skippedGoals.has(goalKey);
                         const filled = !skipped && hasData(g);
-                        const isOpen = !skipped && (goalOpenState[goalKey] ?? filled);
+                        const isOpen = !skipped && (goalOpenState[goalKey] ?? (filled || isDuplicateRow));
                         const fullOpen = expandedText.has(goalKey);
                         const textId = `${uidBase}-goal-${safeIdx}-${gi}`;
                         const nick = goal ? goal.nickname || goal.goal : 'unassigned goal';
+                        const activeStudentRec = data.students.find((s) => s.id === activeEntry.studentId);
+                        const articulation = isArticulationGoal(goal, activeStudentRec);
+                        const nudge = !isDuplicateRow && goal && !skipped
+                          ? goalDataNudge(goalProgress(goal, data.sessionLogs, d.date || todayISO()), d.date || todayISO())
+                          : '';
                         const target = goal ? goalCriterion(goal.fullGoal) : null;
                         const describedBy = goal?.fullGoal ? textId : undefined;
                         const activeObjectives = (goal?.objectives ?? []).filter(
@@ -1644,12 +1682,14 @@ export function LogSessionEditor({
                                 {goal ? (
                                   <span className="ls-goal-label">
                                     <b>{goal.goal.replace('Goal ', '')}</b> · {nick}
-                                    {target !== null && !skipped && <span className="ls-goal-target">target {target}%</span>}
-                                    {shownObjectives.length > 0 && !skipped && (
+                                    {isDuplicateRow && <span className="ls-goal-obj-count">{levelText(g) || 'Additional entry'}</span>}
+                                    {target !== null && !skipped && !isDuplicateRow && <span className="ls-goal-target">target {target}%</span>}
+                                    {shownObjectives.length > 0 && !skipped && !isDuplicateRow && (
                                       <span className="ls-goal-obj-count">
                                         {shownObjectives.length} {shownObjectives.length === 1 ? 'obj' : 'objs'}
                                       </span>
                                     )}
+                                    {nudge && <span className="ls-goal-nudge">{nudge}</span>}
                                   </span>
                                 ) : (
                                   <span className="ls-goal-label muted">(unassigned goal)</span>
@@ -1673,14 +1713,25 @@ export function LogSessionEditor({
                                         }
                                       }}
                                     />
-                                    <button
-                                      type="button"
-                                      className="btn btn-quiet btn-small"
-                                      title="Turn this goal off for today's session"
-                                      onClick={() => toggleSkipGoal(goalKey)}
-                                    >
-                                      <EyeOff size={14} strokeWidth={2.2} aria-hidden /> Skip today
-                                    </button>
+                                    {isDuplicateRow ? (
+                                      <button
+                                        type="button"
+                                        className="btn btn-quiet btn-small"
+                                        title="Remove this extra position/level entry"
+                                        onClick={() => removeGoalEntry(safeIdx, gi)}
+                                      >
+                                        <Trash2 size={14} strokeWidth={2.2} aria-hidden /> Remove
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="btn btn-quiet btn-small"
+                                        title="Turn this goal off for today's session"
+                                        onClick={() => toggleSkipGoal(goalKey)}
+                                      >
+                                        <EyeOff size={14} strokeWidth={2.2} aria-hidden /> Skip today
+                                      </button>
+                                    )}
                                   </>
                                 ) : (
                                   <>
@@ -1729,13 +1780,26 @@ export function LogSessionEditor({
                                     <span />
                                   )}
                                   {goal && (
-                                    <button
-                                      type="button"
-                                      className="btn btn-quiet btn-small"
-                                      onClick={() => setGoalDrawer({ goal, isNew: false })}
-                                    >
-                                      <Pencil size={14} strokeWidth={2.2} aria-hidden /> Edit goal &amp; objectives
-                                    </button>
+                                    <div className="ls-goal-toolbar-actions">
+                                      {articulation && (
+                                        <button
+                                          type="button"
+                                          className="btn btn-quiet btn-small"
+                                          onClick={() => addGoalEntry(safeIdx, gi, goal.id)}
+                                        >
+                                          <Plus size={14} strokeWidth={2.2} aria-hidden /> Add position / level
+                                        </button>
+                                      )}
+                                      {!isDuplicateRow && (
+                                        <button
+                                          type="button"
+                                          className="btn btn-quiet btn-small"
+                                          onClick={() => setGoalDrawer({ goal, isNew: false })}
+                                        >
+                                          <Pencil size={14} strokeWidth={2.2} aria-hidden /> Edit goal &amp; objectives
+                                        </button>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
 
@@ -1847,6 +1911,7 @@ export function LogSessionEditor({
                                   </summary>
                                   <GoalMetaFields
                                     g={g}
+                                    articulation={articulation}
                                     labelFor={nick}
                                     describedBy={describedBy}
                                     gapPrefix={goalKey}
@@ -2140,6 +2205,7 @@ export function LogSessionEditor({
                               </div>
                               <GoalMetaFields
                                 g={g}
+                                articulation={isArticulationGoal(goal, data.students.find((s) => s.id === entry.studentId))}
                                 labelFor={`${name} ${nick}`}
                                 blank={{ level: !g.level, support: !g.support, rating: !g.rating }}
                                 onChange={(patch) => setGoal(ei, gi, patch)}

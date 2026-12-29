@@ -33,7 +33,7 @@ import {
   studentOptions,
 } from '../lib/people';
 import { newGoal, uid } from '../lib/defaults';
-import { ATTENDANCE_OPTIONS, levelText, type AppData, type CaregiverContact, type Goal, type SessionLog, type Student } from '../lib/types';
+import { ATTENDANCE_OPTIONS, contactTypesOf, levelText, type AppData, type CaregiverContact, type Goal, type SessionLog, type Student } from '../lib/types';
 import {
   SNAP_PERIODS,
   computeSnapshot,
@@ -161,7 +161,7 @@ function ActionReviewPanel({
             )}
             {pa.status === 'all_done' && (
               <p className="snap-review-detail">
-                <b>{pa.doneCount}</b> of <b>{pa.expectedCount}</b> expected reports written and sent this school year.
+                <b>{pa.doneCount}</b> of <b>{pa.expectedCount}</b> expected reports completed this school year.
               </p>
             )}
           </div>
@@ -588,11 +588,14 @@ function facts(s: Student): string {
 }
 
 function ContactItem({ c, showEmpty }: { c: CaregiverContact; showEmpty?: boolean }) {
+  const types = contactTypesOf(c);
   return (
     <li className="snap-contact-item">
       <div className="snap-contact-meta">
         <strong>{fmtDate(c.date) || 'No date'}</strong>
-        {c.contactType && <span className="snap-contact-type">{c.contactType}</span>}
+        {types.map((t) => (
+          <span key={t} className="snap-contact-type">{t}</span>
+        ))}
       </div>
       {c.notes ? (
         <p className="snap-contact-note">{c.notes}</p>

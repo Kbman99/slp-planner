@@ -156,3 +156,52 @@ export function calendarNote(t: TrackerSettings, a: string, b: string): string {
   }
   return gaps.map((g) => text[g]).filter(Boolean).join(' ');
 }
+
+export interface SchoolDayBreakdown {
+  schoolDays: number;
+  breakWeeks: number;
+  singleDaysOff: number;
+  weeklyDaysOff: number;
+  summerDays: number;
+}
+
+/**
+ * Breakdown of school days and skipped non-weekend days after `from` through `to` (inclusive).
+ * Used to explain why a calculated legal deadline landed on a given date.
+ */
+export function schoolDayBreakdown(t: TrackerSettings, from: string, to: string): SchoolDayBreakdown {
+  const start = parseISO(from);
+  const end = parseISO(to);
+  const out: SchoolDayBreakdown = { schoolDays: 0, breakWeeks: 0, singleDaysOff: 0, weeklyDaysOff: 0, summerDays: 0 };
+  if (!start || !end || end <= start) return out;
+  const breakWeekMondays = new Set<string>();
+  for (let d = addDays(start, 1); d <= end; d = addDays(d, 1)) {
+    const wd = d.getDay();
+    if (wd === 0 || wd === 6) continue;
+    const iso = toISO(d);
+    if (summerEnds(t, iso)) {
+      out.summerDays++;
+    } else if (t.noSchoolWeeks.includes(toISO(mondayOf(d)))) {
+      breakWeekMondays.add(toISO(mondayOf(d)));
+    } else if (isWeeklyDayOff(t, iso)) {
+      out.weeklyDaysOff++;
+    } else if (t.noSchoolDays.includes(iso)) {
+      out.singleDaysOff++;
+    } else {
+      out.schoolDays++;
+    }
+  }
+  out.breakWeeks = breakWeekMondays.size;
+  return out;
+}
+
+/** Concise human-readable summary of non-weekend days skipped between `from` and `to`, or '' when none were skipped. */
+export function schoolDayBreakdownText(t: TrackerSettings, from: string, to: string): string {
+  const b = schoolDayBreakdown(t, from, to);
+  const parts: string[] = [];
+  if (b.breakWeeks) parts.push(`${b.breakWeeks} break ${b.breakWeeks === 1 ? 'week' : 'weeks'}`);
+  if (b.singleDaysOff) parts.push(`${b.singleDaysOff} ${b.singleDaysOff === 1 ? 'day off' : 'days off'}`);
+  if (b.weeklyDaysOff) parts.push(`${b.weeklyDaysOff} weekly ${b.weeklyDaysOff === 1 ? 'day off' : 'days off'}`);
+  if (b.summerDays) parts.push(`summer break`);
+  return parts.length ? `Skipped ${parts.join(', ')}.` : '';
+}

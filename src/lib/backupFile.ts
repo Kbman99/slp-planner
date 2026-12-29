@@ -2,6 +2,7 @@ import {
   defaultSettings,
   emptyGoalScore,
   newCaseloadEval,
+  newCalendarEvent,
   newGoal,
   newIepMeeting,
   newInitialEval,
@@ -38,13 +39,13 @@ interface RecordCheck {
   required: string[];
 }
 
-const contact = { date: '', contactType: '', notes: '' };
+const contact = { date: '', contactType: '', contactTypes: [''], notes: '' };
 
 const RECORDS: Record<CollectionKey, RecordCheck> = {
   students: { label: 'student', sinceFirstVersion: true, shape: newStudent(), required: ['firstName', 'lastName'] },
-  iepMeetings: { label: 'meeting', sinceFirstVersion: true, shape: newIepMeeting(), required: ['date', 'person', 'checklist'] },
-  caseloadEvals: { label: 'caseload evaluation', sinceFirstVersion: true, shape: newCaseloadEval(), required: ['studentId', 'checklist'] },
-  initialEvals: { label: 'initial evaluation', sinceFirstVersion: true, shape: newInitialEval(), required: ['firstName', 'lastName', 'checklist'] },
+  iepMeetings: { label: 'meeting', sinceFirstVersion: true, shape: { ...newIepMeeting(), checklistSkipped: [''] }, required: ['date', 'person', 'checklist'] },
+  caseloadEvals: { label: 'caseload evaluation', sinceFirstVersion: true, shape: { ...newCaseloadEval(), additionalAssessments: [{ date: '' }] }, required: ['studentId', 'checklist'] },
+  initialEvals: { label: 'initial evaluation', sinceFirstVersion: true, shape: { ...newInitialEval(), additionalAssessments: [{ date: '' }] }, required: ['firstName', 'lastName', 'checklist'] },
   dismissals: { label: 'dismissal', sinceFirstVersion: true, shape: { studentId: '', date: '', reason: '', notes: '' }, required: ['studentId', 'date'] },
   caregiverContacts: { label: 'caregiver contact', sinceFirstVersion: true, shape: { ...contact, person: '' }, required: ['date', 'person'] },
   staff: { label: 'staff member', sinceFirstVersion: true, shape: { name: '', position: '', room: '', ext: '', email: '' }, required: ['name'] },
@@ -55,6 +56,7 @@ const RECORDS: Record<CollectionKey, RecordCheck> = {
   availabilityCategories: { label: 'availability category', sinceFirstVersion: true, shape: { name: '', color: '' }, required: ['name', 'color'] },
   availability: { label: 'availability row', sinceFirstVersion: true, shape: { kind: '', grade: '', studentId: '', slots: [''] }, required: ['kind', 'slots'] },
   plannedSessions: { label: 'planned session', sinceFirstVersion: false, shape: newPlannedSession(), required: ['studentIds', 'start', 'minutes', 'date'] },
+  calendarEvents: { label: 'calendar event', sinceFirstVersion: false, shape: newCalendarEvent(), required: ['kind', 'title', 'date', 'startMinute', 'durationMinutes'] },
   sessionDrafts: { label: 'unfinished session', sinceFirstVersion: false, shape: {}, required: ['draft'] },
 };
 const COLLECTIONS = Object.keys(RECORDS) as CollectionKey[];

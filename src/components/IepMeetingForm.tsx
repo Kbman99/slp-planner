@@ -11,7 +11,7 @@ import { MeetingCycleUpdate } from './MeetingCycleUpdate';
 import { MeetingFollowUp } from './MeetingFollowUp';
 import { fmtDate, toISO, today } from '../lib/dates';
 import { withCurrent } from '../lib/evalColumns';
-import { IEP_CHECKLIST_ITEMS, evalDone, iepMeetingDue, initialArdLegal, initialReportCopyDue, noticeBy, slpSendsIepNotice } from '../lib/evals';
+import { IEP_CHECKLIST_ITEMS, evalDone, iepMeetingDue, initialArdLegal, noticeBy, slpSendsIepNotice } from '../lib/evals';
 import type { PostMeetingPlan, PostMeetingSelection } from '../lib/meetingCycle';
 import { useNav, type NavParams, type PageId } from '../lib/nav';
 import { findPerson, personName, personOptions } from '../lib/people';
@@ -72,15 +72,23 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
   const noticeNote = notice.rule.includes('school days') ? calendarNote(data.settings.tracker, notice.date, meeting.date) : '';
   const reed = openReedBy(data, meeting.person);
   const dirty = JSON.stringify(meeting) !== JSON.stringify(initial);
-  // The parent's copy of the report is tied to this ARD's date, saved or not.
   const ev = meeting.meetingType === 'Initial' && !meeting.done
     ? data.initialEvals.find((e) => e.id === meeting.person || (!!e.addedStudentId && e.addedStudentId === meeting.person))
     : undefined;
   const ardLegal = ev ? initialArdLegal(ev, data.settings, todayStr) : null;
-  const copyBy = ev && !ev.reportSentDate
-    ? initialReportCopyDue({ ...data, iepMeetings: [meeting] }, ev)
-    : '';
   const checklistItems = sendsNotice ? IEP_CHECKLIST_ITEMS : IEP_CHECKLIST_ITEMS.filter(([k]) => k !== 'sentNotice');
+  const skippedSet = new Set(meeting.checklistSkipped ?? []);
+  const toggleSkipped = (key: keyof IepMeeting['checklist']) => {
+    const next = skippedSet.has(key)
+      ? (meeting.checklistSkipped ?? []).filter((k) => k !== key)
+      : [...(meeting.checklistSkipped ?? []), key];
+    set({ checklistSkipped: next.length ? next : undefined });
+  };
+  const allSkipped = checklistItems.length > 0 && checklistItems.every(([k]) => skippedSet.has(k));
+  const toggleAllSkipped = () => {
+    if (allSkipped) set({ checklistSkipped: undefined });
+    else set({ checklistSkipped: checklistItems.map(([k]) => k) });
+  };
   const links = meetingLinks(data, meeting);
   const requestCancel = useDiscardGuard(dirty, onCancel, 'meeting');
   // An optional meeting time must be a whole start + length pair; it only saves with a meeting date.
@@ -148,20 +156,21 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
           </p>
         )}
         {reed && <p className="iep-form-note muted">TEA recommends finishing the REED by {fmtDate(reed)}, 45 school days before the triennial. Not a legal deadline.</p>}
-        {copyBy && (
-          <p className={`iep-form-note ${copyBy < todayStr ? 'tone-danger' : 'tone-warning'}`}>
-            {copyBy < todayStr ? 'Overdue: parents needed' : 'Give parents'} the eval report by {fmtDate(copyBy)}.
-            {!notice.date && meeting.date && ` ${calendarNote(data.settings.tracker, copyBy, meeting.date)}`}
-          </p>
-        )}
         <fieldset className="iep-prep">
-          <legend>Meeting prep</legend>
+          <legend>
+            Meeting prep
+            {meeting.meetingType && meeting.meetingType !== 'Annual' && (
+              <button type="button" className="link-btn iep-prep-all-na" onClick={toggleAllSkipped}>
+                {allSkipped ? 'Restore prep items' : 'Not needed for this ARD'}
+              </button>
+            )}
+          </legend>
           {!sendsNotice && (
             <p className="iep-form-note muted">
               {student?.caseManager ? `${student.caseManager}, the case manager, sends the ARD notice.` : 'The case manager sends the ARD notice.'}
             </p>
           )}
-          {notice.date && (
+          {notice.date && !skippedSet.has('sentNotice') && (
             <p className={`iep-form-note ${notice.date < todayStr ? 'tone-danger' : 'tone-warning'}`}>
               {notice.date < todayStr
                 ? `ARD notice was due ${fmtDate(notice.date)}, ${notice.rule}. Parents can agree to a shorter notice.`
@@ -169,12 +178,30 @@ export function IepMeetingForm({ data, initial, editing, nameOf, onSave, onApply
               {noticeNote && ` ${noticeNote} Add them in Session Tracker.`}
             </p>
           )}
-          {checklistItems.map(([key, label]) => (
-            <label key={key}>
-              <input type="checkbox" checked={meeting.checklist[key]} onChange={(e) => set({ checklist: { ...meeting.checklist, [key]: e.target.checked } })} />
-              {label}
-            </label>
-          ))}
+          {checklistItems.map(([key, label]) => {
+            const na = skippedSet.has(key);
+            return (
+              <div key={key} className={`iep-prep-row${na ? ' is-na' : ''}`}>
+                <label>
+                  <input
+                    type="checkbox"
+                    disabled={na}
+                    checked={!na && meeting.checklist[key]}
+                    onChange={(e) => set({ checklist: { ...meeting.checklist, [key]: e.target.checked } })}
+                  />
+                  <span>{label}</span>
+                </label>
+                <button
+                  type="button"
+                  className={`iep-na-btn${na ? ' on' : ''}`}
+                  aria-pressed={na}
+                  onClick={() => toggleSkipped(key)}
+                >
+                  {na ? 'Needed' : 'Not needed'}
+                </button>
+              </div>
+            );
+          })}
           <label><input type="checkbox" checked={meeting.ready} onChange={(e) => set({ ready: e.target.checked })} /> Ready for the meeting</label>
         </fieldset>
         <label className="field">Notes<textarea rows={3} value={meeting.notes} onChange={(e) => set({ notes: e.target.value })} /></label>

@@ -94,7 +94,7 @@ test('re-eval form: the deadline reads "Report due", and a future "Report finish
   const ce = render(h(ceForm.CaseloadEvalForm, { data, initial: base, editing: true, onSave() {}, onCancel() {} }));
   assert.match(ce, />\s*Report due\s*</);
   assert.doesNotMatch(ce, />\s*IEP due\s*</);
-  assert.match(ce, /Enter the date the team finalized the report\. The triennial restarts then\. The revision ARD is due within 30 days\./);
+  assert.match(ce, /Enter the date the report was locked\. This resets the student’s triennial and starts the 30-day revision ARD deadline\./);
   assert.match(ce, /REED result/);
 
   const future = render(h(ceForm.CaseloadEvalForm, {

@@ -1,6 +1,36 @@
-import { addDaysISO } from './dates';
+import { addDaysISO, fmtMD } from './dates';
 import { parseScore } from './people';
-import { GOAL_NUMBERS, levelText, type AppData, type Goal, type SessionLog } from './types';
+import { GOAL_NUMBERS, levelText, type AppData, type Goal, type SessionLog, type Student } from './types';
+
+const ARTIC_TEXT_RE = /\/[a-zθðʃʒŋʧʤɹɾ]{1,4}\/|\b(artic|articulat|phonolog|speech sound|sound production|initial|medial|final|prevocalic|vocalic|cluster|blend|syllable|lisp|fronting|stopping|gliding|backing|devoicing)\b/i;
+
+/**
+ * True when a goal is an articulation/phonology goal where sound position (Initial / Medial / Final) applies.
+ * Honors an explicit `goal.isArticulation` setting; otherwise infers from the goal wording or student's goal areas.
+ */
+export function isArticulationGoal(goal: Pick<Goal, 'isArticulation' | 'nickname' | 'fullGoal' | 'sessionWording'> | undefined, student?: Pick<Student, 'goalAreas'>): boolean {
+  if (!goal) return false;
+  if (typeof goal.isArticulation === 'boolean') return goal.isArticulation;
+  const text = `${goal.nickname} ${goal.fullGoal} ${goal.sessionWording}`;
+  if (ARTIC_TEXT_RE.test(text)) return true;
+  if (student?.goalAreas?.length === 1 && /artic|phono/i.test(student.goalAreas[0]!)) return true;
+  return false;
+}
+
+/** Gentle, non-urgent reminder when an active goal hasn't been targeted recently; '' otherwise. */
+export function goalDataNudge(p: GoalProgress | undefined, todayISO: string, staleDays = STALE_DAYS): string {
+  if (!p || isClosedGoal(p.goal) || p.trend === 'atTarget') return '';
+  if (p.lastWorked) {
+    if (p.lastWorked < addDaysISO(todayISO, -staleDays)) {
+      return `Last targeted ${fmtMD(p.lastWorked)} — good time to grab data`;
+    }
+    return '';
+  }
+  if (p.goal.createdAt && p.goal.createdAt < addDaysISO(todayISO, -staleDays)) {
+    return 'No data logged yet — good time to check in';
+  }
+  return '';
+}
 
 const ALL_PCT_RE = /(\d+)\s*%/g;
 const TO_PCT_RE = /\bto\s+(?:at\s+least\s+|no\s+more\s+than\s+|a\s+minimum\s+of\s+)?(\d+)\s*%/i;

@@ -8,7 +8,7 @@ import { canHaveSessions, caregiverNames, findPerson, fullName, initials, listNa
 import { fmtClock, planDays } from './schedule';
 import { goalSummaries, type GoalSummary } from './snapshot';
 import { computeTracker } from './tracker';
-import { WEEKDAYS, levelText, type AppData, type Goal, type InitialEval, type ObjectiveScore, type SessionLog, type Student } from './types';
+import { WEEKDAYS, contactTypesOf, levelText, type AppData, type Goal, type InitialEval, type ObjectiveScore, type SessionLog, type Student } from './types';
 
 export type ReportId =
   | 'progress' | 'sessions' | 'glance'
@@ -531,17 +531,21 @@ const BUILD: Record<ReportId, (c: Ctx) => Body> = {
   },
 };
 
-type ContactLine = { date: string; contactType: string; notes: string; name: string; extra: string };
+type ContactLine = { date: string; contactType: string; contactTypes?: string[]; notes: string; name: string; extra: string };
 
 function contactLog(c: Ctx, title: string, who: string, extraLabel: string, all: ContactLine[]): Body {
   const rows = all
-    .filter((r) => c.inRange(r.date) && (!c.o.contactType || r.contactType === c.o.contactType))
+    .filter((r) => c.inRange(r.date) && (!c.o.contactType || contactTypesOf(r).includes(c.o.contactType)))
     .sort((a, b) => a.date.localeCompare(b.date));
   const withExtra = rows.some((r) => r.extra);
   const columns = [DATE, ...tight(who, ...(withExtra ? [extraLabel] : []), 'How'), ...cols('Notes')];
-  const cells = (r: ContactLine, date: string) => [date, r.name, ...(withExtra ? [r.extra] : []), r.contactType, r.notes];
+  const cells = (r: ContactLine, date: string) => [date, r.name, ...(withExtra ? [r.extra] : []), contactTypesOf(r).join(', '), r.notes];
   const byType = new Map<string, number>();
-  for (const r of rows) byType.set(r.contactType || 'No type', (byType.get(r.contactType || 'No type') ?? 0) + 1);
+  for (const r of rows) {
+    const types = contactTypesOf(r);
+    if (!types.length) byType.set('No type', (byType.get('No type') ?? 0) + 1);
+    else for (const t of types) byType.set(t, (byType.get(t) ?? 0) + 1);
+  }
   const table: ReportTable = { columns, rows: rows.map((r) => cells(r, fmtDate(r.date)).map((v) => v || '—')) };
   return {
     title,

@@ -5,7 +5,7 @@ import { FormDrawer } from './FormDrawer';
 import { LineChart } from './charts';
 import { uid } from '../lib/defaults';
 import { fmtDate, fmtMD } from '../lib/dates';
-import { goalProgress } from '../lib/goalProgress';
+import { goalProgress, isArticulationGoal } from '../lib/goalProgress';
 import { personName, studentOptions } from '../lib/people';
 import { RULES_2027 } from '../lib/texasRules';
 import { useTask, type CancelStage } from '../lib/telemetry';
@@ -45,6 +45,8 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
   const students = studentOptions(data);
   if (d.studentId && !students.some((o) => o.value === d.studentId))
     students.push({ value: d.studentId, label: personName(data, d.studentId) || 'Unknown student', kind: 'student' });
+  const studentRec = data.students.find((s) => s.id === d.studentId);
+  const articulationOn = isArticulationGoal(d, studentRec);
   const progress = isNew ? null : goalProgress(d, data.sessionLogs, todayISO);
   const recent = progress ? progress.points.slice(-5).reverse() : [];
 
@@ -56,7 +58,22 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
       onCancel={requestCancel}
       onSubmit={() => onSave(d)}
       submit={{ label: isNew ? 'Add goal' : 'Save goal', disabled: !valid }}
-      footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete goal</button>}
+      footerStart={
+        !isNew && (
+          <div className="goal-drawer-footer-actions">
+            {d.status === 'Discontinued' ? (
+              <button type="button" className="btn btn-quiet" onClick={() => onSave({ ...d, status: 'Active' })}>
+                Restore to Active
+              </button>
+            ) : (
+              <button type="button" className="btn btn-quiet" onClick={() => onSave({ ...d, status: 'Discontinued' })}>
+                Discontinue goal
+              </button>
+            )}
+            {onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete goal</button>}
+          </div>
+        )
+      }
     >
       <div className="drawer-fields goal-fields">
         <div className="goal-basics">
@@ -84,6 +101,14 @@ export function GoalDrawer({ data, initial, isNew, todayISO, onSave, onDelete, o
         <label className="field">
           Nickname
           <input data-initial-focus={d.studentId ? '' : undefined} value={d.nickname} placeholder="e.g. /k/ initial words" onChange={(e) => set({ nickname: e.target.value })} />
+        </label>
+        <label className="ie-ready">
+          <input
+            type="checkbox"
+            checked={articulationOn}
+            onChange={(e) => set({ isArticulation: e.target.checked })}
+          />
+          Articulation goal (show sound position in sessions)
         </label>
         <label className="field">
           Full goal

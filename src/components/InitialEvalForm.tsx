@@ -3,15 +3,17 @@ import { ardMark, initialMark, peerMark } from '../lib/dueMarks';
 import { AlertTriangle, Check, MessageSquarePlus, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { AppointmentTimeFields, appointmentTimeError } from './AppointmentTimeFields';
+import { AdditionalTestingDates, additionalAssessmentsError, finalizeAdditionalAssessments } from './AdditionalTestingDates';
 import { FormDrawer } from './FormDrawer';
 import { useDiscardGuard } from './discardGuard';
 import { datedItemPatch, tickPatch } from './evalChecklistDates';
 import { useDialogs } from './Dialog';
 import { Select, toOpts } from './cells';
 import { ageString, diffDays, fmtDate, parseISO, todayISO } from '../lib/dates';
-import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialArdLegal, initialArdPlan, initialArdTarget, initialEvalLimit, initialEvalRole, initialEvalTarget, initialReportCopyDue, nextChecklistItem, reportFinished } from '../lib/evals';
+import { INITIAL_EVAL_CHECKLIST_ITEMS, checklistCount, initialArdDue, initialArdLegal, initialArdPlan, initialArdTarget, initialEvalLimit, initialEvalRole, initialEvalTarget, nextChecklistItem, reportFinished } from '../lib/evals';
 import { useNav } from '../lib/nav';
 import { EVAL_ROLE_LABEL, INTERNAL_DUE_SCHOOL_DAYS, PEER_REQUEST_SCHOOL_DAYS, peerRequestBy } from '../lib/texasRules';
+import { schoolDayBreakdownText } from '../lib/schoolDays';
 import { QUALIFIES_CHOICES, awaitingCaseload } from '../lib/initialEvalAgenda';
 import { fullName } from '../lib/people';
 import { finalizeAppointmentTime } from '../lib/timedCommitments';
@@ -60,19 +62,27 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
   const due = (overrideDueDate ? ev.evalDue : '') || computedDue;
   const drift = overrideDueDate && computedDueDate ? diffDays(computedDueDate, overrideDueDate) : 0;
   const limit = initialEvalLimit(ev, settings);
+  const limitBreakdown = limit.date && !limit.june30 ? schoolDayBreakdownText(settings.tracker, ev.consentDate, limit.date) : '';
   const ardLegal = initialArdLegal(ev, settings, today);
   const ardPlan = initialArdPlan(ev, settings, today);
   const ardTarget = initialArdTarget(ev, settings, today);
   const ardDue = initialArdDue(ev, settings, today);
   const finished = reportFinished(ev);
-  const copyDue = initialReportCopyDue(data, ev);
   const next = nextChecklistItem(ev.checklist, INITIAL_EVAL_CHECKLIST_ITEMS);
   const added = ev.addedStudentId && data.students.some((s) => s.id === ev.addedStudentId) ? ev.addedStudentId : '';
   const age = ageString(ev.dob, ev.assessmentDate);
   const complete = Boolean(ev.firstName.trim() && ev.lastName.trim());
   // An optional testing time must be a whole start + length pair; it only saves with a testing date.
-  const timeError = ev.assessmentDate ? appointmentTimeError(ev) : '';
-  const saveable = (e: InitialEval) => finalizeAppointmentTime(e, e.assessmentDate);
+  const timeError = (ev.assessmentDate ? appointmentTimeError(ev) : '') || additionalAssessmentsError(ev.additionalAssessments);
+  const saveable = (e: InitialEval) => {
+    const base = finalizeAppointmentTime(e, e.assessmentDate);
+    const additionalAssessments = finalizeAdditionalAssessments(e.additionalAssessments);
+    if (!additionalAssessments) {
+      const { additionalAssessments: _drop, ...rest } = base;
+      return rest as InitialEval;
+    }
+    return { ...base, additionalAssessments };
+  };
   const count = checklistCount(ev.checklist);
   const testingBeforeConsent = Boolean(parseISO(ev.assessmentDate) && parseISO(ev.consentDate) && ev.assessmentDate < ev.consentDate);
 
@@ -116,30 +126,34 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               <input type="date" value={ev.dob} onChange={(e) => set({ dob: e.target.value })} />
             </label>
             <label className="field">
-              Grade
-              <Select className="" value={ev.grade} options={toOpts(lists.grade)} onCommit={(grade) => set({ grade })} />
+              Student ID
+              <input value={ev.idNumber ?? ''} placeholder="District ID (optional)" onChange={(e) => set({ idNumber: e.target.value })} />
             </label>
           </div>
           <div className="drawer-field-pair">
+            <label className="field">
+              Grade
+              <Select className="" value={ev.grade} options={toOpts(lists.grade)} onCommit={(grade) => set({ grade })} />
+            </label>
             <label className="field">
               Teacher
               <input value={ev.teacher} onChange={(e) => set({ teacher: e.target.value })} />
             </label>
+          </div>
+          <div className="drawer-field-pair">
             <label className="field">
               Referred by
               <input value={ev.referrer} onChange={(e) => set({ referrer: e.target.value })} />
             </label>
-          </div>
-          <div className="drawer-field-pair">
             <label className="field">
               Referral date
               <input type="date" value={ev.referralDate} onChange={(e) => set({ referralDate: e.target.value })} />
             </label>
-            <label className="field">
-              Reason
-              <Select className="" value={ev.reason} options={toOpts(lists.initialEvalReason)} onCommit={(reason) => set({ reason })} />
-            </label>
           </div>
+          <label className="field">
+            Reason
+            <Select className="" value={ev.reason} options={toOpts(lists.initialEvalReason)} onCommit={(reason) => set({ reason })} />
+          </label>
           <fieldset className="ie-chips">
             <legend>Areas of concern</legend>
             <div>
@@ -201,8 +215,11 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
               <p className="ie-computed-line">
                 <span className="field-hint">
                   {limit.rule}.{' '}
-                  {limit.note && (
+                  {limitBreakdown && <>{limitBreakdown} </>}
+                  {limit.note ? (
                     <>{limit.note} <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Update the school calendar</button></>
+                  ) : (
+                    <button type="button" className="link-btn" onClick={() => leaveFor('tracker')}>Check school calendar</button>
                   )}
                 </span>
               </p>
@@ -255,25 +272,29 @@ export function InitialEvalForm({ data, initial, editing, onSave, onCancel, onDe
             schoolDay={settings.schoolDay}
             onChange={(time) => set(time)}
           />
+          <AdditionalTestingDates
+            value={ev.additionalAssessments}
+            schoolDay={settings.schoolDay}
+            onChange={(additionalAssessments) => set({ additionalAssessments })}
+          />
           {testingBeforeConsent && (
             <p className="ie-warning" role="status">
               <AlertTriangle size={16} strokeWidth={2.2} aria-hidden /> Check the testing date. Consent was received on {fmtDate(ev.consentDate)}.
             </p>
           )}
           {age && <p className="field-hint">Age at testing: {age}</p>}
-          <div className="drawer-field-pair">
-            <label className="field">
-              Report finished
-              <input type="date" value={ev.reportDate ?? ''} onChange={(e) => setReportDate(e.target.value)} />
+          <div className="eval-report-lock">
+            <label className="ie-ready">
+              <input
+                type="checkbox"
+                checked={ev.checklist.report}
+                onChange={(e) => tick('report', e.target.checked)}
+              />
+              Report locked
             </label>
             <label className="field">
-              Report given to parents
-              <input type="date" value={ev.reportSentDate ?? ''} onChange={(e) => set({ reportSentDate: e.target.value })} />
-              {!ev.reportSentDate && (
-                <span className={`field-hint${copyDue && copyDue < today ? ' tone-danger' : ''}`}>
-                  {copyDue ? `Due ${fmtDate(copyDue)}${limit.june30 ? '' : ', 5 school days before the ARD'}.` : 'Due 5 school days before the ARD.'}
-                </span>
-              )}
+              Report lock date
+              <input type="date" value={ev.reportDate ?? ''} onChange={(e) => setReportDate(e.target.value)} />
             </label>
           </div>
           <p className="ie-computed-line">

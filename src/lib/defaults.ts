@@ -3,6 +3,7 @@ import type {
   AvailabilityCategory,
   Caregiver,
   CaseloadEval,
+  CustomCalendarEvent,
   DropdownLists,
   Goal,
   GoalScore,
@@ -176,6 +177,7 @@ export function emptyData(): AppData {
     availabilityCategories: defaultAvailabilityCategories(),
     availability: defaultGradeRows(uid),
     plannedSessions: [],
+    calendarEvents: [],
     sessionDrafts: [],
   };
 }
@@ -269,6 +271,7 @@ export function newInitialEval(): InitialEval {
     id: uid(),
     firstName: '',
     lastName: '',
+    idNumber: '',
     reason: '',
     dob: '',
     teacher: '',
@@ -368,6 +371,19 @@ export function newPlannedSession(): PlannedSession {
   };
 }
 
+export function newCalendarEvent(overrides: Partial<CustomCalendarEvent> = {}): CustomCalendarEvent {
+  return {
+    id: uid(),
+    kind: 'meeting',
+    title: '',
+    date: toISO(today()),
+    startMinute: 9 * 60,
+    durationMinutes: 30,
+    notes: '',
+    ...overrides,
+  };
+}
+
 export function newGoal(): Goal {
   return {
     id: uid(),
@@ -464,6 +480,7 @@ export function normalizeData(raw: Partial<AppData>): AppData {
         : // Saved rows carry a 15-minute grid for older releases and the 5-minute one in `fine` (availabilityStorage.ts).
           raw.availability.map(fromStoredRow),
     plannedSessions: raw.plannedSessions ?? [],
+    calendarEvents: raw.calendarEvents ?? [],
     sessionDrafts: (raw.sessionDrafts ?? []).map(normalizeSessionDraft),
     sessionLogs: (raw.sessionLogs ?? []).map((l) => {
       const migrated = isLegacyLog(l)

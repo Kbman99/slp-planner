@@ -9,7 +9,7 @@ import { todayISO } from '../lib/dates';
 import { uid } from '../lib/defaults';
 import { useNav } from '../lib/nav';
 import { useStore } from '../lib/store';
-import type { AppData, StaffContact } from '../lib/types';
+import { contactTypesOf, type AppData, type StaffContact } from '../lib/types';
 
 function columns(data: AppData, staff: Opt[]): Column<StaffContact>[] {
   const staffIds = new Set(staff.map((o) => o.value));
@@ -29,7 +29,17 @@ function columns(data: AppData, staff: Opt[]): Column<StaffContact>[] {
       sortValue: name,
       searchText: name,
     },
-    { key: 'contactType', header: 'Contact type', kind: 'select', options: toOpts(data.settings.lists.contactType) },
+    {
+      key: 'contactTypes',
+      header: 'Contact type',
+      kind: 'multi',
+      width: 190,
+      multiOptions: data.settings.lists.contactType,
+      get: (r) => contactTypesOf(r),
+      set: (v: string[]) => ({ contactTypes: v, contactType: v.join(', ') }),
+      sortValue: (r) => contactTypesOf(r).join(', '),
+      searchText: (r) => contactTypesOf(r).join(' '),
+    },
     { key: 'notes', header: 'Notes', kind: 'longtext', width: 400, narrowWidth: 200 },
   ];
 }
@@ -65,10 +75,10 @@ export default function StaffLog() {
     return data.staffContacts
       .filter((c) => {
         if (who && c.staffId !== who) return false;
-        if (typeFilter && c.contactType !== typeFilter) return false;
+        if (typeFilter && !contactTypesOf(c).includes(typeFilter)) return false;
         if (view === 'feed' && q) {
           const st = staffById.get(c.staffId);
-          const hay = `${c.date} ${st?.name ?? ''} ${st?.position ?? ''} ${c.contactType} ${c.notes}`.toLowerCase();
+          const hay = `${c.date} ${st?.name ?? ''} ${st?.position ?? ''} ${contactTypesOf(c).join(' ')} ${c.notes}`.toLowerCase();
           return hay.includes(q);
         }
         return true;
@@ -163,7 +173,7 @@ export default function StaffLog() {
                 date={c.date}
                 name={name}
                 aside={st?.position}
-                contactType={c.contactType}
+                contactTypes={contactTypesOf(c)}
                 notes={c.notes}
                 onDelete={() => remove('staffContacts', c.id, 'Deleted staff contact')}
               />

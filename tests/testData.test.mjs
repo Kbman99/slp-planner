@@ -108,7 +108,10 @@ test('the week view never overlaps, keeps lunch clear and stays in school hours,
         assert.equal(p.laneCount, 1, `${what} overlaps`);
         assert.ok(p.startMin >= start && endMin <= end, `${what} is outside school hours`);
         assert.ok(endMin <= LUNCH[0] || p.startMin >= LUNCH[1], `${what} runs into the SLP's lunch`);
-        assert.ok(mods.schoolDays.isSchoolDay(d.settings.tracker, p.event.date), `${what} is on a day off`);
+        assert.ok(
+          mods.schoolDays.isSchoolDay(d.settings.tracker, p.event.date) || p.event.id.startsWith('dayoff:'),
+          `${what} is on a day off`,
+        );
       }
       untimed.push(...Object.values(layout.days).flatMap((day) => day.untimed));
     }

@@ -43,10 +43,12 @@ const meaning = (p: PlannedSession) =>
  * Closing with changes asks first; an untouched plan just closes.
  * `data` should carry display names for categories (warnings read them).
  */
-export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCancel, occurrence }: {
+export function PlanSessionDrawer({ data, initial, isNew, onSwitchToEvent, onSave, onDelete, onCancel, occurrence }: {
   data: AppData;
   initial: PlannedSession;
   isNew: boolean;
+  /** Optional quick switch to schedule a testing block or non-ARD meeting at the same slot. */
+  onSwitchToEvent?: (kind: 'testing' | 'meeting', date: string, start: number) => void;
   onSave: (plan: PlannedSession) => void;
   onDelete?: () => void;
   onCancel: () => void;
@@ -106,6 +108,19 @@ export function PlanSessionDrawer({ data, initial, isNew, onSave, onDelete, onCa
       footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete plan</button>}
     >
       <div className="drawer-fields">
+        {isNew && onSwitchToEvent && (
+          <div className="seg" role="group" aria-label="Calendar item type">
+            <button type="button" className="on" aria-pressed="true">
+              Therapy session
+            </button>
+            <button type="button" onClick={() => onSwitchToEvent('testing', d.date, d.start)}>
+              Testing
+            </button>
+            <button type="button" onClick={() => onSwitchToEvent('meeting', d.date, d.start)}>
+              Meeting / Event
+            </button>
+          </div>
+        )}
         {occurrence && (
           <div className="field">
             <strong>{occurrence.label}{repeating && ' · Editing the series'}</strong>

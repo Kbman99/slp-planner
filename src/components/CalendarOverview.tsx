@@ -100,18 +100,32 @@ export function DateLane({ dates, monday, integrated }: { dates: CalendarEvent[]
   );
 }
 
-export function CalendarSchedule({ date, plan }: { date: string; plan: () => void }) {
+export function CalendarSchedule({ date, plan, addEvent }: {
+  date: string;
+  plan: () => void;
+  addEvent?: (kind: 'testing' | 'meeting') => void;
+}) {
   const nav = useNav();
   const logSession = useLogSession();
   return (
     <label className="btn btn-primary tempo-schedule"><Plus size={17} /> Schedule
       <Select ariaLabel="Add appointment" value="" placeholder="Schedule" options={[
-        { value: 'plan', label: 'Plan session' }, { value: 'log', label: 'Log session' },
-        { value: 'iep', label: 'Meeting' }, { value: 'caseloadEvals', label: 'Reevaluation' },
+        { value: 'plan', label: 'Plan session' },
+        { value: 'log', label: 'Log session' },
+        ...(addEvent ? [
+          { value: 'testing', label: 'Testing block' },
+          { value: 'otherMeeting', label: 'Other meeting / event' },
+        ] : []),
+        { value: 'iep', label: 'ARD / IEP meeting' },
+        { value: 'caseloadEvals', label: 'Reevaluation' },
         { value: 'initialEvals', label: 'Initial evaluation' },
+        { value: 'daysOff', label: 'School calendar & days off' },
       ]} onCommit={v => {
         if (v === 'plan') plan();
         if (v === 'log') logSession({ studentIds: [], date });
+        if (v === 'testing') addEvent?.('testing');
+        if (v === 'otherMeeting') addEvent?.('meeting');
+        if (v === 'daysOff') nav.go('tracker', {}, 'link');
         if (v === 'iep' || v === 'caseloadEvals' || v === 'initialEvals') nav.go(v, { createOn: date });
       }} />
     </label>

@@ -28,6 +28,7 @@ import { BirthdayCake } from '../components/BirthdayCake';
 import { useDialogs } from '../components/Dialog';
 import { ARIA_MOD, IconChip, MOD, Page, Stat, useFindShortcut } from '../components/Page';
 import { PlanSessionDrawer } from '../components/PlanSessionDrawer';
+import { CustomEventDrawer } from '../components/CustomEventDrawer';
 import { MoveSessionActionButton, SessionOccurrenceMoveDialog, type PendingOccurrenceMoveConfirmation } from '../components/SessionOccurrenceMove';
 import { SessionDragAvailabilityLayer, SessionDragAvailabilityLegend, useDragAvailabilityMap } from '../components/SessionDragAvailabilityLayer';
 import {
@@ -46,7 +47,7 @@ import { Select, toOpts, type Opt } from '../components/cells';
 import { Confetti } from '../components/Confetti';
 import { EmptyState, Mascot } from '../components/Mascot';
 import { isBillableLog, matchesPersonFilter } from '../lib/billing';
-import { emptyGoalScore, newPlannedSession, newSessionLog } from '../lib/defaults';
+import { emptyGoalScore, newCalendarEvent, newPlannedSession, newSessionLog } from '../lib/defaults';
 import { DOW, MONTH_NAMES, addDays, addDaysISO, diffDays, fmtDowMD, fmtMD, isBirthday, mondayOf, parseISO, toISO, today, todayISO } from '../lib/dates';
 import { birthdaysOn, findPerson, listShortName, personName, personOptions, scoreLabel, studentOptions } from '../lib/people';
 import { computeTracker, weekStreak, type TrackerResult } from '../lib/tracker';
@@ -63,6 +64,8 @@ import {
   SETTING_OPTIONS,
   SUPPORT_OPTIONS,
   type AppData,
+  type CustomCalendarEvent,
+  type CustomCalendarEventKind,
   type GoalScore,
   type PlannedSession,
   type SessionLog,
@@ -732,6 +735,7 @@ function WeekView({
   const [showExtras, setShowExtras] = useVisitState('calendar.extras', false);
   const [untimedExpanded, setUntimedExpanded] = useVisitState<boolean | undefined>('sessions.untimedExpanded', undefined);
   const [planDrawer, setPlanDrawer] = useState<{ plan: PlannedSession; isNew: boolean; occurrence?: ProjectedWeekEvent } | null>(null);
+  const [eventDrawer, setEventDrawer] = useState<{ event: CustomCalendarEvent; isNew: boolean } | null>(null);
   const [moveModal, setMoveModal] = useState<{
     source: StudentMoveSource;
     initialDestination?: StudentMoveDestination | null;
@@ -1086,9 +1090,54 @@ function WeekView({
     setPlanDrawer(null);
   };
 
+  const openNewEvent = (kind: CustomCalendarEventKind = 'meeting', prefill: Partial<CustomCalendarEvent> = {}) => {
+    const targetDate = prefill.date || (weekdayOf(day) ? day : week[0]);
+    const event = newCalendarEvent({
+      kind,
+      date: targetDate,
+      startMinute: Math.max(9 * 60, schoolDay.start),
+      ...(who ? { personId: who } : {}),
+      ...prefill,
+    });
+    setSelectedEventId(null);
+    setPlanDrawer(null);
+    setEventDrawer({ event, isNew: true });
+  };
+
+  const openEditEvent = (eventId: string) => {
+    const original = (data.calendarEvents ?? []).find((e) => e.id === eventId);
+    if (!original) return;
+    setSelectedEventId(null);
+    setEventDrawer({ event: original, isNew: false });
+  };
+
+  const saveCustomEvent = (event: CustomCalendarEvent, isNew: boolean) => {
+    setData((d) => {
+      const list = d.calendarEvents ?? [];
+      return {
+        ...d,
+        calendarEvents: isNew ? [...list, event] : list.map((e) => (e.id === event.id ? event : e)),
+      };
+    });
+    setEventDrawer(null);
+  };
+
+  const deleteCustomEvent = async (event: CustomCalendarEvent) => {
+    if (!(await confirm({ title: 'Delete this calendar event?', message: `Remove "${event.title}" from the calendar?`, confirmLabel: 'Delete', danger: true }))) return;
+    setData((d) => ({
+      ...d,
+      calendarEvents: (d.calendarEvents ?? []).filter((e) => e.id !== event.id),
+    }), `Deleted ${event.title || 'calendar event'}`);
+    setEventDrawer(null);
+  };
+
   const handleOpenProjectedEvent = (event: SessionWeekEvent, actionId?: string) => {
     const record = combined.sources.get(event.id);
     if (record) {
+      if (record.page === 'calendar' && record.params?.calendarRecordId) {
+        openEditEvent(record.params.calendarRecordId);
+        return;
+      }
       place.focusedEventId = event.id;
       setSelectedEventId(null);
       nav.go(record.page, record.params);
@@ -1206,13 +1255,14 @@ function WeekView({
                 if (findEvent != null) closeSearch();
                 else { setLayer('all'); setSelectedEventId(null); setFindEvent(''); }
               }}><Clock3 size={16} /> Find a time</button>
-            <CalendarSchedule date={day} plan={() => openNewPlan()} />
+            <CalendarSchedule date={day} plan={() => openNewPlan()} addEvent={(kind) => openNewEvent(kind)} />
             <CalendarActions date={day} select={jumpToDate} />
           </div>
         </header>
         <div className="tempo-summary">
           <div className="tempo-counts">
             {!isThisWeek && <button className="link-btn" aria-label="Back to this week" onClick={() => goWeek(0)}>Back to this week</button>}
+            {wt.weekType === 'Indirect' && <span className="pill" title="Repeating sessions for 3:1 Model students do not run during indirect weeks">Indirect week</span>}
             {combined.showTherapy && <span><AudioLines size={17} /> <b>{totals.logged}/{totals.therapy}</b> sessions logged</span>}
             {!!totals.meetings && <span>{totals.meetings} ARD{totals.meetings !== 1 && 's'}</span>}
             {!!totals.assessments && <span>{totals.assessments} assessment{totals.assessments !== 1 && 's'}</span>}
@@ -1647,9 +1697,22 @@ function WeekView({
             },
           }}
           isNew={planDrawer.isNew}
+          onSwitchToEvent={planDrawer.isNew ? (kind, date, start) => openNewEvent(kind, { date, startMinute: start }) : undefined}
           onSave={(p) => savePlan(p, planDrawer.isNew)}
           onDelete={planDrawer.isNew ? undefined : () => void deletePlan(planDrawer.plan)}
           onCancel={() => setPlanDrawer(null)}
+        />
+      )}
+
+      {eventDrawer && (
+        <CustomEventDrawer
+          data={data}
+          initial={eventDrawer.event}
+          isNew={eventDrawer.isNew}
+          onSwitchToSession={eventDrawer.isNew ? (date, start) => { setEventDrawer(null); openNewPlan({ date, start }); } : undefined}
+          onSave={(ev) => saveCustomEvent(ev, eventDrawer.isNew)}
+          onDelete={eventDrawer.isNew ? undefined : () => void deleteCustomEvent(eventDrawer.event)}
+          onCancel={() => setEventDrawer(null)}
         />
       )}
 

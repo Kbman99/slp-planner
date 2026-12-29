@@ -77,14 +77,14 @@ test('nextProgressDue surfaces overdue unwritten and written-unsent reports befo
   assert.equal(s1.progressAction.outstandingCount, 4);
   assert.match(s1.nextProgressDue, /^Write Q1 · Overdue · 10\/9\/2026 · 62 days late$/);
 
-  // Marking Q1 written (not sent) advances the action to Send Q1 (still overdue)
+  // Marking Q1 written (not entered) advances the action to Enter Q1 (still overdue)
   d.progressReports['stu-1'] = { q1: { written: true, sent: false, notes: '' } };
   const s2 = snapshot.computeSnapshot(d, 'stu-1', 'q2', now);
   assert.equal(s2.progressAction.status, 'action');
   assert.equal(s2.progressAction.quarter, 'q1');
-  assert.equal(s2.progressAction.step, 'send');
+  assert.equal(s2.progressAction.step, 'enter');
   assert.equal(s2.progressAction.urgency, 'overdue');
-  assert.match(s2.nextProgressDue, /^Send Q1 · Overdue · 10\/9\/2026 · 62 days late$/);
+  assert.match(s2.nextProgressDue, /^Enter Q1 · Overdue · 10\/9\/2026 · 62 days late$/);
 
   // Marking Q1 written AND sent advances to Q2 (due in 8 days -> soon)
   d.progressReports['stu-1'] = { q1: { written: true, sent: true, notes: '' } };
@@ -136,7 +136,7 @@ test('progress report eligibility respects dismissed, unenrolled, mid-year addit
   assert.equal(allDone.progressAction.status, 'all_done');
   assert.equal(allDone.progressAction.doneCount, 3);
   assert.equal(allDone.progressAction.expectedCount, 3);
-  assert.equal(allDone.nextProgressDue, 'All 3 expected reports written and sent');
+  assert.equal(allDone.nextProgressDue, 'All 3 expected reports written and entered');
 });
 
 test('unscheduled progress report quarters fall back cleanly without false overdue warnings', () => {

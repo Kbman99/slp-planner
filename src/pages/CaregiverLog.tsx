@@ -11,7 +11,7 @@ import { useNav } from '../lib/nav';
 import { createPersonIndex, listName, personOptions, type PersonIndex } from '../lib/people';
 import { useStore } from '../lib/store';
 import { deletedLabel } from '../lib/undo';
-import type { AppData, CaregiverContact } from '../lib/types';
+import { contactTypesOf, type AppData, type CaregiverContact } from '../lib/types';
 
 function resolvedName(data: AppData, index: PersonIndex, personId: string): string {
   const p = index.find(personId);
@@ -36,9 +36,9 @@ export function filterCaregiverContacts(
   return data.caregiverContacts
     .filter((c) => {
       if (opts.who && !index.samePerson(c.person, opts.who)) return false;
-      if (opts.typeFilter && c.contactType !== opts.typeFilter) return false;
+      if (opts.typeFilter && !contactTypesOf(c).includes(opts.typeFilter)) return false;
       if (opts.view === 'feed' && q) {
-        const hay = `${c.date} ${resolvedName(data, index, c.person)} ${resolvedCaregivers(index, c.person)} ${c.contactType} ${c.notes}`.toLowerCase();
+        const hay = `${c.date} ${resolvedName(data, index, c.person)} ${resolvedCaregivers(index, c.person)} ${contactTypesOf(c).join(' ')} ${c.notes}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
@@ -72,7 +72,17 @@ function columns(data: AppData, people: ReturnType<typeof personOptions>, index:
       sortValue: caregivers,
       searchText: caregivers,
     },
-    { key: 'contactType', header: 'Contact type', kind: 'select', options: toOpts(data.settings.lists.contactType) },
+    {
+      key: 'contactTypes',
+      header: 'Contact type',
+      kind: 'multi',
+      width: 190,
+      multiOptions: data.settings.lists.contactType,
+      get: (r) => contactTypesOf(r),
+      set: (v: string[]) => ({ contactTypes: v, contactType: v.join(', ') }),
+      sortValue: (r) => contactTypesOf(r).join(', '),
+      searchText: (r) => contactTypesOf(r).join(' '),
+    },
     { key: 'notes', header: 'Notes', kind: 'longtext', width: 420, narrowWidth: 180 },
   ];
 }
@@ -185,7 +195,7 @@ export default function CaregiverLog() {
                 name={name}
                 onOpen={studentId ? () => nav.go('caseload', { studentId, tab: 'contacts' }, 'link') : undefined}
                 aside={resolvedCaregivers(personIndex, c.person)}
-                contactType={c.contactType}
+                contactTypes={contactTypesOf(c)}
                 notes={c.notes}
                 onDelete={() => remove('caregiverContacts', c.id, deletedLabel('caregiver contact', name))}
               />

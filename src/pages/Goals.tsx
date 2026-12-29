@@ -217,7 +217,7 @@ const TREND: Record<GoalProgress['trend'], { icon: typeof Target; tone?: string 
   steady: { icon: Minus },
   dipping: { icon: TrendingDown },
   early: { icon: Minus },
-  stale: { icon: Clock, tone: 'tone-warning' },
+  stale: { icon: Clock },
   unscored: { icon: Minus },
 };
 
@@ -232,7 +232,7 @@ function trendLabel(p: GoalProgress): string {
     case 'dipping':
       return 'Dipping';
     case 'stale':
-      return `Not worked on since ${fmtMD(p.lastWorked)}`;
+      return `Last targeted ${fmtMD(p.lastWorked)} · good time to grab data`;
     case 'early':
       return p.points.length ? `${p.points.length} ${p.points.length === 1 ? 'score' : 'scores'} so far` : 'No scores yet';
     case 'unscored':

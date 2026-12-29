@@ -3,6 +3,7 @@ import { cycleMark, dueText, reevalMark, peerMark } from '../lib/dueMarks';
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle, Check } from 'lucide-react';
 import { AppointmentTimeFields, appointmentTimeError } from './AppointmentTimeFields';
+import { AdditionalTestingDates, additionalAssessmentsError, finalizeAdditionalAssessments } from './AdditionalTestingDates';
 import { FormDrawer } from './FormDrawer';
 import { useDiscardGuard } from './discardGuard';
 import { datedItemPatch, tickPatch } from './evalChecklistDates';
@@ -102,7 +103,18 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
   const dirty = JSON.stringify(ev) !== JSON.stringify(initial);
   const requestCancel = useDiscardGuard(dirty, onCancel, 're-eval');
   // An optional testing time must be a whole start + length pair; it only applies when speech testing is shown.
-  const timeError = !noSpeech && ev.assessmentDate ? appointmentTimeError(ev) : '';
+  const timeError =
+    (!noSpeech && ev.assessmentDate ? appointmentTimeError(ev) : '') ||
+    (!noSpeech ? additionalAssessmentsError(ev.additionalAssessments) : '');
+  const saveable = (e: CaseloadEval) => {
+    const base = finalizeAppointmentTime(e, e.assessmentDate);
+    const additionalAssessments = finalizeAdditionalAssessments(e.additionalAssessments);
+    if (!additionalAssessments) {
+      const { additionalAssessments: _drop, ...rest } = base;
+      return rest as CaseloadEval;
+    }
+    return { ...base, additionalAssessments };
+  };
   const openSettings = async () => {
     if (dirty && !(await confirm({ title: 'Leave without saving this re-eval?', confirmLabel: 'Leave', cancelLabel: 'Keep editing' }))) return;
     go('customize', {}, 'link');
@@ -120,30 +132,45 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
     student.annualDue && `Annual due ${dueText(cycleMark(student, 'annual'))}`,
   ].filter(Boolean).join(' · ');
 
-  const reportField = (label: string) => (
-    <label className="field ce-field-single">
-      {label}
-      <input type="date" value={futureReport || (ev.reportDate ?? '')} aria-invalid={futureReport ? true : undefined} onChange={(e) => setReportDate(e.target.value)} />
-      {!futureReport && ev.reportDate && ev.reportDate > todayISO() && (
-        <Hint danger>
-          {fmtDate(ev.reportDate)} hasn’t happened yet, but the report counts as written.{' '}
-          <button type="button" className="link-btn" onClick={() => setReportDate('')}>Clear date</button>
-        </Hint>
+  const reportField = (label: string, withLockCheck = false) => (
+    <div className="eval-report-lock">
+      {withLockCheck && (
+        <label className="ce-ready">
+          <input
+            type="checkbox"
+            checked={ev.checklist.report}
+            onChange={(e) => {
+              setFutureReport('');
+              tick('report', e.target.checked);
+            }}
+          />
+          Report locked
+        </label>
       )}
-      {futureReport && <Hint danger>{fmtDate(futureReport)} hasn’t happened yet, so it won’t be saved. Enter it once the report is written.</Hint>}
-      <span className="field-hint">
-        {lock
-          ? <>Next triennial · {dueText(cycleMark({ annualDue: '', triennialDue: triennialPlanningTarget(lock), triennialStatutoryDue: threeYearsAfter(lock) }, 'triennial'))}<br />Revision ARD due by {fmtDate(addDaysISO(lock, ardDays))}.</>
-          : `Enter the date the team finalized the report. The triennial restarts then. The revision ARD is due within ${ardDays} days.`}
-      </span>
-    </label>
+      <label className="field ce-field-single">
+        {label}
+        <input type="date" value={futureReport || (ev.reportDate ?? '')} aria-invalid={futureReport ? true : undefined} onChange={(e) => setReportDate(e.target.value)} />
+        {!futureReport && ev.reportDate && ev.reportDate > todayISO() && (
+          <Hint danger>
+            {fmtDate(ev.reportDate)} hasn’t happened yet, but the report counts as written.{' '}
+            <button type="button" className="link-btn" onClick={() => setReportDate('')}>Clear date</button>
+          </Hint>
+        )}
+        {futureReport && <Hint danger>{fmtDate(futureReport)} hasn’t happened yet, so it won’t be saved. Enter it once the report is written.</Hint>}
+        <span className="field-hint">
+          {lock
+            ? <>Next triennial · {dueText(cycleMark({ annualDue: '', triennialDue: triennialPlanningTarget(lock), triennialStatutoryDue: threeYearsAfter(lock) }, 'triennial'))}<br />Revision ARD due by {fmtDate(addDaysISO(lock, ardDays))}.</>
+            : `Enter the date the report was locked. This resets the student’s triennial and starts the ${ardDays}-day revision ARD deadline.`}
+        </span>
+      </label>
+    </div>
   );
 
   return (
     <FormDrawer
       title={editing ? (name ? `${name}'s re-eval` : 'Edit re-eval') : 'Add re-eval'}
       onCancel={requestCancel}
-      onSubmit={() => onSave(finalizeAppointmentTime(ev, ev.assessmentDate))}
+      onSubmit={() => onSave(saveable(ev))}
       submit={{ label: editing ? 'Save re-eval' : 'Add re-eval', disabled: !ev.studentId || !!timeError }}
       footerStart={onDelete && <button type="button" className="btn btn-danger" onClick={onDelete}>Delete re-eval</button>}
     >
@@ -256,8 +283,13 @@ export function CaseloadEvalForm({ data, initial, editing, onSave, onDelete, onC
             schoolDay={settings.schoolDay ?? DEFAULT_SCHOOL_DAY}
             onChange={(time) => set(time)}
           />
+          <AdditionalTestingDates
+            value={ev.additionalAssessments}
+            schoolDay={settings.schoolDay ?? DEFAULT_SCHOOL_DAY}
+            onChange={(additionalAssessments) => set({ additionalAssessments })}
+          />
 
-          {reportField('Report locked')}
+          {reportField('Report lock date', true)}
           </>
         )}
 

@@ -96,16 +96,18 @@ export function appointmentTimeProblem(start: number | null, duration: number | 
 // ----- timed commitments -----
 
 export type TimedCommitmentKind = 'meeting' | 'assessment';
-export type TimedCommitmentSource = 'iepMeeting' | 'caseloadEval' | 'initialEval';
+export type TimedCommitmentSource = 'iepMeeting' | 'caseloadEval' | 'initialEval' | 'calendarEvent';
 
 /** One meeting or assessment that holds a time on the clinician's day. */
 export interface TimedCommitment {
-  /** Same stable id the calendar uses for this record's event (`iep-…`, `celassess-…`, `iniassess-…`). */
+  /** Same stable id the calendar uses for this record's event (`iep-…`, `celassess-…`, `iniassess-…`, `cal-…`). */
   uid: string;
   source: TimedCommitmentSource;
-  /** ID of the IEP meeting, caseload eval or initial eval that owns the time. */
+  /** ID of the IEP meeting, caseload eval, initial eval, or custom calendar event that owns the time. */
   recordId: string;
   kind: TimedCommitmentKind;
+  /** Optional custom label (e.g. a non-ARD meeting title). */
+  label?: string;
   date: ISODate;
   /** Local start, minutes after midnight. */
   start: number;
@@ -118,8 +120,9 @@ export interface TimedCommitment {
   studentIds: string[];
 }
 
-/** Short, name-free label: "ARD", "Tentative ARD", "Assessment". */
-export function timedCommitmentLabel(c: Pick<TimedCommitment, 'kind' | 'tentative'>): string {
+/** Short, name-free label: "ARD", "Tentative ARD", "Assessment", or custom event title. */
+export function timedCommitmentLabel(c: Pick<TimedCommitment, 'kind' | 'tentative' | 'label'>): string {
+  if (c.label) return c.label;
   const base = c.kind === 'meeting' ? 'ARD' : 'Assessment';
   return c.tentative ? `Tentative ${base}` : base;
 }
@@ -170,67 +173,118 @@ export function iepMeetingCommitment(
   };
 }
 
-/** Open re-eval with a timed assessment date for a current (not dismissed) caseload student. */
-export function caseloadEvalCommitment(ev: CaseloadEval, studentsById: ReadonlyMap<string, Student>): TimedCommitment | null {
-  if (evalDone(ev)) return null;
+/** Open re-eval with timed assessment dates (primary + additional) for a current (not dismissed) caseload student. */
+export function caseloadEvalCommitments(ev: CaseloadEval, studentsById: ReadonlyMap<string, Student>): TimedCommitment[] {
+  if (evalDone(ev)) return [];
   const s = studentsById.get(ev.studentId);
-  if (!s || s.dismissed) return null;
-  const time = scheduledTime(ev.assessmentDate, ev);
-  if (!time) return null;
-  return {
-    uid: `celassess-${ev.id}`,
-    source: 'caseloadEval',
-    recordId: ev.id,
-    kind: 'assessment',
-    date: ev.assessmentDate,
-    start: time.startMinute,
-    minutes: time.durationMinutes,
-    tentative: false,
-    personId: s.id,
-    studentIds: [s.id],
-  };
+  if (!s || s.dismissed) return [];
+  const out: TimedCommitment[] = [];
+  const primary = scheduledTime(ev.assessmentDate, ev);
+  if (primary) {
+    out.push({
+      uid: `celassess-${ev.id}`,
+      source: 'caseloadEval',
+      recordId: ev.id,
+      kind: 'assessment',
+      date: ev.assessmentDate,
+      start: primary.startMinute,
+      minutes: primary.durationMinutes,
+      tentative: false,
+      personId: s.id,
+      studentIds: [s.id],
+    });
+  }
+  (ev.additionalAssessments ?? []).forEach((a, i) => {
+    const t = scheduledTime(a.date, a);
+    if (!t) return;
+    out.push({
+      uid: `celassess-${ev.id}-${a.id || i}`,
+      source: 'caseloadEval',
+      recordId: ev.id,
+      kind: 'assessment',
+      date: a.date,
+      start: t.startMinute,
+      minutes: t.durationMinutes,
+      tentative: false,
+      personId: s.id,
+      studentIds: [s.id],
+    });
+  });
+  return out;
 }
 
-/** Open initial eval (not yet added to the caseload) with a timed assessment date. */
+/** Open re-eval with a timed primary assessment date (legacy single-item wrapper). */
+export function caseloadEvalCommitment(ev: CaseloadEval, studentsById: ReadonlyMap<string, Student>): TimedCommitment | null {
+  return caseloadEvalCommitments(ev, studentsById)[0] ?? null;
+}
+
+/** Open initial eval (not yet added to the caseload) with timed assessment dates (primary + additional). */
+export function initialEvalCommitments(ev: InitialEval): TimedCommitment[] {
+  if (evalDone(ev) || ev.addedStudentId) return [];
+  const out: TimedCommitment[] = [];
+  const primary = scheduledTime(ev.assessmentDate, ev);
+  if (primary) {
+    out.push({
+      uid: `iniassess-${ev.id}`,
+      source: 'initialEval',
+      recordId: ev.id,
+      kind: 'assessment',
+      date: ev.assessmentDate,
+      start: primary.startMinute,
+      minutes: primary.durationMinutes,
+      tentative: false,
+      personId: ev.id,
+      studentIds: [],
+    });
+  }
+  (ev.additionalAssessments ?? []).forEach((a, i) => {
+    const t = scheduledTime(a.date, a);
+    if (!t) return;
+    out.push({
+      uid: `iniassess-${ev.id}-${a.id || i}`,
+      source: 'initialEval',
+      recordId: ev.id,
+      kind: 'assessment',
+      date: a.date,
+      start: t.startMinute,
+      minutes: t.durationMinutes,
+      tentative: false,
+      personId: ev.id,
+      studentIds: [],
+    });
+  });
+  return out;
+}
+
+/** Open initial eval with a timed primary assessment date (legacy single-item wrapper). */
 export function initialEvalCommitment(ev: InitialEval): TimedCommitment | null {
-  if (evalDone(ev) || ev.addedStudentId) return null;
-  const time = scheduledTime(ev.assessmentDate, ev);
-  if (!time) return null;
-  return {
-    uid: `iniassess-${ev.id}`,
-    source: 'initialEval',
-    recordId: ev.id,
-    kind: 'assessment',
-    date: ev.assessmentDate,
-    start: time.startMinute,
-    minutes: time.durationMinutes,
-    tentative: false,
-    personId: ev.id,
-    studentIds: [],
-  };
+  return initialEvalCommitments(ev)[0] ?? null;
 }
 
 interface CommitmentCache {
   caseloadEvals: AppData['caseloadEvals'];
   initialEvals: AppData['initialEvals'];
   students: AppData['students'];
+  calendarEvents: AppData['calendarEvents'];
   byDate: Map<ISODate, TimedCommitment[]>;
 }
 
 // Move previews evaluate hundreds of candidates against copies of `data` that share these arrays; index once per set.
 const cache = new WeakMap<object, CommitmentCache>();
 
-function commitmentIndex(data: Pick<AppData, 'iepMeetings' | 'caseloadEvals' | 'initialEvals' | 'students'>): Map<ISODate, TimedCommitment[]> {
+function commitmentIndex(data: Pick<AppData, 'iepMeetings' | 'caseloadEvals' | 'initialEvals' | 'students'> & Partial<Pick<AppData, 'calendarEvents'>>): Map<ISODate, TimedCommitment[]> {
   const iepMeetings = data.iepMeetings ?? [];
   const caseloadEvals = data.caseloadEvals ?? [];
   const initialEvals = data.initialEvals ?? [];
   const students = data.students ?? [];
+  const calendarEvents = data.calendarEvents ?? [];
   const hit = cache.get(iepMeetings);
   if (
     hit &&
     hit.caseloadEvals === caseloadEvals &&
     hit.initialEvals === initialEvals &&
-    hit.students === students
+    hit.students === students &&
+    hit.calendarEvents === calendarEvents
   ) return hit.byDate;
 
   const studentsById = new Map(students.map((s) => [s.id, s]));
@@ -243,11 +297,29 @@ function commitmentIndex(data: Pick<AppData, 'iepMeetings' | 'caseloadEvals' | '
     else byDate.set(c.date, [c]);
   };
   for (const m of iepMeetings) add(iepMeetingCommitment(m, studentsById, initialEvalsById));
-  for (const ev of caseloadEvals) add(caseloadEvalCommitment(ev, studentsById));
-  for (const ev of initialEvals) add(initialEvalCommitment(ev));
+  for (const ev of caseloadEvals) for (const c of caseloadEvalCommitments(ev, studentsById)) add(c);
+  for (const ev of initialEvals) for (const c of initialEvalCommitments(ev)) add(c);
+  for (const ce of calendarEvents) {
+    const time = scheduledTime(ce.date, ce);
+    if (!time) continue;
+    const student = ce.personId ? meetingStudent(ce.personId, studentsById, initialEvalsById) : null;
+    add({
+      uid: `cal-${ce.id}`,
+      source: 'calendarEvent',
+      recordId: ce.id,
+      kind: ce.kind === 'testing' ? 'assessment' : 'meeting',
+      label: ce.title || (ce.kind === 'testing' ? 'Testing' : 'Meeting'),
+      date: ce.date,
+      start: time.startMinute,
+      minutes: time.durationMinutes,
+      tentative: false,
+      personId: ce.personId ?? '',
+      studentIds: student ? [student.id] : [],
+    });
+  }
   for (const list of byDate.values()) list.sort((a, b) => a.start - b.start || a.uid.localeCompare(b.uid));
 
-  cache.set(iepMeetings, { caseloadEvals, initialEvals, students, byDate });
+  cache.set(iepMeetings, { caseloadEvals, initialEvals, students, calendarEvents, byDate });
   return byDate;
 }
 
@@ -255,7 +327,7 @@ const NONE: readonly TimedCommitment[] = Object.freeze([]);
 
 /** Timed meetings and assessments on `iso`, by start time. Untimed and undated records never appear. */
 export function timedCommitmentsOn(
-  data: Pick<AppData, 'iepMeetings' | 'caseloadEvals' | 'initialEvals' | 'students'>,
+  data: Pick<AppData, 'iepMeetings' | 'caseloadEvals' | 'initialEvals' | 'students'> & Partial<Pick<AppData, 'calendarEvents'>>,
   iso: ISODate,
 ): readonly TimedCommitment[] {
   if (!iso) return NONE;
@@ -264,7 +336,7 @@ export function timedCommitmentsOn(
 
 /** Timed commitments on `iso` overlapping [start, start+minutes). */
 export function overlappingCommitments(
-  data: Pick<AppData, 'iepMeetings' | 'caseloadEvals' | 'initialEvals' | 'students'>,
+  data: Pick<AppData, 'iepMeetings' | 'caseloadEvals' | 'initialEvals' | 'students'> & Partial<Pick<AppData, 'calendarEvents'>>,
   iso: ISODate,
   start: number,
   minutes: number,

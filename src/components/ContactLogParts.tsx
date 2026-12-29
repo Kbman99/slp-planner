@@ -52,15 +52,17 @@ export function ContactFeed({ query, onQueryChange, filters, empty, emptyText, c
   );
 }
 
-export function ContactFeedItem({ date, name, onOpen, aside, contactType, notes, onDelete }: {
+export function ContactFeedItem({ date, name, onOpen, aside, contactTypes, contactType, notes, onDelete }: {
   date: string;
   name: string;
   onOpen?: () => void;
   aside?: string;
-  contactType: string;
+  contactTypes?: string[];
+  contactType?: string;
   notes: string;
   onDelete: () => void;
 }) {
+  const types = contactTypes?.length ? contactTypes : contactType ? [contactType] : [];
   return (
     <li className="card clog-item">
       <div className="clog-item-head">
@@ -73,7 +75,9 @@ export function ContactFeedItem({ date, name, onOpen, aside, contactType, notes,
           <strong className="clog-who">{name}</strong>
         )}
         {aside && <span className="muted">({aside})</span>}
-        {contactType && <span className="snap-contact-type">{contactType}</span>}
+        {types.map((t) => (
+          <span key={t} className="snap-contact-type">{t}</span>
+        ))}
         <span className="spacer" />
         <button type="button" className="icon-btn del" title="Delete contact" aria-label={`Delete contact for ${name}`} onClick={onDelete}>
           <Trash2 size={15} strokeWidth={2.2} aria-hidden />

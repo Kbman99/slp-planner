@@ -113,6 +113,8 @@ export interface IepMeeting {
   status: string;
   meetingType: string;
   checklist: IepChecklist;
+  /** Prep checklist items marked "Not needed" (e.g. for Revisions or Re-evals). */
+  checklistSkipped?: (keyof IepChecklist)[];
   ready: boolean;
   notes: string;
   /** Day the IEP from this meeting was finalized. */
@@ -144,6 +146,14 @@ export interface CaseloadEvalChecklist {
   draftIep: boolean;
 }
 
+/** An additional testing date and optional time on an evaluation (when pulling a student more than once). */
+export interface EvalAssessment {
+  id?: string;
+  date: ISODate;
+  startMinute?: number;
+  durationMinutes?: number;
+}
+
 /** CASELOAD EVALS tab (re-evals of students already on caseload). */
 export interface CaseloadEval {
   id: string;
@@ -153,6 +163,8 @@ export interface CaseloadEval {
   consentDate: ISODate;
   peerReviewBy: ISODate;
   assessmentDate: ISODate;
+  /** Extra testing dates & optional times beyond the primary `assessmentDate`. */
+  additionalAssessments?: EvalAssessment[];
   /** Day the review of existing data (REED) was finished. */
   reedDate?: ISODate;
   /** What the REED decided (REED_OUTCOMES); '' or missing = not decided yet (treated like speech testing). */
@@ -192,6 +204,8 @@ export interface InitialEval {
   id: string;
   firstName: string;
   lastName: string;
+  /** District student ID for students not yet on caseload. */
+  idNumber?: string;
   reason: string;
   dob: ISODate;
   teacher: string;
@@ -204,6 +218,8 @@ export interface InitialEval {
   /** Eval due date; when '' the app uses the Texas school-day rule target. */
   evalDue: ISODate;
   assessmentDate: ISODate;
+  /** Extra testing dates & optional times beyond the primary `assessmentDate`. */
+  additionalAssessments?: EvalAssessment[];
   /**
    * Optional local start of testing on `assessmentDate`, minutes after midnight (0–1439). Stored only together with
    * `durationMinutes`; without both the assessment is untimed. Never inferred for older records.
@@ -248,6 +264,9 @@ export const QUARTERS: Quarter[] = ['q1', 'q2', 'q3', 'q4'];
 
 export interface ProgressReportMark {
   written: boolean;
+  /** Put into the district system (e.g. Frontline). Undefined in older files falls back to `sent`. */
+  entered?: boolean;
+  /** Sent to caregiver (required only when the SLP is the case manager, i.e. speech-only students). */
   sent: boolean;
   notes: string;
 }
@@ -260,7 +279,10 @@ export interface CaregiverContact {
   id: string;
   date: ISODate;
   person: string;
+  /** Primary or comma-joined contact type string (kept in sync with `contactTypes` for compatibility). */
   contactType: string;
+  /** Multiple contact types selected for the same day (e.g. Email, Phone, DocuSign). */
+  contactTypes?: string[];
   notes: string;
 }
 
@@ -279,8 +301,21 @@ export interface StaffContact {
   id: string;
   date: ISODate;
   staffId: string;
+  /** Primary or comma-joined contact type string (kept in sync with `contactTypes` for compatibility). */
   contactType: string;
+  /** Multiple contact types selected for the same day. */
+  contactTypes?: string[];
   notes: string;
+}
+
+/** Contact types on a caregiver or staff contact record, handling both multi-select arrays and legacy single strings. */
+export function contactTypesOf(c: { contactType?: string; contactTypes?: string[] }): string[] {
+  if (Array.isArray(c.contactTypes) && c.contactTypes.length > 0) return c.contactTypes.filter(Boolean);
+  if (!c.contactType) return [];
+  return c.contactType
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 export const GOAL_NUMBERS = ['Goal 1', 'Goal 2', 'Goal 3', 'Goal 4', 'Goal 5'] as const;
@@ -319,6 +354,8 @@ export interface Goal {
   masteredOn?: ISODate;
   /** Phrase used in billing notes: "<Name> worked on <wording>". */
   sessionWording: string;
+  /** True for articulation/phonology goals, where sound position (Initial/Medial/Final) applies in sessions. */
+  isArticulation?: boolean;
   /** Day it was added to the planner; missing when unknown (imported, or added before this was recorded). */
   createdAt?: ISODate;
 }
@@ -600,6 +637,23 @@ export interface SessionDraft {
   removed: { entry: SessionDraftEntry; index: number; name: string }[];
 }
 
+export type CustomCalendarEventKind = 'testing' | 'meeting' | 'other';
+
+/** A calendar block not tied to a therapy plan or ARD (e.g. initial-eval testing, staff meeting, consult). */
+export interface CustomCalendarEvent {
+  id: string;
+  kind: CustomCalendarEventKind;
+  title: string;
+  date: ISODate;
+  /** Local start, minutes after midnight (0–1439). */
+  startMinute: number;
+  /** Length in whole minutes. */
+  durationMinutes: number;
+  /** Optional caseload student or initial-eval id. */
+  personId?: string;
+  notes: string;
+}
+
 export interface AppData {
   version: 1;
   settings: Settings;
@@ -618,6 +672,8 @@ export interface AppData {
   availabilityCategories: AvailabilityCategory[];
   availability: AvailabilityRow[];
   plannedSessions: PlannedSession[];
+  /** General calendar events: testing blocks, non-ARD meetings, or other clinician blocks. */
+  calendarEvents: CustomCalendarEvent[];
   /** Sessions started in the logger but not saved yet. */
   sessionDrafts: SessionDraft[];
 }

@@ -10,7 +10,6 @@ import {
   iepCopyOwed,
   initialArdOwed,
   initialEvalLimit,
-  initialReportCopyDue,
   noticeBy,
   reportFinished,
   transferIepDue,
@@ -192,6 +191,12 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
     if (inApp && ev.assessmentDate) {
       push({ uid: `celassess-${ev.id}`, date: ev.assessmentDate, summary: `Eval assessment – ${name(s)}`, kind: 'appointment', ...eventTime(ev.assessmentDate, ev), page: 'caseloadEvals', params });
     }
+    if (inApp) {
+      (ev.additionalAssessments ?? []).forEach((a, i) => {
+        if (!a.date) return;
+        push({ uid: `celassess-${ev.id}-${a.id || i}`, date: a.date, summary: `Eval assessment – ${name(s)}`, kind: 'appointment', ...eventTime(a.date, a), page: 'caseloadEvals', params });
+      });
+    }
     const peer = peerMark(ev, data, todayIso);
     if (!reportFinished(ev)) {
       push({ uid: `celpeer-${ev.id}`, date: peer.shown, mark: peer, summary: `Ask for peer review – ${name(s)}`, kind: 'milestone', timed: false, page: 'caseloadEvals', params });
@@ -211,6 +216,12 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
       if (inApp && ev.assessmentDate) {
         push({ uid: `iniassess-${ev.id}`, date: ev.assessmentDate, summary: `Initial eval assessment – ${name(ev)}`, kind: 'appointment', ...eventTime(ev.assessmentDate, ev), page: 'initialEvals', params });
       }
+      if (inApp) {
+        (ev.additionalAssessments ?? []).forEach((a, i) => {
+          if (!a.date) return;
+          push({ uid: `iniassess-${ev.id}-${a.id || i}`, date: a.date, summary: `Initial eval assessment – ${name(ev)}`, kind: 'appointment', ...eventTime(a.date, a), page: 'initialEvals', params });
+        });
+      }
       const peer = peerMark(ev, data, todayIso);
       if (!reportFinished(ev) && ev.consentDate) push({ uid: `inipeer-${ev.id}`, date: peer.shown, mark: peer, summary: `Ask for peer review (initial eval) – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
     }
@@ -224,12 +235,22 @@ export function collectCalendarEvents(data: AppData, today: Date, opts: CollectC
       const limit = initialEvalLimit(ev, data.settings);
       push({ uid: `inidue-${ev.id}`, date: report.shown, mark: report, summary: `Initial eval due – ${name(ev)}`, description: (report.shown === limit.date && limit.note) || undefined, kind: 'milestone', timed: false, page: 'initialEvals', params });
     }
-    if (!done && inApp && !ev.reportSentDate) {
-      const copy = initialReportCopyDue(data, ev);
-      if (copy) {
-        push({ uid: `inicopy-${ev.id}`, date: copy, summary: `Give parents the eval report – ${name(ev)}`, kind: 'milestone', timed: false, page: 'initialEvals', params });
-      }
-    }
+  }
+
+  for (const ce of data.calendarEvents ?? []) {
+    if (!ce.date) continue;
+    const p = ce.personId ? resolvePerson(ce.personId) : null;
+    const label = ce.title.trim() || (ce.kind === 'testing' ? 'Testing' : 'Meeting');
+    push({
+      uid: `cal-${ce.id}`,
+      date: ce.date,
+      summary: p ? `${label} – ${name(p.rec)}` : label,
+      description: !initialsOnly && ce.notes ? ce.notes : undefined,
+      kind: ce.kind === 'testing' ? 'appointment' : 'meeting',
+      ...eventTime(ce.date, ce),
+      page: 'calendar',
+      params: { [CALENDAR_RECORD_PARAM]: ce.id },
+    });
   }
 
   for (const q of QUARTERS as Quarter[]) {

@@ -13,7 +13,9 @@ import {
   EMPTY_PROGRESS_MARK,
   QUARTER_INFO,
   defaultProgressQuarter,
+  isProgressEntered,
   progressReportStep,
+  slpSendsProgressReport,
 } from '../lib/progressReports';
 import { QUARTERS, type ProgressReportMark, type Quarter, type Student } from '../lib/types';
 import './progressReports.css';
@@ -61,7 +63,7 @@ export default function ProgressReports() {
     isQuarter(nav.params.quarter) ? nav.params.quarter : defaultProgressQuarter(due, today()),
   );
   const [view, setView] = useVisitState<'checklist' | 'table'>('view', 'checklist');
-  const [filter, setFilter] = useVisitState<'all' | 'write' | 'send' | 'done'>('filter', 'all');
+  const [filter, setFilter] = useVisitState<'all' | 'write' | 'enter' | 'send' | 'done'>('filter', 'all');
   const [query, setQuery] = useVisitState('query', '');
 
   // A quarter is done when every expected report is written and sent. Pip pops in when that happens on this page.
@@ -116,10 +118,18 @@ export default function ProgressReports() {
         width,
         group,
         cellClass,
-        get: (r) => (r.marks[q] ?? EMPTY_PROGRESS_MARK)[k],
+        get: (r) =>
+          k === 'entered'
+            ? isProgressEntered(r.marks[q])
+            : (r.marks[q] ?? EMPTY_PROGRESS_MARK)[k],
         set: (v: ProgressReportMark[K], r) => ({ marks: { ...r.marks, [q]: { ...(r.marks[q] ?? EMPTY_PROGRESS_MARK), [k]: v } } }),
       });
-      return [field('written', 'Written', 'check', 70), field('sent', 'Sent to caregiver', 'check', 80), field('notes', 'Notes', 'text', 160)];
+      return [
+        field('written', 'Written', 'check', 70),
+        field('entered', 'Entered', 'check', 70),
+        field('sent', 'Sent (CM)', 'check', 80),
+        field('notes', 'Notes', 'text', 160),
+      ];
     };
     return [
       {
@@ -186,7 +196,7 @@ export default function ProgressReports() {
 
   const needle = query.trim().toLowerCase();
   const expectedRows = rows.filter((r) => progressReportStep(r.student, activeDue, r.marks[activeQ]) !== 'not_expected');
-  const stepCounts = { write: 0, send: 0, done: 0 };
+  const stepCounts = { write: 0, enter: 0, send: 0, done: 0 };
   for (const r of expectedRows) {
     const step = progressReportStep(r.student, activeDue, r.marks[activeQ]);
     if (step !== 'not_expected') stepCounts[step]++;
@@ -200,14 +210,14 @@ export default function ProgressReports() {
       if (isDone(s) || s.expected === 0 || dLeft === null || dLeft >= 0) return [];
       const remaining = rows.filter((r) => {
         const st = progressReportStep(r.student, due[q], r.marks[q]);
-        return st === 'write' || st === 'send';
+        return st === 'write' || st === 'enter' || st === 'send';
       }).length;
       return [{ quarter: q, short: QUARTER_INFO[q].short, remaining }];
     });
   }, [activeQ, summaries, due, rows]);
 
   const activeDueText = activeDone
-    ? 'All written and sent'
+    ? 'All completed'
     : !activeDue || activeDays === null
       ? 'No due date set'
       : activeDays < 0
@@ -236,8 +246,8 @@ export default function ProgressReports() {
   // Marking a report can take its row out of the filtered list, and the focus with it. The same checkbox of the row that
   // moves into its place takes over (the one above, at the end of the list), or the filter when that was the last row.
   const checklistRef = useRef<HTMLElement>(null);
-  const marked = useRef<{ id: string; mark: 'written' | 'sent'; index: number } | null>(null);
-  const mark = (id: string, which: 'written' | 'sent', on: boolean) => {
+  const marked = useRef<{ id: string; mark: 'written' | 'entered' | 'sent'; index: number } | null>(null);
+  const mark = (id: string, which: 'written' | 'entered' | 'sent', on: boolean) => {
     marked.current = { id, mark: which, index: filteredRows.findIndex((r) => r.id === id) };
     updateMark(id, activeQ, { [which]: on });
   };
@@ -258,10 +268,17 @@ export default function ProgressReports() {
           <>
             <Stat value={`${activeSummary.written} of ${activeSummary.expected}`} label={`written in ${QUARTER_INFO[activeQ].short}`} />
             <Stat
-              value={activeSummary.sent}
-              label="sent to caregivers"
+              value={`${activeSummary.entered} of ${activeSummary.expected}`}
+              label="entered in system"
               tone={activeDone ? 'success' : activeDays !== null && activeDays <= 5 ? 'warning' : undefined}
             />
+            {activeSummary.sendExpected > 0 && (
+              <Stat
+                value={`${activeSummary.sent} of ${activeSummary.sendExpected}`}
+                label="sent (case mgr)"
+                tone={activeSummary.sent >= activeSummary.sendExpected ? 'success' : undefined}
+              />
+            )}
           </>
         ) : undefined
       }
@@ -313,7 +330,12 @@ export default function ProgressReports() {
                   )}
                 </div>
                 <div className="pr-qtile-meta muted">
-                  {s.expected ? <><b>{s.written}</b> of <b>{s.expected}</b> written · <b>{s.sent}</b> sent</> : 'No reports expected'}
+                  {s.expected ? (
+                    <>
+                      <b>{s.written}</b>/{s.expected} written · <b>{s.entered}</b> entered
+                      {s.sendExpected > 0 && <> · <b>{s.sent}/{s.sendExpected}</b> sent</>}
+                    </>
+                  ) : 'No reports expected'}
                 </div>
                 <div className={`dash-bar pr-qtile-bar${done ? ' done' : ''}`} role="presentation">
                   <span style={{ width: `${pct}%` }} />
@@ -332,7 +354,8 @@ export default function ProgressReports() {
               <div>
                 <h2>{QUARTER_INFO[activeQ].short} done</h2>
                 <p className="muted">
-                  All <b>{activeSummary.expected}</b> progress reports are written and sent to caregivers.
+                  All <b>{activeSummary.expected}</b> progress reports are written and entered
+                  {activeSummary.sendExpected > 0 ? <> (and all <b>{activeSummary.sendExpected}</b> case-managed reports sent)</> : ''}.
                 </p>
               </div>
             </div>
@@ -379,9 +402,14 @@ export default function ProgressReports() {
                   <button type="button" aria-pressed={filter === 'write'} className={filter === 'write' ? 'on' : ''} onClick={() => setFilter('write')}>
                     To write <span className="pr-filter-count">{stepCounts.write}</span>
                   </button>
-                  <button type="button" aria-pressed={filter === 'send'} className={filter === 'send' ? 'on' : ''} onClick={() => setFilter('send')}>
-                    To send <span className="pr-filter-count">{stepCounts.send}</span>
+                  <button type="button" aria-pressed={filter === 'enter'} className={filter === 'enter' ? 'on' : ''} onClick={() => setFilter('enter')}>
+                    To enter <span className="pr-filter-count">{stepCounts.enter}</span>
                   </button>
+                  {activeSummary.sendExpected > 0 && (
+                    <button type="button" aria-pressed={filter === 'send'} className={filter === 'send' ? 'on' : ''} onClick={() => setFilter('send')}>
+                      To send <span className="pr-filter-count">{stepCounts.send}</span>
+                    </button>
+                  )}
                   <button type="button" aria-pressed={filter === 'done'} className={filter === 'done' ? 'on' : ''} onClick={() => setFilter('done')}>
                     Done <span className="pr-filter-count">{stepCounts.done}</span>
                   </button>
@@ -448,7 +476,9 @@ export default function ProgressReports() {
                 <ul className="pr-list">
                   {filteredRows.map((r) => {
                     const m = r.marks[activeQ] ?? EMPTY_PROGRESS_MARK;
-                    const rowDone = m.written && m.sent;
+                    const entered = isProgressEntered(m);
+                    const sends = slpSendsProgressReport(r.student);
+                    const rowDone = m.written && entered && (!sends || m.sent);
                     return (
                       <li key={r.id} className={`pr-row${rowDone ? ' is-done' : ''}`}>
                         <div className="pr-row-student">
@@ -482,13 +512,30 @@ export default function ProgressReports() {
                         <label className="pr-check">
                           <input
                             type="checkbox"
-                            checked={m.sent}
-                            data-mark="sent"
-                            aria-label={`Mark ${QUARTER_INFO[activeQ].short} sent for ${fullName(r.student)}`}
-                            onChange={(e) => mark(r.id, 'sent', e.target.checked)}
+                            checked={entered}
+                            data-mark="entered"
+                            aria-label={`Mark ${QUARTER_INFO[activeQ].short} entered in system for ${fullName(r.student)}`}
+                            onChange={(e) => mark(r.id, 'entered', e.target.checked)}
                           />
-                          <span>Sent</span>
+                          <span>Entered</span>
                         </label>
+
+                        {sends ? (
+                          <label className="pr-check">
+                            <input
+                              type="checkbox"
+                              checked={m.sent}
+                              data-mark="sent"
+                              aria-label={`Mark ${QUARTER_INFO[activeQ].short} sent to caregiver for ${fullName(r.student)}`}
+                              onChange={(e) => mark(r.id, 'sent', e.target.checked)}
+                            />
+                            <span>Sent</span>
+                          </label>
+                        ) : (
+                          <span className="pr-cm-note muted" title="Case manager sends this student’s progress report">
+                            Case mgr sends
+                          </span>
+                        )}
 
                         <TextInput
                           className="pr-note-input"
@@ -526,4 +573,5 @@ export default function ProgressReports() {
   );
 }
 
-const isDone = (s: QuarterSummary) => s.expected > 0 && s.written >= s.expected && s.sent >= s.expected;
+const isDone = (s: QuarterSummary) =>
+  s.expected > 0 && s.written >= s.expected && s.entered >= s.expected && s.sent >= s.sendExpected;
