@@ -52,11 +52,12 @@ The made-up caseload has one realistic week behind it: plans and logs match, not
 npm run release            # 1.0.0 → 1.0.1 (or: npm run release -- minor)
 ```
 
-This runs desktop typecheck and tests, then bumps the version, tags it and pushes. GitHub Actions (`.github/workflows/build.yml`) then runs server and desktop checks, builds the Windows and Mac installers, and publishes them as a GitHub Release. Installed apps check that release feed every few hours, download the update in the background, and offer **Restart to update** (otherwise it installs on the next quit).
+This runs desktop typecheck and tests, bumps the version, pushes `main` and starts one GitHub Actions run (`.github/workflows/build.yml`), then waits for it. That run repeats the server and desktop checks, builds the Windows and Mac installers into a draft GitHub Release, and publishes it (which creates the version tag) once both are uploaded. Installed apps check that release feed every few hours, download the update in the background, and offer **Restart to update** (otherwise it installs on the next quit).
 
 - Windows auto-update works with the installer version.
 - **macOS:** the Mac app updates itself the same way. If a Mac finds a release but can't download or install it, the app shows a banner and Settings → About & updates with the download page and the steps below. To sign and notarize the Mac build, add these repository secrets: `MAC_CERT_P12_BASE64` (Developer ID Application certificate, base64 .p12), `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
-- Running the workflow manually ("Run workflow") runs the same server and desktop checks and builds installers as artifacts without publishing.
+- If a job fails for no good reason, run `gh run rerun <run id> --failed`. If the code needs a fix, commit and push it, then run `npm run release -- --from-head` to release the same version without another bump.
+- Running the workflow manually ("Run workflow") with **publish** off runs the same checks and keeps the installers as artifacts for 3 days without publishing.
 
 ### Mac update instructions for release notes
 

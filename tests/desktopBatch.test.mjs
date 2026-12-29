@@ -172,13 +172,55 @@ test('R02-04: Google Sheets import accepts /spreadsheets/u/<n>/d/<id> account-sc
   );
 });
 
-test('R01-05: build.yml guards draft, electron-builder publish, and publish job on push events', () => {
-  const yml = fs.readFileSync(new URL('../.github/workflows/build.yml', import.meta.url), 'utf8');
-  const draftBlock = yml.slice(yml.indexOf('  draft:'), yml.indexOf('  build:'));
-  const buildBlock = yml.slice(yml.indexOf('  build:'), yml.indexOf('  publish:'));
-  const publishBlock = yml.slice(yml.indexOf('  publish:'));
+const readGithub = (path) => fs.readFileSync(new URL('../.github/' + path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+/** The text of each job in a workflow, by job name. */
+function jobsOf(yml) {
+  const parts = yml.slice(yml.indexOf('\njobs:\n') + 7).split(/^ {2}(\w+):\n/m).slice(1);
+  return Object.fromEntries(parts.flatMap((name, i) => (i % 2 ? [] : [[name, parts[i + 1]]])));
+}
 
-  assert.match(draftBlock, /if:\s*github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\)/);
-  assert.match(buildBlock, /\$GITHUB_EVENT_NAME"\s*==\s*"push"\s*&&\s*"\$GITHUB_REF"\s*==\s*refs\/tags\/v\*/);
-  assert.match(publishBlock, /if:\s*github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\)/);
+test('R01-05: build.yml only publishes a release when dispatched with publish on', () => {
+  const yml = readGithub('workflows/build.yml');
+  const { draft, build, publish } = jobsOf(yml);
+  assert.match(yml, /\non:\n {2}workflow_dispatch:\n {4}inputs:\n {6}publish:\n[^\n]*\n {8}type: boolean\n {8}default: false\n\n/);
+  assert.doesNotMatch(yml, /^\s+(push|tags|pull_request|schedule):/m);
+
+  assert.match(draft, /needs: server\n {4}if: inputs\.publish == true\n/);
+  assert.match(draft, /refs\/heads\/main[\s\S]*exit 1/);
+  assert.match(draft, /already published[\s\S]*exit 1[\s\S]*already exists on another commit[\s\S]*exit 1[\s\S]*-X DELETE[\s\S]*gh release create "v\$\{VERSION\}" --draft --target "\$GITHUB_SHA"/);
+
+  assert.match(build, /electron-builder \$\{\{ matrix\.target \}\} --publish never/);
+  assert.match(build, /if: inputs\.publish == true\n[\s\S]*latest\*\.yml\)\n\s+gh release upload "v\$\{VERSION\}" "\$\{files\[@\]\}" --clobber/);
+  assert.match(build, /upload-artifact@v5\n {8}if: inputs\.publish == false\n[\s\S]*if-no-files-found: error\n {10}retention-days: 3\n {10}compression-level: 0/);
+  const order = ['Build installers', 'Verify packaged outputs', 'Smoke-launch', 'Upload to the draft release', 'upload-artifact'].map((s) => build.indexOf(s));
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? -1)), 'nothing is uploaded before it is checked');
+
+  assert.match(publish, /needs: \[server, draft, build\]\n {4}if: inputs\.publish == true\n/);
+  const check = publish.slice(0, publish.indexOf('gh release edit "v${VERSION}" --draft=false --latest'));
+  for (const asset of ['latest.yml', 'latest-mac.yml', '-mac.zip', '-mac.dmg', 'SLP-Planner-Setup-${VERSION}.exe']) {
+    assert.ok(check.includes(asset), `${asset} is checked before publishing`);
+  }
+});
+
+test('CI and packaging share the same server and desktop checks', () => {
+  const ci = readGithub('workflows/ci.yml');
+  const build = readGithub('workflows/build.yml');
+  const action = readGithub('actions/checks/action.yml');
+  for (const workflow of [ci, build]) {
+    assert.match(workflow, /server:[\s\S]*runs-on: ubuntu-latest[\s\S]*uses: .\/\.github\/actions\/checks\s+with:\s+directory: 'server'/);
+    assert.match(workflow, /windows-latest[\s\S]*macos-latest[\s\S]*uses: .\/\.github\/actions\/checks\s+with:\s+directory: '\.'/);
+  }
+  assert.match(ci, /push:\s+branches: \[main\]\s+pull_request:\s+workflow_dispatch:/);
+  assert.match(ci, /group: .*pull_request.number \|\| github.ref.*\s+cancel-in-progress: true/);
+  for (const job of Object.values(jobsOf(ci))) {
+    assert.match(job, /^ {4}if: github\.event_name != 'push' \|\| !startsWith\(github\.event\.head_commit\.message, 'Release v'\)$/m);
+  }
+  assert.match(action, /skip-typecheck:\n[^\n]*\n {4}default: 'false'/);
+  assert.match(action, /npm ci\s+if \[\[ "\$\{\{ inputs\.skip-typecheck \}\}" != true \]\]; then npm run typecheck; fi\s+npm test/);
+  assert.match(action, /if: inputs.directory == '\.'[\s\S]*npm run build/);
+  assert.match(action, /if: failure\(\)\s+uses: actions\/upload-artifact/);
+  assert.match(action, /screenshots\//);
+  assert.match(action, /\*\.log/);
+  assert.match(build, /skip-typecheck: \$\{\{ runner\.os == 'macOS' \}\}/);
+  assert.match(build, /::warning::.*unsigned/);
 });

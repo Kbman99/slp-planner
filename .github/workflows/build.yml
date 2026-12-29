@@ -1,57 +1,86 @@
 name: Release desktop apps
 
-# Push a tag like v1.2.3 (npm run release does this) to run server and desktop checks, build the
-# Windows and Mac installers, and publish them as a GitHub Release. Installed apps check that
-# release feed and update themselves.
-# "Run workflow" (manual) runs the same checks and builds the installers as downloadable artifacts
-# without publishing.
+# npm run release dispatches this on main with publish=true: check, build the Windows and Mac installers
+# once, upload them to a draft GitHub Release, then publish it. GitHub creates the version tag when the
+# draft is published. Installed apps check that release feed and update themselves.
+# "Run workflow" with publish off runs the same checks and keeps the installers as short-lived artifacts.
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the version in package.json as a GitHub Release
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+
+# Two publishing runs would replace each other's draft. Test builds don't wait.
+concurrency:
+  group: ${{ inputs.publish && 'release-publish' || format('release-test-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
   # Run server checks once per release workflow before creating a draft release or desktop builds.
   server:
-    permissions:
-      contents: read
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: server
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: ./.github/actions/checks
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: server/package-lock.json
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+          directory: 'server'
 
-  # One draft release for both platforms to upload into (parallel builds would otherwise each create one).
+  # One fresh draft release for both platforms to upload into.
   draft:
     needs: server
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: inputs.publish == true
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.draft.outputs.version }}
     steps:
+      - uses: actions/checkout@v5
       - name: Create draft release
+        id: draft
+        shell: bash
         run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "SLP Planner ${GITHUB_REF_NAME#v}" --generate-notes
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Releases can only be published from main."
+            exit 1
+          fi
+          VERSION=$(jq -er .version package.json)
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"v${VERSION}\") | \"\(.id) \(.draft)\"")
+          if grep -q ' false$' <<< "$releases"; then
+            echo "::error::v${VERSION} is already published. Bump the version to release again."
+            exit 1
+          fi
+          # An existing tag would win over --target, so the release would point at the wrong commit.
+          tagged=$(git ls-remote origin "refs/tags/v${VERSION}" "refs/tags/v${VERSION}^{}" | tail -n 1 | cut -f 1)
+          if [[ -n "$tagged" && "$tagged" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag v${VERSION} already exists on another commit ($tagged)."
+            exit 1
+          fi
+          # Never reuse a stale draft: it can hold old installers or target an old commit.
+          while read -r id _; do
+            if [[ -n "$id" ]]; then gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; fi
+          done <<< "$releases"
+          gh release create "v${VERSION}" --draft --target "$GITHUB_SHA" \
+            --title "SLP Planner ${VERSION}" --generate-notes
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
 
   build:
+    name: build (${{ matrix.os }})
     needs: [server, draft]
-    # Manual runs skip the draft job; still build once server checks pass.
-    if: ${{ !failure() && !cancelled() && needs.server.result == 'success' }}
+    # Test builds skip the draft job; still build once server checks pass.
+    if: ${{ !cancelled() && needs.server.result == 'success' && (!inputs.publish || needs.draft.result == 'success') }}
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -63,34 +92,27 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      # Typecheck gives the same answer on every platform, so Windows does it for both.
+      - uses: ./.github/actions/checks
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+          directory: '.'
+          skip-typecheck: ${{ runner.os == 'macOS' }}
 
-      # Each platform uploads into a draft release; the publish job below makes it public once both succeed,
-      # so installed apps never see a half-finished release.
-      - name: Build and publish
+      - name: Build installers
         shell: bash
         run: |
-          PUBLISH=never
-          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == refs/tags/v* ]]; then PUBLISH=always; fi
           EXTRA=""
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             if [[ -n "$MAC_CERT_P12_BASE64" ]]; then
               export CSC_LINK="$MAC_CERT_P12_BASE64" CSC_KEY_PASSWORD="$MAC_CERT_PASSWORD"
               if [[ -n "$APPLE_ID" ]]; then EXTRA="-c.mac.notarize=true"; fi
             else
+              echo "::warning::MAC_CERT_P12_BASE64 is absent. The macOS packages will be unsigned."
               export CSC_IDENTITY_AUTO_DISCOVERY=false
             fi
           fi
-          npx electron-builder ${{ matrix.target }} --publish "$PUBLISH" $EXTRA
+          npx electron-builder ${{ matrix.target }} --publish never $EXTRA
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Optional Mac signing + notarization (Apple Developer ID). Without these the Mac build is unsigned.
           MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
@@ -98,21 +120,75 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
+      - name: Verify packaged outputs
+        shell: bash
+        run: |
+          patterns=('SLP-Planner-Setup-*.exe' 'SLP-Planner-Portable-*.exe' latest.yml)
+          if [[ "$RUNNER_OS" == "macOS" ]]; then patterns=('*.dmg' '*.zip' latest-mac.yml); fi
+          for pattern in "${patterns[@]}"; do
+            if [[ -z "$(find release -maxdepth 1 -type f -name "$pattern" -size +0)" ]]; then
+              echo "::error::Missing or empty release/$pattern"
+              exit 1
+            fi
+          done
+
+      - name: Smoke-launch the packaged Mac app
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: node scripts/smokeApp.mjs "release/mac-universal/SLP Planner.app/Contents/MacOS/SLP Planner"
+
+      # Both platforms upload into the draft; the publish job makes it public once both succeed,
+      # so installed apps never see a half-finished release. electron-builder can only upload while it
+      # builds, which would be before the checks above. --clobber lets a failed job be rerun.
+      - name: Upload to the draft release
+        if: inputs.publish == true
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(release/*.exe release/*.dmg release/*.zip release/*.blockmap release/latest*.yml)
+          gh release upload "v${VERSION}" "${files[@]}" --clobber
+        env:
+          VERSION: ${{ needs.draft.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+
+      # Installers are already compressed.
       - uses: actions/upload-artifact@v5
+        if: inputs.publish == false
         with:
           name: slp-planner-${{ matrix.os }}
           path: |
             release/*.exe
             release/*.dmg
             release/*.zip
-          if-no-files-found: ignore
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
 
   publish:
-    needs: [server, build]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [server, draft, build]
+    if: inputs.publish == true
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Publish the draft release
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+      - name: Verify and publish the draft release
+        shell: bash
+        run: |
+          release=$(gh release view "v${VERSION}" --json isDraft,targetCommitish,assets)
+          if ! jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha' <<< "$release" > /dev/null; then
+            echo "::error::v${VERSION} is not a draft of $GITHUB_SHA"
+            exit 1
+          fi
+          for name in latest.yml latest-mac.yml "SLP-Planner-${VERSION}-mac.zip" \
+            "SLP-Planner-${VERSION}-mac.dmg" "SLP-Planner-Setup-${VERSION}.exe"; do
+            if ! jq -e --arg name "$name" 'any(.assets[]; .name == $name and .size > 0)' <<< "$release" > /dev/null; then
+              echo "::error::The draft release is missing $name"
+              exit 1
+            fi
+          done
+          gh release edit "v${VERSION}" --draft=false --latest
         env:
+          VERSION: ${{ needs.draft.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
