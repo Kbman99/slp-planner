@@ -1,7 +1,7 @@
 // Shared Electron build-and-spawn runner for integration and harness tests.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,7 +31,7 @@ export async function runElectron(t, name, {
   harness,
   match = /all checks passed/,
 } = {}) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), prefix)));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
   if (setup) await setup(dir);

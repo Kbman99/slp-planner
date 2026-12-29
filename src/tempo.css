@@ -272,8 +272,9 @@
 }
 /* The slot stays one width in every view (the switcher must not move), so the arrows can't drop to a second line:
    a range too long for it ("September 28–Oct 2") shortens with an ellipsis; the jump-to-date button keeps its name. */
-:is(.tempo-week, .tempo-month-page) .tempo-range { flex-wrap: nowrap; }
-:is(.tempo-week, .tempo-month-page) .tempo-range h1 { min-width: 0; }
+:is(.tempo-week, .tempo-month-page) .tempo-range { flex-wrap: nowrap; min-width: 0; }
+:is(.tempo-week, .tempo-month-page) .tempo-range .tempo-date,
+:is(.tempo-week, .tempo-month-page) .tempo-range h1 { min-width: 0; max-width: 100%; }
 :is(.tempo-week, .tempo-month-page) .tempo-range .tempo-date-button { max-width: 100%; white-space: nowrap; }
 :is(.tempo-week, .tempo-month-page) .tempo-range .tempo-date-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tempo-date-button svg { flex: none; }
